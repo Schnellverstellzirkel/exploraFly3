@@ -9,7 +9,7 @@ constexpr int N = 128, bands = 4, plane = N * N;
 constexpr double gravity = 9.81;
 constexpr std::array<double, bands> lengthScale{216., 36., 6., 1.};
 constexpr std::array<double, bands> rotation{.0, .481, -.71, 1.116};
-constexpr double patchSpan = .75;
+constexpr double patchSpan = .85;
 
 // Fractional and integer equilateral lattice coordinates of the eye.
 void phase(std::array<F4, bands> &phase, Point eye);

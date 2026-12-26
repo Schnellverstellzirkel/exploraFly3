@@ -7,6 +7,31 @@ double sq(double x) {
     return x * x;
 }
 
+double smoothstep(double edge0, double edge1, double x) {
+    double t = std::clamp((x - edge0) / (edge1 - edge0), 0., 1.);
+    return t * t * (3. - 2. * t);
+}
+
+// Donelan-Banner (1985) sech^2 frequency-dependent directional spreading with
+// Horvath (SIGGRAPH 2015) swell collimation and a subtle coastal cross-swell
+// offset below the wind-sea peak. Exact integral over [-pi, pi] equals 1.
+double directionalSpread(double thetaWind, double ratio) {
+    double swellMix = 1. - smoothstep(.72, 1.12, ratio);
+    double theta0 = .21 * swellMix; // ~12 deg coastal swell offset from local wind
+    double dtheta = std::atan2(std::sin(thetaWind - theta0), std::cos(thetaWind - theta0));
+    double beta = 1.24;
+    if (ratio < .95) {
+        beta = 2.61 * std::pow(std::max(.56, ratio), 1.3);
+    } else if (ratio < 1.6) {
+        beta = 2.28 * std::pow(ratio, -1.3);
+    }
+    // Narrow gravity/swell wave trains into long coherent crests while keeping
+    // high-wavenumber capillary ripples naturally broader.
+    beta += 2.6 / (1. + sq(ratio / 1.35));
+    double c = std::cosh(beta * dtheta);
+    return (beta / (2. * std::tanh(beta * pi))) / (c * c);
+}
+
 double uniform01(uint32_t &s) {
     s ^= s << 13;
     s ^= s >> 17;
@@ -45,6 +70,18 @@ double Spectrum::density(double k) const {
     double shape = std::exp(-.5 * sq((w - wp) / (spread * wp)));
     double base =
         a * sq(gravity) * std::exp(-1.25 * sq(sq(wp / w))) * std::pow(3.3, shape) / (w * sq(sq(w)));
+    // Fetch-gated open-ocean swell lobe (~27-35 m coastal swell in open sea,
+    // vanishing in sheltered fjords/lakes). Depends solely on U^0.66 and U*F
+    // so WaveBalance's similarity factorization remains exact.
+    double uf = breeze.speed * breeze.fetch;
+    double gate = smoothstep(13.965784284662087, 16.165784284662087, std::log2(std::max(1., uf)));
+    if (gate > 0.) {
+        double ws = .66 * wp;
+        double sSpread = w <= ws ? .13 : .15;
+        double sShape = std::exp(-.5 * sq((w - ws) / (sSpread * ws)));
+        base += .13 * gate * a * sq(gravity) * std::exp(-1.25 * sq(sq(ws / w))) *
+                std::pow(2.4, sShape) / (w * sq(sq(w)));
+    }
     return base * (.5 * w / k) * std::exp(-sq(.005 * k));
 }
 
@@ -59,6 +96,7 @@ void Spectrum::build(Breeze wind, uint32_t seed) {
     if (wind.speed == 0.) {
         return;
     }
+    double wp = peak();
     for (int b = 0; b < bands; b++) {
         double dk = 2 * pi / lengthScale[b], c = std::cos(rotation[b]), s = std::sin(rotation[b]);
         auto fade = [](double bin) {
@@ -80,9 +118,10 @@ void Spectrum::build(Breeze wind, uint32_t seed) {
                     continue;
                 }
                 double x = (u * c - v * s) * dk, y = (u * s + v * c) * dk;
-                double cosine = std::max(0., (dir.x * x + dir.y * y) / k);
-                // cos^2 over the forward half-plane plus weak diffuse swell.
-                double spread = (.94 * 2 * sq(cosine) + .03) / pi;
+                double along = (dir.x * x + dir.y * y) / k;
+                double across = (-dir.y * x + dir.x * y) / k;
+                double theta = std::atan2(across, along);
+                double spread = directionalSpread(theta, std::sqrt(gravity * k) / wp);
                 double power = density(k) * portion * spread * dk * dk / k;
                 auto &m = energy[b];
                 m.variance += power;

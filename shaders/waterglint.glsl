@@ -40,12 +40,14 @@ float sunReflection(vec3 n,vec3 view,float nv,Ripples ripple,vec3 reflected,floa
     float reach=sum.z+extent;
     // Conservative support of the solar disc, pixel and all but 1e-8
     // of the Gaussian slope probability. Most of a lake misses the sun.
-    float limit=54.2*ripple.unresolved*reach*reach+2.*extent*extent*(1.+dot(ripple.slope,ripple.slope));
+    float along=clamp(ripple.alongShare,.5,.93);
+    float limit=(74.*along)*ripple.unresolved*reach*reach+2.*extent*extent*(1.+dot(ripple.slope,ripple.slope));
     if(dot(residual,residual)>limit)return 0.;
     vec2 d=dot(breeze.xy,breeze.xy)>0.?normalize(breeze.xy):vec2(1.,0.);
     mat2 wind=mat2(d,vec2(-d.y,d.x));
-    // The FFT distributes 73.5% of mean square slope along the wind.
-    vec2 alpha2=ripple.unresolved*vec2(1.47,.53);
+    // Scale- and slick-aware anisotropic slope covariance from the active
+    // unresolved bands of the Donelan-Banner + Horvath directional spectrum.
+    vec2 alpha2=ripple.unresolved*vec2(2.*along,2.*(1.-along));
     float pixel=halfPixel*halfPixel/3.;
     float weight=smoothstep(0.,.1*r2,ripple.unresolved+pixel);
     float disc=0.;

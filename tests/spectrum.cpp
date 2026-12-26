@@ -65,8 +65,14 @@ int main() {
         }
         std::printf("Dispersion peak error %.5g Hz, max |240 s correlation| %.5f\n", error,
                     recurrence);
+        // Verify Donelan-Banner + Horvath frequency-dependent narrowing:
+        // long swell (band 0) must be substantially more directionally
+        // collimated than capillary ripples (band 3).
+        double swellFocus = sea.energy[0].east2 / sea.energy[0].slope2;
+        double capillaryFocus = sea.energy[bands - 1].east2 / sea.energy[bands - 1].slope2;
         if (!(error <= 0x1.0001p-33 && recurrence < .5 && std::abs(sampled / energy - 1) < 1e-6 &&
-              std::abs(energy / ref - 1) < .0001 && std::abs(slope / refSlope - 1) < .0001)) {
+              std::abs(energy / ref - 1) < .0001 && std::abs(slope / refSlope - 1) < .0001 &&
+              swellFocus > capillaryFocus + .08)) {
             return 2;
         }
     }
