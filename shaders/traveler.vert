@@ -1,0 +1,17 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "approach.glsl"
+struct Vertex { vec4 point,normal,coordinates; };
+layout(binding=1,std430) readonly buffer Mesh { Vertex mesh[]; };
+layout(location=0) out vec3 local;
+layout(location=1) out vec3 normal;
+layout(location=2) out vec2 tex;
+layout(location=3) flat out int part;
+void main(){
+    Vertex v=mesh[gl_VertexIndex];
+    local=v.point.xyz;
+    normal=v.normal.xyz;
+    tex=v.coordinates.xy;
+    part=int(v.point.w);
+    gl_Position=project(lens,cabinAxes()*(local-pilot()));
+}

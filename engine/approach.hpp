@@ -10,7 +10,10 @@ struct ApproachView {
 
 struct Approach {
     Buffer parameters;
-    Pass runway;
+    Buffer cockpit;
+    Image depth;
+    uint32_t count{};
+    Pass runway, cabin;
     void create(const Gpu &gpu, CameraPipeline &imager);
     ApproachView sample(double seconds) const;
     void record(Frame &frame, CameraPipeline &imager, const ApproachView &view, double seconds,

@@ -1,4 +1,5 @@
 #include "approach.hpp"
+#include "traveler.hpp"
 #include <cstring>
 
 namespace fly {
@@ -14,6 +15,15 @@ static_assert(sizeof(ExposureSample) == 256);
 void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+    auto vertices = traveler::interior();
+    count = vertices.size();
+    cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
+                   vertices.size() * sizeof(vertices.front()));
+    depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    cabin.graphics(gpu, "traveler.vert", "traveler.frag",
+                   {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
+                   {uniform(parameters, sizeof(ExposureSample)), storage(cockpit)});
     runway.compute(gpu, "approach.comp",
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr)});
 }
@@ -56,6 +66,11 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     runway.bind(cmd, slot);
     vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     frame.mark("airport");
+    beginDrawing(cmd, &imager.hdr, &depth, true);
+    cabin.bind(cmd, slot);
+    vkCmdDraw(cmd, count, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    frame.mark("cabin");
     imager.resolve(cmd, slot, true, recording, {}, &frame, Projection::rectified);
 }
 
