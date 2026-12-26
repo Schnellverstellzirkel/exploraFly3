@@ -17,6 +17,7 @@ struct Approach {
     Buffer parameters;
     Buffer cockpit;
     Image depth;
+    Image nearDem, farDem, airfield;
     uint32_t count{};
     Pass runway, cabin;
     void create(const Gpu &gpu, CameraPipeline &imager);

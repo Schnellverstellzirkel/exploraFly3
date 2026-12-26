@@ -218,3 +218,19 @@ and altered at the island coast for this game. Contains modified Copernicus
 Sentinel data 2026. Cover uses [Sentinel-2B L2A, 25 August 2026](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_27WXM_20260825_0_L2A)
 under the [Sentinel licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel).
 The adaptation is fictional and unsuitable for navigation.
+
+## Kerrville terrain and airfield imagery
+
+`assets/kerrville.ground.zst` combines public-domain elevation and orthoimagery
+aligned to Runway 12 at Kerrville Municipal Airport (KERV):
+
+- Elevation grids (2 m near, 10 m valley, 40 m far) from the
+  [USGS 3DEP Elevation ImageServer](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer)
+  (public domain / US Government work). Inside the runway corridor the grid blends
+  onto the surveyed longitudinal grade in `research/traveler/runway.py`.
+- Airfield orthoimagery (0.3 m near, 1.0 m airfield) from
+  [USDA NAIP via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer)
+  (public domain), resampled to a 2 m/texel linear reflectance atlas with a canopy
+  variance proxy in the alpha channel.
+
+Processed by `research/traveler/pack_ground.py`. Unsuitable for navigation.

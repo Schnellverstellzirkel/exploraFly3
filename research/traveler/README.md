@@ -88,3 +88,27 @@ markings, horizon pitch, cabin parallax and rolling-shutter blade curvature
 stay registered through approach, flare and rollout; only the trailing `148` s
 sample shows a slight (~0.2 rad) propeller phase offset near the end of the
 window.
+
+## Terrain and airfield atlas
+
+`assets/kerrville.ground.zst` packs three runway-aligned layers fused from
+USGS 3DEP elevation (`2 m`, `10 m`, `40 m`) and USDA NAIP orthoimagery
+(`0.3 m`, `1.0 m`), using the exact Runway 12 origin and axes above:
+
+- Near DEM (`1024 × 1024`, `R16_UNORM`): `x ∈ [-1536, 1536] m`,
+  `y ∈ [-1024, 2048] m`, `z ∈ [-64, 192] m` relative to `479.525 m`, blended
+  onto the surveyed runway profile along the asphalt corridor.
+- Far DEM (`1024 × 1024`, `R16_UNORM`): `x ∈ [-20480, 20480] m`,
+  `y ∈ [-6000, 34960] m`, `z ∈ [-192, 320] m`, capturing the Texas Hill
+  Country ridgelines out to 35 km.
+- Airfield atlas (`1024 × 1024`, `RGBA8_UNORM`, 11 linear mip levels):
+  `x ∈ [-1024, 1024] m`, `y ∈ [-768, 1280] m`, with seasonal colour
+  calibration against the landing footage and a canopy variance proxy in `A`.
+
+To rebuild from the cached GeoTIFFs (`kernear`, `kerfield`, `kerz`,
+`kervalley`, `kerfar`):
+
+```sh
+D=/path/to/scratch PYTHONPATH="$D/match:research/traveler" \
+    python3 research/traveler/pack_ground.py
+```

@@ -4,36 +4,137 @@
 #include "runway.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=1,rgba16f) uniform writeonly image2D target;
+layout(binding=2) uniform sampler2D nearDem;
+layout(binding=3) uniform sampler2D farDem;
+layout(binding=4) uniform sampler2D airfield;
+
+const vec2 nearMin=vec2(-1536.,-1024.), nearSpan=vec2(3072.,3072.);
+const vec2 farMin=vec2(-20480.,-6000.), farSpan=vec2(40960.,40960.);
+const vec2 airMin=vec2(-1024.,-768.), airSpan=vec2(2048.,2048.);
+
+float groundHeight(vec2 p){
+    vec2 uvFar=(p-farMin)/farSpan;
+    float zFar=-192.+512.*textureLod(farDem,uvFar,0.).r;
+    vec2 d=min(p-nearMin,nearMin+nearSpan-p);
+    float wNear=smoothstep(0.,220.,min(d.x,d.y));
+    if(wNear>0.){
+        vec2 uvNear=(p-nearMin)/nearSpan;
+        float zNear=-64.+256.*textureLod(nearDem,uvNear,0.).r;
+        return mix(zFar,zNear,wNear);
+    }
+    return zFar;
+}
+
+vec3 groundNormal(vec2 p,float z){
+    float h=clamp(z*.008,2.5,45.);
+    float hx=groundHeight(p+vec2(h,0.))-groundHeight(p-vec2(h,0.));
+    float hy=groundHeight(p+vec2(0.,h))-groundHeight(p-vec2(0.,h));
+    return normalize(vec3(-hx,-hy,2.*h));
+}
 
 vec3 skyLight(vec3 ray){
-    vec3 zenith=vec3(.132,.451,.738);
-    vec3 horizon=vec3(.373,.756,.866);
-    return mix(zenith,horizon,exp2(-ray.z*12.));
+    vec3 dir=normalize(ray);
+    float elev=max(0.,dir.z);
+    vec3 zenith=vec3(.112,.418,.748);
+    vec3 horizon=vec3(.328,.692,.852);
+    vec3 sky=mix(zenith,horizon,exp2(-elev*11.));
+    float mu=max(0.,dot(dir,sunlight.xyz));
+    return sky+vec3(.24,.28,.26)*pow(mu,10.)*exp2(-elev*6.);
+}
+
+vec3 aerialPerspective(vec3 color,vec3 ray,float z){
+    vec3 dir=normalize(ray);
+    float mu=max(0.,dot(dir,sunlight.xyz));
+    // Cool Texas Hill Country haze slightly warmer and brighter toward the sun.
+    vec3 haze=mix(vec3(.215,.365,.495),vec3(.415,.625,.768),pow(mu,4.)*.55+.15);
+    float trans=exp2(-z*.000095);
+    float nearMist=exp2(-z*.00095);
+    vec3 blended=mix(haze*.82,color,mix(.52,1.,nearMist));
+    return mix(haze,blended,trans);
 }
 
 vec3 landscape(vec3 ray,vec2 pitch,out float z){
-    const vec3 normal=vec3(0.,-.00415,1.);
-    float slope=-dot(ray,normal);
     vec3 eye=observer.xyz;
-    if(slope<.00001 || dot(eye,normal)>slope*1850.){
+    vec3 dir=normalize(ray);
+    // Above the steepest ridge line from the approach corridor we can return sky directly.
+    if(dir.z>.095 || (dir.z>.02 && eye.z>90.)){
         z=65000.;
-        return ray.z>.016 ? skyLight(ray) : vec3(.136,.225,.301);
+        return skyLight(dir);
     }
-    z=dot(eye,normal)/slope;
-    vec2 p=eye.xy+ray.xy*z;
+    const float tMax=34000.;
+    float t=0.5;
+    float hPrev=eye.z+dir.z*t-groundHeight(eye.xy+dir.xy*t);
+    float tPrev=t;
+    bool hit=false;
+    for(int i=0;i<150;++i){
+        float dt=max(1.5,t*.042);
+        t=min(t+dt,tMax);
+        vec3 q=eye+dir*t;
+        float h=q.z-groundHeight(q.xy);
+        if(h<=0.){
+            hit=true;
+            break;
+        }
+        tPrev=t;
+        hPrev=h;
+        if(t>=tMax)break;
+    }
+    if(!hit){
+        z=65000.;
+        return skyLight(dir);
+    }
+    float lo=tPrev,hi=t;
+    for(int i=0;i<6;++i){
+        float mid=.5*(lo+hi);
+        vec3 q=eye+dir*mid;
+        if(q.z-groundHeight(q.xy)<=0.)hi=mid;
+        else lo=mid;
+    }
+    t=.5*(lo+hi);
+    vec3 pos=eye+dir*t;
+    vec2 p=pos.xy;
+    // Express axial depth in the incoming unnormalized ray metric (z along camera forward).
+    z=t/length(ray);
+    vec3 n=groundNormal(p,t);
+    float slope=max(.0002,-dot(ray,n));
     vec3 dx=lens.right.xyz*(lens.right.w*pitch.x);
     vec3 dy=-lens.up.xyz*(lens.up.w*pitch.y);
-    mat2 J=mat2(dx.xy+ray.xy*(dot(normal,dx)/slope),dy.xy+ray.xy*(dot(normal,dy)/slope))*z;
+    mat2 J=mat2(dx.xy+ray.xy*(dot(n,dx)/slope),dy.xy+ray.xy*(dot(n,dy)/slope))*z;
     vec2 span=sqrt(J[0]*J[0]+J[1]*J[1]);
+
+    // Base Hill Country terrain color away from the airfield ortho atlas.
+    float ridgeline=smoothstep(18.,115.,pos.z);
+    vec3 valley=mix(vec3(.208,.256,.168),vec3(.132,.182,.152),ridgeline);
+    vec2 dAir=min(p-airMin,airMin+airSpan-p);
+    float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
+    float canopy=0.;
+    vec3 base=valley;
+    if(wAir>0.){
+        vec2 uvAir=(p-airMin)/airSpan;
+        float foot=min(max(span.x,span.y),2.8*max(1.,min(span.x,span.y)));
+        float lod=clamp(log2(max(1.,foot*.5)),0.,10.);
+        vec4 ortho=textureLod(airfield,uvAir,lod);
+        canopy=ortho.a*wAir;
+        base=mix(valley,ortho.rgb,wAir);
+    }
+
+    // Subtle directional sun + sky hemisphere shading with woodland crown contrast.
+    float ndl=max(0.,dot(n,sunlight.xyz));
+    float lit=.66+.58*ndl;
+    // Modulate dark shadowed canopy interiors (Guadalupe River woods, fence lines).
+    if(canopy>.01){
+        vec3 crownTint=mix(base,vec3(.078,.112,.068),canopy*.55);
+        base=mix(base,crownTint,smoothstep(.15,.75,canopy));
+    }
+    base*=lit;
+
     float runway=runwayCoverage(p,span);
-    vec3 field=vec3(.251,.312,.223);
-    vec3 base=field;
     if(runway>0.){
         float tape=paint(p,J,span);
         vec3 asphalt=vec3(.175,.224,.266);
-        base=mix(field,asphalt+vec3(.36,.465,.517)*tape,runway);
+        base=mix(base,asphalt+vec3(.36,.465,.517)*tape,runway);
     }
-    return mix(vec3(.224,.353,.437),base,exp2(-.00123*z));
+    return aerialPerspective(base,dir,t);
 }
 
 #include "blade.glsl"

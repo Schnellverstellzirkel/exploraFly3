@@ -1,9 +1,12 @@
 #include "approach.hpp"
 #include "traveler.hpp"
 #include "rotation.hpp"
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <vector>
+#include <zstd.h>
 
 namespace fly {
 namespace {
@@ -13,6 +16,15 @@ struct alignas(256) ExposureSample {
 };
 
 static_assert(sizeof(ExposureSample) == 256);
+
+struct GroundHeader {
+    char magic[8];
+    uint32_t nearSize, farSize, airfieldSize, airfieldLevels;
+    float nearBounds[6], farBounds[6], airfieldBounds[4];
+    float originElevation, reserved;
+};
+
+static_assert(sizeof(GroundHeader) == 96);
 } // namespace
 
 void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
@@ -27,6 +39,34 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
             }
         }
     }
+    constexpr uint32_t demSide = 1024, airSide = 1024, airLevels = 11;
+    constexpr size_t demBytes = size_t(demSide) * demSide * sizeof(uint16_t);
+    constexpr size_t airBytes = (4ull * airSide * airSide - 1) / 3 * 4;
+    constexpr size_t rawBytes = sizeof(GroundHeader) + 2 * demBytes + airBytes;
+    std::ifstream groundFile("assets/kerrville.ground.zst", std::ios::binary | std::ios::ate);
+    if (!groundFile) {
+        throw std::runtime_error("Missing Kerrville terrain pack assets/kerrville.ground.zst");
+    }
+    auto compressedSize = size_t(groundFile.tellg());
+    groundFile.seekg(0);
+    std::vector<uint8_t> compressed(compressedSize), raw(rawBytes);
+    if (!groundFile.read(reinterpret_cast<char *>(compressed.data()), std::streamsize(compressedSize)) ||
+        ZSTD_decompress(raw.data(), rawBytes, compressed.data(), compressedSize) != rawBytes) {
+        throw std::runtime_error("Corrupt Kerrville terrain pack assets/kerrville.ground.zst");
+    }
+    GroundHeader hdr{};
+    std::memcpy(&hdr, raw.data(), sizeof(hdr));
+    if (std::memcmp(hdr.magic, "EFKERR01", 8) != 0 || hdr.nearSize != demSide ||
+        hdr.farSize != demSide || hdr.airfieldSize != airSide || hdr.airfieldLevels != airLevels) {
+        throw std::runtime_error("Unexpected Kerrville terrain pack header");
+    }
+    const uint8_t *cursor = raw.data() + sizeof(hdr);
+    nearDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
+    cursor += demBytes;
+    farDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
+    cursor += demBytes;
+    airfield.upload(gpu, {airSide, airSide}, VK_FORMAT_R8G8B8A8_UNORM, cursor, airBytes, airLevels);
+
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
     auto vertices = traveler::interior();
@@ -39,7 +79,9 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
                    {uniform(parameters, sizeof(ExposureSample)), storage(cockpit)});
     runway.compute(gpu, "approach.comp",
-                   {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr)});
+                   {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
+                    texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
+                    texture(airfield, gpu.linear)});
 }
 
 ApproachView Approach::sample(double seconds) const {
