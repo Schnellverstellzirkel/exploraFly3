@@ -20,15 +20,19 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 using Inputs = std::array<uint64_t, 46>;
 using History = std::array<std::array<uint64_t, 3>, 46>;
 using State = std::array<uint64_t, 47>;
+using HeadState = std::array<uint64_t, 16>;
 using Header = std::array<uint64_t, 3>;
 constexpr uint64_t magic =
     0x03544645u | uint64_t(Timeline::hz) << 32 | uint64_t(Trace::stride) << 48;
 constexpr uint64_t key = 1ull << 46, jump = key | 1, initialKey = key | 2;
+// A named extension of full records only. Leave the hot delta representation
+// and the position of the metering channels unchanged.
+constexpr uint64_t withHead = 4;
 constexpr uint16_t extended = 1u << 15;
 constexpr size_t snapshot = 6 + sizeof(int64_t) + sizeof(Inputs) + sizeof(State);
 // A push can encode into the unused end, then commit its exact length. A cut
 // is the largest possible record, including the preceding verification state.
-constexpr size_t guard = snapshot + sizeof(State);
+constexpr size_t guard = snapshot + sizeof(State) + sizeof(HeadState);
 static_assert(6 + (std::tuple_size_v<Inputs> + 1) / 2 + sizeof(Inputs) + 8 <= guard);
 constexpr size_t overhead = sizeof(Header) + sizeof(State);
 constexpr auto lowBytes = [] {
@@ -55,7 +59,7 @@ template <class T> struct Place {
 template <class B, class F> struct Mode {
     B &flag;
     F &compression;
-    B *glasses = nullptr;
+    B *glasses = nullptr, *snap = nullptr;
 };
 
 // EFT3 stores cruise and level in separate words. Keep both low bits:
@@ -77,7 +81,7 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     auto &s = input.world;
     ViewId viewId{v.mount, v.rollOffset};
     Place id{s.region, s.route};
-    Mode sensor{s.sensor.automatic, s.sensor.compression, &s.sensor.glasses};
+    Mode sensor{s.sensor.automatic, s.sensor.compression, &s.sensor.glasses, &v.snap};
     Mode meter{s.temporal, s.measuredCompression};
     auto &l = s.light;
     auto &w = s.weather;
@@ -91,6 +95,14 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
                  w.offset.z, w.base, w.cover, b.speed, b.fetch, b.direction.x, b.direction.y,
                  b.direction.z, g.x, g.y, g.z, s.timeOffset, s.strength, s.turbulence, sensor,
                  s.sensor.compensation, s.sensor.shutter, meter, s.measuredGain, s.measuredShutter);
+}
+
+template <class H, class F> auto pose(H &h, F visit) {
+    auto &s = h.shoulder;
+    auto &r = h.turn;
+    return visit(h.pan.value, h.pan.rate, h.tilt.value, h.tilt.rate, s.value.x, s.value.y,
+                 s.value.z, s.rate.x, s.rate.y, s.rate.z, r.value.x, r.value.y, r.value.z, r.rate.x,
+                 r.rate.y, r.rate.z);
 }
 
 template <class A, class F> auto dynamics(A &a, auto &&rig, F visit) {
@@ -127,7 +139,7 @@ template <class T> uint64_t encode(Place<T> v) {
 
 template <class B, class F> uint64_t encode(Mode<B, F> v) {
     return v.flag | uint64_t(std::bit_cast<uint32_t>(v.compression)) << 1 |
-           uint64_t(v.glasses && *v.glasses) << 33;
+           uint64_t(v.glasses && *v.glasses) << 33 | uint64_t(v.snap && *v.snap) << 34;
 }
 
 template <class B> uint64_t encode(Handling<B> v) {
@@ -167,8 +179,11 @@ template <bool check, size_t N> auto unpack(const std::array<uint64_t, N> &words
                 if (v.glasses) {
                     *v.glasses = bool(bits & (1ull << 33));
                 }
-                if (check && ((bits >> (v.glasses ? 34 : 33)) ||
-                              !(v.compression >= 0 && v.compression <= 1))) {
+                if (v.snap) {
+                    *v.snap = bool(bits & (1ull << 34));
+                }
+                if (check &&
+                    ((bits >> (v.snap ? 35 : 33)) || !(v.compression >= 0 && v.compression <= 1))) {
                     throw std::runtime_error("Invalid trace compression");
                 }
             } else if constexpr (std::is_same_v<T, Handling<bool>>) {
@@ -277,7 +292,8 @@ size_t packDelta(std::byte *dest, uint64_t mask, const Inputs &last, const Input
 }
 
 struct Record {
-    bool full, cut;
+    bool full, cut, hasHead;
+    HeadState head;
     const std::byte *before{};
     int64_t tick{};
     State state;
@@ -301,6 +317,10 @@ struct Record {
             mask = (tag & (extended - 1)) | (uint64_t(high) << 15);
         }
         full = mask >= key;
+        hasHead = full && (mask & withHead);
+        if (hasHead) {
+            mask ^= withHead;
+        }
         cut = mask == jump || mask == initialKey;
         if (full) {
             if (mask != key && !cut) {
@@ -309,6 +329,9 @@ struct Record {
             take(tick);
             take(input);
             take(state);
+            if (hasHead) {
+                take(head);
+            }
             if (!peek) {
                 history = {};
             }
@@ -478,8 +501,8 @@ Trace::Trace(size_t budget, bool preTouch) : budget_(budget) {
     }
 }
 
-void Trace::begin(const Airframe &start, const TraceInput &input, int64_t simTick,
-                  RigMemory memory) {
+void Trace::begin(const Airframe &start, const TraceInput &input, int64_t simTick, RigMemory memory,
+                  const HeadMotion *head) {
     if (simTick < 0) {
         throw std::invalid_argument("Negative trace tick");
     }
@@ -488,10 +511,13 @@ void Trace::begin(const Airframe &start, const TraceInput &input, int64_t simTic
     count_ = 0;
     full_ = false;
     stabilization_ = RigStabilizer(start.rates, memory);
-    (void)push(start, input, true, simTick);
+    if (!push(start, input, true, simTick, head)) {
+        throw std::invalid_argument("Trace budget cannot hold initial camera snapshot");
+    }
 }
 
-bool Trace::push(const Airframe &after, const TraceInput &input, bool cut, int64_t simTick) {
+bool Trace::push(const Airframe &after, const TraceInput &input, bool cut, int64_t simTick,
+                 const HeadMotion *head) {
     if (!data_) {
         throw std::logic_error("Trace has no recording buffer");
     }
@@ -519,7 +545,7 @@ bool Trace::push(const Airframe &after, const TraceInput &input, bool cut, int64
                     : cut        ? jump
                     : checkpoint ? key
                                  : difference(lastInput_, values);
-    auto *dest = writeMask(data_.get() + used_, mask);
+    auto *dest = writeMask(data_.get() + used_, mask | ((head && mask >= key) ? withHead : 0));
     auto put = [&](const auto &value) {
         std::memcpy(dest, &value, sizeof(value));
         dest += sizeof(value);
@@ -538,6 +564,9 @@ bool Trace::push(const Airframe &after, const TraceInput &input, bool cut, int64
         put(simTick);
         put(values);
         put(state);
+        if (head) {
+            put(pose(*head, packWords));
+        }
         if (mask == jump) {
             put(lastState_);
         }
@@ -697,6 +726,9 @@ Trace Trace::load(const char *path, size_t maxBytes) {
         }
         if (r.full) {
             dynamics(sample.aircraft, memory, unpack<true>(r.state));
+            if (r.hasHead) {
+                pose(sample.head, unpack<true>(r.head));
+            }
         }
         inputs(sample.input, sample.aircraft.wind, unpack<true>(t.lastInput_));
         if (t.clock_ < 0 ||
@@ -734,7 +766,9 @@ void Playback::read(bool restore) {
     auto &a = current_.aircraft;
     auto &rig = current_.stabilization;
     V3 wind;
+    auto priorMount = current_.input.view.mount;
     inputs(current_.input, wind, unpack<false>(input_));
+    const auto &v = current_.input.view;
     if (r.before && !restore &&
         std::memcmp(dynamics(a, rig.memory(), packWords).data(), r.before, sizeof(State)) != 0) {
         throw std::runtime_error("Flight replay diverged before cut " + std::to_string(position_));
@@ -748,8 +782,19 @@ void Playback::read(bool restore) {
         rig = RigStabilizer(a.rates, memory);
         a.wind = wind;
         current_.tick = r.tick;
+        if (r.hasHead) {
+            pose(current_.head, unpack<false>(r.head));
+        } else {
+            current_.head = HeadMotion(v.pan, v.tilt);
+        }
     } else {
+        const auto previous = a;
         integrate(a, current_.input.pilot, wind, Timeline::step);
+        if (priorMount != v.mount || v.snap) {
+            current_.head = HeadMotion(v.pan, v.tilt);
+        } else {
+            current_.head.advance(previous, a, v.pan, v.tilt, v.mount == 0);
+        }
         rig.advance(a.rates);
         ++current_.tick;
     }
@@ -758,6 +803,7 @@ void Playback::read(bool restore) {
     if (r.full || position_ == trace_.count_) {
         auto check = dynamics(a, rig.memory(), packWords);
         if ((r.full && check != r.state) ||
+            (r.hasHead && pose(current_.head, packWords) != r.head) ||
             (position_ == trace_.count_ && check != trace_.lastState_) ||
             encode(a.wind.x) != encode(wind.x) || encode(a.wind.y) != encode(wind.y) ||
             encode(a.wind.z) != encode(wind.z)) {
@@ -802,7 +848,10 @@ TraceSample Playback::frame(uint64_t i, uint32_t numerator, uint32_t denominator
         TraceInput target = s.input;
         V3 wind;
         inputs(target, wind, unpack<false>(next));
+        auto before = s.aircraft;
         integrate(s.aircraft, target.pilot, wind, f * Timeline::step);
+        const auto &v = s.input.view;
+        s.head.advance(before, s.aircraft, v.pan, v.tilt, v.mount == 0, f * Timeline::step);
         s.stabilization.advance(s.aircraft.rates, f * Timeline::step);
         present(s.input, target, f);
     }

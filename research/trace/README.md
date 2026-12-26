@@ -117,3 +117,19 @@ The CPU test starts a recording after 48 steps of a turn, with the camera alread
 On the RTX 4060 Laptop GPU the still-image test under Vulkan validation produced byte-identical PNGs at three seconds. A separate 24-frame, 640×360, 60 Hz lossless fin-camera export exposed a temporal error that this still missed. The first frame agreed, then the meter was one frame late. RGBA PSNR was 51.119 dB across that sequence. The measured gain for frame two originally arrived at tick 725, after the displayed boundary at tick 724. Updating the current boundary after metering produced exact decoded RGBA equality on all 24 frames, including frame two. `film-check` compares the decoded frames with FFmpeg using the same build, route, cadence and 12-image warmup. The films use adapted terrain © Kartverket and contain modified Copernicus Sentinel data 2018. Different temporal history, a new frame cadence or a different graphics stack can change the pixels.
 
 The standalone 4,357-step stress flight includes four replacements, seven display cadences, six export rates including 60000/1001, and 2,048 random seeks. On the same Linux machine GCC 13.3 and Clang 18.1 with `-O3 -ffp-contract=off` and a GCC `-O1` build with address and undefined behavior sanitizers produced identical 262,624-byte files. Additional tests cover signed zeros, subnormals, large exponent changes, hidden state divergence, truncation, corruption, finite field validation and exhausted budgets. A 2,048-step render-meter regression compares the archive byte for byte with a simulation that knows all final readings before recording each tick.
+
+### Head motion in F4
+
+Full records carrying a head checkpoint set bit 2 of the record kind
+alongside bit 46. The sixteen binary64 channels follow the flight state,
+before the prior state on a cut. They store pan, tilt, shoulder displacement
+and residual rotation, each with its derivative. At a half-second stride
+this adds 256 bytes per second plus the initial pose and cuts. All 46 input
+channels retain their layout. Sensor bit 34 marks an explicit look reset.
+A mouse delta updates the target. Playback advances the physical state at
+each aircraft step and checks it against any saved pose at the end of the
+interval. A fractional prediction advances a copy.
+
+Previous recordings remain readable. Seeking directly to an old checkpoint
+initializes the voluntary pose from the recorded angles. Older builds cannot
+decode the extended checkpoint kinds.

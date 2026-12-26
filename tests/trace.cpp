@@ -346,6 +346,57 @@ struct Temporary {
     const char *path() const { return name.c_str(); }
 };
 
+void headMotion() {
+    Trace log(8192);
+    TraceInput input;
+    input.world.sensor.glasses = true;
+    Airframe a = launch({0., 0., 2500.}, 0.);
+    HeadMotion head;
+    input.view.pan = rad(86.);
+    for (int i = 0; i < 42; ++i) {
+        head.advance(a, a, input.view.pan, 0., true);
+    }
+    log.begin(a, input, 0, {}, &head);
+    std::vector<HeadMotion> saved{head};
+    for (int i = 1; i <= 360; ++i) {
+        auto prev = a;
+        if (i == 63) {
+            input.view.pan = rad(-61.);
+        }
+        input.view.snap = i == 215;
+        if (input.view.snap) {
+            input.view.pan = rad(5.);
+        }
+        integrate(a, input.pilot, {}, Timeline::step);
+        if (input.view.snap) {
+            head = HeadMotion(input.view.pan, 0.);
+        } else {
+            head.advance(prev, a, input.view.pan, 0., true);
+        }
+        require(log.push(a, input, false, i, &head), "Head checkpoint capacity");
+        saved.push_back(head);
+    }
+    Temporary file;
+    log.save(file.path());
+    auto archive = Trace::load(file.path());
+    archive.verify();
+    Playback p(archive);
+    for (int i = 360; i >= 0; --i) {
+        auto &got = p.at(i).head;
+        auto &ref = saved[i];
+        require(same(got.pan.value, ref.pan.value) && same(got.pan.rate, ref.pan.rate) &&
+                    same(got.turn.value, ref.turn.value) &&
+                    same(got.shoulder.value, ref.shoulder.value),
+                "Mid-glance checkpoint changed");
+    }
+    head.pan.rate = NAN;
+    log.begin(a, input, 0, {}, &head);
+    log.save(file.path());
+    reject([&] { Trace::load(file.path()); }, "Non-finite head accepted");
+    Trace tiny(760);
+    reject([&] { tiny.begin(a, input, 0, {}, &head); }, "Insufficient snapshot budget accepted");
+}
+
 void legacy(const char *path) {
     auto log = Trace::load(path);
     log.verify();
@@ -580,6 +631,7 @@ int main(int argc, char **argv) try {
     trajectories(log, reference);
     limits();
     presentation();
+    headMotion();
     file(log, reference);
     residuals();
     metering();

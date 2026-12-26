@@ -1,5 +1,6 @@
 #pragma once
 #include "flight.hpp"
+#include "head.hpp"
 #include "timeline.hpp"
 #include "rhythm.hpp"
 #include "optics.hpp"
@@ -19,6 +20,7 @@ struct TraceView {
     uint32_t mount{};
     double pan{}, tilt{}, verticalFov{rad(65)}, distance{};
     float rollOffset{}; // Chase rotation about the body forward axis at this tick.
+    bool snap{};        // Transfer a paused inspection or explicit cut to the next tick.
 };
 
 struct TraceWorld {
@@ -53,6 +55,7 @@ struct TraceSample {
     bool cut{};
     uint32_t segment{}; // Trace index of most recent cut, including skipped ticks.
     RigStabilizer stabilization;
+    HeadMotion head;
 
     double seconds() const { return double(tick) * Timeline::step + fraction * Timeline::step; }
 
@@ -77,11 +80,11 @@ class Trace {
 
     // Recording a turn in progress also needs the camera filter's two internal vectors.
     void begin(const Airframe &start, const TraceInput &input = {}, int64_t simTick = 0,
-               RigMemory memory = {});
+               RigMemory memory = {}, const HeadMotion *head = nullptr);
     // A cut records an exact replacement after a respawn or map switch.
     // On capacity exhaustion returns false, leaving a playable prefix.
     [[nodiscard]] bool push(const Airframe &after, const TraceInput &input, bool cut = false,
-                            int64_t simTick = -1);
+                            int64_t simTick = -1, const HeadMotion *head = nullptr);
     // The camera meters the frame after the latest tick was recorded. Replace
     // just that tick's meter reading. Repeated renders at one tick are safe.
     [[nodiscard]] bool stamp(Exposure measured);
