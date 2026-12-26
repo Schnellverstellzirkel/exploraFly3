@@ -72,6 +72,15 @@ void main() {
         for (int i=int(gl_LocalInvocationID.x);i<size.x;i+=int(gl_WorkGroupSize.x)) {
             ivec2 p = ivec2(i,j);
             vec3 scene = imageLoad(display,origin+p).rgb;
+            if(kind==5u){
+                float a=texelFetch(letters,uv+p,0).r;
+                float shade=j>0?texelFetch(letters,uv+p-ivec2(0,1),0).r:0.;
+                // Constant display contrast with a one-pixel drop shadow.
+                vec3 text=mix(scene,vec3(.025,.037,.048),.52*shade);
+                text=mix(text,vec3(.96,.975,.98),.67*a);
+                imageStore(display,origin+p,vec4(text,1.));
+                continue;
+            }
             vec3 ink = vec3(.0017,.0053,.009)+.052*toLinear(scene);
             if (kind==1u) ink = color;
             if (kind==2u) ink = mix(ink,color,texelFetch(letters,uv+p,0).r);

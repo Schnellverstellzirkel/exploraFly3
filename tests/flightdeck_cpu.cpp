@@ -72,13 +72,15 @@ void checkInstruments() {
 size_t checkSheet(const Packet &out, uint32_t count, VkExtent2D size, int atlasHeight) {
     std::vector<uint8_t> touched(size_t(size.width) * size.height);
     size_t area = 0;
+    bool compact = false;
     for (uint32_t i = 0; i < count; ++i) {
         auto [xy, wh, uv, paint] = out.pieces[i];
         uint32_t x = xy & 65535, y = xy >> 16, w = wh & 65535, h = wh >> 16;
         uint32_t u = uv & 65535, v = uv >> 16, shape = paint >> 24;
         assert(x + w <= size.width && y + h <= size.height);
-        assert(w > 0 && h > 0 && shape <= deck::stick);
-        if (shape == text) {
+        assert(w > 0 && h > 0 && shape <= deck::hint);
+        compact |= shape == deck::hint;
+        if (shape == text || shape == deck::hint) {
             assert(u + w <= Type::pitch && v + h <= uint32_t(atlasHeight));
         }
         if (shape == graph) {
@@ -101,7 +103,8 @@ size_t checkSheet(const Packet &out, uint32_t count, VkExtent2D size, int atlasH
         auto last = first + size.width;
         auto start = std::find(first, last, 1);
         auto end = std::find(start, last, 0);
-        assert(std::find(end, last, 1) == last); // no holes or side-by-side overlap
+        // Hints can sit alongside instruments on the same scanline.
+        assert(compact || std::find(end, last, 1) == last);
     }
     return area;
 }
@@ -189,8 +192,10 @@ int main(int argc, char **) {
                                       {3840, 2160}, {2160, 3840}, {4095, 2161}};
     uint32_t peakCount = 0;
     for (auto size : dimensions) {
-        for (int flags = 0; flags < 8; ++flags) {
+        for (int flags = 0; flags < 16; ++flags) {
             FlightdeckData in{bool(flags & 1), bool(flags & 2), bool(flags & 4), &a, 345., &perf};
+            in.hints = flags & 8;
+            in.azerty = flags & 4;
             auto before = allocations;
             auto n = layout(out, type, size, in);
             assert(before == allocations);

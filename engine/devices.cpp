@@ -323,6 +323,9 @@ void Devices::key(const SDL_KeyboardEvent &event) {
         case SDL_SCANCODE_V:
             actions.vsync = true;
             break;
+        case SDL_SCANCODE_F8:
+            actions.hints = !actions.hints;
+            break;
         case SDL_SCANCODE_F5:
             actions.screenshot = true;
             break;

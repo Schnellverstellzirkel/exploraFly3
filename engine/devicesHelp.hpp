@@ -33,6 +33,7 @@ inline constexpr DeviceHint deviceHelp[] = {
     {"F2 / F3", "FPS / telemetry"},
     {"F5", "Screenshot"},
     {"F6 / F7", "Record / play"},
+    {"F8", "Control hints"},
     {"F11 / V", "Fullscreen / VSync"},
     {"Esc", "Quit"},
     {"", "Gamepad"},

@@ -22,7 +22,8 @@ using namespace std::string_view_literals;
 void usage() {
     puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4\n"
          "./fly [--route 1] [--mount fin] [--size 1440x810] [--single] [--ev 0]\n"
-         "      [--fullscreen] [--vsync] [--mute] [--hud] [--stats] [--controls]\n"
+         "      [--fullscreen] [--vsync] [--mute] [--hud] [--stats] [--controls] [--hints | "
+         "--no-hints]\n"
          "      [--record flight.eft | --replay flight.eft] [--frames n]\n"
          "./fly --capture photo.png [--start seconds] [options]\n"
          "./fly --film video.mp4|master.mkv [--seconds 6] [--fps 60] [--nvenc] [--start seconds]\n"
@@ -88,6 +89,9 @@ Settings arguments(int argc, char **argv) {
             s.mute = true;
         } else if (arg == "--stats") {
             s.profile = true;
+        } else if (arg == "--hints" || arg == "--no-hints") {
+            s.hints = arg == "--hints";
+            s.hideHints = !s.hints;
         } else if (arg == "--hud") {
             s.instruments = true;
         } else if (arg == "--controls") {
@@ -182,10 +186,14 @@ void flyLive(Settings settings) {
            settings.size.height, int(trip.location().size()), trip.location().data());
     fflush(stdout);
     bool quit = false;
+    bool azerty = SDL_GetKeyFromScancode(SDL_SCANCODE_A) == SDLK_q;
     auto events = [&] {
         devices.liveView(!trip.player);
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_KEYMAPCHANGED) {
+                azerty = SDL_GetKeyFromScancode(SDL_SCANCODE_A) == SDLK_q;
+            }
             host.handle(event);
             devices.handle(event);
             quit |= event.type == SDL_QUIT ||
@@ -231,6 +239,7 @@ void flyLive(Settings settings) {
             host.setVsync(!host.vsync());
         }
         settings.help ^= action.help;
+        settings.hideHints ^= action.hints;
         settings.profile ^= action.performance;
         settings.instruments ^= action.telemetry;
         if (action.pause) {
@@ -332,7 +341,9 @@ void flyLive(Settings settings) {
                                .aircraft = &trip.shown,
                                .agl = trip.scene.aircraft.clearance,
                                .timing = &stats,
-                               .status = status};
+                               .status = status,
+                               .hints = !settings.hideHints,
+                               .azerty = azerty};
         if (!action.screenshot && deck.draw(*f, renderer.final, overlay)) {
             f->mark("overlays");
         }

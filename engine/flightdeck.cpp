@@ -38,7 +38,7 @@ void Flightdeck::create(const Gpu &gpu, const Image &final) {
 }
 
 bool Flightdeck::draw(Frame &frame, const Image &final, const FlightdeckData &input) {
-    if (!input.help && !input.performance && !input.telemetry) {
+    if (!input.help && !input.performance && !input.telemetry && !input.hints) {
         return false;
     }
     if (!state || frame.inFlight || frame.index >= framesInFlight) {
@@ -77,7 +77,7 @@ bool Flightdeck::draw(Frame &frame, const Image &final, const FlightdeckData &in
     pass.bind(frame.cmd, frame.index);
     // The short live strips need more parallelism per piece than the
     // control sheet, which already supplies over a thousand workgroups.
-    vkCmdDispatch(frame.cmd, count, input.help ? 2 : 8, 1);
+    vkCmdDispatch(frame.cmd, count, input.help || input.hints ? 2 : 8, 1);
     return true;
 }
 } // namespace fly

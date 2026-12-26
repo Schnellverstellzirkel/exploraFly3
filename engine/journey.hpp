@@ -17,6 +17,7 @@ struct Settings {
     VkExtent2D size{1440, 810};
     uint32_t route = 0, mount = 1;
     bool single{}, fullscreen{}, sync{}, mute{}, help{}, profile{}, instruments{}, nvenc{};
+    bool hints{}, hideHints{};
     unsigned frames{}, rate = 60;
     double seconds = 6., start{}, compensation{};
     std::string capture, record, replay, film;

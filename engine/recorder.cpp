@@ -44,7 +44,7 @@ void exportFlight(const Settings &settings) {
     Buffer image[framesInFlight];
     SoundState sound[framesInFlight];
     Flightdeck deck;
-    bool overlay = settings.help || settings.instruments || settings.profile;
+    bool overlay = settings.help || settings.instruments || settings.profile || settings.hints;
     if (overlay) {
         deck.create(gpu, renderer.final);
     }
@@ -119,7 +119,8 @@ void exportFlight(const Settings &settings) {
                        .telemetry = settings.instruments,
                        .aircraft = &journey.shown,
                        .agl = journey.scene.aircraft.clearance,
-                       .timing = &timing});
+                       .timing = &timing,
+                       .hints = settings.hints});
         }
         if (nv12) {
             packed.record(f.cmd, slot);

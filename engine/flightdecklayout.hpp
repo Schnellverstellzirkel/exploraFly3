@@ -6,7 +6,7 @@
 namespace fly::deck {
 // Matching std430 layout in flightdeck.comp. Each invocation owns exactly
 // one output pixel at a time. No two pieces may cover the same pixel.
-enum Shape : uint32_t { paper, solid, text, graph, stick };
+enum Shape : uint32_t { paper, solid, text, graph, stick, hint };
 
 struct Piece {
     uint32_t xy, wh, uv, paint;
