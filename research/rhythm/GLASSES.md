@@ -139,8 +139,8 @@ following the principle of [viewpoint translation during head rotation](https://
 [Journey](../../engine/journey.cpp) then asks [RigStabilizer](../../engine/rhythm.hpp)
 to apply a physical secondary turn about the same pivot, followed by
 a purely optical orientation correction. User pan and tilt remain
-immediate. The pilot looks freely through turns. There is no generated
-head bob or aircraft-independent camera noise.
+immediate. The pilot looks freely through turns. This is the baseline
+rig. F4 adds the optional motion described below.
 
 For body rate ω, existing filter variables lag and angle, and time
 constants A = 0.32 s and B = 0.024 s, the rate after both poles is
@@ -161,3 +161,23 @@ derivative is available analytically from the existing filter state.
 Both head position and orientation are recomputed from the current
 pose at every sample. The actual eye-to-pivot distance is preserved.
 The separate 0.45° electronic correction leaves lens position unchanged.
+## F4 in flight
+
+An optional pose is composed after the pilot rig, about the neck pivot.
+The seat displacement is expressed in body space. The view leans into the
+filtered turn and the vertical support changes with load. The low-frequency
+scan uses successive smooth, aperiodic targets. Smaller movements respond
+to boost and clearance. The final angular term follows the propeller shaft.
+External mounts use only a reduced angular response. Magnification reduces
+the residual in every view. Time is simulation time and the pose has no
+per-frame mutable state. A seek or a pause cannot accumulate offset.
+
+For a stationary pilot test at the reference focal length, take the same
+hardware landmark as `glasses_flight.cpp` 60 cm ahead. Use a level aircraft
+at 180 m clearance, unit load, power 0.75, 965 rpm and 90 seconds at 30 Hz.
+The same 1 Hz high-pass as above gives 2.45 × 2.20 px RMS for the landmark
+and 0.45 px vertical RMS at infinity. At 2 Hz the corresponding values are
+1.02 × 1.09 px and 0.34 px. The simulated peak lens displacement was 15.6 mm.
+This test isolates the effect added by F4. The source aircraft was moving
+and the distance to its fasteners is unknown. The game uses a wider default
+field, so the movements occupy fewer pixels at the same display width.

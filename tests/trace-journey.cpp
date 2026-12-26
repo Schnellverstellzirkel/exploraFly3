@@ -69,6 +69,9 @@ void run(const Terrain &field, Settings settings, bool dynamic, const char *keep
             if (dynamic && i == 933) {
                 live.nextRoute();
             } else if (dynamic) {
+                if (i % 307 == 1) {
+                    live.toggleGlasses();
+                }
                 if (i % 400 == 0) {
                     live.select((i / 400) % 6);
                 }

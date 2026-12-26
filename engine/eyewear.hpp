@@ -31,37 +31,69 @@ inline double lookGain(double ratio) {
     return std::min(1., ratio / std::tan(.5 * horizontal));
 }
 
-// Residual motion after gyro stabilization. Use simulation time and the
-// actual rotating shaft so pause, a seek and the same pose all agree.
-// Attenuate angular vibration in a narrow field to keep inspection usable.
-inline void motion(Camera &camera, const AirView &craft, double time, unsigned mountId) {
-    if (!craft.visible) {
-        return;
-    }
-    double near = 1. / (1. + craft.clearance / 55.);
-    double buffet = std::min(1.5, std::abs(craft.load - 1.) * .3 + .24 * near + .7 * craft.boost);
-    double sway = mountId == 0 ? 1. : (mountId < 4 ? .70 : .33);
-    double strength = sway * std::min(1., std::tan(.5 * camera.verticalFov) * 4.);
-    double t = time * 2. * pi;
-    double power = std::clamp(craft.power, 0., 1.);
-    double harmonic = .000095 * power * std::sin(craft.frontAngle);
-    double slow = t * .33 + .35 * std::sin(.18 * t);
-    double wing = .00016 + buffet * .00048;
-    V3 residual{.0015 * std::sin(slow) + wing * std::cos(2.93 * t + .5 * std::sin(.69 * t)) +
-                    harmonic,
-                .0013 * std::sin(.58 * t + .6) + wing * std::sin(4.62 * t + .2 * slow),
-                .0011 * std::sin(.81 * slow + .45) +
-                    wing * std::sin(3.71 * t + .7 * std::cos(.83 * t)) - .5 * harmonic};
-    auto rotation = spin(camera.axes.world(residual * strength));
-    auto &b = camera.axes;
-    b = {rotation * b.right, rotation * b.forward, rotation * b.up};
-}
-
 // Estimate relative to the midpoint of the two eyes, in the pilot's head.
 // Camera in the left corner of the spectacles, just inside the helmet visor.
 // Pan and tilt rotate the lens around the head, not its entrance pupil.
 constexpr V3 corner{-.069, .021, .019};
 constexpr V3 pivot{0., -.070, 0.};
+
+// Smooth a non-repeating succession of head positions. This is a function
+// of simulation time so seeking or sampling at a different FPS is harmless.
+inline double drift(double phase, uint32_t stream) {
+    double whole = std::floor(phase), u = phase - whole;
+    auto sample = [&](uint32_t n) {
+        uint32_t x = n * 0x9e3779b9u + stream * 0x85ebca6bu;
+        x = (x ^ (x >> 16)) * 0x7feb352du;
+        x = (x ^ (x >> 15)) * 0x846ca68bu;
+        return (x ^ (x >> 16)) * (2. / 4294967296.) - 1.;
+    };
+    auto index = uint32_t(int64_t(whole));
+    return std::lerp(sample(index), sample(index + 1), u * u * u * (10. + u * (6. * u - 15.)));
+}
+
+// The user controls framing. The extra movement accounts for a rider
+// shifting in the straps, looking into a turn and bracing under load.
+// Near structure moves relative to the ridge even when the horizon is steady.
+inline void motion(Camera &camera, const AirView &craft, double time, unsigned mountId,
+                   V3 rates = {}) {
+    if (!craft.visible) {
+        return;
+    }
+    bool pilot = mountId == 0;
+    double zoom = std::min(1., std::tan(.5 * camera.verticalFov) * 2.);
+    double carry = zoom * (pilot ? 1. : mountId == 4 || mountId == 5 ? .40 : .22);
+    double close = 1. / (1. + std::max(0., craft.clearance) / 55.);
+    double load = std::tanh(.38 * (craft.load - 1.));
+    double buffet = .76 + .42 * std::abs(load) + .5 * close + .42 * craft.boost;
+    double power = std::clamp(craft.power, 0., 1.);
+    double look = drift(.39 * time + .45, 1);
+    double seat = drift(.63 * time, 2);
+    double lean = std::tanh(3.2 * rates.z - .42 * rates.y);
+    double scan = drift(.82 * time + .3, 3);
+    double lateral = drift(3.8 * time, 4);
+    double heave = drift(4.2 * time + .5, 5);
+    double flutter = drift(13.45 * time, 6);
+    // Centimetres of movement over a long glance, millimetres during a bump.
+    // The short lever moves the physical camera before electronic stabilization.
+    V3 turn = {
+        rad(1.04 * seat + .46 * scan - .76 * load) + (.0014 * heave + .0013 * flutter) * buffet,
+        rad(.71 * look + .55 * seat + .75 * lean) + (.00105 * lateral - .0006 * flutter) * buffet,
+        rad(4.1 * look + 1.25 * scan + 1.6 * lean) + (.0011 * lateral + .0007 * flutter) * buffet};
+    auto &b = camera.axes;
+    auto head = spin(b.world(turn * carry));
+    if (pilot) {
+        V3 travel{-.011 * look - .012 * lean + .0092 * buffet * lateral, .006 * seat - .003 * load,
+                  .006 * scan - .013 * load + .0061 * buffet * heave};
+        travel = travel / std::sqrt(1. + norm2(travel) / (.030 * .030));
+        Point centre = craft.centre + craft.axes.world(wyvern::eye + pivot);
+        auto arm = camera.eye - centre;
+        camera.eye += (head * arm - arm) + craft.axes.world(travel * zoom);
+    }
+    // A small residual follows shaft phase. This part is rotation only.
+    double rotor = .00016 * power * std::sin(craft.frontAngle) * zoom;
+    auto rotation = spin(b.world({rotor, -.54 * rotor, .36 * rotor})) * head;
+    b = {rotation * b.right, rotation * b.forward, rotation * b.up};
+}
 
 inline Camera view(const AirView &craft, double vertical, double pan = 0., double tilt = 0.) {
     constexpr auto base = mount(Mount::cockpit);

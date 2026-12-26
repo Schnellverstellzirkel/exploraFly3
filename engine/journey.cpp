@@ -371,7 +371,7 @@ void Journey::sample(double fraction) {
     }
     scene.camera = observer(field, a, view, stable, surface);
     if (scene.sensor.glasses) {
-        eyewear::motion(scene.camera, a, scene.time, view.mount);
+        eyewear::motion(scene.camera, a, scene.time, view.mount, stable.filteredRates());
     }
     sound = soundOf(shown, scene.camera, a.cockpit, a.clearance, ground == 0.);
 }
