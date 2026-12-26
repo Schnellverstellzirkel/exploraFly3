@@ -40,7 +40,7 @@ vec4 sampleMirrorTap(vec2 uv,float lod,float dist){
     return vec4(s.rgb,1.)*(inside*behind);
 }
 
-vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,vec3 skyFallback){
+vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongShare,vec3 skyFallback){
     float dist=length(p);
     vec3 flatReflection=vec3(ray.xy,-ray.z);
     vec4 rc=project(mirrorLens,flatReflection);
@@ -69,9 +69,9 @@ vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,vec3 skyFallba
     vec3 th=vec3(rxy,0.);
     vec2 windDir=dot(breeze.xy,breeze.xy)>0.?normalize(breeze.xy):vec2(1.,0.);
     float dv=dot(fxy,windDir),dh=dot(rxy,windDir);
-    // Match waterglint.glsl: total slope variance splits 73.5% along-wind, 26.5% cross-wind.
-    float sigmaV=sqrt(max(0.,sigma2*mix(.265,.735,dv*dv)));
-    float sigmaH=sqrt(max(0.,sigma2*mix(.265,.735,dh*dh)));
+    float along=clamp(alongShare,.5,.93);
+    float sigmaV=sqrt(max(0.,sigma2*mix(1.-along,along,dv*dv)));
+    float sigmaH=sqrt(max(0.,sigma2*mix(1.-along,along,dh*dh)));
     // Project the elevation and azimuth tangents through mirrorLens so roll,
     // pitch, zoom and aspect stay exact.
     vec4 rv=project(mirrorLens,tv);
@@ -126,7 +126,7 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level){
     vec3 beam=direct.rgb*terrainShadow;
     vec3 skyFallback=skyAt(reflected);
     float share=options.w*(1.-smoothstep(.75,4.+footprint,abs(level-options.z)));
-    vec3 skyReturn=share>0.?mix(skyFallback,sampleReflection(p,ray,reflected,sigma2,skyFallback),share):skyFallback;
+    vec3 skyReturn=share>0.?mix(skyFallback,sampleReflection(p,ray,reflected,sigma2,ripple.alongShare,skyFallback),share):skyFallback;
     float f=fresnelWater(sqrt(nv*nv+sigma2*.85));
     float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
     vec3 skyFlux=cloudAmbient(p.xy,level)*mix(.12,1.,viewSky);
