@@ -47,6 +47,7 @@ struct Forest {
     } stats;
 
     std::unique_ptr<ForestPages> woodland;
+    const Terrain *terrain{};
     std::array<branches::Draw, models> modelsByType{};
     std::vector<Close> close;
     std::vector<VisiblePage> visiblePages;
@@ -58,9 +59,13 @@ struct Forest {
     Pass canopy, boughs, projectShade;
     Image grove;
     Buffer casters;
-    static constexpr VkDeviceSize groveStride = 64 * (crownCapacity / batch) * sizeof(Group);
+    static constexpr uint32_t groveResolution = 2048;
+    static constexpr uint32_t maxGroveGroups = 256 * (crownCapacity / batch);
+    static constexpr VkDeviceSize groveStride = maxGroveGroups * sizeof(Group);
+    static_assert(groveStride % 256 == 0);
     Point lastCentre{};
     V3 lastSun{};
+    int lastTier{-1};
     bool cached{};
     bool prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Uniforms &view,
                  bool enabled);

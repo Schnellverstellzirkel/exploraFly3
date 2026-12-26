@@ -13,8 +13,12 @@ void main(){
         return;
     }
     Stem t=rootAt(group.x+i,group.y);
-    vec3 base=t.base-groveCentre.xyz;
+    vec3 root=t.base;
+    root.z-=dropAt(root.xy);
+    vec3 base=root-groveCentre.xyz;
     vec2 corner=vec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1)*2.-1.;
-    vec3 p=boughProject(base,t.extent,t.height,t.kind,t.seed,corner,sun.xyz*1024.,t.extent*3.2);
+    float texelsPerMetre=.5*length(groveX.xyz)/groveY.w;
+    vec3 p=boughProject(base,t.extent,t.height,t.kind,t.seed,corner,sun.xyz*1024.,
+                        t.extent*texelsPerMetre);
     gl_Position=vec4(dot(groveX.xyz,p),dot(groveY.xyz,p),.5+dot(sun.xyz,p)*groveX.w,1.);
 }

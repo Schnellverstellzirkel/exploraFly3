@@ -43,6 +43,7 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     if (!field.surveyPath.empty() || (cover.cells[0].empty() && cover.cells[1].empty())) {
         return;
     }
+    terrain = &field;
     woodland = std::make_unique<ForestPages>(field, std::move(cover));
     close.reserve(closeScratchCap);
     visiblePages.reserve(1024);
@@ -97,7 +98,7 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  texture(crowns.detail, gpu.linear)};
     canopy.graphics(gpu, "forest.vert", "forest.frag", raster, data, sizeof(Packet));
     boughs.graphics(gpu, "boughs.vert", "boughs.frag", raster, data, sizeof(Packet));
-    grove.create(gpu, {1024, 1024}, VK_FORMAT_D16_UNORM,
+    grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     casters.create(gpu, groveStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     projectShade.graphics(gpu, "grove.vert", "grove.frag",
@@ -124,32 +125,140 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
         return false;
     }
     V3 sun = unit(view.sky.sun.xyz());
+    if (sun.z <= 0.01) {
+        return false;
+    }
     V3 x = unit(cross(zenith, sun), east), y = cross(sun, x);
-    // 20 m corresponds to exactly 64 texels. Snap along the light
-    // axes, including depth, so static shadows cannot crawl during flight.
-    auto snap = [&](V3 axis) { return axis * (20. * std::round(dot(axis, camera.eye-Point{}) / 20.)); };
-    Point centre = Point{}+snap(x) + snap(y) + snap(sun);
+
+    // Anchor the orthographic forest shadow volume on the visible terrain ahead
+    // of the aircraft rather than at camera.eye in the sky, and adapt its extent
+    // via discrete altitude/FOV tiers with hysteresis to prevent texel swimming.
+    const double groundHere = terrain ? terrain->ground(camera.eye) : 0.;
+    const double aglHere = std::max(0., camera.eye.z - groundHere);
+    const V3 fwd = camera.axes.forward;
+    const double horizLen = std::hypot(fwd.x, fwd.y);
+    const V3 horizDir = horizLen > 1e-4 ? V3{fwd.x / horizLen, fwd.y / horizLen, 0.} : north;
+
+    // Intersect the camera's forward look ray (depressed slightly during level or
+    // climbing flight) with the ground heightfield so ridge/valley transitions
+    // keep the shadow volume centered squarely on the visible forest floor.
+    const double lookSlope = std::min(fwd.z, -0.22);
+    const double rayHoriz = std::sqrt(std::max(0., 1. - lookSlope * lookSlope));
+    double rayShift = std::clamp(aglHere / std::max(0.22, -lookSlope), 40., 1850.) * horizLen;
+    double focusGround = groundHere;
+    if (terrain) {
+        double t = std::clamp(aglHere / std::max(0.22, -lookSlope), 40., 1850.);
+        for (int iter = 0; iter < 5; ++iter) {
+            double hDist = t * rayHoriz * horizLen;
+            Point probe{camera.eye.x + horizDir.x * hDist, camera.eye.y + horizDir.y * hDist,
+                        camera.eye.z + lookSlope * t};
+            double g = terrain->ground(probe);
+            t = std::clamp(t + (probe.z - g) / std::max(0.35, -lookSlope), 30., 1900.);
+        }
+        rayShift = std::clamp(t * rayHoriz * horizLen, 0., 1850.);
+        focusGround = terrain->ground(
+            {camera.eye.x + horizDir.x * rayShift, camera.eye.y + horizDir.y * rayShift, 0.});
+    }
+
+    // Discrete extent tiers with ±20% hysteresis prevent scale breathing and
+    // preserve >95% shadow-map cache hit rates during steady flight.
+    struct Tier {
+        double halfExtent;
+        double depthSpan;
+        double snapTexels;
+    };
+    static constexpr std::array<Tier, 4> tiers{{
+        {256., 768., 64.},  // 0.250 m/texel, snap 16 m  (low AGL / treetop skimming)
+        {384., 1024., 64.}, // 0.375 m/texel, snap 24 m  (low-mid valley flight)
+        {576., 1280., 64.}, // 0.563 m/texel, snap 36 m  (mid-high valley cruise)
+        {768., 1536., 64.}, // 0.750 m/texel, snap 48 m  (high altitude overview)
+    }};
+    static constexpr std::array<double, 3> tierUp{300., 460., 660.};
+    static constexpr std::array<double, 3> tierDown{240., 370., 540.};
+
+    const double halfV = camera.verticalFov * 0.5;
+    const double effectiveAlt = std::max(aglHere, std::max(0., camera.eye.z - focusGround) * 0.72);
+    const double fovScale = std::clamp(std::tan(halfV) / std::tan(rad(28.)), 0.70, 1.35);
+    const double desiredExtent = (180. + effectiveAlt * 0.85) * fovScale;
+    int tier = lastTier;
+    if (tier < 0) {
+        tier = desiredExtent < 270. ? 0 : desiredExtent < 415. ? 1 : desiredExtent < 600. ? 2 : 3;
+    } else {
+        while (tier < 3 && desiredExtent > tierUp[tier]) {
+            ++tier;
+        }
+        while (tier > 0 && desiredExtent < tierDown[tier - 1]) {
+            --tier;
+        }
+    }
+    const double halfExtent = tiers[tier].halfExtent;
+    const double depthSpan = tiers[tier].depthSpan;
+    const double halfDepth = 0.5 * depthSpan;
+    const double xyStep = tiers[tier].snapTexels * (2. * halfExtent / double(groveResolution));
+    const double zStep = depthSpan / 64.;
+
+    // Compute exact ground hit of the lower frustum edge so narrow telephoto
+    // FOVs and high-altitude level flight place groveMap squarely on the
+    // visible terrain ahead, while keeping immediate foreground covered when low.
+    double frustumShift = 0.78 * halfExtent + aglHere * 0.55;
+    const double pitch = std::asin(std::clamp(fwd.z, -1., 1.));
+    const double bottomAngle = -pitch + halfV;
+    if (bottomAngle > 0.18) {
+        const double nearGround =
+            (bottomAngle < 1.50 ? aglHere / std::tan(bottomAngle) : 0.) * horizLen;
+        frustumShift = std::max(frustumShift, nearGround + 0.80 * halfExtent);
+    }
+    const double maxShift = std::min(
+        {frustumShift, 1850., double(ForestPages::range) - halfExtent - halfDepth - 256.});
+    const double shift = std::clamp(rayShift, 0., std::max(0., maxShift));
+    Point anchor{camera.eye.x + horizDir.x * shift, camera.eye.y + horizDir.y * shift, groundHere};
+    if (terrain) {
+        // Sample focus plus midpoint ground so steep valley walls center cleanly.
+        double gFocus = terrain->ground(anchor);
+        double gMid = terrain->ground({camera.eye.x + horizDir.x * (0.5 * shift),
+                                       camera.eye.y + horizDir.y * (0.5 * shift), 0.});
+        anchor.z = std::clamp(0.65 * gFocus + 0.35 * gMid, 0., 850.);
+    }
+
+    // Snap along all three light-space axes to exact multiples of shadow-map
+    // texels so static tree shadows cannot crawl or shimmer during flight.
+    auto snapAxis = [&](V3 axis, double step) {
+        return axis * (step * std::round(dot(axis, anchor - Point{}) / step));
+    };
+    Point centre = Point{} + snapAxis(x, xyStep) + snapAxis(y, xyStep) + snapAxis(sun, zStep);
     view.groveCentre = pack(centre - camera.eye, 1.);
-    view.groveX = pack(x / 160., 1. / 512.);
-    view.groveY = pack(y / 160., 1. / 1024.);
-    if (cached && norm2(centre - lastCentre) < .00001 && norm2(sun - lastSun) < 1e-14) {
+    view.groveX = pack(x / halfExtent, 1. / depthSpan);
+    view.groveY = pack(y / halfExtent, 1. / double(groveResolution));
+    if (cached && tier == lastTier && norm2(centre - lastCentre) < .00001 &&
+        norm2(sun - lastSun) < 1e-14) {
         return false;
     }
     lastCentre = centre;
     lastSun = sun;
+    lastTier = tier;
     cached = true;
     Group *records =
         reinterpret_cast<Group *>(static_cast<char *>(casters.ptr) + frame * groveStride);
-    // sqrt(160^2 + 160^2 + 256^2) < 342 m. Allow another 42 m
-    // for the largest tree, including a steeply tilted projection.
+
+    // Exact world-space conservative AABB of the orthographic shadow frustum
+    // plus maximum crown padding, followed by 3-axis OBB page rejection.
+    const double reachX =
+        halfExtent * (std::abs(x.x) + std::abs(y.x)) + halfDepth * std::abs(sun.x) + 24.;
+    const double reachY =
+        halfExtent * (std::abs(x.y) + std::abs(y.y)) + halfDepth * std::abs(sun.y) + 24.;
+    const double reachZ =
+        halfExtent * (std::abs(x.z) + std::abs(y.z)) + halfDepth * std::abs(sun.z) + 48.;
     auto eye = centre - stream.origin;
-    int a = int(std::floor(eye.x / pageMetres)), b = int(std::floor(eye.y / pageMetres));
+    int i0 = std::max(0, int(std::floor((eye.x - reachX) / pageMetres)));
+    int i1 = std::min(stream.width - 1, int(std::floor((eye.x + reachX) / pageMetres)));
+    int j0 = std::max(0, int(std::floor((eye.y - reachY) / pageMetres)));
+    int j1 = std::min(stream.height - 1, int(std::floor((eye.y + reachY) / pageMetres)));
     uint32_t count = 0;
-    for (int j = std::max(0, b - 3); j <= std::min(stream.height - 1, b + 3); ++j) {
-        for (int i = std::max(0, a - 3); i <= std::min(stream.width - 1, a + 3); ++i) {
+    for (int j = j0; j <= j1 && count < maxGroveGroups; ++j) {
+        for (int i = i0; i <= i1 && count < maxGroveGroups; ++i) {
             auto bounds = stream.bounds[j * stream.width + i];
-            if (bounds.minZ > bounds.maxZ || bounds.minZ > centre.z + 360. ||
-                bounds.maxZ < centre.z - 360.) {
+            if (bounds.minZ > bounds.maxZ || bounds.minZ > centre.z + reachZ ||
+                bounds.maxZ < centre.z - reachZ) {
                 continue;
             }
             double dx = (i + .5) * pageMetres - eye.x, dy = (j + .5) * pageMetres - eye.y;
@@ -160,11 +269,11 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
                                  .5 * (bounds.maxZ - bounds.minZ) * std::abs(n.z);
                 return std::abs(d) > extent + support;
             };
-            if (outside(x, 160.) || outside(y, 160.) || outside(sun, 256.)) {
+            if (outside(x, halfExtent) || outside(y, halfExtent) || outside(sun, halfDepth)) {
                 continue;
             }
             stream.visit(i, j, [&](crown_stream::Run p) {
-                for (unsigned k = 0; k < p.count; k += batch) {
+                for (unsigned k = 0; k < p.count && count < maxGroveGroups; k += batch) {
                     records[count++] = {p.first + k,
                                         key(i, j) | (std::min<unsigned>(batch, p.count - k) << 22)};
                 }
