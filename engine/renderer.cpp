@@ -181,15 +181,18 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover, relief.grades);
     optics.create(gpu, hdr, final);
-    recording.create(gpu, captureExtent(size), VK_FORMAT_R8G8B8A8_UNORM,
-                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    for (auto &picture : recording) {
+        picture.create(gpu, captureExtent(size), VK_FORMAT_R8G8B8A8_UNORM,
+                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    }
     for (unsigned i = 0; i < 2; ++i) {
         footage[i].compute(gpu, "glasses.comp",
-                           {texture(optics.history[i], gpu.linear), output(recording)},
+                           {texture(optics.history[i], gpu.linear), output(recording[i]),
+                            texture(recording[i ^ 1], gpu.linear)},
                            sizeof(ResolveFrame));
+        playback[i].compute(gpu, gpu.nativeBgra ? "playback.native.comp" : "playback.comp",
+                            {texture(recording[i], gpu.linear), output(final)});
     }
-    playback.compute(gpu, gpu.nativeBgra ? "playback.native.comp" : "playback.comp",
-                     {texture(recording, gpu.linear), output(final)});
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
 }
@@ -353,6 +356,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     const bool capture = temporal && state.sensor.glasses;
     if (!capture) {
+        predicting = false;
         prepareDisplay(cmd, frame, temporal ? optics.target() : display, temporal ? 3 : 2, final,
                        timer);
     }
@@ -363,12 +367,18 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
             // Lens, shutter and codec artifacts belong after temporal resolve.
             // Reuse the resolved history without ever feeding artifacts back.
             optics.history[index].transition(cmd, sampled);
-            recording.transition(cmd, storeOnly);
-            footage[index].bind(cmd, frame, &optics.sampling.data);
-            run(cmd, recording.extent);
-            recording.transition(cmd, sampled);
-            prepareDisplay(cmd, frame, playback, 1, final, timer);
-            playback.bind(cmd, frame);
+            auto parameters = optics.sampling.data;
+            if (!predicting) {
+                parameters.filter.z = 1.f;
+            }
+            recording[index ^ 1].transition(cmd, sampled);
+            recording[index].transition(cmd, storeOnly);
+            footage[index].bind(cmd, frame, &parameters);
+            run(cmd, recording[index].extent);
+            predicting = true;
+            recording[index].transition(cmd, sampled);
+            prepareDisplay(cmd, frame, playback[index], 1, final, timer);
+            playback[index].bind(cmd, frame);
             run(cmd, size);
         }
     } else {

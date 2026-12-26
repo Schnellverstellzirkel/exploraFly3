@@ -73,8 +73,9 @@ struct Renderer {
         return {std::min(image.width, std::max(2u, width * 2)), 480};
     }
 
-    Image recording;
-    Pass footage[2], playback;
+    Image recording[2];
+    Pass footage[2], playback[2];
+    bool predicting{};
     void create(const Gpu &gpu, const Terrain &field, VkExtent2D size);
     int record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Scene &state,
                Frame *timer = nullptr);

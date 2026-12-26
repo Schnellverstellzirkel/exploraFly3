@@ -53,6 +53,8 @@ auto targets(const Renderer &r) {
                       r.mirrorZ.handle,
                       r.optics.history[0].handle,
                       r.optics.history[1].handle,
+                      r.recording[0].handle,
+                      r.recording[1].handle,
                       r.mirrorMips[0].view,
                       r.mirrorMips[3].view};
 }
@@ -120,7 +122,7 @@ void check(const Gpu &gpu, Renderer &r, const Terrain &field) {
             "No-op resize altered the renderer");
     // Inject failure in the last mip view while all replacements exist.
     unsigned cloudViews = r.clouds.rays.pipeline ? 2u : 0u;
-    failAtView = 12 + cloudViews;
+    failAtView = 14 + cloudViews;
     bool failed = false;
     try {
         resizeRenderer(r, gpu, {550, 313});
@@ -140,7 +142,7 @@ void check(const Gpu &gpu, Renderer &r, const Terrain &field) {
         resizeRenderer(r, gpu, size);
         std::printf("Resize %u × %u · %.3f ms · %zu allocations · %.2f MiB\n", size.width,
                     size.height, elapsed(start), counts.allocations, counts.bytes / 1048576.);
-        require(!counts.submissions && counts.allocations == (i ? 8u : 6u) + cloudViews,
+        require(!counts.submissions && counts.allocations == (i ? 10u : 8u) + cloudViews,
                 "Unexpected resize cost");
         require((r.mirror.handle == mirror) == !i, "Incorrect rounded mirror reuse");
         require(immutable(r) == cache && !r.optics.write, "Static resource or history changed");
@@ -154,12 +156,19 @@ void check(const Gpu &gpu, Renderer &r, const Terrain &field) {
         if (i == 4) {
             require(fresh == ref, "Capture after roundtrip resize differs");
         }
+        auto glasses = scene;
+        glasses.sensor.glasses = true;
+        render(gpu, r, field, frames.slots[0], glasses, true);
+        glasses.time += .02;
+        render(gpu, r, field, frames.slots[1], glasses, false);
+        require(r.predicting, "Missing footage prediction");
         Scene raw = scene;
         raw.temporal = false;
         raw.sensor.automatic = false;
         auto a = render(gpu, r, field, frames.slots[1], raw, true);
         auto b = render(gpu, r, field, frames.slots[1], raw, false);
         require(a == b, "Direct and fallback differ");
+        require(!r.predicting, "Stale footage prediction");
         ++i;
     }
     std::printf("Resize round trip · %zu exact bytes · direct/fallback, rollback, metering and "

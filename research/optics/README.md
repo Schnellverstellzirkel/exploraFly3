@@ -1166,7 +1166,12 @@ over a separate [480-line raster](https://support.google.com/youtube/answer/6375
 The raster preserves aspect to the nearest even width. It simulates SDR chroma
 subsampling in 2 × 2 blocks and a separable 4 × 4 cosine transform with
 frequency-dependent quantization. Bilinear playback enlarges the encoded
-frame to the window. It is an approximation of coding loss
-and has no inter-frame video encoder. Motion remains at the display rate.
+frame to the window. Following [inter prediction](https://www.vcodex.com/h264avc-inter-prediction),
+a 4 × 4 block predicts luma from the previous decoded picture at a
+quarter-pixel displacement. The vector comes from scene reprojection.
+Reject unreliable matches at depth and color boundaries, then quantize
+the residual. Whole-frame and mode cuts start independently. This
+simulates coding loss without constructing a bitstream or dropping
+control updates. Motion remains at the display rate.
 The HUD bypasses it. A history-only shader avoids a second writer to the
 presentation target and the clean mode skips the footage dispatch.

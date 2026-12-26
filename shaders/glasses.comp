@@ -5,6 +5,7 @@
 // history, before the flight deck. A covered last row still reaches barriers.
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler2D history;
+layout(binding=2) uniform sampler2D referencePicture;
 layout(binding=1,rgba8) uniform writeonly image2D result;
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
@@ -32,6 +33,7 @@ vec2 limited(vec2 dis,float limit){
 
 const vec3 weights=vec3(.2126,.7152,.0722);
 shared vec2 chroma[64];
+shared vec2 flow[4];
 shared float a[64],b[64];
 // Four orthonormal cosine modes. A tile contains four independent transforms.
 const float c=.6532814824, s=.2705980501;
@@ -74,10 +76,27 @@ void main(){
     float grain=(dither(centre+vec2(frame*7.,frame*3.))-.5)*(.005+.022*max(0.,.5-y));
     float luma=clamp(1.035*y-.012+grain,0.,1.);
     int i=int(gl_LocalInvocationIndex);
-    a[i]=luma;
+    int x=i&3, z=(i>>3)&3;
+    int group=((i>>2)&1)+2*(i>>5);
+    // One quarter-pel vector per transform. Retain the rigid motion
+    // of the wing or landscape at its centre, never a blend across them.
+    if(x==2&&z==2)flow[group]=.25*round(4.*v);
     chroma[i]=vec2(rgb.b-y,rgb.r-y)*vec2(.5389,.635);
     barrier();
-    int x=i&3, z=(i>>3)&3;
+    float prediction=0.;
+    vec2 mv=flow[group];
+    vec2 previous=uv+mv*pitch;
+    if(taps.z<1. && all(lessThan(abs(previous-.5),vec2(.5)))) {
+        float old=dot(weights,textureLod(referencePicture,previous,0.).rgb);
+        // Keep a disocclusion or a bad block match out of the predictor.
+        // Fine structure rides on the last decoded frame until the residual
+        // is strong enough to survive the codec's dead zone.
+        float error=abs(old-luma);
+        float trust=(1.-smoothstep(.06,.18,error))*(1.-smoothstep(.4,2.,length(mv-v)));
+        prediction=old*trust;
+    }
+    a[i]=luma-prediction;
+    barrier();
     int u=i-x, w=i-z*8;
     b[i]=dot(vec4(a[u],a[u+1],a[u+2],a[u+3]),basis[x]);
     int h=i&~9;
@@ -86,11 +105,12 @@ void main(){
     float coeff=dot(vec4(b[w],b[w+8],b[w+16],b[w+24]),basis[z]);
     // Suppress high-frequency detail first, retaining the block mean.
     float stepSize=(x+z)==0?.025:.043+.014*float(x+z);
+    stepSize*=1.+.42*smoothstep(1.,16.,length(mv));
     a[i]=round(coeff/stepSize)*stepSize;
     barrier();
     b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),inverseBasis[z]);
     barrier();
-    float Y=dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
+    float Y=prediction+dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
     vec2 uv709=round(cbcr*78.)/78.;
     vec3 code=vec3(Y+1.5748*uv709.y,Y-dot(uv709,vec2(.187324,.468124)),Y+1.8556*uv709.x);
     if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));
