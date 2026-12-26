@@ -5,12 +5,8 @@
 #include <zstd.h>
 
 namespace fly {
-void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground, int pitch) {
-    // Custom surveys have no alignment contract with the Norwegian road data.
-    if (path != "assets/olden.efh" && path != "assets/fjord.efh") {
-        return;
-    }
-    std::string file = std::string(path.substr(0, path.size() - 4)) + ".grade.zst";
+namespace {
+std::vector<uint32_t> readPages(const std::string &file) {
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     auto n = in.tellg();
     if (n <= 0 || n > 32 * 1024 * 1024) {
@@ -21,25 +17,40 @@ void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground
         throw std::runtime_error("Short " + file);
     }
     auto size = ZSTD_getFrameContentSize(packed.data(), packed.size());
-    constexpr unsigned pageBytes = (block + 1) * 4;
+    constexpr unsigned pageBytes = (Grades::block + 1) * 4;
     if (!size || size % pageBytes || size > 65535 * pageBytes) {
-        throw std::runtime_error("Invalid earthworks size");
+        throw std::runtime_error("Invalid terrain page size in " + file);
     }
     std::vector<uint32_t> data(size / 4);
     if (ZSTD_decompress(data.data(), size, packed.data(), packed.size()) != size) {
         throw std::runtime_error("Corrupt " + file);
     }
-    if (words.empty()) {
-        words.resize(header);
+    return data;
+}
+} // namespace
+
+void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground, int pitch) {
+    if (path != "assets/olden.efh" && path != "assets/fjord.efh") {
+        return;
     }
-    unsigned start = words.size(), pages = size / pageBytes;
+    auto base = std::string(path.substr(0, path.size() - 4));
+    auto roads = readPages(base + ".grade.zst");
+    auto rocks = readPages(base + ".crag.zst");
+    unsigned first = roads.size() / (block + 1), pages = first + rocks.size() / (block + 1);
+    if (pages > 65535) {
+        throw std::runtime_error("Too many terrain pages");
+    }
+    unsigned start = words.empty() ? header : words.size();
     words.resize(start + directory + pages * block);
     words[y * 4 + x] = start;
     for (unsigned p = 0; p < pages; ++p) {
-        auto src = data.data() + p * (block + 1);
+        // Earthworks can move the 10 m control points. Survey detail is
+        // encoded relative to those controls and may only change the blend.
+        bool crag = p >= first;
+        auto src = crag ? rocks.data() + (p - first) * (block + 1) : roads.data() + p * (block + 1);
         unsigned key = *src++;
-        if (key >= 2 * directory || (p && key <= data[(p - 1) * (block + 1)])) {
-            throw std::runtime_error("Invalid earthworks patch order");
+        if (key >= 2 * directory || ((words[start + key / 2] >> ((key & 1) * 16)) & 65535)) {
+            throw std::runtime_error("Invalid or overlapping terrain pages");
         }
         words[start + key / 2] |= (p + 1) << ((key & 1) * 16);
         auto dst = words.data() + start + directory + p * block;
@@ -48,7 +59,10 @@ void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground
             for (unsigned i = 0; i < 4; ++i) {
                 uint32_t &a = dst[32 * j + 2 * i];
                 unsigned code = a & 65535;
-                if (!code) {
+                if (crag && code > 15) {
+                    throw std::runtime_error("Survey moved a terrain anchor");
+                }
+                if (!code || crag) {
                     continue;
                 }
                 unsigned u = x * gridSide + 4 * (key % 1024) + i,

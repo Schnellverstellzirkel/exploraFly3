@@ -4,7 +4,7 @@
 #include <string_view>
 
 namespace fly {
-// Local earthworks in a 2.5 m lattice. Only occupied 40 m patches have
+// Earthworks and local relief on a 2.5 m lattice. Occupied 40 m patches have
 // payloads. Tile bases use the same 4 x 4 address space as Regions.
 struct Grades {
     static constexpr unsigned header = 16, directory = 1024 * 1024 / 2, block = 128;

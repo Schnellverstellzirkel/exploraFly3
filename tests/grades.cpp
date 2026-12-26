@@ -52,11 +52,11 @@ int main() try {
                     }
                 }
             }
-            for (int i = 0; i < 5; ++i) {
-                float scale = i < 3 ? .25f : 1.f / 4096.f;
-                probes.push_back({x + (random() % int(4 / scale)) * scale,
-                                  y + (random() % int(4 / scale)) * scale});
-            }
+            // One sample per page fits even when both 16-bit page maps
+            // are full. Alternate quarter-cell controls and morph positions.
+            float scale = (active & 1) ? .25f : 1.f / 4096.f;
+            probes.push_back(
+                {x + (random() % int(4 / scale)) * scale, y + (random() % int(4 / scale)) * scale});
         }
         printf("Region %u · %u active pages, %u bounded vertices\n", t, active, checked);
     }
