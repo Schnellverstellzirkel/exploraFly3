@@ -27,7 +27,7 @@ Call `prepare` during pause too. It discards intermediate changes and retains th
 
 | Intent | Keyboard or mouse | SDL controller |
 |---|---|---|
-| Pitch up / down | W / S | Pull back / push forward on left stick |
+| Pitch down / up | W / S or Up / Down arrow | Push forward / pull back on left stick |
 | Roll left / right | A / D | Left stick horizontal |
 | Yaw left / right | Q / E | Left / right trigger |
 | Increase / decrease throttle | Shift / Ctrl, either side | Right / left shoulder |

@@ -24,7 +24,7 @@ struct Error {
     }
 };
 
-void press(Devices &input, int timestamp, bool down, SDL_Scancode code = SDL_SCANCODE_W) {
+void press(Devices &input, int timestamp, bool down, SDL_Scancode code = SDL_SCANCODE_S) {
     SDL_Event e{};
     e.key.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.timestamp = timestamp;

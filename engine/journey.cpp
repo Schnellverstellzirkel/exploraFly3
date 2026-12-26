@@ -70,7 +70,7 @@ Camera observer(const Terrain &field, const AirView &frame, const TraceView &con
             look.up = cross(look.right, look.forward);
         }
     }
-    return {eye, look, control.verticalFov, .075};
+    return {eye, followFrame(look, control.verticalFov, chase), control.verticalFov, .075};
 }
 } // namespace
 

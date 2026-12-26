@@ -5,6 +5,15 @@
 namespace fly {
 enum class Mount { cockpit, fin, port, starboard };
 
+// Keep the target below the optical axis. Specify the composition as a
+// fraction of the view height so it stays consistent across display sizes.
+// Rotating the complete frame keeps depth, reflected rays and TAA aligned.
+inline Axes followFrame(Axes axes, double verticalFov, bool chase) {
+    const double slope = (chase ? .24 : .13) * std::tan(.5 * verticalFov);
+    const double x = 1. / std::sqrt(1. + slope * slope);
+    return {axes.right, (axes.forward + axes.up * slope) * x, (axes.up - axes.forward * slope) * x};
+}
+
 struct CameraRig {
     V3 position;
     double yaw, pitch, nearPlane;

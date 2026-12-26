@@ -22,6 +22,15 @@ int main() {
                 throw std::runtime_error("Neutral view misaligned");
             }
             const auto lens = c.lens(aspect);
+            for (bool chase : {false, true}) {
+                Camera following = c;
+                following.axes = followFrame(c.axes, following.verticalFov, chase);
+                auto centre = following.lens(aspect).project(c.axes.forward * 17.4);
+                const double targetY = chase ? .62 : .565;
+                if (std::abs(centre.x) > 1.e-6 || std::abs(.5 + .5 * centre.y - targetY) > 1.e-6) {
+                    throw std::runtime_error("Follow camera composition changed");
+                }
+            }
             double angle = std::acos(dot(lens.ray(-1, 0), lens.ray(1, 0)));
             largest = std::max(largest, std::abs(deg(angle - eyewear::horizontal)));
             for (int y = -2; y <= 2; ++y) {

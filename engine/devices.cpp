@@ -360,8 +360,8 @@ void Devices::key(const SDL_KeyboardEvent &event) {
         }
     }
     uint16_t bits = live.buttons & (padMask | modes);
-    bits |= keys[SDL_SCANCODE_W] ? up : 0;
-    bits |= keys[SDL_SCANCODE_S] ? down : 0;
+    bits |= (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) ? down : 0;
+    bits |= (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) ? up : 0;
     bits |= keys[SDL_SCANCODE_A] ? left : 0;
     bits |= keys[SDL_SCANCODE_D] ? right : 0;
     bits |= keys[SDL_SCANCODE_Q] ? yawLeft : 0;

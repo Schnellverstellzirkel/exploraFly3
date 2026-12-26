@@ -1,14 +1,16 @@
-# ExploraFly3 v0.1.0
+# ExploraFly3 v0.1.1
 
 Fly the Westland Wyvern S.4 from a cockpit, fin, wing or external camera. Start airborne over Oldedalen, follow the Geiranger bend, pass the Storr on Skye, or head out over the Namib dunes. The first release includes eight air starts, six cameras, wind and engine audio, controller support, replay, screenshots and video export.
+
+This update lowers the aircraft in the two exterior follow views. Press W or Up to push the nose down, and S or Down to pull it up.
 
 ## Run on Linux x86-64
 
 Extract the archive into a writable folder and run `./fly`. This build targets Ubuntu 24.04 x86-64 with a Vulkan-capable GPU and current graphics driver. It needs the SDL2, libpng16, libzstd, libstdc++ and Vulkan runtime libraries. FFmpeg is optional for video export.
 
 ```sh
-tar -xzf ExploraFly3-0.1.0-linux-x86_64.tar.gz
-cd ExploraFly3-0.1.0-linux-x86_64
+tar -xzf ExploraFly3-0.1.1-linux-x86_64.tar.gz
+cd ExploraFly3-0.1.1-linux-x86_64
 ./fly
 ```
 
@@ -18,7 +20,7 @@ Press **F1** for controls, **1** for the cockpit, **2** for the fin, **Tab** for
 
 | Action | Key or mouse |
 | --- | --- |
-| Pitch up / down | W / S |
+| Pitch down / up | W / S or Up / Down arrow |
 | Roll left / right | A / D |
 | Yaw left / right | Q / E |
 | Increase / decrease throttle | Shift / Ctrl |

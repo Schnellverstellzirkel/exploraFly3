@@ -9,7 +9,7 @@ struct DeviceHint {
 // Physical key positions, labelled for QWERTY.
 inline constexpr DeviceHint deviceHelp[] = {
     {"", "Flight (QWERTY)"},
-    {"W / S", "Pitch up / down"},
+    {"W / S", "Pitch down / up"},
     {"A / D", "Roll left / right"},
     {"Q / E", "Yaw left / right"},
     {"Shift / Ctrl", "Throttle + / -"},

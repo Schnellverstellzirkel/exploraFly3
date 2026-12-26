@@ -94,7 +94,7 @@ void shortcuts() {
 
 void controls() {
     Devices input(nullptr, {.gamepad = false});
-    key(input, SDL_SCANCODE_W, true);
+    key(input, SDL_SCANCODE_S, true);
     key(input, SDL_SCANCODE_A, true);
     key(input, SDL_SCANCODE_Q, true);
     auto p = input.sample();
@@ -107,13 +107,23 @@ void controls() {
     p = input.sample();
     require(p.pitch == 1 && p.roll == -1 && p.yaw == -1 && p.brake == 1 && p.level,
             "Direct simultaneous axes");
-    key(input, SDL_SCANCODE_S, true);
+    key(input, SDL_SCANCODE_W, true);
     key(input, SDL_SCANCODE_D, true);
     key(input, SDL_SCANCODE_E, true);
     p = input.sample();
     require(p.pitch == 0 && p.roll == 0 && p.yaw == 0, "Opposed axes cancel");
     input.reset();
     require(!input.assisted(), "Preference survives reset");
+    key(input, SDL_SCANCODE_UP, true);
+    require(input.sample().pitch == -1, "Forward arrow lowers nose");
+    key(input, SDL_SCANCODE_W, true);
+    key(input, SDL_SCANCODE_UP, false);
+    require(input.sample().pitch == -1, "Forward key remains down after arrow release");
+    key(input, SDL_SCANCODE_DOWN, true);
+    require(input.sample().pitch == 0, "Opposite keyboard and arrow cancel");
+    key(input, SDL_SCANCODE_W, false);
+    require(input.sample().pitch == 1, "Back arrow lifts nose");
+    input.reset();
     key(input, SDL_SCANCODE_LSHIFT, true);
     key(input, SDL_SCANCODE_RSHIFT, true);
     key(input, SDL_SCANCODE_LSHIFT, false);
@@ -132,7 +142,7 @@ void controls() {
     key(input, SDL_SCANCODE_G, false);
     key(input, SDL_SCANCODE_G, true);
     require(input.sample().cruise, "Return to cruise");
-    key(input, SDL_SCANCODE_S, true);
+    key(input, SDL_SCANCODE_W, true);
     key(input, SDL_SCANCODE_D, true);
     key(input, SDL_SCANCODE_E, true);
     key(input, SDL_SCANCODE_LSHIFT, true);
@@ -163,19 +173,19 @@ struct Press {
 };
 
 constexpr Press script[] = {{0, SDL_SCANCODE_H, true},        {0, SDL_SCANCODE_H, false},
-                            {3, SDL_SCANCODE_LSHIFT, true},   {7, SDL_SCANCODE_W, true},
+                            {3, SDL_SCANCODE_LSHIFT, true},   {7, SDL_SCANCODE_S, true},
                             {13, SDL_SCANCODE_A, true},       {14, SDL_SCANCODE_A, false},
-                            {17, SDL_SCANCODE_Q, true},       {26, SDL_SCANCODE_S, true},
+                            {17, SDL_SCANCODE_Q, true},       {26, SDL_SCANCODE_W, true},
                             {37, SDL_SCANCODE_Q, false},      {41, SDL_SCANCODE_L, true},
-                            {50, SDL_SCANCODE_S, false},      {63, SDL_SCANCODE_L, false},
-                            {65, SDL_SCANCODE_W, false},      {88, SDL_SCANCODE_SPACE, true},
+                            {50, SDL_SCANCODE_W, false},      {63, SDL_SCANCODE_L, false},
+                            {65, SDL_SCANCODE_S, false},      {88, SDL_SCANCODE_SPACE, true},
                             {107, SDL_SCANCODE_SPACE, false}, {192, SDL_SCANCODE_D, true},
                             {192, SDL_SCANCODE_D, false},     {255, SDL_SCANCODE_E, true},
                             {464, SDL_SCANCODE_E, false},     {603, SDL_SCANCODE_LSHIFT, false},
                             {663, SDL_SCANCODE_LCTRL, true},  {863, SDL_SCANCODE_LCTRL, false},
                             {895, SDL_SCANCODE_H, true},      {948, SDL_SCANCODE_H, false},
-                            {1012, SDL_SCANCODE_S, true},     {1131, SDL_SCANCODE_D, true},
-                            {1201, SDL_SCANCODE_S, false},    {1308, SDL_SCANCODE_D, false}};
+                            {1012, SDL_SCANCODE_W, true},     {1131, SDL_SCANCODE_D, true},
+                            {1201, SDL_SCANCODE_W, false},    {1308, SDL_SCANCODE_D, false}};
 
 struct Run {
     std::array<Pilot, 960> pilots;
@@ -253,19 +263,19 @@ void pauses() {
     Devices input(nullptr, {.gamepad = false});
     Timeline t;
     key(input, SDL_SCANCODE_H, true);
-    key(input, SDL_SCANCODE_W, true, 1);
+    key(input, SDL_SCANCODE_S, true, 1);
     input.frame(.002, true, 2);
     input.prepare(t, 2 * ms, Speed::normal);
     t.advance(2 * ms, Speed::normal, [](auto) { require(false, "Extra tick"); });
-    key(input, SDL_SCANCODE_W, false, 3);
+    key(input, SDL_SCANCODE_S, false, 3);
     input.frame(.002, true, 4);
     input.prepare(t, 2 * ms, Speed::twice);
     t.advance(2 * ms, Speed::twice, [&](auto) {
         require(near(input.sample().pitch, .72), "Speed switch inside one partial tick");
     });
     require(t.tick == 1, "Double-speed step");
-    key(input, SDL_SCANCODE_W, true, 7);
-    key(input, SDL_SCANCODE_W, false, 10);
+    key(input, SDL_SCANCODE_S, true, 7);
+    key(input, SDL_SCANCODE_S, false, 10);
     key(input, SDL_SCANCODE_SPACE, true, 12);
     input.frame(.009, true, 13);
     input.prepare(t, 9 * ms, Speed::paused);
@@ -292,7 +302,7 @@ void dense() {
     double area = 0;
     for (int frame = 0; frame < 20; ++frame) {
         for (int i = 1; i <= 100; ++i) {
-            key(input, SDL_SCANCODE_W, i % 2, frame * 100 + i);
+            key(input, SDL_SCANCODE_S, i % 2, frame * 100 + i);
         }
         input.frame(.1, true, (frame + 1) * 100);
         input.prepare(t, 100 * ms, Speed::quarter);
@@ -462,13 +472,13 @@ void padSampling(SDL_JoystickID controller) {
         input.handle(e);
     };
     key(input, SDL_SCANCODE_H, true);
-    key(input, SDL_SCANCODE_W, true);
+    key(input, SDL_SCANCODE_S, true);
     axis(0, -32768);
-    key(input, SDL_SCANCODE_W, false, 2);
+    key(input, SDL_SCANCODE_S, false, 2);
     axis(2, 0);
-    key(input, SDL_SCANCODE_W, true, 5);
+    key(input, SDL_SCANCODE_S, true, 5);
     axis(5, -32768);
-    key(input, SDL_SCANCODE_W, false, 7);
+    key(input, SDL_SCANCODE_S, false, 7);
     axis(9, 0);
     Timeline t;
     input.frame(.009, true, 9);
@@ -541,7 +551,7 @@ void gamepad() {
         b.axis(SDL_CONTROLLER_AXIS_LEFTX, -32768);
         poll(input);
         require(input.controller() == a.id && input.sample().roll > .99, "Ignore other gamepad");
-        key(input, SDL_SCANCODE_W, true);
+        key(input, SDL_SCANCODE_S, true);
         a.detach();
         poll(input);
         p = input.sample();
