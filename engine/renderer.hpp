@@ -62,6 +62,7 @@ struct Renderer {
     Pass crests, mist, reflection, shade, display;
     Buffer uniforms;
     Optics optics;
+    Pass footage[2];
     void create(const Gpu &gpu, const Terrain &field, VkExtent2D size);
     int record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Scene &state,
                Frame *timer = nullptr);

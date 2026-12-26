@@ -12,6 +12,8 @@ Extract the Linux package and run `./fly`. Press **F1** for controls, **1** for 
 
 Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In all six views, right-click to toggle free look and scroll to zoom. Right-click again to recenter at the same zoom. Middle-click resets the lens too. Crashes restart you near the impact. **F8** hides or restores the small controls guide. **F5** saves an unobstructed view. Use `--no-hints` to start with a clean display or `--hints` to include controls in an offline capture.
 
+**F4** toggles the glasses footage effect. In the cockpit it uses the cropped field of view estimated from the reference recording. Switching back restores your current zoom. Start in footage mode with `./fly --glasses --mount cockpit`.
+
 ## Build from source
 
 On Ubuntu 24.04 x86-64 install a C++20 compiler, Make, glslang-tools, Vulkan, SDL2, libpng and Zstandard development packages. With a Vulkan driver installed, run the launcher from a writable checkout.

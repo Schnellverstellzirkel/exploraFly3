@@ -177,6 +177,12 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
         double target = std::log2(100. * lux / incident);
         Correction tone = samples ? priority(*samples, pilot) : Correction{};
         target += tone.shift;
+        // The small sensor rides highlights with a shorter luminance range.
+        // Let it briefly lag the pilot's gaze instead of boosting the entire cabin.
+        if (sensor.glasses) {
+            target += .08 + .18 * tone.compression;
+            tone.compression *= .76;
+        }
         // Keep the controller inside attainable ISO and time limits. When
         // leaving darkness it can immediately start shortening the shutter.
         double limit = sensor.shutter > 0 ? std::clamp(sensor.shutter, shortest, longest) : longest;
@@ -188,7 +194,7 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
             ev = target;
             compression = tone.compression;
         } else {
-            ev += settle(target - ev, dt, pilot);
+            ev += settle(target - ev, dt * (sensor.glasses ? .72 : 1.), pilot);
             compression +=
                 (tone.compression - compression) * (1. - std::exp(-dt * (pilot ? 7.5 : 4.)));
         }
@@ -229,6 +235,12 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     exposure = meter.advance(source, sensor, ready[frame] ? &data : nullptr,
                              reset || primeNow ? -1 : dt, pilot);
     ready[frame] = false;
+    // Row readout left after stabilization and integration are measured in
+    // displacements since the last sample, independent of the frame rate.
+    double rate = !sampling.cut() && dt > .00001 && dt <= .15 ? 1. / dt : 0.;
+    sampling.data.sensor.y = float(rate * exposure.shutter);
+    sampling.data.sensor.z = float(rate * .0026);
+    sampling.data.sensor.w = sensor.glasses ? -1.f - float(std::fmod(std::abs(time), 4096.)) : 0.f;
     source.lens.offset.z = float(exposure.shutter);
     source.lens.offset.w = sampling.data.sensor.x = exposure.compression;
     source.ambient.w = sampling.data.filter.w = float(exposure.gain);
@@ -261,6 +273,9 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     for (unsigned i = 0; i < 2; ++i) {
+        resolved[i].compute(gpu, "resolved.comp",
+                            {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear),
+                             output(history[i])}, sizeof(ResolveFrame));
         pass[i].compute(gpu, gpu.nativeBgra ? "optics.native.comp" : "optics.comp",
                         {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear),
                          output(history[i]), output(final)},
@@ -268,11 +283,11 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
     }
 }
 
-void Optics::draw(VkCommandBuffer cmd, uint32_t frame) {
+void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     auto size = history[write].extent;
     history[write ^ 1].transition(cmd, sampled);
     history[write].transition(cmd, storeOnly);
-    pass[write].bind(cmd, frame, &sampling.data);
+    (historyOnly ? resolved[write] : pass[write]).bind(cmd, frame, &sampling.data);
     vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     write ^= 1;
 }

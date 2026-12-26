@@ -17,6 +17,7 @@ struct Sensor {
     double compensation{};
     double shutter{};
     float compression{}; // manual dynamic range compression, normally zero
+    bool glasses{};
 };
 
 struct Exposure {
@@ -66,7 +67,7 @@ struct Sampling {
 struct Optics {
     Sampling sampling;
     Image history[2];
-    Pass pass[2];
+    Pass pass[2], resolved[2];
     unsigned write{};
     void create(const Gpu &gpu, const Image &hdr, const Image &final);
 
@@ -87,7 +88,7 @@ struct Optics {
     Exposure exposure;
     void expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot = false);
     bool measure(VkCommandBuffer cmd, uint32_t frame);
-    void draw(VkCommandBuffer cmd, uint32_t frame);
+    void draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly = false);
 
   private:
     Buffer readings;

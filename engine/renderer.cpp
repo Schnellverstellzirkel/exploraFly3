@@ -180,6 +180,11 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover, relief.grades);
     optics.create(gpu, hdr, final);
+    for (unsigned i = 0; i < 2; ++i) {
+        footage[i].compute(gpu, gpu.nativeBgra ? "glasses.native.comp" : "glasses.comp",
+                           {texture(optics.history[i], gpu.linear), output(final)},
+                           sizeof(ResolveFrame));
+    }
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
 }
@@ -338,10 +343,21 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (optics.measure(cmd, frame)) {
         measure(timer, "meter");
     }
-    prepareDisplay(cmd, frame, temporal ? optics.target() : display, temporal ? 3 : 2, final,
-                   timer);
+    const bool capture = temporal && state.sensor.glasses;
+    if (!capture) {
+        prepareDisplay(cmd, frame, temporal ? optics.target() : display, temporal ? 3 : 2, final, timer);
+    }
     if (temporal) {
-        optics.draw(cmd, frame);
+        const auto index = optics.write;
+        optics.draw(cmd, frame, capture);
+        if (capture) {
+            // Lens, shutter and codec artifacts belong after temporal resolve.
+            // Reuse the resolved history without ever feeding artifacts back.
+            optics.history[index].transition(cmd, sampled);
+            prepareDisplay(cmd, frame, footage[index], 1, final, timer);
+            footage[index].bind(cmd, frame, &optics.sampling.data);
+            run(cmd, size);
+        }
     } else {
         display.bind(cmd, frame);
         run(cmd, size);

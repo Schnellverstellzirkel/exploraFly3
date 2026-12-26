@@ -391,7 +391,8 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
     };
     auto credit = input.credit.substr(0, sizeof(GuideCache::credit));
     const bool compactGuide = input.hints && !input.help;
-    int mode = input.performance + 2 * input.telemetry + 4 * compactGuide + 16 * input.azerty;
+    int mode = input.performance + 2 * input.telemetry + 4 * compactGuide + 8 * input.glasses +
+               16 * input.azerty;
     if (cache && (input.help || compactGuide) && cache->pieces && cache->size.width == size.width &&
         cache->size.height == size.height && cache->mode == mode &&
         credit == std::string_view(cache->credit, cache->length)) {
@@ -441,15 +442,16 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
         // Keep the entire corner clear of the centred instruments, even on a
         // narrow window. Glyph strips have no panel, padding or background.
         const auto &face = type.atMost(std::clamp((h + 54) / 108, 8, 14));
-        std::string_view lines[] = {input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw"
-                                                 : "W/S Pitch   A/D Roll   Q/E Yaw",
-                                    "PgUp/Dn Throttle   Shift Boost   Space Brake",
-                                    "G Glide   L Level   H Assist   R Reset   Tab Region",
-                                    "1-6 View   C Cycle   Right click Look",
-                                    "Wheel Zoom   Middle click Center",
-                                    "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
-                                    "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
-                                    "F8 Hide   F1 Help   Esc Quit"};
+        std::string_view lines[] = {
+            input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw" : "W/S Pitch   A/D Roll   Q/E Yaw",
+            "PgUp/Dn Throttle   Shift Boost   Space Brake",
+            "G Glide   L Level   H Assist   R Reset   Tab Region",
+            "1-6 View   C Cycle   Right click Look",
+            "Wheel Zoom   Middle click Center",
+            "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
+            "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
+            input.glasses ? "F4 Glasses on   F8 Hide   F1 Help   Esc Quit"
+                          : "F4 Glasses off   F8 Hide   F1 Help   Esc Quit"};
         int rightEdge = w - edge;
         int lineHeight = face.height + std::max(0, face.cap / 8);
         int y = h - edge - int(std::size(lines)) * lineHeight;

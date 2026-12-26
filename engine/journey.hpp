@@ -17,7 +17,7 @@ struct Settings {
     VkExtent2D size{1440, 810};
     uint32_t route = 0, mount = 1;
     bool single{}, fullscreen{}, sync{}, mute{}, help{}, profile{}, instruments{}, nvenc{};
-    bool hints{}, hideHints{};
+    bool glasses{}, hints{}, hideHints{};
     unsigned frames{}, rate = 60;
     double seconds = 6., start{}, compensation{};
     std::string capture, record, replay, film;
@@ -43,6 +43,7 @@ struct Journey {
     bool cut = true;
     std::optional<Trace> log;
     std::optional<Playback> player;
+    std::optional<bool> playbackGlasses;
     bool recording{}, full{};
     unsigned resets{};
     Exposure exposure;
@@ -51,6 +52,7 @@ struct Journey {
     void nextRoute();
     void select(uint32_t mount);
     void recenter();
+    void toggleGlasses();
     void look(double dx, double dy, double zoom);
     void resize(VkExtent2D extent);
     void beginRecording();

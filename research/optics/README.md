@@ -1139,3 +1139,30 @@ build/fly --single --mount cockpit --route 1 --size 1600x900 --start 10 --captur
 
 Terrain adapted from © Kartverket under CC BY 4.0, Copernicus Sentinel and
 regional sources in [assets/SOURCES.md](../../assets/SOURCES.md).
+
+## Optional glasses footage
+
+F4 selects the delivery profile independently of the aircraft and its
+controls. The cockpit wide stop maps to the measured 62.73° horizontal
+angle. The long stop remains 1°. No zoom setting is lost on a round trip.
+External cameras keep their framing. The head motion is evaluated at the
+simulation clock with small residual components coupled to shaft phase,
+boost, clearance and load. A trace uses bit 33 of the sensor word for the
+profile. Locking a measured exposure preserves this bit.
+
+[Gyro stabilization and rolling shutter](https://www-graphics.stanford.edu/papers/stabilization/)
+motivates correcting the pose before applying the small row-dependent
+residual. The motion field uses separate world and airframe reprojections.
+It is scaled by integration and readout time divided by the last sample
+interval. The 2.6 ms effective scan, small edge residual, response lag and
+noise are design choices. No raw sensor readout measurements are available.
+The [camera reference](https://www.youtube.com/watch?v=SvJ_o_QdmI0)
+includes a delivery pipeline. A 1280 × 720 delivery provides evidence
+about the uploaded image, not the native lens alone.
+
+The optional pass consumes the resolved signal. It simulates SDR chroma
+subsampling in 2 × 2 blocks and a separable 4 × 4 cosine transform with
+frequency-dependent quantization. It is an approximation of coding loss
+and has no inter-frame video encoder. Motion remains at the display rate.
+The HUD bypasses it. A history-only shader avoids a second writer to the
+presentation target and the clean mode skips the footage dispatch.

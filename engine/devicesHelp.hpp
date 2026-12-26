@@ -31,6 +31,7 @@ inline constexpr DeviceHint deviceHelp[] = {
     {"P / Period", "Pause / step"},
     {"F1", "Help"},
     {"F2 / F3", "FPS / telemetry"},
+    {"F4", "Glasses camera"},
     {"F5", "Screenshot"},
     {"F6 / F7", "Record / play"},
     {"F8", "Control hints"},

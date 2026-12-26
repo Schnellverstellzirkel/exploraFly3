@@ -55,6 +55,7 @@ template <class T> struct Place {
 template <class B, class F> struct Mode {
     B &flag;
     F &compression;
+    B *glasses = nullptr;
 };
 
 // EFT3 stores cruise and level in separate words. Keep both low bits:
@@ -76,7 +77,7 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     auto &s = input.world;
     ViewId viewId{v.mount, v.rollOffset};
     Place id{s.region, s.route};
-    Mode sensor{s.sensor.automatic, s.sensor.compression};
+    Mode sensor{s.sensor.automatic, s.sensor.compression, &s.sensor.glasses};
     Mode meter{s.temporal, s.measuredCompression};
     auto &l = s.light;
     auto &w = s.weather;
@@ -125,7 +126,8 @@ template <class T> uint64_t encode(Place<T> v) {
 }
 
 template <class B, class F> uint64_t encode(Mode<B, F> v) {
-    return v.flag | uint64_t(std::bit_cast<uint32_t>(v.compression)) << 1;
+    return v.flag | uint64_t(std::bit_cast<uint32_t>(v.compression)) << 1 |
+           uint64_t(v.glasses && *v.glasses) << 33;
 }
 
 template <class B> uint64_t encode(Handling<B> v) {
@@ -162,7 +164,11 @@ template <bool check, size_t N> auto unpack(const std::array<uint64_t, N> &words
             } else if constexpr (std::is_same_v<T, Mode<bool, float>>) {
                 v.flag = bool(bits & 1);
                 v.compression = std::bit_cast<float>(uint32_t(bits >> 1));
-                if (check && ((bits >> 33) || !(v.compression >= 0 && v.compression <= 1))) {
+                if (v.glasses) {
+                    *v.glasses = bool(bits & (1ull << 33));
+                }
+                if (check && ((bits >> (v.glasses ? 34 : 33)) ||
+                              !(v.compression >= 0 && v.compression <= 1))) {
                     throw std::runtime_error("Invalid trace compression");
                 }
             } else if constexpr (std::is_same_v<T, Handling<bool>>) {
@@ -370,7 +376,8 @@ void present(TraceInput &from, const TraceInput &to, double f) {
         v.tilt = std::lerp(v.tilt, u.tilt, f);
         v.verticalFov = std::lerp(v.verticalFov, u.verticalFov, f);
         v.distance = std::lerp(v.distance, u.distance, f);
-        double roll = v.rollOffset + std::remainder(double(u.rollOffset) - v.rollOffset, 2 * pi) * f;
+        double roll =
+            v.rollOffset + std::remainder(double(u.rollOffset) - v.rollOffset, 2 * pi) * f;
         v.rollOffset = float(std::remainder(roll, 2 * pi));
     }
     auto &a = from.world;
@@ -452,7 +459,7 @@ void TraceSample::apply(Scene &s, bool lockExposure) const {
     s.temporal = w.temporal;
     if (lockExposure && w.measuredGain > 0 && w.measuredShutter > 0) {
         s.light.exposure = w.measuredGain;
-        s.sensor = {false, 0., w.measuredShutter, w.measuredCompression};
+        s.sensor = {false, 0., w.measuredShutter, w.measuredCompression, w.sensor.glasses};
     }
 }
 

@@ -22,7 +22,7 @@ using namespace std::string_view_literals;
 void usage() {
     puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4\n"
          "./fly [--route 1] [--mount fin] [--size 1440x810] [--single] [--ev 0]\n"
-         "      [--fullscreen] [--vsync] [--mute] [--hud] [--stats] [--controls] [--hints | "
+         "      [--fullscreen] [--vsync] [--mute] [--hud] [--stats] [--controls] [--glasses] [--hints | "
          "--no-hints]\n"
          "      [--record flight.eft | --replay flight.eft] [--frames n]\n"
          "./fly --capture photo.png [--start seconds] [options]\n"
@@ -89,6 +89,8 @@ Settings arguments(int argc, char **argv) {
             s.mute = true;
         } else if (arg == "--stats") {
             s.profile = true;
+        } else if (arg == "--glasses") {
+            s.glasses = true;
         } else if (arg == "--hints" || arg == "--no-hints") {
             s.hints = arg == "--hints";
             s.hideHints = !s.hints;
@@ -240,6 +242,9 @@ void flyLive(Settings settings) {
         }
         settings.help ^= action.help;
         settings.hideHints ^= action.hints;
+        if (action.glasses) {
+            trip.toggleGlasses();
+        }
         settings.profile ^= action.performance;
         settings.instruments ^= action.telemetry;
         if (action.pause) {
@@ -343,6 +348,7 @@ void flyLive(Settings settings) {
                                .timing = &stats,
                                .status = status,
                                .hints = !settings.hideHints,
+                               .glasses = trip.scene.sensor.glasses,
                                .azerty = azerty};
         if (!action.screenshot && deck.draw(*f, renderer.final, overlay)) {
             f->mark("overlays");

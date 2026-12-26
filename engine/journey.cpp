@@ -48,7 +48,8 @@ Camera observer(const Terrain &field, const AirView &frame, const TraceView &con
     Axes look;
     double distance = control.distance;
     if (following) {
-        look = chase::look(body, control.rollOffset, rig.filteredRates(), control.pan, control.tilt);
+        look =
+            chase::look(body, control.rollOffset, rig.filteredRates(), control.pan, control.tilt);
         distance = chase::distance(distance, control.rollOffset);
     } else {
         double heading = std::atan2(body.forward.x, body.forward.y);
@@ -106,11 +107,15 @@ Journey::Journey(const Terrain &world, const Settings &settings) : field(world) 
     aspect = double(settings.size.width) / settings.size.height;
     select(settings.mount);
     scene.sensor = {true, settings.compensation, 0.};
+    scene.sensor.glasses = settings.glasses;
     launchAt(settings.route);
     if (!settings.replay.empty()) {
         log.emplace(Trace::load(settings.replay.c_str()));
         log->verify();
         play();
+        if (settings.glasses && !scene.sensor.glasses) {
+            toggleGlasses();
+        }
     }
     if (!settings.record.empty()) {
         beginRecording();
@@ -168,6 +173,14 @@ void Journey::select(uint32_t id) {
     rig = initialView(id, aspect);
     if (id == 4) {
         rig.rollOffset = correction;
+    }
+    cut = true;
+}
+
+void Journey::toggleGlasses() {
+    scene.sensor.glasses = !scene.sensor.glasses;
+    if (player) {
+        playbackGlasses = scene.sensor.glasses;
     }
     cut = true;
 }
@@ -255,7 +268,12 @@ void Journey::restore(const TraceSample &state) {
         }
         route = uint32_t(it - routes.begin());
     }
+    const bool lastMode = scene.sensor.glasses;
     state.apply(scene, true);
+    if (playbackGlasses) {
+        scene.sensor.glasses = *playbackGlasses;
+    }
+    reset |= lastMode != scene.sensor.glasses;
     wind.sun = scene.light.sun;
     wind.breeze = scene.wind;
     wind.strength = p.world.strength;
@@ -292,6 +310,10 @@ void Journey::leaveReplay() {
         return;
     }
     scene.sensor = player->at(index).input.world.sensor;
+    if (playbackGlasses) {
+        scene.sensor.glasses = *playbackGlasses;
+    }
+    playbackGlasses.reset();
     player.reset();
     cut = true;
 }
@@ -347,7 +369,13 @@ void Journey::sample(double fraction) {
     if (view.mount == 4 && lead > 0.) {
         view.rollOffset = chase::advance(view.rollOffset, aircraft.pose, shown.pose, lead);
     }
+    if (a.cockpit && scene.sensor.glasses) {
+        view.verticalFov = eyewear::captureField(view.verticalFov, aspect);
+    }
     scene.camera = observer(field, a, view, stable, surface);
+    if (scene.sensor.glasses) {
+        eyewear::motion(scene.camera, a, scene.time, view.mount);
+    }
     sound = soundOf(shown, scene.camera, a.cockpit, a.clearance, ground == 0.);
 }
 

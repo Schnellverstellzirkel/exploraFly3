@@ -121,6 +121,10 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     rebind(r.display, {slot(1, texture(hdr, gpu.linear)), slot(2, output(final))});
     rebind(r.optics.meterPass(), {slot(0, texture(hdr, gpu.linear))});
     for (int i = 0; i < 2; i++) {
+        rebind(r.footage[i], {slot(0, texture(history[i], gpu.linear)), slot(1, output(final))});
+        rebind(r.optics.resolved[i],
+               {slot(0, texture(hdr, gpu.linear)), slot(1, texture(history[i ^ 1], gpu.linear)),
+                slot(2, output(history[i]))});
         rebind(r.optics.pass[i],
                {slot(0, texture(hdr, gpu.linear)), slot(1, texture(history[i ^ 1], gpu.linear)),
                 slot(2, output(history[i])), slot(3, output(final))});

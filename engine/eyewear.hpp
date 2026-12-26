@@ -1,5 +1,6 @@
 #pragma once
 #include "mount.hpp"
+#include "rotation.hpp"
 
 namespace fly::eyewear {
 // Effective rectilinear focal length for the delivered 1280 by 720 clip.
@@ -28,6 +29,40 @@ inline double setZoom(double ratio, double steps, double aspect) {
 inline double lookGain(double ratio) {
     // Hold centre screen speed per input count below the calibrated FOV.
     return std::min(1., ratio / std::tan(.5 * horizontal));
+}
+
+// Match the delivered horizontal field at the wide stop without altering
+// the stored zoom. Keep the 1 degree inspection stop in either profile.
+inline double captureField(double vertical, double aspect) {
+    double low = std::tan(.5 * narrow), high = std::tan(.5 * wide);
+    double x = std::clamp((focalRatio(vertical, aspect) - low) / (high - low), 0., 1.);
+    return 2. * std::atan(std::lerp(low, std::tan(.5 * horizontal), x) / aspect);
+}
+
+// Residual motion after gyro stabilization. Use simulation time and the
+// actual rotating shaft so pause, a seek and the same pose all agree.
+// Attenuate angular vibration in a narrow field to keep inspection usable.
+inline void motion(Camera &camera, const AirView &craft, double time, unsigned mountId) {
+    if (!craft.visible) {
+        return;
+    }
+    double near = 1. / (1. + craft.clearance / 55.);
+    double buffet = std::min(1.5, std::abs(craft.load - 1.) * .3 + .24 * near + .7 * craft.boost);
+    double sway = mountId == 0 ? 1. : (mountId < 4 ? .70 : .33);
+    double strength = sway * std::min(1., std::tan(.5 * camera.verticalFov) * 4.);
+    double t = time * 2. * pi;
+    double power = std::clamp(craft.power, 0., 1.);
+    double harmonic = .000095 * power * std::sin(craft.frontAngle);
+    double slow = t * .33 + .35 * std::sin(.18 * t);
+    double wing = .00016 + buffet * .00048;
+    V3 residual{.0015 * std::sin(slow) + wing * std::cos(2.93 * t + .5 * std::sin(.69 * t)) +
+                    harmonic,
+                .0013 * std::sin(.58 * t + .6) + wing * std::sin(4.62 * t + .2 * slow),
+                .0011 * std::sin(.81 * slow + .45) +
+                    wing * std::sin(3.71 * t + .7 * std::cos(.83 * t)) - .5 * harmonic};
+    auto rotation = spin(camera.axes.world(residual * strength));
+    auto &b = camera.axes;
+    b = {rotation * b.right, rotation * b.forward, rotation * b.up};
 }
 
 // Estimate relative to the midpoint of the two eyes, in the pilot's head.

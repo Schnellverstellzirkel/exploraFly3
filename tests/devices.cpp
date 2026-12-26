@@ -56,6 +56,7 @@ void shortcuts() {
         {SDL_SCANCODE_F1, &DeviceActions::help},
         {SDL_SCANCODE_F2, &DeviceActions::performance},
         {SDL_SCANCODE_F3, &DeviceActions::telemetry},
+        {SDL_SCANCODE_F4, &DeviceActions::glasses},
         {SDL_SCANCODE_F8, &DeviceActions::hints},
         {SDL_SCANCODE_F6, &DeviceActions::record},
         {SDL_SCANCODE_F7, &DeviceActions::play},

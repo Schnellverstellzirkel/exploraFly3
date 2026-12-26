@@ -14,7 +14,7 @@ struct DeviceSettings {
 
 struct DeviceActions {
     bool quit{}, fullscreen{}, vsync{}, screenshot{}, pause{}, help{}, performance{}, telemetry{};
-    bool hints{};
+    bool glasses{}, hints{};
     bool slower{}, faster{}, step{}, record{}, play{};
     bool reset{}, region{}, camera{}, center{}, forward{}, looking{};
     int mount = -1;               // Direct selection, zero based. -1 leaves the camera unchanged.

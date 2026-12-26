@@ -120,7 +120,8 @@ void exportFlight(const Settings &settings) {
                        .aircraft = &journey.shown,
                        .agl = journey.scene.aircraft.clearance,
                        .timing = &timing,
-                       .hints = settings.hints});
+                       .hints = settings.hints,
+                       .glasses = journey.scene.sensor.glasses});
         }
         if (nv12) {
             packed.record(f.cmd, slot);

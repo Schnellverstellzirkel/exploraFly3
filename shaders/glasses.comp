@@ -1,0 +1,92 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "present.glsl"
+#include "display.glsl"
+// Simulate the delivered SDR signal. All operations happen after the flight
+// history, before the flight deck. A covered last row still reaches barriers.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D history;
+DISPLAY_IMAGE(1) uniform writeonly image2D result;
+layout(push_constant) uniform Reprojection {
+    vec4 worldX,worldY,worldZ;
+    vec4 bodyX,bodyY,bodyZ;
+    vec4 taps,sensor;
+};
+
+vec3 expandColor(vec3 c) {
+    float r=c.x-c.z;
+    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
+}
+
+vec2 apparentMotion(vec2 centre,float depth){
+    if(depth==0.||depth<=-65500.||taps.z>=1.)return vec2(0.);
+    vec4 p=vec4(centre,1.,abs(depth)>=64960.?0.:1./max(.001,abs(depth)));
+    vec3 last=depth<0.?vec3(dot(bodyX,p),dot(bodyY,p),dot(bodyZ,p)):
+                       vec3(dot(worldX,p),dot(worldY,p),dot(worldZ,p));
+    if(last.z<=.01)return vec2(0.);
+    return last.xy/last.z-centre;
+}
+
+vec2 limited(vec2 dis,float limit){
+    return dis*inversesqrt(1.+dot(dis,dis)/(limit*limit));
+}
+
+const vec3 weights=vec3(.2126,.7152,.0722);
+shared vec2 chroma[64];
+shared float a[64],b[64];
+// Four orthonormal cosine modes. A tile contains four independent transforms.
+const float c=.6532814824, s=.2705980501;
+const mat4 basis=mat4(vec4(.5),vec4(c,s,-s,-c),vec4(.5,-.5,-.5,.5),vec4(s,-c,c,-s));
+const mat4 inverseBasis=mat4(vec4(.5,c,.5,s),vec4(.5,s,-.5,-c),vec4(.5,-s,-.5,c),vec4(.5,-c,.5,-s));
+
+void main(){
+    ivec2 dims=imageSize(result);
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 p=min(pixel,dims-1);
+    vec2 centre=vec2(p)+.5;
+    vec2 pitch=1./vec2(dims);
+    vec2 uv=centre*pitch;
+    float depth=texelFetch(history,p,0).w;
+    vec2 v=apparentMotion(centre,depth);
+    // A row near the top belongs to a slightly earlier instant. Model
+    // residual readout after electronic correction, in local pixel units.
+    vec2 row=limited(v*(.5-uv.y)*sensor.z,2.4);
+    vec2 radius=limited(.5*v*sensor.y,3.);
+    vec2 corner=uv*2.-1.;
+    float d=dot(corner,corner);
+    // Retain a small border for stabilization and a weak edge residual.
+    vec2 q=.5+(.5*corner)*(.992-.0014*d)+row*pitch;
+    vec3 signal=textureLod(history,q,0.).rgb;
+    if(dot(radius,radius)>.05){
+        vec2 axis=radius*pitch*.73;
+        signal=.34*signal+.33*(textureLod(history,q-axis,0.).rgb+textureLod(history,q+axis,0.).rgb);
+    }
+    vec3 light=expandColor(signal)*(1.-.058*d);
+    vec3 rgb=displayRGB(light,taps.w,p,sensor.x);
+    float y=dot(weights,rgb);
+    // Exposure latitude, low-light grain and chroma are in delivered code
+    // values. Film noise advances at the source cadence, never the pose.
+    float frame=floor((-1.-sensor.w)*30.);
+    float grain=(dither(centre+vec2(frame*7.,frame*3.))-.5)*(.005+.022*max(0.,.5-y));
+    float luma=clamp(.035+.964*y+grain,0.,1.);
+    int i=int(gl_LocalInvocationIndex);
+    a[i]=luma;
+    chroma[i]=vec2(rgb.b-y,rgb.r-y)*vec2(.5389,.635);
+    barrier();
+    int x=i&3, z=(i>>3)&3;
+    int u=i-x, w=i-z*8;
+    b[i]=dot(vec4(a[u],a[u+1],a[u+2],a[u+3]),basis[x]);
+    int h=i&~9;
+    vec2 cbcr=.25*(chroma[h]+chroma[h+1]+chroma[h+8]+chroma[h+9]);
+    barrier();
+    float coeff=dot(vec4(b[w],b[w+8],b[w+16],b[w+24]),basis[z]);
+    float stepSize=(.005+.0018*float(x+z));
+    a[i]=round(coeff/stepSize)*stepSize;
+    barrier();
+    b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),inverseBasis[z]);
+    barrier();
+    float Y=dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
+    vec2 uv709=round(cbcr*224.)/224.;
+    vec3 code=vec3(Y+1.5748*uv709.y,Y-dot(uv709,vec2(.187324,.468124)),Y+1.8556*uv709.x);
+    if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));
+}

@@ -16,7 +16,7 @@ struct FlightdeckData {
     // Empty status selects the aircraft's current flight mode.
     std::string_view status;
     std::string_view credit = "Survey credits and licences   /   assets/SOURCES.md";
-    bool hints{}, azerty{};
+    bool hints{}, glasses{}, azerty{};
 };
 
 // Independent of render size and temporal history. Create once per device.

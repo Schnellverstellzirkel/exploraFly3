@@ -6,7 +6,9 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler2D hdr;
 layout(binding=1) uniform sampler2D history;
 layout(binding=2,rgba16f) uniform writeonly image2D nextFrame;
+#ifndef HISTORY_ONLY
 DISPLAY_IMAGE(3) uniform writeonly image2D result;
+#endif
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
     vec4 bodyX,bodyY,bodyZ;
@@ -50,7 +52,7 @@ float nearer(float a,float b) {
 
 void main(){
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
-    ivec2 dims=imageSize(result);
+    ivec2 dims=imageSize(nextFrame);
     if(any(greaterThanEqual(pixel,dims)))return;
     vec4 raw=texelFetch(hdr,pixel,0);
     vec3 c=compact(raw.rgb);
@@ -58,7 +60,9 @@ void main(){
     // Depth zero excludes it from both temporal and spatial reuse.
     if(taps.z>=1.||raw.a==0.){
         imageStore(nextFrame,pixel,vec4(c,raw.a));
+#ifndef HISTORY_ONLY
         imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel,sensor.x),1));
+#endif
         return;
     }
     vec2 centre=vec2(pixel)+.5;
@@ -105,5 +109,7 @@ void main(){
         signal=mix(limited,signal,weight);
     }
     imageStore(nextFrame,pixel,vec4(signal,prop?raw.a:depth));
+#ifndef HISTORY_ONLY
     imageStore(result,pixel,vec4(displayRGB(expandColor(signal),taps.w,pixel,sensor.x),1));
+#endif
 }

@@ -7,6 +7,13 @@ int main() {
     double largest = 0;
     for (double aspect : {.5625, .75, 1., 16. / 9., 2.4}) {
         double v = eyewear::setZoom(1., -999., aspect);
+        if (std::abs(eyewear::captureField(v, aspect) - eyewear::field(aspect)) > 1e-10) {
+            throw std::runtime_error("Glasses crop changed across aspect ratios");
+        }
+        auto end = eyewear::setZoom(1., 999., aspect);
+        if (std::abs(eyewear::captureField(end, aspect) - end) > 1.e-10) {
+            throw std::runtime_error("Glasses reduced inspection zoom");
+        }
         auto ratio = [&]() { return eyewear::focalRatio(v, aspect); };
         if (std::abs(2. * std::atan(ratio()) - eyewear::wide) > 1.e-12) {
             throw std::runtime_error("Wrong wide lens stop");
