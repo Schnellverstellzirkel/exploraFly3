@@ -7,12 +7,14 @@ int main() {
     double largest = 0;
     for (double aspect : {.5625, .75, 1., 16. / 9., 2.4}) {
         double v = eyewear::setZoom(1., -999., aspect);
-        if (std::abs(eyewear::captureField(v, aspect) - eyewear::field(aspect)) > 1e-10) {
-            throw std::runtime_error("Glasses crop changed across aspect ratios");
-        }
-        auto end = eyewear::setZoom(1., 999., aspect);
-        if (std::abs(eyewear::captureField(end, aspect) - end) > 1.e-10) {
-            throw std::runtime_error("Glasses reduced inspection zoom");
+        for (double zoom : {v, eyewear::setZoom(1., 999., aspect)}) {
+            Camera c{{}, orientation(.4, .1), zoom};
+            AirView plane{};
+            plane.visible = true;
+            eyewear::motion(c, plane, 2.3, 0);
+            if (c.verticalFov != zoom) {
+                throw std::runtime_error("Glasses changed pilot zoom");
+            }
         }
         auto ratio = [&]() { return eyewear::focalRatio(v, aspect); };
         if (std::abs(2. * std::atan(ratio()) - eyewear::wide) > 1.e-12) {

@@ -1143,9 +1143,9 @@ regional sources in [assets/SOURCES.md](../../assets/SOURCES.md).
 ## Optional glasses footage
 
 F4 selects the delivery profile independently of the aircraft and its
-controls. The cockpit wide stop maps to the measured 62.73° horizontal
-angle. The long stop remains 1°. No zoom setting is lost on a round trip.
-External cameras keep their framing. The head motion is evaluated at the
+controls. The recorded 62.73° horizontal crop is a reference for the
+measurement rig. In play, toggling F4 keeps the same projection at every
+zoom, including the 124° cockpit wide stop. The head motion is evaluated at the
 simulation clock with small residual components coupled to shaft phase,
 boost, clearance and load. A trace uses bit 33 of the sensor word for the
 profile. Locking a measured exposure preserves this bit.

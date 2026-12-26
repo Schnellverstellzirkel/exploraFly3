@@ -369,9 +369,6 @@ void Journey::sample(double fraction) {
     if (view.mount == 4 && lead > 0.) {
         view.rollOffset = chase::advance(view.rollOffset, aircraft.pose, shown.pose, lead);
     }
-    if (a.cockpit && scene.sensor.glasses) {
-        view.verticalFov = eyewear::captureField(view.verticalFov, aspect);
-    }
     scene.camera = observer(field, a, view, stable, surface);
     if (scene.sensor.glasses) {
         eyewear::motion(scene.camera, a, scene.time, view.mount);

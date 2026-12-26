@@ -186,7 +186,7 @@ struct Guide {
             2 * padding + title->height + bodyHeight + 3 * gap + small->height + 2 * ruleWidth;
     }
 
-    void render(Sheet &sheet, Box area, std::string_view credit) const {
+    void render(Sheet &sheet, Box area, std::string_view credit, bool glasses) const {
         Box page = sheet.inset({area.x + (area.w - boxWidth) / 2, area.y + (area.h - boxHeight) / 2,
                                 boxWidth, boxHeight},
                                padding, padding);
@@ -207,7 +207,12 @@ struct Guide {
                 } else {
                     auto line = b.top(body->height);
                     sheet.write(line.left(keys), *body, entry.key, silver);
-                    sheet.write(line, *body, entry.action);
+                    if (entry.key == "F4") {
+                        sheet.write(line, *body, glasses ? "Glasses [ON]" : "Glasses [OFF]",
+                                    glasses ? mint : white);
+                    } else {
+                        sheet.write(line, *body, entry.action);
+                    }
                 }
             }
             sheet.put(b);
@@ -436,26 +441,29 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
                 return resizeHint();
             }
         }
-        page.render(sheet, available, credit);
+        page.render(sheet, available, credit, input.glasses);
     }
     if (compactGuide && !sheet.count) {
         // Keep the entire corner clear of the centred instruments, even on a
         // narrow window. Glyph strips have no panel, padding or background.
         const auto &face = type.atMost(std::clamp((h + 54) / 108, 8, 14));
-        std::string_view lines[] = {
-            input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw" : "W/S Pitch   A/D Roll   Q/E Yaw",
-            "PgUp/Dn Throttle   Shift Boost   Space Brake",
-            "G Glide   L Level   H Assist   R Reset   Tab Region",
-            "C Cockpit / Chase   1-6 Mounts   Right click Look",
-            "Wheel Zoom   Middle click Center",
-            "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
-            "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
-            input.glasses ? "F4 Glasses on   F8 Hide   F1 Help   Esc Quit"
-                          : "F4 Glasses off   F8 Hide   F1 Help   Esc Quit"};
+        std::string_view lines[] = {input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw"
+                                                 : "W/S Pitch   A/D Roll   Q/E Yaw",
+                                    "PgUp/Dn Throttle   Shift Boost   Space Brake",
+                                    "G Glide   L Level   H Assist   R Reset   Tab Region",
+                                    "C Cockpit / Chase   1-6 Mounts   Right click Look",
+                                    "Wheel Zoom   Middle click Center",
+                                    "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
+                                    "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
+                                    "F8 Hide   F1 Help   Esc Quit"};
+        const auto &indicator = type.atMost(face.cap + 2);
+        std::string_view state =
+            input.glasses ? " GLASSES  ON   ·   F4 Toggle " : " GLASSES  OFF   ·   F4 Toggle ";
+        int badge = indicator.width(state);
         int rightEdge = w - edge;
         int lineHeight = face.height + std::max(0, face.cap / 8);
-        int y = h - edge - int(std::size(lines)) * lineHeight;
-        int width = 0;
+        int y = h - edge - int(std::size(lines)) * lineHeight - indicator.height - 4;
+        int width = badge;
         for (auto line : lines) {
             width = std::max(width, face.width(line));
         }
@@ -473,6 +481,8 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
                 }
                 y += lineHeight;
             }
+            sheet.write({rightEdge - badge, y + 4, badge, indicator.height}, indicator, state,
+                        input.glasses ? mint : white);
         }
     }
     if (input.help || compactGuide) {

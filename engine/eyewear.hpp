@@ -31,14 +31,6 @@ inline double lookGain(double ratio) {
     return std::min(1., ratio / std::tan(.5 * horizontal));
 }
 
-// Match the delivered horizontal field at the wide stop without altering
-// the stored zoom. Keep the 1 degree inspection stop in either profile.
-inline double captureField(double vertical, double aspect) {
-    double low = std::tan(.5 * narrow), high = std::tan(.5 * wide);
-    double x = std::clamp((focalRatio(vertical, aspect) - low) / (high - low), 0., 1.);
-    return 2. * std::atan(std::lerp(low, std::tan(.5 * horizontal), x) / aspect);
-}
-
 // Residual motion after gyro stabilization. Use simulation time and the
 // actual rotating shaft so pause, a seek and the same pose all agree.
 // Attenuate angular vibration in a narrow field to keep inspection usable.
