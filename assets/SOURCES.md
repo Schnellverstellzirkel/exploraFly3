@@ -200,6 +200,15 @@ the elevation of the centreline where available, with terrain grids from
 ground survey. The vertical fit, shoulder blending and terrain changes are
 approximations for flight. Source notices above apply to these derivatives.
 
+The 2.5 m residual surveys in `olden.crag.zst` and `fjord.crag.zst` are
+adapted from the [Høydedata DTM service](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
+by [© Kartverket](https://www.kartverket.no/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The 26 December
+2026 exports were resampled, masked against roads and water, decomposed
+into bands, constrained to the game's control heights and quantized.
+The [extraction procedure](../research/geology/README.md) lists the sites.
+The reconstructed relief is for fictional flight only.
+
 ## Iceland
 
 Adapted from [ÍslandsDEM v1.0, 10 m](https://ftp.natt.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn93_zmasl.tif)

@@ -725,3 +725,42 @@ The additional near layers cost more than the broad flight rerender.
 Other work shared the GPU. The prior run had heavy outliers and the
 timings do not establish an overall frame-rate change. In particular,
 small differences on the flight path are within load variation.
+## Resolving an outcrop between survey vertices
+
+See the [source notices](../../assets/SOURCES.md) for all terrain data.
+The procedure follows the height and registration conventions in section 2.
+Generate the `.base` inputs with the [road input step](../lanes/README.md)
+and finalize the road pages first. Run `python3 research/geology/outcrop.py`
+to download or reuse seven 4 km squares and generate two assets under
+`.cache/relief/rock/`. Use `--out assets` to replace the runtime pair.
+The script names each export and specifies southwest sample positions
+relative to the centres above. A 2.5 m grid spacing says nothing about
+the source point density, which varies considerably on cliffs.
+
+A high residual at a rocky frame edge is not necessarily a rock. One
+Vatn return was 852 m lower than bilinear interpolation of the same
+survey at the four enclosing anchors. Reject those dropouts and their
+neighbourhoods. Fade confidence over 70 m at export boundaries, near
+water and developed ground, and where the coarse surveys disagree.
+Subtract the 10 m interpolant of the fine survey before applying it
+to the game's 10 m control net. Limit edge vertices to the interval
+between their two ends. This keeps both adjacent cells inside their
+original vertical bounds, even as the mesh collapses. It also clips
+isolated spires and cannot represent an overhang.
+
+| Site | Samples at full confidence, excluding anchors | p95 linear (m) | p95 reconstructed (m) |
+| --- | ---: | ---: | ---: |
+| oldwest | 1,885,555 | 2.29 | 0.70 |
+| oldcap | 2,100,610 | 1.81 | 0.58 |
+| oldice | 1,771,075 | 1.82 | 0.59 |
+| steep | 1,426,037 | 2.16 | 0.69 |
+| vatn | 1,867,139 | 1.23 | 0.44 |
+| rime | 1,618,931 | 1.50 | 0.53 |
+| geir | 926,902 | 2.54 | 0.77 |
+
+These are absolute errors against the input raster on the uncollapsed
+lattice. They measure reconstruction loss. The previous renderer also
+had procedural relief, and the same raster is used in the fit. Each
+group of 16 × 16 controls uses the existing sparse terrain page layout.
+There are 57,543 extra pages, 28.1 MiB resident and 13.4 MiB compressed.
+Beyond these sites rendering and collision retain the procedural field.
