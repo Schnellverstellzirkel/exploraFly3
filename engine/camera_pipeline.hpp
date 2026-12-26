@@ -5,6 +5,8 @@
 namespace fly {
 // Shared by survey flights and reconstructed camera paths. Both supply the
 // same radiance and signed axial depth, independent of how surfaces are drawn.
+enum class Projection { wide, rectified };
+
 struct CameraPipeline {
     Image hdr, final;
     Optics optics;
@@ -27,6 +29,6 @@ struct CameraPipeline {
     void allocateSensor(const Gpu &gpu, VkExtent2D size);
     void createOptics(const Gpu &gpu);
     void resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal, bool glasses,
-                 const Pass &display, Frame *timer);
+                 const Pass &display, Frame *timer, Projection projection = Projection::wide);
 };
 } // namespace fly

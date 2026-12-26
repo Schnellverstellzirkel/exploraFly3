@@ -27,7 +27,7 @@ void CameraPipeline::createOptics(const Gpu &gpu) {
 }
 
 void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal, bool glasses,
-                             const Pass &display, Frame *timer) {
+                             const Pass &display, Frame *timer, Projection projection) {
     auto size = hdr.extent;
     auto run = [](VkCommandBuffer commands, VkExtent2D dims) {
         vkCmdDispatch(commands, (dims.width + 7) / 8, (dims.height + 7) / 8, 1);
@@ -50,6 +50,10 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             // Reuse the resolved history without ever feeding artifacts back.
             optics.history[index].transition(cmd, sampled);
             auto parameters = optics.sampling.data;
+            // Resolve has already consumed the jitter. These two components
+            // describe the delivered lens for the subsequent recording pass.
+            parameters.filter.x = projection == Projection::wide ? 1.f : 0.f;
+            parameters.filter.y = 0.f;
             if (!predicting) {
                 parameters.filter.z = 1.f;
             }

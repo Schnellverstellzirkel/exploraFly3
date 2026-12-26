@@ -51,7 +51,7 @@ void main(){
     // frame bend gently around a wide, uncorrected action-camera lens.
     vec2 corner=uv*2.-1.;
     float d=dot(corner,corner);
-    vec2 q=.5+.5*corner*(.90+.04*d+.005*d*d);
+    vec2 q=.5+.5*corner*(1.+taps.x*(-.10+.04*d+.005*d*d));
     ivec2 sourceSize=textureSize(history,0);
     vec2 source=q*vec2(sourceSize);
     float depth=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0).w;
@@ -67,7 +67,7 @@ void main(){
     vec2 a1=vec2(footprint.x,-footprint.y)-axis;
     vec3 signal=.25*(textureLod(history,q+a0,0.).rgb+textureLod(history,q-a0,0.).rgb
                     +textureLod(history,q+a1,0.).rgb+textureLod(history,q-a1,0.).rgb);
-    vec3 light=expandColor(signal)*(1.-.135*d);
+    vec3 light=expandColor(signal)*(1.-(.09+.045*taps.x)*d);
     // Raise the low end of the small camera's response independently
     // of shutter priority. Use a single luminance slope for all channels.
     // The toe reaches true black and the gain tends to one in highlights.
