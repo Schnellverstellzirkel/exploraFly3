@@ -13,8 +13,11 @@ namespace fly {
 constexpr std::array<std::string_view, 6> mounts{"cockpit",   "fin",   "port",
                                                  "starboard", "chase", "orbit"};
 
+enum class StartMap { menu, fjords, airfield };
+
 struct Settings {
     VkExtent2D size{1440, 810};
+    StartMap map = StartMap::menu;
     uint32_t route = 0, mount = 4;
     bool single{}, fullscreen{}, sync{}, mute{}, help{}, profile{}, instruments{}, nvenc{};
     bool glasses{}, hints{}, hideHints{};

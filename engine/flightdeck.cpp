@@ -38,7 +38,8 @@ void Flightdeck::create(const Gpu &gpu, const Image &final) {
 }
 
 bool Flightdeck::draw(Frame &frame, const Image &final, const FlightdeckData &input) {
-    if (!input.help && !input.performance && !input.telemetry && !input.hints) {
+    if (input.menuSelection < 0 && !input.help && !input.performance && !input.telemetry &&
+        !input.hints) {
         return false;
     }
     if (!state || frame.inFlight || frame.index >= framesInFlight) {

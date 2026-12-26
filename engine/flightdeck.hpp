@@ -1,5 +1,6 @@
 #pragma once
 #include "frames.hpp"
+#include <array>
 #include <limits>
 #include <memory>
 #include <string_view>
@@ -7,6 +8,14 @@
 namespace fly {
 struct Airframe;
 class Telemetry;
+
+struct MenuBox {
+    int x{}, y{}, w{}, h{};
+
+    bool contains(int px, int py) const {
+        return px >= x && px < x + w && py >= y && py < y + h;
+    }
+};
 
 struct FlightdeckData {
     bool help{}, performance{}, telemetry{};
@@ -17,6 +26,9 @@ struct FlightdeckData {
     std::string_view status;
     std::string_view credit = "Survey credits and licences   /   assets/SOURCES.md";
     bool hints{}, glasses{}, azerty{};
+    int menuSelection = -1; // 0 = Fjords & World, 1 = Kerrville Airfield, -1 = off
+    bool airfieldMode{};
+    std::string_view menuStatus;
 };
 
 // Independent of render size and temporal history. Create once per device.
@@ -27,6 +39,7 @@ class Flightdeck {
     ~Flightdeck();
     void create(const Gpu &gpu, const Image &final);
     bool draw(Frame &frame, const Image &final, const FlightdeckData &data);
+    static std::array<MenuBox, 2> menuCards(VkExtent2D size);
 
   private:
     struct State;

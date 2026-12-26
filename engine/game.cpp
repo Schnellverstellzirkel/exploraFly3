@@ -1,4 +1,5 @@
 #include "version.hpp"
+#include "approach.hpp"
 #include "audio.hpp"
 #include "devices.hpp"
 #include "flightdeck.hpp"
@@ -6,9 +7,12 @@
 #include "journey.hpp"
 #include "png.hpp"
 #include "resident_resize.hpp"
+#include "rotation.hpp"
 #include "telemetry.hpp"
+#include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
@@ -20,10 +24,10 @@ using Speed = Timeline::Speed;
 using namespace std::string_view_literals;
 
 void usage() {
-    puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4\n"
-         "./fly [--route 1] [--mount chase] [--size 1440x810] [--single] [--ev 0]\n"
-         "      [--fullscreen] [--vsync] [--mute] [--hud] [--stats] [--controls] [--glasses] [--hints | "
-         "--no-hints]\n"
+    puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4 & Kerrville KERV Rwy 12\n"
+         "./fly [--menu | --fjords | --airfield] [--route 1] [--mount chase] [--size 1440x810]\n"
+         "      [--single] [--ev 0] [--fullscreen] [--vsync] [--mute] [--hud] [--stats]\n"
+         "      [--controls] [--glasses] [--hints | --no-hints]\n"
          "      [--record flight.eft | --replay flight.eft] [--frames n]\n"
          "./fly --capture photo.png [--start seconds] [options]\n"
          "./fly --film video.mp4|master.mkv [--seconds 6] [--fps 60] [--nvenc] [--start seconds]\n"
@@ -33,7 +37,7 @@ void usage() {
     for (const auto &r : itinerary::routes) {
         printf("   %d  %.*s\n", ++i, int(r.name.size()), r.name.data());
     }
-    puts("F1 shows the flight controls. Esc closes the game.");
+    puts("M opens the map menu. F1 shows the flight controls. Esc closes the game.");
 }
 
 template <class T> T number(std::string_view s, T low, T high) {
@@ -62,8 +66,15 @@ Settings arguments(int argc, char **argv) {
         if (arg == "--help" || arg == "-h") {
             usage();
             std::exit(0);
+        } else if (arg == "--menu") {
+            s.map = StartMap::menu;
+        } else if (arg == "--fjords") {
+            s.map = StartMap::fjords;
+        } else if (arg == "--airfield") {
+            s.map = StartMap::airfield;
         } else if (arg == "--route") {
             s.route = number<unsigned>(next(), 1, itinerary::routes.size()) - 1;
+            s.map = StartMap::fjords;
         } else if (arg == "--mount") {
             auto name = next();
             auto pos = std::find(mounts.begin(), mounts.end(), name);
@@ -137,6 +148,11 @@ Settings arguments(int argc, char **argv) {
     if (Timeline::hz % s.rate) {
         throw std::invalid_argument("Film FPS must divide 240");
     }
+    if (s.offline() || !s.replay.empty() || !s.record.empty() || s.frames) {
+        if (s.map == StartMap::menu) {
+            s.map = StartMap::fjords;
+        }
+    }
     return s;
 }
 
@@ -147,14 +163,348 @@ std::string fileName(const char *type) {
     return "work/runs/wyvern-" + std::to_string(stamp.count()) + type;
 }
 
-void flyLive(Settings settings) {
+std::string airfieldFileName(const char *type) {
+    std::filesystem::create_directories("work/runs");
+    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch());
+    return "work/runs/kerrville-" + std::to_string(stamp.count()) + type;
+}
+
+bool isWindowClose(const SDL_Event &event, SDL_Window *window) {
+    return event.type == SDL_QUIT ||
+           (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
+            event.window.windowID == SDL_GetWindowID(window));
+}
+
+StartMap showMenu(Host &host, Flightdeck &deck, Settings &settings, int &selection) {
+    SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_ShowCursor(SDL_ENABLE);
+    SDL_SetWindowTitle(host.window, "ExploraFly3 " EXPLORAFLY_VERSION "    /    Select Map");
+    std::optional<Image> canvas;
+    VkExtent2D canvasSize{};
+    auto ensureCanvas = [&](VkExtent2D extent) {
+        if (canvas && canvasSize.width == extent.width && canvasSize.height == extent.height) {
+            return;
+        }
+        host.drain();
+        canvas.reset();
+        canvas.emplace();
+        canvas->create(host.gpu, extent, VK_FORMAT_R8G8B8A8_UNORM,
+                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                           VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        canvasSize = extent;
+    };
+    auto drawMenuFrame = [&](std::string_view statusText) -> bool {
+        auto f = host.acquire(false);
+        if (!f) {
+            return false;
+        }
+        ensureCanvas(host.extent);
+        f->begin();
+        Use clearDst{VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                     VK_ACCESS_2_TRANSFER_WRITE_BIT};
+        canvas->transition(f->cmd, clearDst);
+        VkClearColorValue bg{{0.025f, 0.039f, 0.056f, 1.0f}};
+        vkCmdClearColorImage(f->cmd, canvas->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &bg, 1,
+                             &canvas->range);
+        canvas->transition(f->cmd, storeOnly);
+        FlightdeckData overlay{.menuSelection = selection, .menuStatus = statusText};
+        deck.draw(*f, *canvas, overlay);
+        host.present(*canvas);
+        return true;
+    };
+    auto toDrawable = [&](int mx, int my) -> std::pair<int, int> {
+        int ww = 1, wh = 1;
+        SDL_GetWindowSize(host.window, &ww, &wh);
+        int px = int(std::llround(double(mx) * double(host.extent.width) / std::max(1, ww)));
+        int py = int(std::llround(double(my) * double(host.extent.height) / std::max(1, wh)));
+        return {px, py};
+    };
+    StartMap chosen = StartMap::menu;
+    bool quit = false;
+    while (!quit && chosen == StartMap::menu) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            host.handle(event);
+            if (isWindowClose(event, host.window)) {
+                quit = true;
+            } else if (event.type == SDL_MOUSEMOTION) {
+                auto [px, py] = toDrawable(event.motion.x, event.motion.y);
+                auto cards = Flightdeck::menuCards(host.extent);
+                for (int i = 0; i < 2; ++i) {
+                    if (cards[i].contains(px, py)) {
+                        selection = i;
+                    }
+                }
+            } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
+                auto [px, py] = toDrawable(event.button.x, event.button.y);
+                auto cards = Flightdeck::menuCards(host.extent);
+                if (cards[0].contains(px, py)) {
+                    selection = 0;
+                    chosen = StartMap::fjords;
+                } else if (cards[1].contains(px, py)) {
+                    selection = 1;
+                    chosen = StartMap::airfield;
+                }
+            } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                auto sc = event.key.keysym.scancode;
+                if (sc == SDL_SCANCODE_ESCAPE) {
+                    quit = true;
+                } else if (sc == SDL_SCANCODE_1 || sc == SDL_SCANCODE_KP_1) {
+                    selection = 0;
+                    chosen = StartMap::fjords;
+                } else if (sc == SDL_SCANCODE_2 || sc == SDL_SCANCODE_KP_2) {
+                    selection = 1;
+                    chosen = StartMap::airfield;
+                } else if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_W ||
+                           sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_S ||
+                           sc == SDL_SCANCODE_TAB) {
+                    selection ^= 1;
+                } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                           sc == SDL_SCANCODE_SPACE) {
+                    chosen = selection == 0 ? StartMap::fjords : StartMap::airfield;
+                } else if (sc == SDL_SCANCODE_F11) {
+                    host.setFullscreen(!host.fullscreen());
+                } else if (sc == SDL_SCANCODE_V) {
+                    host.setVsync(!host.vsync());
+                }
+            } else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                auto btn = event.cbutton.button;
+                if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP || btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
+                    selection ^= 1;
+                } else if (btn == SDL_CONTROLLER_BUTTON_A) {
+                    chosen = selection == 0 ? StartMap::fjords : StartMap::airfield;
+                } else if (btn == SDL_CONTROLLER_BUTTON_B) {
+                    quit = true;
+                }
+            }
+        }
+        if (quit) {
+            break;
+        }
+        if (host.minimized()) {
+            SDL_WaitEventTimeout(nullptr, 60);
+            continue;
+        }
+        std::string_view loading = chosen == StartMap::fjords
+                                       ? "Loading Fjords & World (Westland Wyvern S.4)..."
+                                   : chosen == StartMap::airfield
+                                       ? "Loading Kerrville Airfield (KERV Rwy 12)..."
+                                       : "";
+        drawMenuFrame(loading);
+        if (chosen == StartMap::menu) {
+            SDL_Delay(12);
+        }
+    }
+    host.drain();
+    settings.size = host.extent;
+    return quit ? StartMap::menu : chosen;
+}
+
+bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     auto start = Clock::now();
+    SDL_SetWindowTitle(host.window,
+                       "ExploraFly3 " EXPLORAFLY_VERSION "    /    Kerrville KERV Rwy 12 (AA-5 Traveler)");
+    SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_ShowCursor(SDL_ENABLE);
+    std::optional<CameraPipeline> imager;
+    std::optional<Approach> approach;
+    auto buildScene = [&](VkExtent2D extent) {
+        host.drain();
+        approach.reset();
+        imager.reset();
+        imager.emplace();
+        approach.emplace();
+        imager->allocateSensor(host.gpu, extent);
+        imager->createOptics(host.gpu);
+        approach->create(host.gpu, *imager);
+        settings.size = extent;
+    };
+    buildScene(host.extent);
+    Telemetry stats;
+    double elapsed = settings.start > 0. ? std::fmod(settings.start, Approach::length) : 0.;
+    bool paused = false;
+    bool glasses = true;
+    double rate = 1.;
+    bool freeLook = false;
+    double yawOffset = 0., pitchOffset = 0.;
+    double zoomScale = 1.;
+    unsigned submitted = 0;
+    bool quit = false, openMenu = false;
+    auto lastTick = Clock::now();
+    printf("Kerrville Airfield ready in %.2f s · %ux%u · F4 glasses · Space pause · M menu · Esc quit\n",
+           std::chrono::duration<double>(lastTick - start).count(), settings.size.width,
+           settings.size.height);
+    fflush(stdout);
+    auto setLook = [&](bool on) {
+        freeLook = on;
+        SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
+        if (!on) {
+            yawOffset = 0.;
+            pitchOffset = 0.;
+        }
+    };
+    while (!quit && !openMenu && (!settings.frames || submitted < settings.frames)) {
+        bool screenshot = false;
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            host.handle(event);
+            if (isWindowClose(event, host.window)) {
+                quit = true;
+            } else if (event.type == SDL_MOUSEMOTION && freeLook) {
+                yawOffset = std::clamp(yawOffset + event.motion.xrel * 0.0022 / zoomScale, -1.1, 1.1);
+                pitchOffset =
+                    std::clamp(pitchOffset - event.motion.yrel * 0.0022 / zoomScale, -0.75, 0.75);
+            } else if (event.type == SDL_MOUSEBUTTONDOWN) {
+                if (event.button.button == SDL_BUTTON_RIGHT) {
+                    setLook(!freeLook);
+                } else if (event.button.button == SDL_BUTTON_MIDDLE) {
+                    setLook(false);
+                    zoomScale = 1.;
+                }
+            } else if (event.type == SDL_MOUSEWHEEL) {
+                if (event.wheel.y != 0) {
+                    zoomScale = std::clamp(zoomScale * std::pow(1.18, event.wheel.y), 0.55, 6.0);
+                }
+            } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                auto sc = event.key.keysym.scancode;
+                if (sc == SDL_SCANCODE_ESCAPE) {
+                    quit = true;
+                } else if (sc == SDL_SCANCODE_M) {
+                    openMenu = true;
+                } else if (sc == SDL_SCANCODE_F4) {
+                    glasses = !glasses;
+                } else if (sc == SDL_SCANCODE_F2) {
+                    settings.profile = !settings.profile;
+                } else if (sc == SDL_SCANCODE_F5) {
+                    screenshot = true;
+                } else if (sc == SDL_SCANCODE_F8) {
+                    settings.hideHints = !settings.hideHints;
+                } else if (sc == SDL_SCANCODE_F11) {
+                    host.setFullscreen(!host.fullscreen());
+                } else if (sc == SDL_SCANCODE_V) {
+                    host.setVsync(!host.vsync());
+                } else if (sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_P) {
+                    paused = !paused;
+                } else if (sc == SDL_SCANCODE_R) {
+                    elapsed = 0.;
+                    paused = false;
+                    setLook(false);
+                    zoomScale = 1.;
+                } else if (sc == SDL_SCANCODE_LEFT) {
+                    elapsed = std::clamp(elapsed - 1.0, 0., Approach::length - 1. / 30.);
+                } else if (sc == SDL_SCANCODE_RIGHT) {
+                    elapsed = std::clamp(elapsed + 1.0, 0., Approach::length - 1. / 30.);
+                } else if (sc == SDL_SCANCODE_COMMA) {
+                    paused = true;
+                    elapsed = std::clamp(elapsed - 1. / 30., 0., Approach::length - 1. / 30.);
+                } else if (sc == SDL_SCANCODE_PERIOD) {
+                    paused = true;
+                    elapsed = std::clamp(elapsed + 1. / 30., 0., Approach::length - 1. / 30.);
+                } else if (sc == SDL_SCANCODE_LEFTBRACKET || sc == SDL_SCANCODE_MINUS) {
+                    rate = std::max(0.25, rate * 0.5);
+                } else if (sc == SDL_SCANCODE_RIGHTBRACKET || sc == SDL_SCANCODE_EQUALS) {
+                    rate = std::min(4.0, rate * 2.0);
+                } else if (sc == SDL_SCANCODE_1) {
+                    elapsed = 0.;
+                } else if (sc == SDL_SCANCODE_2) {
+                    elapsed = 6.;
+                } else if (sc == SDL_SCANCODE_3) {
+                    elapsed = 13.;
+                } else if (sc == SDL_SCANCODE_4) {
+                    elapsed = 19.;
+                } else if (sc == SDL_SCANCODE_5) {
+                    elapsed = 24.;
+                }
+            }
+        }
+        if (quit || openMenu) {
+            break;
+        }
+        if (host.minimized()) {
+            SDL_WaitEventTimeout(nullptr, 60);
+            lastTick = Clock::now();
+            continue;
+        }
+        auto f = host.acquire(!screenshot);
+        if (!f) {
+            continue;
+        }
+        if (settings.size.width != host.extent.width ||
+            settings.size.height != host.extent.height) {
+            buildScene(host.extent);
+        }
+        auto now = Clock::now();
+        auto dtNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now - lastTick).count();
+        lastTick = now;
+        if (submitted && dtNs > 0) {
+            stats.push(dtNs * 1.e-6, &f->report);
+        }
+        if (!paused && host.focused()) {
+            elapsed += dtNs * 1.e-9 * rate;
+            if (elapsed >= Approach::length) {
+                elapsed = std::fmod(elapsed, Approach::length);
+            }
+        }
+        auto view = approach->sample(elapsed);
+        if (yawOffset != 0. || pitchOffset != 0.) {
+            auto turn = spin({0., 0., -yawOffset}) * spin({pitchOffset, 0., 0.});
+            auto &ax = view.camera.axes;
+            auto localAxes = turn.axes();
+            ax = {ax.world(localAxes.right), ax.world(localAxes.forward), ax.world(localAxes.up)};
+        }
+        if (zoomScale != 1.) {
+            view.camera.verticalFov =
+                2. * std::atan(std::tan(view.camera.verticalFov * .5) / zoomScale);
+        }
+        if (screenshot) {
+            f->screen.view = VK_NULL_HANDLE;
+        }
+        f->begin();
+        approach->record(*f, *imager, view, elapsed, glasses);
+        FlightdeckData overlay{.performance = settings.profile,
+                               .timing = &stats,
+                               .hints = !settings.hideHints,
+                               .glasses = glasses,
+                               .airfieldMode = true};
+        if (!screenshot && deck.draw(*f, imager->final, overlay)) {
+            f->mark("overlays");
+        }
+        Buffer png;
+        if (screenshot) {
+            png.create(host.gpu, 4ull * settings.size.width * settings.size.height,
+                       VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+            imager->final.readback(f->cmd, png);
+        }
+        host.present(imager->final);
+        ++submitted;
+        if (screenshot) {
+            auto file = airfieldFileName(".png");
+            f->wait();
+            savePng(file.c_str(), settings.size, png);
+            printf("Saved %s\n", file.c_str());
+            lastTick = Clock::now();
+        }
+        if (!host.focused()) {
+            SDL_WaitEventTimeout(nullptr, 30);
+        }
+    }
+    setLook(false);
+    host.drain();
+    auto report = stats.stats();
+    if (report.samples) {
+        printf("Kerrville · Wall ms median %.3f p99 %.3f · GPU mean %.3f ms · %u intervals\n",
+               report.p50, report.p99, stats.gpu().mean(), report.samples);
+    }
+    return openMenu;
+}
+
+bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
+    auto start = Clock::now();
+    SDL_SetWindowTitle(host.window,
+                       "ExploraFly3 " EXPLORAFLY_VERSION "    /    Westland Wyvern S.4");
     Terrain field;
     loadWorld(field, settings);
-    Host host;
-    host.open("ExploraFly3 " EXPLORAFLY_VERSION "    /    Westland Wyvern S.4",
-              int(settings.size.width), int(settings.size.height), settings.fullscreen,
-              settings.sync, true);
     if (host.extent.width && host.extent.height) {
         settings.size = host.extent;
     }
@@ -163,8 +513,6 @@ void flyLive(Settings settings) {
     Renderer renderer;
     renderer.create(host.gpu, field, settings.size);
     trip.surface.lakes = &renderer.contactLakes;
-    Flightdeck deck;
-    deck.create(host.gpu, renderer.final);
     Audio audio;
     bool enabled = !settings.mute && audio.open();
     if (!settings.mute && !enabled) {
@@ -172,7 +520,6 @@ void flyLive(Settings settings) {
     }
     Telemetry stats;
     Timeline timeline;
-    HostDrain drain{host};
     std::string last = settings.record;
     auto stopRecording = [&] {
         if (trip.recording) {
@@ -183,11 +530,11 @@ void flyLive(Settings settings) {
     bool paused = false;
     Speed speed = Speed::normal;
     auto lastTick = Clock::now();
-    printf("Ready in %.2f s · %ux%u · %.*s · F1 controls · F2 timings · Esc quit\n",
+    printf("Ready in %.2f s · %ux%u · %.*s · M menu · F1 controls · F2 timings · Esc quit\n",
            std::chrono::duration<double>(lastTick - start).count(), settings.size.width,
            settings.size.height, int(trip.location().size()), trip.location().data());
     fflush(stdout);
-    bool quit = false;
+    bool quit = false, openMenu = false;
     bool azerty = SDL_GetKeyFromScancode(SDL_SCANCODE_A) == SDLK_q;
     auto events = [&] {
         devices.liveView(!trip.player);
@@ -196,16 +543,18 @@ void flyLive(Settings settings) {
             if (event.type == SDL_KEYMAPCHANGED) {
                 azerty = SDL_GetKeyFromScancode(SDL_SCANCODE_A) == SDLK_q;
             }
+            if (event.type == SDL_KEYDOWN && !event.key.repeat &&
+                event.key.keysym.scancode == SDL_SCANCODE_M) {
+                openMenu = true;
+            }
             host.handle(event);
             devices.handle(event);
-            quit |= event.type == SDL_QUIT ||
-                    (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
-                     event.window.windowID == SDL_GetWindowID(host.window));
+            quit |= isWindowClose(event, host.window);
         }
     };
-    while (!quit && (!settings.frames || submitted < settings.frames)) {
+    while (!quit && !openMenu && (!settings.frames || submitted < settings.frames)) {
         events();
-        if (quit) {
+        if (quit || openMenu) {
             break;
         }
         if (host.minimized()) {
@@ -231,7 +580,7 @@ void flyLive(Settings settings) {
             stats.push(dt * 1.e-6, &f->report);
         }
         auto action = devices.frame(dt * 1.e-9, host.focused());
-        if (quit || action.quit) {
+        if (quit || openMenu || action.quit) {
             break;
         }
         if (action.fullscreen) {
@@ -391,6 +740,43 @@ void flyLive(Settings settings) {
     if (report.samples) {
         printf("Wall ms median %.3f p99 %.3f max %.3f · GPU mean %.3f ms · %u intervals\n",
                report.p50, report.p99, report.peak, stats.gpu().mean(), report.samples);
+    }
+    return openMenu;
+}
+
+void flyLive(Settings settings) {
+    Host host;
+    host.open("ExploraFly3 " EXPLORAFLY_VERSION "    /    Select Map",
+              int(settings.size.width), int(settings.size.height), settings.fullscreen,
+              settings.sync, true);
+    if (host.extent.width && host.extent.height) {
+        settings.size = host.extent;
+    }
+    HostDrain drain{host};
+    Image seed;
+    seed.create(host.gpu, {64, 64}, VK_FORMAT_R8G8B8A8_UNORM,
+                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    Flightdeck deck;
+    deck.create(host.gpu, seed);
+    int selection = settings.map == StartMap::airfield ? 1 : 0;
+    StartMap active = settings.map;
+    while (true) {
+        if (active == StartMap::menu) {
+            active = showMenu(host, deck, settings, selection);
+            if (active == StartMap::menu) {
+                break;
+            }
+        }
+        bool backToMenu = false;
+        if (active == StartMap::fjords) {
+            backToMenu = runFjords(host, deck, settings);
+        } else {
+            backToMenu = runAirfield(host, deck, settings);
+        }
+        if (!backToMenu || settings.frames) {
+            break;
+        }
+        active = StartMap::menu;
     }
 }
 } // namespace

@@ -364,11 +364,86 @@ Instruments read(const FlightdeckData &input) {
 
 uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const FlightdeckData &input,
                 GuideCache *cache) {
-    if ((!input.help && !input.performance && !input.telemetry && !input.hints) ||
+    if ((input.menuSelection < 0 && !input.help && !input.performance && !input.telemetry &&
+         !input.hints) ||
         size.width < 64 || size.height < 32 || size.width > 65535 || size.height > 65535) {
         return 0;
     }
     int w = int(size.width), h = int(size.height);
+    if (input.menuSelection >= 0) {
+        if (cache) {
+            cache->pieces = 0;
+        }
+        Sheet sheet{out, type};
+        auto cards = Flightdeck::menuCards(size);
+        const int cardW = cards[0].w;
+        const int x0 = cards[0].x;
+        const auto &hero = type.atMost(std::clamp(h / 22, 16, 32));
+        const auto &sub = type.atMost(std::clamp(h / 46, 10, 18));
+        const auto &cardTitle = type.atMost(std::clamp(h / 34, 13, 22));
+        const auto &cardBody = type.atMost(std::clamp(h / 54, 10, 15));
+        const auto &cardMeta = type.atMost(std::clamp(h / 60, 9, 13));
+        const int gap = std::max(10, cards[1].y - (cards[0].y + cards[0].h));
+        const int headH = hero.height + sub.height + 10;
+        const int headY = std::max(12, cards[0].y - headH - gap);
+        if (headY + headH <= cards[0].y) {
+            Box header{x0, headY, cardW, headH};
+            sheet.write(header.top(hero.height), hero, "EXPLORAFLY3", white, left);
+            sheet.put(header.top(6));
+            sheet.write(header.top(sub.height), sub, "SELECT A MAP TO FLY", mint, left);
+        }
+        struct Entry {
+            std::string_view key, title, line1, line2;
+        };
+        const Entry entries[2] = {
+            {"1", "FJORDS & WORLD   ·   WESTLAND WYVERN S.4",
+             "Norwegian fjords, Isle of Skye, Namib dunes, Utah canyons & Icelandic glaciers",
+             "Free flight · Mach 3 boost (Shift) · F4 Meta Glasses · 12 air starts (Tab)"},
+            {"2", "KERRVILLE AIRFIELD   ·   KERV RWY 12 (AA-5 TRAVELER)",
+             "Texas Hill Country 3DEP terrain + NAIP airfield · Calibrated approach & landing",
+             "Live F4 Glasses / Clean toggle · Pause & scrub (Space / Arrows) · Free look (RMB)"},
+        };
+        for (int i = 0; i < 2; ++i) {
+            bool active = input.menuSelection == i;
+            Box card{cards[i].x, cards[i].y, cards[i].w, cards[i].h};
+            const int accentW = active ? 8 : 4;
+            sheet.put(card.left(accentW), solid, active ? mint : rule);
+            const int padX = std::clamp(card.w / 32, 12, 24);
+            const int padY = std::clamp(card.h / 7, 10, 20);
+            Box inner = sheet.inset(card, padX, padY);
+            const int badgeW = cardTitle.width(" 1 ") + 10;
+            Box titleRow = inner.top(cardTitle.height + 4);
+            sheet.write(titleRow.left(badgeW), cardTitle, entries[i].key, active ? mint : silver,
+                        centre);
+            sheet.put(titleRow.left(8));
+            sheet.write(titleRow, cardTitle, entries[i].title, active ? white : silver, left);
+            const int spacer = std::max(4, std::min(10, (inner.h - cardBody.height - cardMeta.height) / 3));
+            if (inner.h >= cardBody.height + spacer) {
+                sheet.put(inner.top(spacer));
+                sheet.write(inner.top(cardBody.height), cardBody, entries[i].line1,
+                            active ? white : silver, left);
+            }
+            if (inner.h >= cardMeta.height + spacer) {
+                sheet.put(inner.top(spacer));
+                sheet.write(inner.top(cardMeta.height), cardMeta, entries[i].line2,
+                            active ? mint : silver, left);
+            }
+            if (inner.h > 0) {
+                sheet.put(inner);
+            }
+        }
+        const int footY = cards[1].y + cards[1].h + gap;
+        const int footH = sub.height + 10;
+        if (footY + footH <= h - 8) {
+            std::string_view footer =
+                input.menuStatus.empty()
+                    ? "Click a map or press 1 / 2   ·   Up / Down + Enter   ·   M switches maps anytime   ·   Esc Quit"
+                    : input.menuStatus;
+            sheet.write({x0, footY, cardW, footH}, sub, footer,
+                        input.menuStatus.empty() ? silver : amber, centre);
+        }
+        return sheet.count <= int(std::size(out.pieces)) ? uint32_t(sheet.count) : 0;
+    }
     int cap = std::clamp((h + 30) / 60, 10, maxBodyCap);
     int edge = std::min(cap, std::min(w, h) / 24);
     bool compact = w - 2 * edge < 460;
@@ -397,7 +472,7 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
     auto credit = input.credit.substr(0, sizeof(GuideCache::credit));
     const bool compactGuide = input.hints && !input.help;
     int mode = input.performance + 2 * input.telemetry + 4 * compactGuide + 8 * input.glasses +
-               16 * input.azerty;
+               16 * input.azerty + 32 * input.airfieldMode;
     if (cache && (input.help || compactGuide) && cache->pieces && cache->size.width == size.width &&
         cache->size.height == size.height && cache->mode == mode &&
         credit == std::string_view(cache->credit, cache->length)) {
@@ -447,22 +522,32 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
         // Keep the entire corner clear of the centred instruments, even on a
         // narrow window. Glyph strips have no panel, padding or background.
         const auto &face = type.atMost(std::clamp((h + 54) / 108, 8, 14));
-        std::string_view lines[] = {input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw"
-                                                 : "W/S Pitch   A/D Roll   Q/E Yaw",
-                                    "PgUp/Dn Throttle   Shift Boost   Space Brake",
-                                    "G Glide   L Level   H Assist   R Reset   Tab Region",
-                                    "C Cockpit / Chase   1-6 Mounts   Right click Look",
-                                    "Wheel Zoom   Middle click Center",
-                                    "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
-                                    "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
-                                    "F8 Hide   F1 Help   Esc Quit"};
+        std::string_view fjordsLines[] = {
+            input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw" : "W/S Pitch   A/D Roll   Q/E Yaw",
+            "PgUp/Dn Throttle   Shift Boost   Space Brake",
+            "G Glide   L Level   H Assist   R Reset   Tab Region",
+            "C Cockpit / Chase   1-6 Mounts   Right click Look",
+            "Wheel Zoom   Middle click Center",
+            "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
+            "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
+            "M Map Menu   F8 Hide   F1 Help   Esc Quit"};
+        std::string_view airfieldLines[] = {
+            "Kerrville KERV Rwy 12   ·   AA-5 Traveler Approach",
+            "Space / P Pause   Left / Right Scrub   , / . Frame",
+            "1-5 Keyframes (118-142s)   [ / ] Speed   R Restart",
+            "Right click Free Look   Wheel Zoom   Middle click Reset",
+            "F2 FPS   F5 Photo   F11 Full   V Sync",
+            "M Map Menu   F8 Hide   Esc Quit"};
+        std::span<const std::string_view> lines =
+            input.airfieldMode ? std::span<const std::string_view>(airfieldLines)
+                               : std::span<const std::string_view>(fjordsLines);
         const auto &indicator = type.atMost(face.cap + 2);
         std::string_view state =
             input.glasses ? " GLASSES  ON   ·   F4 Toggle " : " GLASSES  OFF   ·   F4 Toggle ";
         int badge = indicator.width(state);
         int rightEdge = w - edge;
         int lineHeight = face.height + std::max(0, face.cap / 8);
-        int y = h - edge - int(std::size(lines)) * lineHeight - indicator.height - 4;
+        int y = h - edge - int(lines.size()) * lineHeight - indicator.height - 4;
         int width = badge;
         for (auto line : lines) {
             width = std::max(width, face.width(line));
@@ -514,3 +599,17 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
     return sheet.count <= int(std::size(out.pieces)) ? uint32_t(sheet.count) : 0;
 }
 } // namespace fly::deck
+
+namespace fly {
+std::array<MenuBox, 2> Flightdeck::menuCards(VkExtent2D size) {
+    int w = int(size.width), h = int(size.height);
+    int margin = std::clamp(w / 14, 24, 96);
+    int cardW = std::clamp(w - 2 * margin, 300, std::min(820, (w * 74) / 100));
+    int cardH = std::clamp(h / 5, 92, 146);
+    int gap = std::clamp(h / 32, 16, 28);
+    int x0 = (w - cardW) / 2;
+    int blockH = 2 * cardH + gap;
+    int y0 = std::max(72, (h - blockH) / 2 + 12);
+    return {MenuBox{x0, y0, cardW, cardH}, MenuBox{x0, y0 + cardH + gap, cardW, cardH}};
+}
+} // namespace fly
