@@ -8,6 +8,7 @@
 #define PILOT_YARN
 #include "aviator.glsl"
 #include "rigging.glsl"
+#include "weathering.glsl"
 layout(location=5) in float skyShift;
 void main(){
     bool rearPass=craft.engine.w>1.5;
@@ -72,8 +73,50 @@ void main(){
     float ao=details.z;
     if(material>=SEAT&&material<=VISOR)pilotMaterial(material,p,n,v,base,rough,metal,ao);
     serviceMarks(base,rough,p,localN,pixel,n);
-    if(material<=SPINNER||material==RAIL||(material==PAINT&&metal==0.&&details.w<7.5))
+    bool paintedSkin=material<=SPINNER||material==RAIL||(material==PAINT&&metal==0.&&details.w<7.5);
+    if(paintedSkin){
         applyPaint(base,rough,n,p,localN);
+        // Shared micro-weathering: oil-canning ripples, sprayed orange peel, chalking & scuffs.
+        float wearLevel=mix(.44,.72,smoothstep(-.15,.68,localN.z));
+        if(material==RAIL)wearLevel=.82;
+        // Wing-root boarding walkway sees heavy Fleet Air Arm deck-crew boot scuffing.
+        float walkway=0.;
+        if(material==WING&&localN.z>.45){
+            walkway=smoothstep(2.35,1.05,abs(p.x))*smoothstep(-1.65,-.85,p.y)*smoothstep(.65,-.05,p.y);
+            wearLevel=max(wearLevel,.92*walkway);
+        }
+        EnamelWeather ew=agedEnamel(p,localN,wearLevel);
+        n=normalize(n+bodyAxes()*ew.normalPerturb);
+        base*=ew.albedoMult;
+        // Carrier-salt UV chalking on sun-baked upper enamel without washing out dark codes.
+        float luma=dot(base,vec3(.2126,.7152,.0722));
+        float chalkMask=ew.chalk*smoothstep(.02,.18,luma);
+        base=mix(base,mix(base,vec3(.23,.245,.25),.34),chalkMask*.34);
+        rough=clamp(rough+ew.roughDelta,.15,.88);
+        // Centimeter/millimeter paint chipping & bare-alloy micro-glints on leading edges,
+        // boarding walkways, and cockpit canopy rails/sills.
+        float erode=0.;
+        if(material==WING||material==TAIL||material==FIN||material==FINLET||material==SPINNER){
+            erode=max(erode,pow(max(0.,localN.y),2.8)*1.15);
+        }
+        if(walkway>.05)erode=max(erode,walkway*.85);
+        if(material==RAIL)erode=max(erode,.68*smoothstep(.25,.92,abs(localN.x)+abs(localN.z)*.5));
+        if(erode>.01){
+            float chip=erode*ew.edgeChip;
+            float chipAlloy=smoothstep(.24,.70,chip);
+            // Zinc-chromate dull undercoat rim around exposed brushed aluminum flecks.
+            base=mix(base,vec3(.22,.195,.105),clamp(chip*.55,0.,1.));
+            base=mix(base,vec3(.56,.58,.59),chipAlloy*.68);
+            metal=mix(metal,.90,chipAlloy*.68);
+            rough=mix(rough,.28,chipAlloy*.60);
+        }
+    }else if((material==STEEL&&!rearGlass)||(material==PAINT&&metal>.5)){
+        // Brushed anodized / machined alloy micro-variation on non-mirror metal fittings.
+        AnodizedWeather an=anodizedFinish(p,localN);
+        n=normalize(n+bodyAxes()*an.normalPerturb);
+        base*=an.toneMult;
+        rough=clamp(rough+an.roughDelta,.12,.72);
+    }
     skin(base,rough,metal,n,ao,p,localN,pixel);
     vec3 f0=mix(vec3(.042),base,metal);
     float nv=max(.001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));

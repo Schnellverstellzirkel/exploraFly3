@@ -3,6 +3,7 @@
 #include "approach.glsl"
 #include "traveler.inc"
 #include "blade.glsl"
+#include "weathering.glsl"
 layout(location=0) in vec3 local;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
@@ -10,18 +11,53 @@ layout(location=3) flat in int part;
 layout(location=4) noperspective in vec2 scan;
 layout(location=0) out vec4 hdr;
 
-float fibre(vec2 xy){
-    vec3 hash=fract(xy.xyx*vec3(.1031,.1030,.0973));
-    hash+=dot(hash,hash.yzx+33.33);
-    return fract((hash.x+hash.y)*hash.z);
+// Exact 2D line-segment SDF for crisp anti-aliased cockpit stencils & compass glyphs.
+float segDist(vec2 p,vec2 a,vec2 b){
+    vec2 pa=p-a,ba=b-a;
+    float h=clamp(dot(pa,ba)/max(1e-6,dot(ba,ba)),0.,1.);
+    return length(pa-ba*h);
 }
 
-// Small engraved numerals. Each digit is 3x5 with column zero at left.
+// Smoothly filtered 3x5 engraved compass numerals (vintage optically softened ink).
+float stencilBit(int mask,ivec2 ix){
+    if(ix.x<0||ix.x>=3||ix.y<0||ix.y>=5)return 0.;
+    return float((mask>>(ix.y*3+ix.x))&1);
+}
+
+float stencilMask(int mask,vec2 coordinate){
+    vec2 p=coordinate+vec2(1.,2.);
+    ivec2 i=ivec2(floor(p));
+    vec2 f=fract(p);
+    vec2 u=f*f*(3.-2.*f);
+    float a=stencilBit(mask,i);
+    float b=stencilBit(mask,i+ivec2(1,0));
+    float c=stencilBit(mask,i+ivec2(0,1));
+    float d=stencilBit(mask,i+ivec2(1,1));
+    float v=mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
+    return smoothstep(.24,.76,v);
+}
+
 float stencil(int digit,vec2 coordinate){
     const int glyphs[10]=int[10](31599,29850,29671,31207,18925,31183,31695,18727,31727,31215);
-    ivec2 ix=ivec2(floor(coordinate+vec2(1.5,2.5)));
-    if(ix.x<0||ix.x>=3||ix.y<0||ix.y>=5)return 0.;
-    return float((glyphs[digit]>>(ix.y*3+ix.x))&1);
+    return stencilMask(glyphs[digit],coordinate);
+}
+
+// Cardinal letters N, E, S, W matching the PAI-700 vertical card compass in REF.
+float cardinalGlyph(int textValue,vec2 uv){
+    if(textValue==9) return stencilMask(29391,uv); // E
+    if(textValue==18)return stencilMask(31183,uv); // S
+    if(textValue==0){ // N
+        float d=min(segDist(uv,vec2(-1.15,-2.0),vec2(-1.15,2.0)),
+                min(segDist(uv,vec2( 1.15,-2.0),vec2( 1.15,2.0)),
+                    segDist(uv,vec2(-1.15,-2.0),vec2( 1.15,2.0))));
+        return 1.-smoothstep(.38,.92,d);
+    }
+    // W (textValue==27)
+    float d=min(min(segDist(uv,vec2(-1.55,-2.0),vec2(-0.85,2.0)),
+                    segDist(uv,vec2(-0.85, 2.0),vec2( 0.0,-0.35))),
+                min(segDist(uv,vec2( 0.0,-0.35),vec2( 0.85,2.0)),
+                    segDist(uv,vec2( 0.85, 2.0),vec2( 1.55,-2.0))));
+    return 1.-smoothstep(.36,.88,d);
 }
 
 float card(vec2 p){
@@ -33,114 +69,448 @@ float card(vec2 p){
     float number=round(angle/stepAngle);
     float dx=angle-number*stepAngle;
     float fine=dx-(stepAngle/6.)*round(dx/(stepAngle/6.));
-    float ticks=(1.-smoothstep(.006,.023,abs(fine)))*
-                smoothstep(abs(dx)<.024?.74:.82,.85,r)*(1.-smoothstep(.925,.963,r));
-    vec2 uv=vec2(r*sin(dx),.666-r*cos(dx))*31.;
+    // Slightly softer vintage dial ticks with gentle inner/outer falloff.
+    float ticks=(1.-smoothstep(.008,.028,abs(fine)))*
+                smoothstep(abs(dx)<.024?.72:.81,.855,r)*(1.-smoothstep(.915,.965,r));
+    vec2 uv=vec2(r*sin(dx),.655-r*cos(dx))*30.5;
     int textValue=3*int(mod(number,12.));
-    float ink=textValue>9?max(stencil(textValue/10,uv+vec2(2.,0.)),
-                             stencil(textValue%10,uv-vec2(2.,0.))):stencil(textValue,uv);
-    float body=(1.-smoothstep(.01,.031,abs(abs(p.x)-.048)))*(1.-smoothstep(.33,.51,abs(p.y-.127)));
-    float wing=(1.-smoothstep(.013,.035,abs(p.y-.14+abs(p.x)*.59)))*(1.-smoothstep(.38,.47,abs(p.x)));
-    float tail=(1.-smoothstep(.01,.029,abs(p.y+.29+abs(p.x)*.39)))*(1.-smoothstep(.134,.185,abs(p.x)));
-    return max(ink,max(ticks,.32*max(wing,max(body,tail))));
+    float ink;
+    if(textValue==0||textValue==9||textValue==18||textValue==27){
+        ink=cardinalGlyph(textValue,uv);
+    }else if(textValue>9){
+        ink=max(stencil(textValue/10,uv+vec2(2.05,0.)),
+                stencil(textValue%10,uv-vec2(2.05,0.)));
+    }else{
+        ink=stencil(textValue,uv);
+    }
+    // Vintage miniature aircraft outline silhouette in the center of the card.
+    float ax=abs(p.x);
+    float nose=segDist(vec2(ax,p.y),vec2(.0,.47),vec2(.055,.26));
+    float fuse=segDist(vec2(ax,p.y),vec2(.055,.26),vec2(.048,-.31));
+    float wingF=segDist(vec2(ax,p.y),vec2(.055,.15),vec2(.41,-.09));
+    float wingB=segDist(vec2(ax,p.y),vec2(.41,-.09),vec2(.050,-.07));
+    float tailF=segDist(vec2(ax,p.y),vec2(.048,-.24),vec2(.17,-.34));
+    float tailB=segDist(vec2(ax,p.y),vec2(.17,-.34),vec2(.0,-.32));
+    float planeD=min(min(nose,fuse),min(min(wingF,wingB),min(tailF,tailB)));
+    float plane=(1.-smoothstep(.014,.044,planeD))*.44;
+    return clamp(max(ink*.88,max(ticks*.82,plane)),0.,1.);
+}
+
+// Analytically anti-aliased "NO HOLD" lower panel stencil placard (calibrated to crop_2 REF).
+float noHoldStencil(vec2 uv){
+    // Positioned cleanly beneath the eyebrow lip left of the ADS-B receiver, fully inside 1080p.
+    vec2 p=(uv-vec2(.546,.046))/vec2(.050,.0245);
+    if(abs(p.x)>1.22||abs(p.y)>1.35)return 0.;
+    // Flip y so +y points upward on the instrument panel.
+    p.y=-p.y;
+    float fw=max(.025,length(fwidth(p)));
+    float hw=.145;
+    float d=10.;
+    // 7 letter slots across x in [-1.05, 1.05]: N O (space) H O L D
+    // Letter N at x = -0.88
+    {
+        vec2 q=(p-vec2(-0.88,0.))*vec2(4.6,1.15);
+        float dn=min(segDist(q,vec2(-.48,-.88),vec2(-.48,.88)),
+                 min(segDist(q,vec2( .48,-.88),vec2( .48,.88)),
+                     segDist(q,vec2(-.48, .88),vec2( .48,-.88))));
+        d=min(d,dn);
+    }
+    // Letter O at x = -0.58
+    {
+        vec2 q=(p-vec2(-0.58,0.))*vec2(4.6,1.15);
+        vec2 h=abs(q)-vec2(.46,.86)+.30;
+        float box=length(max(h,0.))+min(0.,max(h.x,h.y))-.30;
+        d=min(d,abs(box));
+    }
+    // Letter H at x = -0.14
+    {
+        vec2 q=(p-vec2(-0.14,0.))*vec2(4.6,1.15);
+        float dh=min(segDist(q,vec2(-.46,-.88),vec2(-.46,.88)),
+                 min(segDist(q,vec2( .46,-.88),vec2( .46,.88)),
+                     segDist(q,vec2(-.46, .03),vec2( .46,.03))));
+        d=min(d,dh);
+    }
+    // Letter O at x = 0.16
+    {
+        vec2 q=(p-vec2(0.16,0.))*vec2(4.6,1.15);
+        vec2 h=abs(q)-vec2(.46,.86)+.30;
+        float box=length(max(h,0.))+min(0.,max(h.x,h.y))-.30;
+        d=min(d,abs(box));
+    }
+    // Letter L at x = 0.45
+    {
+        vec2 q=(p-vec2(0.45,0.))*vec2(4.6,1.15);
+        float dl=min(segDist(q,vec2(-.44,-.88),vec2(-.44,.88)),
+                     segDist(q,vec2(-.44,-.88),vec2( .44,-.88)));
+        d=min(d,dl);
+    }
+    // Letter D at x = 0.74
+    {
+        vec2 q=(p-vec2(0.74,0.))*vec2(4.6,1.15);
+        float dd=min(segDist(q,vec2(-.46,-.88),vec2(-.46,.88)),
+                 min(segDist(q,vec2(-.46, .88),vec2(-.02,.88)),
+                     segDist(q,vec2(-.46,-.88),vec2(-.02,-.88))));
+        // Curved right bowl of D.
+        vec2 arcP=vec2(max(0.,q.x+.02),q.y*.525);
+        float arc=abs(length(arcP)-.462);
+        if(q.x<-.02)arc=10.;
+        d=min(d,min(dd,arc));
+    }
+    return 1.-smoothstep(hw-fw*1.3,hw+fw*1.7,d);
+}
+
+// Fast GGX microfacet specular term for local cabin hardware reflections.
+float cabinGGX(vec3 n,vec3 v,vec3 l,float rough){
+    vec3 h=normalize(v+l);
+    float nh=max(0.,dot(n,h));
+    float a=max(.04,rough*rough);
+    float a2=a*a;
+    float d=nh*nh*(a2-1.)+1.;
+    return a2/(3.14159265*max(1e-5,d*d));
 }
 
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
     float facing=abs(dot(v,n));
+    float fres=pow(1.-clamp(facing,0.,1.),4.);
     float high=smoothstep(-.13,.14,local.z);
+    // Primary sky/window bounce light coming from forward-left through the windscreen.
+    vec3 skyBounce=normalize(vec3(-.38,.78,.48));
+    vec3 cowlBounce=normalize(vec3(-.15,.62,-.77));
+
     if(part==CompassCase){
-        float rim=1.-smoothstep(0.,.042,min(tex.x,1.-tex.x));
-        return vec3(.0012,.0038,.0068)+vec3(.028,.039,.037)*rim;
+        AnodizedWeather an=anodizedFinish(local,n);
+        vec3 np=normalize(n+an.normalPerturb*1.6);
+        float rough=clamp(.26+an.roughDelta,.15,.44);
+        // Satin-gloss dark anodized bezel with curved sky/cabin reflection gradient.
+        float leftChamfer=1.-smoothstep(0.,.068,tex.x);
+        float rightChamfer=1.-smoothstep(0.,.055,1.-tex.x);
+        float topMount=1.-smoothstep(0.,.14,tex.y);
+        float lowerBevel=smoothstep(.74,1.,tex.y);
+        float skySheen=cabinGGX(np,v,skyBounce,rough)*.026;
+        float topGrad=(.55+.45*smoothstep(.85,.08,tex.y))*(.70+.30*tex.x);
+        vec3 body=vec3(.0024,.0052,.0084)*an.toneMult*(.72+.58*topGrad);
+        // Subtle satin sky wrap on the upper/side housing & bright left chamfered edge.
+        body+=vec3(.013,.021,.028)*(fres*.60+skySheen)*an.cornerWrap;
+        body+=vec3(.195,.220,.235)*pow(leftChamfer,1.55)*(.72+.28*an.cornerWrap);
+        body+=vec3(.058,.074,.068)*pow(rightChamfer,1.8);
+        body+=vec3(.022,.028,.032)*topMount*(.5+.5*an.cornerWrap);
+        body+=vec3(.024,.034,.042)*lowerBevel*(1.-tex.x*.35);
+        return body;
     }
     if(part==CompassBase || part==CompassShade){
-        return vec3(.006,.011,.021)*(.62+1.91*tex.y);
+        AnodizedWeather an=anodizedFinish(local,n);
+        vec3 np=normalize(n+an.normalPerturb*1.4);
+        float bounce=cabinGGX(np,v,cowlBounce,.28)*.065;
+        // Curved underside catches bright metallic bounce from sunlit cowling & sky.
+        float chinWrap=exp(-pow((tex.y-.54)/.26,2.))*(part==CompassBase?1.:.45);
+        float frontLip=1.-smoothstep(0.,.18,tex.y);
+        vec3 baseCol=vec3(.009,.015,.023)*(.58+1.55*tex.y)*an.toneMult;
+        baseCol+=vec3(.145,.175,.192)*chinWrap*(.58+.42*fres)*an.cornerWrap;
+        baseCol+=vec3(.048,.060,.072)*(frontLip*.65+bounce);
+        return baseCol;
     }
     if(part==CompassSide){
-        float c=1.-smoothstep(.02,.07,abs(tex.x-.91));
-        return mix(vec3(.48,.57,.51),vec3(.19,.27,.25),c);
+        AnodizedWeather an=anodizedFinish(local,n);
+        vec3 np=normalize(n+an.normalPerturb*1.8);
+        // Satin brushed light-anodized housing wall catching sky light + soft seam crease.
+        float seamLine=1.-smoothstep(.015,.068,abs(tex.x-.915));
+        float frontChamfer=1.-smoothstep(0.,.065,tex.x);
+        float bottomLip=smoothstep(.88,1.,tex.y);
+        float topShade=smoothstep(0.,.12,tex.y);
+        float verticalGrad=mix(1.06,.76,tex.y)*mix(1.04,.84,tex.x);
+        vec3 sideCol=mix(vec3(.46,.54,.49),vec3(.24,.30,.29),seamLine*.72)*verticalGrad*an.toneMult;
+        // Soft sunlit anodized sheen & front chamfer edge catchlight.
+        float sheen=cabinGGX(np,v,skyBounce,.34)*.055;
+        sideCol+=vec3(.09,.11,.10)*(sheen+frontChamfer*.38*an.cornerWrap);
+        sideCol*=mix(1.,.38,bottomLip)*(0.86+0.14*topShade);
+        return sideCol;
     }
     if(part==CompassFace){
-        float flare=.83+.17*tex.x;
-        return vec3(.006,.010,.015)*flare+vec3(.052,.073,.082)*card(tex);
+        float r=length(tex);
+        // Curved dome glass cover optical normal (subtly convex toward pilot).
+        vec3 T,B;
+        weatherBasis(n,T,B);
+        vec3 domeN=normalize(n+T*(tex.x*.34)+B*(tex.y*.34));
+        float glassFres=pow(1.-clamp(abs(dot(v,domeN)),0.,1.),3.2);
+        // Subtle aged plexiglass micro-haze & fine cover dust.
+        AcrylicImperfection gl=acrylicScratches(tex*.5+.5,v,light,domeN,max(0.,1.-r)*.45,.55);
+        // Dial sits recessed inside housing -> soft vignette shadow on upper-right & outer rim.
+        float bezelAO=1.-smoothstep(.82,1.01,r)*.62;
+        float shadeDir=clamp(.78-.26*tex.x-.18*tex.y,.42,1.08);
+        // Vintage slightly aged off-white dial markings (not sterile sharp grey).
+        float dialInk=card(tex);
+        float inkAge=.88+.12*weatherNoise2(tex*18.);
+        vec3 cardBase=vec3(.0065,.0098,.0145)*shadeDir*bezelAO;
+        vec3 cardPaint=vec3(.044,.058,.064)*dialInk*inkAge*shadeDir*bezelAO;
+        // Curved cover-glass reflection, subtle crazing & dust veil matching crop_0 REF.
+        float domeSpot=exp(-dot(tex-vec2(-.42,.26),tex-vec2(-.42,.26))*1.65);
+        float lowerGlaze=exp(-dot(tex-vec2(-.28,-.52),tex-vec2(-.28,-.52))*2.4);
+        vec3 glassVeil=vec3(.024,.034,.042)*(domeSpot*1.05+lowerGlaze*.60+glassFres*.65)
+                      +vec3(.013,.016,.019)*(gl.dust*.55+gl.edgePatina*.55+gl.crazing*.45)
+                      +gl.glintRGB*vec3(.016,.019,.022);
+        return (cardBase+cardPaint)*(1.-glassFres*.14)+glassVeil;
     }
     if(part==ReceiverSide){
-        float button=max(abs(tex.x-.374)*7.,abs(tex.y-.42)*2.8);
-        float bevel=1.-smoothstep(.07,.22,abs(button-1.));
-        vec3 shell=mix(vec3(1.,1.02,1.22),vec3(.011,.015,.025),smoothstep(.14,.68,tex.x));
-        return shell*(1.-bevel*.71);
+        AnodizedWeather an=anodizedFinish(local,n);
+        vec3 np=normalize(n+an.normalPerturb*1.8);
+        // Brushed metallic silver-grey enclosure with bright sunlit top roll & shaded belly.
+        float topCurve=1.-smoothstep(.04,.34,tex.x);
+        float bellyShade=smoothstep(.42,.86,tex.x);
+        vec3 metalTop=vec3(.86,.92,.97)*an.toneMult;
+        vec3 metalMid=vec3(.32,.36,.42)*an.toneMult;
+        vec3 metalLow=vec3(.020,.026,.038);
+        vec3 shell=mix(metalMid,metalTop,topCurve);
+        shell=mix(shell,metalLow,bellyShade);
+        // Crisp specular top corner wrap catching sky light.
+        float cornerSpec=exp(-pow((tex.x-.10)/.085,2.))*(.58+.42*an.cornerWrap);
+        shell+=vec3(.44,.49,.54)*cornerSpec*(1.-tex.y*.20);
+        shell+=vec3(.065,.080,.095)*cabinGGX(np,v,skyBounce,.24);
+        // Realistic horizontal recessed USB/power port channel + lower indicator vent (crop_2 REF).
+        vec2 portP=vec2((tex.y-.38)*2.3,(tex.x-.38)*8.2);
+        vec2 portBox=abs(portP)-vec2(.62,.42)+.26;
+        float portD=length(max(portBox,0.))+min(0.,max(portBox.x,portBox.y))-.26;
+        float portCavity=1.-smoothstep(-.06,.06,portD);
+        float portRim=1.-smoothstep(.03,.17,abs(portD));
+        float portLipHi=portRim*smoothstep(-.25,.35,-portP.y);
+        float portLipLo=portRim*smoothstep(-.25,.35, portP.y);
+        // Small secondary slot below main port.
+        vec2 ventP=vec2((tex.y-.56)*4.8,(tex.x-.53)*14.5);
+        float ventD=length(max(abs(ventP)-vec2(.42,.18),0.));
+        float ventCavity=1.-smoothstep(.02,.12,ventD);
+        shell=mix(shell,vec3(.022,.028,.038),portCavity*.90);
+        shell=mix(shell,vec3(.012,.016,.024),ventCavity*.86);
+        shell+=vec3(.32,.36,.40)*portLipHi*(1.-portCavity*.45);
+        shell*=1.-.48*portLipLo;
+        return shell;
     }
-    if(part==ReceiverTop)return vec3(1.06,1.21,.99);
+    if(part==ReceiverTop){
+        AnodizedWeather an=anodizedFinish(local,n);
+        vec3 np=normalize(n+an.normalPerturb*1.6);
+        // Sunlit brushed silver-grey top enclosure with crisp front-left corner specular wrap.
+        float frontRoll=smoothstep(.65,1.,tex.y);
+        float leftEdge=1.-smoothstep(0.,.18,tex.x);
+        float antShadow=1.-.38*exp(-dot((tex-vec2(.52,.22))*vec2(4.2,3.4),(tex-vec2(.52,.22))*vec2(4.2,3.4)));
+        vec3 topCol=mix(vec3(.78,.86,.82),vec3(.96,1.04,.98),frontRoll*.65+leftEdge*.35)*an.toneMult*antShadow;
+        float spec=cabinGGX(np,v,skyBounce,.28)*.12;
+        topCol+=vec3(.22,.26,.28)*(spec+frontRoll*leftEdge*.35*an.cornerWrap);
+        return topCol;
+    }
     if(part==ReceiverFace){
+        AnodizedWeather an=anodizedFinish(local,n);
+        vec3 np=normalize(n+an.normalPerturb*1.0);
+        // Glossy smoked dark charcoal-indigo front bezel with curved upper sky specular rim.
+        float upperBevel=1.-smoothstep(.0,.26,tex.x);
+        float sideBevel=1.-smoothstep(0.,.10,tex.y);
         float indicator=length(vec2(tex.x-.48,(abs(tex.y-.192)-.063)*1.69));
-        return vec3(.0004,.0012,.0034)*(1.-smoothstep(.42,.64,tex.x))
-                             +vec3(.041,.045,.036)*(1.-smoothstep(.01,.043,indicator));
+        vec3 base=vec3(.004,.007,.014)*(1.-smoothstep(.42,.74,tex.x)*.65)*an.toneMult;
+        // Curved sky specular glaze along the glossy front face top edge.
+        float glaze=cabinGGX(np,v,skyBounce,.20)*.035;
+        base+=vec3(.055,.072,.098)*(pow(upperBevel,1.9)*.85+fres*.35+glaze);
+        base+=vec3(.032,.038,.052)*sideBevel;
+        base+=vec3(.036,.042,.038)*(1.-smoothstep(.01,.045,indicator));
+        return base;
     }
     if(part==Aerial){
-        float rim=1.-smoothstep(.08,.4,facing);
-        return vec3(.008,.015,.03)+vec3(.17,.18,.27)*rim;
+        TrimGrain tg=moldedTrimGrain(local*1.6,n);
+        vec3 np=normalize(n+tg.normalPerturb*.65);
+        // Matte-satin black rubberized antenna sleeve with crisp sunlit left cylindrical specular strip.
+        float rim=1.-smoothstep(.06,.38,facing);
+        // Left/sky-facing side of the vertical stub catches a bright white-silver specular edge (crop_2 REF).
+        float sunEdge=pow(max(0.,dot(np,normalize(vec3(-.84,.36,.40)))),5.5);
+        float tipGlint=smoothstep(.88,1.,tex.y)*(.4+.6*rim);
+        float baseRim=1.-smoothstep(0.,.07,tex.y);
+        vec3 rubber=vec3(.014,.021,.034)*tg.toneMult;
+        rubber+=vec3(.18,.21,.28)*rim*.75;
+        rubber+=vec3(.68,.76,.86)*sunEdge*(.55+.45*rim);
+        rubber+=vec3(.24,.28,.36)*tipGlint+vec3(.08,.10,.13)*baseRim;
+        return rubber;
     }
     if(part==Cowling){
+        EnamelWeather ew=agedEnamel(local,n,.45);
+        vec3 np=normalize(n+ew.normalPerturb*1.6);
+        float rough=clamp(.22+ew.roughDelta,.12,.45);
         float occlusion=blade(local,light,scan);
-        float sky=.90+.10*max(0.,n.z);
-        vec3 ambient=vec3(.146,.219,.307)*sky;
-        float direct=1.-occlusion*.9;
-        vec3 enamel=vec3(.38,.655,.661)*direct;
-        float edge=1.-smoothstep(.0,.045,tex.y);
-        return (ambient+enamel)*(.935+.146*tex.x)+vec3(.25)*edge*direct;
+        float sky=.88+.12*max(0.,np.z);
+        vec3 ambient=vec3(.138,.212,.302)*sky;
+        float direct=1.-occlusion*.92;
+        vec3 enamel=vec3(.385,.652,.662)*direct;
+        // Grazing sunlit sky/sun specular highlight rolling across painted cowling orange peel.
+        float grazingSpec=cabinGGX(np,v,light,rough)*.18*direct
+                         +cabinGGX(np,v,skyBounce,rough+.08)*.085*(.45+.55*direct);
+        float edge=1.-smoothstep(.0,.048,tex.y);
+        vec3 col=(ambient+enamel)*ew.albedoMult*(.935+.146*tex.x);
+        // Subtle sun-bleached chalking + crisp grazing specular sheen & front edge catchlight.
+        col=mix(col,col*.94+vec3(.032,.042,.048),ew.chalk*.30);
+        col+=vec3(.62,.74,.78)*grazingSpec+vec3(.26,.30,.32)*edge*direct;
+        return col;
     }
     if(part==CowlGasket){
-        return mix(vec3(1.38,1.69,2.),vec3(.006,.009,.021),smoothstep(.0,.27,tex.y));
+        TrimGrain tg=moldedTrimGrain(local*1.3,n);
+        float edgeJitter=(tg.toneMult-1.)*1.4;
+        float lip=smoothstep(0.,.22,clamp(tex.y+edgeJitter*.09,0.,1.));
+        vec3 col=mix(vec3(1.12,1.38,1.66),vec3(.007,.011,.020),lip)*tg.toneMult;
+        return col;
     }
     if(part==Felt){
-        // Resolve fibres by their physical spacing on the cover.
-        vec2 st=local.xy*1024.;
-        vec2 dx=dFdx(st),dy=dFdy(st);
-        float frequency=max(dot(dx,dx),dot(dy,dy));
-        float fuzz=(fibre(floor(st))-.5)*inversesqrt(1.+frequency*.35);
-        float knots=fibre(floor(st*.26))-.5;
-        float hem=smoothstep(.0,.08,min(tex.y,1.-tex.y)+.04*fuzz);
-        return vec3(.226,.255,.279)*(.958+fuzz*.58+knots*.12)*(.049+.951*hem);
+        // Coarse matted wool/needle-punch glareshield carpet (anisotropically filtered, zero blobs).
+        CarpetRelief cf=mattedCarpetFelt(local,tex);
+        vec3 np=normalize(n+cf.normalPerturb*.48);
+        // Grazing sky light catches raised fibrous wool nap while micro-pockets stay shadowed.
+        float crownLight=.68+.32*clamp(dot(np,skyBounce),.0,1.);
+        float grazingVelvet=pow(1.-clamp(dot(np,v),0.,1.),2.0)*.18*cf.crevice;
+        // Front windscreen lip catches brighter sky scatter on raised fuzzy felt tufts.
+        float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
+        vec3 deepCharcoal=vec3(.112,.126,.140);
+        vec3 tuftGrey=vec3(.242,.265,.286);
+        vec3 fadedLint=vec3(.355,.372,.384);
+        vec3 base=mix(deepCharcoal,tuftGrey,cf.crevice);
+        base=mix(base,fadedLint,cf.sunFade*.34*cf.height);
+        float relief=(.74+.44*cf.height+.18*cf.fineFibre)*crownLight*frontLipBoost;
+        vec3 col=base*relief+vec3(.10,.11,.12)*grazingVelvet;
+        // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
+        col+=vec3(.17,.18,.19)*cf.strayThread*(.45+.55*frontLipBoost);
+        // Organic irregular bumpy hem shadow along front windscreen & aft eyebrow overhang.
+        float frontShadow=smoothstep(0.,.050,tex.y+cf.fineFibre*.016);
+        col*=(.065+.935*cf.hemMask)*(.72+.28*frontShadow);
+        return col;
     }
     if(part==PanelLip){
-        return mix(vec3(.514,.604,.712),vec3(.097,.104,.299),smoothstep(.48,.97,tex.y));
+        EnamelWeather ew=agedEnamel(local,n,.62);
+        vec3 np=normalize(n+ew.normalPerturb*1.6);
+        float rough=clamp(.22+ew.roughDelta,.14,.46);
+        // Scuffed metallic blue-black painted aluminum glare-lip with bright sky specular roll-off.
+        float crest=exp(-pow((tex.y-.20)/.24,2.));
+        float underCurve=smoothstep(.44,.95,tex.y);
+        vec3 metalBase=mix(vec3(.175,.225,.325),vec3(.022,.030,.068),underCurve)*ew.albedoMult;
+        // Bright cool-sky metallic specular roll across the curved eyebrow ridge (crop_2 REF).
+        float skyRoll=cabinGGX(np,v,skyBounce,rough)*.26;
+        vec3 specTint=vec3(.52,.64,.80)*(crest*.95+skyRoll*1.35);
+        // Fine aperiodic millimeter handling scratches & exposed aluminum edge-chip glints.
+        float microTick=smoothstep(.58,.94,weatherNoise2(weatherRot37*(local.xz*165.)))*crest;
+        vec3 chip=vec3(.48,.55,.64)*(ew.edgeChip*.55+microTick*.38)*crest;
+        return metalBase+specTint+chip;
     }
-    if(part==Panel)return vec3(.002,.003,.006);
+    if(part==Panel){
+        TrimGrain tg=moldedTrimGrain(local*1.2,n);
+        // Matte-satin dark crinkle-coated painted aluminum instrument panel.
+        float underLip=exp(-tex.y*16.);
+        vec3 col=vec3(.0042,.0062,.0115)*tg.toneMult*(1.+.85*underLip);
+        // Subtle metallic ambient sheen just below the eyebrow lip.
+        col+=vec3(.009,.014,.024)*underLip*tg.grime;
+        // Gate the "NO HOLD" placard strictly to the main instrument panel (not receiver cushion).
+        if(local.y<.535&&local.z<-.150){
+            float ink=noHoldStencil(tex);
+            if(ink>.001){
+                float wear=.86+.14*tg.toneMult;
+                // Legible slightly weathered off-white cockpit stencil matching crop_2 REF.
+                vec3 stencilCol=vec3(.195,.215,.230)*wear;
+                col=mix(col,stencilCol,ink*.94);
+            }
+        }
+        return col;
+    }
     if(part==Gasket){
+        TrimGrain tg=moldedTrimGrain(local*1.4,n);
+        vec3 np=normalize(n+tg.normalPerturb*.85);
         float bevel=1.-tex.y;
-        float ridge=exp2(-abs(tex.y-.31)*37.);
-        vec3 lip=mix(vec3(.00038,.00074,.00092),vec3(.008,.015,.025),high);
-        return lip*(.65+.74*bevel+.45*ridge)+high*vec3(.021,.048,.104)*pow(bevel,6.);
+        float ridge=exp2(-abs(tex.y-.31)*34.);
+        // Weathered satin-matte dark rubber windscreen seal with sky grazing highlight on inner ridge.
+        vec3 lip=mix(vec3(.0006,.0011,.0016),vec3(.0085,.0155,.0255),high)*tg.toneMult;
+        float seamAO=smoothstep(0.,.09,1.-tex.y);
+        float rubberSpec=cabinGGX(np,v,skyBounce,.44)*.018*high;
+        return lip*(.64+.72*bevel+.46*ridge)*(.62+.38*seamAO)
+              +high*vec3(.024,.052,.106)*(pow(bevel,5.2)+rubberSpec*1.8);
     }
     if(part==FrameLiner){
-        vec3 vinyl=mix(vec3(.141,.167,.18),vec3(.205,.233,.236),high);
-        float edge=smoothstep(0.,.042,tex.y);
-        float returnLip=smoothstep(.04,.10,tex.y)*(1.-smoothstep(.10,.18,tex.y));
-        return vinyl*(.72+.28*edge+.069*returnLip+.037*(1.-facing));
+        TrimGrain tg=moldedTrimGrain(local,n);
+        vec3 np=normalize(n+tg.normalPerturb*1.3);
+        // Fine ABS/fiberglass pebble grain + subtle handling smudges & seam darkening (crop_1 REF).
+        vec3 vinyl=mix(vec3(.138,.161,.172),vec3(.202,.226,.228),high)*tg.toneMult;
+        float edge=smoothstep(0.,.046,tex.y);
+        float upperSeam=smoothstep(0.,.085,1.-tex.y);
+        float returnLip=smoothstep(.04,.10,tex.y)*(1.-smoothstep(.10,.19,tex.y));
+        // Subtle handling grime near bottom gasket seam and soft specular on pebble grain.
+        float seamGrime=1.-.14*(1.-edge)*tg.grime-.08*(1.-upperSeam)*tg.grime;
+        float grainSpec=cabinGGX(np,v,skyBounce,clamp(.42+tg.roughDelta,.28,.62))*.030;
+        return vinyl*(.71+.29*edge+.072*returnLip+.038*(1.-facing))*seamGrime
+              +vec3(.11,.13,.14)*grainSpec;
     }
     if(part==Reveal){
-        return mix(vec3(.046,.075,.103),vec3(.254,.397,.462),
-                   smoothstep(.08,.38,tex.y))*(1.-.33*tex.y);
+        TrimGrain tg=moldedTrimGrain(local,n);
+        return mix(vec3(.046,.075,.103),vec3(.250,.390,.452),
+                   smoothstep(.08,.38,tex.y))*(1.-.33*tex.y)*tg.toneMult;
     }
     if(part==PadStitch || part==PadPiping){
+        TrimGrain tg=moldedTrimGrain(local*1.5,n);
         float band=part==PadStitch?.81+.19*smoothstep(0.,.76,tex.y):1.-.10*tex.y;
-        return vec3(.228,.255,.261)*band;
+        return vec3(.224,.249,.255)*band*tg.toneMult;
     }
     if(part==Headliner){
-        return vec3(.158,.159,.138)*((.56+.44*smoothstep(.0,.07,tex.y))*(.67+.33*smoothstep(.10,.39,tex.x)));
+        TrimGrain tg=moldedTrimGrain(local*.85,n);
+        float seamAO=(.54+.46*smoothstep(.0,.08,tex.y))*(.67+.33*smoothstep(.10,.39,tex.x));
+        return vec3(.155,.156,.136)*seamAO*(.94+.08*tg.toneMult);
     }
     vec3 h=normalize(v+light);
     if(part==Fastener||part==Polished){
         float r=tex.y;
-        vec2 uv=r*vec2(cos(6.283185*tex.x),sin(6.283185*tex.x));
-        float hole=1.-smoothstep(.04,.12,min(abs(uv.x),abs(uv.y)));
-        float slot=hole*(1.-smoothstep(.21,.41,r));
-        float surface=.025+.085*smoothstep(.79,.98,r)+.055*(1.-smoothstep(.42,.64,r));
-        surface+=.38*max(0.,-uv.y)*exp2(-abs(r-.76)*22.);
-        float spec=pow(max(0.,dot(n,h)),32.);
-        if(part==Polished)spec+=3.8*pow(max(0.,dot(n,normalize(v+vec3(0.,0.,.42)))),6.);
-        return vec3(.94,1.,1.02)*(surface+spec*.6)*(1.-slot*.75);
+        float ang=6.2831853*tex.x;
+        vec2 uv=r*vec2(cos(ang),sin(ang));
+        if(part==Polished){
+            // Tiny gleaming compass bezel screw with dark recessed surround rim (crop_0 REF).
+            float rimAO=1.-smoothstep(.74,.98,r)*.78;
+            float dome=sqrt(max(0.,1.-r*r*.75));
+            float glint=pow(max(0.,dot(n,normalize(v+vec3(0.,0.,.42)))),6.)*3.6
+                       +pow(max(0.,dot(n,h)),36.)*1.2;
+            return vec3(.94,1.,1.04)*(.14*dome+glint*.55)*rimAO;
+        }
+        // Protruding 3D metallic hex-washer socket-head screw matching crop_1 REF!
+        AnodizedWeather an=anodizedFinish(local*4.,n);
+        // Regular hexagon inscribed distance (6 faceted flats) + outer washer flange.
+        vec2 qa=abs(uv);
+        float hexR=max(qa.x,dot(qa,vec2(.5,.8660254)));
+        // Quantize azimuth to the 6 hex facet normals so each flat catches directional sky light.
+        float sector=floor((ang+3.14159265)/1.04719755+.5)*1.04719755;
+        vec2 facetDir=vec2(cos(sector),sin(sector));
+        // Build 3D perturbed screw normal on the chamfered hex flats & washer shoulder.
+        vec3 T,B;
+        weatherBasis(n,T,B);
+        float onBevel=smoothstep(.44,.64,hexR)*(1.-smoothstep(.69,.82,hexR));
+        float onWasher=smoothstep(.72,.84,r)*(1.-smoothstep(.90,.99,r));
+        vec2 slope2=facetDir*(onBevel*.72)+normalize(uv+vec2(1e-4))*(onWasher*.42);
+        vec3 screwN=normalize(n+T*slope2.x+B*slope2.y+an.normalPerturb*.6);
+
+        // Recessed center hex/Phillips socket bore + crisp inner lip catchlight.
+        float socket=1.-smoothstep(.25,.40,hexR);
+        float socketWall=smoothstep(.22,.35,hexR)*(1.-smoothstep(.36,.46,hexR));
+        float socketLipHi=socketWall*smoothstep(-.05,.78,dot(normalize(uv+vec2(1e-4)),vec2(.35,.94)));
+        // Strong 3D contact shadow under the protruding hex-washer head (deepest on upper-right).
+        float upperDir=dot(normalize(uv+vec2(1e-4)),vec2(.32,.95));
+        float outerShadow=1.-smoothstep(.76,.99,r)*(.68+.30*max(0.,upperDir));
+        float topShade=mix(.34,1.12,clamp(.50-.50*upperDir,0.,1.));
+
+        // Window sky light illuminates strongly from below-left; upper-right facets sit in shadow.
+        float facetCatch=max(0.,dot(facetDir,normalize(vec2(-.38,-.92))));
+        float cornerSpark=pow(max(0.,dot(normalize(uv+vec2(1e-4)),normalize(vec2(-.42,-.90)))),5.)
+                         *smoothstep(.45,.72,hexR)*(1.-smoothstep(.76,.90,r));
+        float specSky=cabinGGX(screwN,v,skyBounce,.18)*.26;
+        float specSun=cabinGGX(screwN,v,light,.20)*.38;
+
+        // High-contrast protruding 3D machined steel hex-washer screw matching crop_1 REF.
+        float crown=(1.-socket)*(1.-smoothstep(.46,.64,hexR));
+        float metallic=.035+.14*crown*topShade
+                      +.38*onBevel*(.14+.86*facetCatch)
+                      +.20*onWasher*(.18+.82*clamp(.50-.50*upperDir,0.,1.))
+                      +.24*socketLipHi+.48*cornerSpark
+                      +(specSky+specSun)*(.32+.68*onBevel+.35*onWasher)*topShade;
+        vec3 steel=vec3(.86,.91,.95)*metallic*an.toneMult*outerShadow;
+        // Deep shadowed recessed socket center.
+        steel=mix(steel,vec3(.010,.014,.019),socket*.92);
+        return steel;
     }
-    return vec3(.012,.022,.038)+vec3(.087)*pow(max(0.,dot(n,h)),13.);
+    // Harness / insulated twin wires below the arch: glossy black PVC with bright sunlit sky highlight.
+    float wireRim=pow(1.-clamp(facing,0.,1.),2.0);
+    float wireSky=pow(max(0.,dot(n,normalize(vec3(-.25,.45,.86)))),5.);
+    return vec3(.009,.016,.028)+vec3(.24,.32,.42)*wireSky+vec3(.26,.34,.44)*wireRim;
 }
 
 void main(){
