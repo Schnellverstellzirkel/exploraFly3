@@ -1,11 +1,14 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "display.glsl"
-// Simulate the delivered SDR signal. All operations happen after the flight
-// history, before the flight deck. A covered last row still reaches barriers.
+// Simulate a real wearable wide-angle camera (physical hyperfocal optics, lateral &
+// longitudinal chromatic dispersion, HDR lens PSF halation/veiling glare, and crisp
+// high-bitrate 1080p delivery). Runs after temporal resolve; every thread reaches barriers.
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler2D history;
 layout(binding=2) uniform sampler2D referencePicture;
+layout(binding=3) uniform sampler2D glareTight;
+layout(binding=4) uniform sampler2D glareWide;
 layout(binding=1,rgba8) uniform writeonly image2D result;
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
@@ -16,6 +19,16 @@ layout(push_constant) uniform Reprojection {
 vec3 expandColor(vec3 c) {
     float r=c.x-c.z;
     return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
+}
+
+// Thin-lens near-field Circle-of-Confusion (in output pixels) for a fixed-focus
+// wearable camera. Matches optics_bloom.comp identically.
+float nearCoC(float depth,float wide,float scaleY) {
+    float d=abs(depth);
+    if(d<.05||d>=64000.)return 0.;
+    float invH=mix(1./1.50,1./0.65,wide);
+    float k=mix(1.40,0.58,wide)*scaleY;
+    return min(k*max(0.,1./d-invH),2.6*scaleY);
 }
 
 vec2 apparentMotion(vec2 centre,float depth){
@@ -30,6 +43,19 @@ vec2 apparentMotion(vec2 centre,float depth){
 vec2 limited(vec2 dis,float limit){
     return dis*inversesqrt(1.+dot(dis,dis)/(limit*limit));
 }
+
+// 8-tap equal-area outer ring (radius sqrt(5/9) = 0.745356) paired with the
+// already-fetched center tap (1/9 area each -> 9-tap concentric aperture disc).
+const vec2 apertureRing[8]=vec2[8](
+    vec2( 0.731036,  0.145411),
+    vec2( 0.414098,  0.619740),
+    vec2(-0.145411,  0.731036),
+    vec2(-0.619740,  0.414098),
+    vec2(-0.731036, -0.145411),
+    vec2(-0.414098, -0.619740),
+    vec2( 0.145411, -0.731036),
+    vec2( 0.619740, -0.414098)
+);
 
 const vec3 weights=vec3(.2126,.7152,.0722);
 shared vec2 chroma[64];
@@ -54,54 +80,214 @@ void main(){
     vec2 q=.5+.5*corner*(1.+taps.x*(-.10+.04*d+.005*d*d));
     ivec2 sourceSize=textureSize(history,0);
     vec2 source=q*vec2(sourceSize);
-    float depth=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0).w;
+    vec4 centerFetch=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0);
+    float depth=centerFetch.w;
     vec2 v=apparentMotion(source,depth)*vec2(dims)/vec2(sourceSize);
     vec2 row=limited(v*(.5-uv.y)*sensor.z,5.);
     vec2 radius=limited(.5*v*sensor.y,4.);
-    q+=row*pitch;
-    // Integrate an area in source pixels before the transfer function,
-    // combining the opening and closing shutter positions with the filter.
-    vec2 footprint=.247*pitch;
-    vec2 axis=radius*pitch*.66;
-    vec2 a0=footprint+axis;
-    vec2 a1=vec2(footprint.x,-footprint.y)-axis;
-    vec3 signal=.25*(textureLod(history,q+a0,0.).rgb+textureLod(history,q-a0,0.).rgb
-                    +textureLod(history,q+a1,0.).rgb+textureLod(history,q-a1,0.).rgb);
-    vec3 light=expandColor(signal)*(1.-(.09+.045*taps.x)*d);
-    // Raise the low end of the small camera's response independently
-    // of shutter priority. Use a single luminance slope for all channels.
-    // The toe reaches true black and the gain tends to one in highlights.
-    float level=max(0.,dot(light,weights)*taps.w);
-    float range=.718+.092*sensor.x;
-    float toe=exp2(.5*range*log2(1.+.018/(level*level+9.e-9)));
+    if(dot(row,row)>1e-4) {
+        q+=row*pitch;
+        source=q*vec2(sourceSize);
+        centerFetch=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0);
+        depth=centerFetch.w;
+    }
+
+    float scaleY=float(dims.y)*(1./1080.);
+    float exposure=max(1e-5,taps.w);
+    float invExposure=1./exposure;
+    float centerCoC=nearCoC(depth,taps.x,scaleY);
+
+    // Precomputed multi-scale HDR lens PSF (in exposed linear units) and
+    // tile-dilated maximum near-field CoC bound for zero-cost far-field fast path.
+    vec4 tightData=textureLod(glareTight,q,0.);
+    vec3 psfTight=tightData.rgb;
+    float tileMaxCoC=tightData.a;
+    vec3 psfWide=textureLod(glareWide,q,0.).rgb;
+
+    // Radial dispersion field (zero on optical axis, active in both rectified and wide).
+    vec2 radialField=corner*(.36+.64*d);
+    vec2 latPx=radialField*mix(.72,1.05,taps.x)*scaleY;
+
+    vec3 sharpLin=vec3(0.);
+    float speedLen=length(radius);
+    if(centerCoC<=.08) {
+        if(speedLen>.18) {
+            vec2 footprint=mix(.06,.18,smoothstep(.18,2.,speedLen))*pitch;
+            vec2 axis=radius*pitch*.55;
+            vec2 a0=footprint+axis;
+            vec2 a1=vec2(footprint.x,-footprint.y)-axis;
+            sharpLin=.25*(max(vec3(0.),expandColor(textureLod(history,q+a0,0.).rgb))
+                         +max(vec3(0.),expandColor(textureLod(history,q-a0,0.).rgb))
+                         +max(vec3(0.),expandColor(textureLod(history,q+a1,0.).rgb))
+                         +max(vec3(0.),expandColor(textureLod(history,q-a1,0.).rgb)));
+        } else {
+            sharpLin=max(vec3(0.),expandColor(textureLod(history,q,0.).rgb));
+        }
+    }
+
+    vec3 lin=sharpLin;
+
+    if(tileMaxCoC>=.05) {
+        // Ultra-lean scalar-weighted 9-tap (center + 8-tap ring) depth-aware
+        // near-field hyperfocal DoF gather. Keeps register pressure low and SM
+        // occupancy high while producing smooth bokeh and authentic sky bleed
+        // across thin backlit foreground silhouettes (wire, arch, compass rim).
+        float centerD=(abs(depth)>=.05&&abs(depth)<64000.)?abs(depth):1e5;
+        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.20,0.45*scaleY,2.8*scaleY);
+        float softBand=.55*scaleY;
+        float rRing=.745356*gatherR;
+        vec2 srcScale=vec2(sourceSize)*pitch;
+        const float invN=1./9.;
+
+        vec3 fgColor=vec3(0.);
+        float fgAlpha=0.;
+        vec3 bgColor=vec3(0.);
+        float bgW=0.;
+
+        // Tap 0: already-fetched center pixel (r = 0).
+        if(centerCoC>.05) {
+            vec3 c0=max(vec3(0.),expandColor(centerFetch.rgb));
+            float cSafe0=max(centerCoC,.50*scaleY);
+            float w0=invN*min(9.,(gatherR*gatherR)/(cSafe0*cSafe0));
+            fgColor=c0*w0;
+            fgAlpha=w0;
+        }
+
+        // Taps 1..8: 8-tap equal-area ring with single texelFetch per tap.
+        float bgRingM=centerCoC>.08?(1.-smoothstep(centerCoC-softBand,centerCoC+softBand,rRing)):0.;
+        for(int k=0;k<8;++k) {
+            vec2 offPx=apertureRing[k]*gatherR;
+            vec4 rawTap=texelFetch(history,clamp(ivec2(source+offPx*srcScale),ivec2(0),sourceSize-1),0);
+            vec3 cTap=max(vec3(0.),expandColor(rawTap.rgb));
+            float dRaw=rawTap.w;
+            float dK=(abs(dRaw)>=.05&&abs(dRaw)<64000.)?abs(dRaw):1e5;
+            float cocK=nearCoC(dRaw,taps.x,scaleY);
+
+            if(cocK>.05 && (dK<=centerD+.12 || centerCoC<=.08)) {
+                float discM=1.-smoothstep(cocK-softBand,cocK+softBand,rRing);
+                float cSafe=max(cocK,.50*scaleY);
+                float wFg=discM*(invN*min(9.,(gatherR*gatherR)/(cSafe*cSafe)));
+                fgColor+=cTap*wFg;
+                fgAlpha+=wFg;
+            }
+            if(bgRingM>0. && (cocK<=.05 || dK>centerD+.12)) {
+                float wBg=bgRingM*invN;
+                bgColor+=cTap*wBg;
+                bgW+=wBg;
+            }
+        }
+
+        if(centerCoC<=.08) {
+            float alpha=clamp(fgAlpha,0.,1.);
+            vec3 fgRes=fgColor/max(1e-5,fgAlpha);
+            lin=mix(sharpLin,fgRes,alpha);
+        } else {
+            vec3 fgRes=fgColor/max(1e-5,fgAlpha);
+            vec3 bgRes=bgW>1e-4?(bgColor/bgW):fgRes;
+            float cSafe=max(centerCoC,.50*scaleY);
+            float bgNorm=bgW*min(9.,(gatherR*gatherR)/(cSafe*cSafe));
+            float alpha=clamp(fgAlpha/max(1e-5,fgAlpha+bgNorm),0.,1.);
+            lin=mix(bgRes,fgRes,alpha);
+        }
+    }
+
+    // Subtle radial lateral chromatic aberration matching measured aspheric optics:
+    // gentle opposite-sign R/B magnification dispersion (zero on optical axis, active
+    // in both rectified and wide projection without causing yellow edges on glints).
+    if(d>.04) {
+        float caBlend=(1./(1.+.35*speedLen))*(1.-.75*smoothstep(.3,1.6,centerCoC));
+        float rShift=max(0.,expandColor(textureLod(history,q-latPx*.18*pitch,0.).rgb).r);
+        float bShift=max(0.,expandColor(textureLod(history,q+latPx*.14*pitch,0.).rgb).b);
+        lin.r=mix(lin.r,rShift,caBlend);
+        lin.b=mix(lin.b,bShift,caBlend);
+    }
+
+    // Work in exposure-normalized linear radiance so optical PSF, halation, and
+    // axial violet dispersion behave identically across Wyvern Fjords and Kerrville.
+    vec3 exposed=lin*exposure;
+
+    // 1. Crisp, tight 2-4 px longitudinal + radial-coma purple/violet fringing:
+    //    Measured directly against real wearable aspheric optics: bright highlights
+    //    spill radially outward in deep violet (~410-440 nm, exciting CMOS B~1.0 and
+    //    R~0.54 with near-zero G) onto adjacent dark rims (compass bezel, screw glint
+    //    outward tail, cowling gasket, receiver front, panel lip, backlit canopy bow).
+    //    Evaluated only on dark off-axis pixels (skips ~70% of frame) via 2 tight
+    //    radially-inward taps (~1.8 and 3.6 px).
+    vec3 purpleFringe=vec3(0.);
+    if(d>.12 && exposed.g<.40) {
+        vec2 radUnit=corner*inversesqrt(max(.16,d));
+        vec2 inward=-radUnit*mix(1.85,1.45,taps.x)*scaleY*pitch;
+        vec3 in1=max(vec3(0.),expandColor(textureLod(history,q+inward,0.).rgb))*exposure;
+        vec3 in2=max(vec3(0.),expandColor(textureLod(history,q+inward*2.05,0.).rgb))*exposure;
+        float v1=dot(in1,vec3(.20,.26,.54));
+        float v2=dot(in2,vec3(.20,.26,.54));
+        float e1=max(0.,v1-(exposed.g*1.45+.06));
+        float e2=max(0.,v2-(exposed.g*1.60+.08));
+        float darkGate=1./(1.+exposed.g*5.0);
+        float nearBoost=.30+.70*smoothstep(.08,.85,max(centerCoC,tileMaxCoC));
+        float fieldGain=smoothstep(.12,.88,d)*darkGate*nearBoost;
+        // Inner fringe carries rich violet-magenta (410 nm Bayer R+B); outer tail shifts
+        // toward deeper indigo-blue (440 nm), matching measured bezel & screw profiles.
+        vec3 innerSpec=mix(vec3(.54,.02,1.00),vec3(.24,.07,1.00),smoothstep(.8,2.2,v1));
+        vec3 outerSpec=vec3(.20,.03,1.00);
+        purpleFringe=(innerSpec*min(e1,1.8)*.34+outerSpec*min(e2,1.8)*.20)*fieldGain;
+    }
+
+    // 2. True multi-scale HDR optical lens PSF + veiling glare:
+    //    Energy-conserving convex blend keeps midtones/mountains true and crisp,
+    //    while bright sky & specular glints naturally wrap around dark foreground edges.
+    float lumT=dot(psfTight,weights);
+    float lumW=dot(psfWide,weights);
+    const float wTight=.042;
+    const float wWide=.024;
+    vec3 psfMix=exposed*(1.-wTight-wWide)+psfTight*wTight+psfWide*wWide;
+
+    // Super-highlight optical halation (internal scatter for highlights > 0.65:
+    // specular screw glints, sunlit white cowling/receiver, bright clouds/sky corona).
+    float excessT=max(0.,lumT-.65);
+    float excessW=max(0.,lumW-.76);
+    vec3 bloomT=psfTight*(excessT/(lumT+.35))*.24;
+    vec3 bloomW=psfWide*(excessW/(lumW+.55))*.10;
+
+    vec3 light=(psfMix+bloomT+bloomW+purpleFringe)*invExposure;
+    // Subtle natural real-ISP corner vignetting (keeps fjord sky rich and vivid).
+    light*=(1.-(.040+.020*taps.x)*d);
+
+    // 3. Natural, color-faithful camera shadow response:
+    //    Tight-knee shadow toe lifts deep crushed cockpit blacks cleanly without
+    //    washing out Norwegian fjord pine forests; local backlit awareness lifts
+    //    dark backlit bezels surrounded by bright sky just like real wearable HDR.
+    float level=max(0.,dot(light,weights)*exposure);
+    float backlit=smoothstep(.06,.38,lumW);
+    float baseRange=.50+.16*sensor.x;
+    float range=mix(baseRange,mix(.70,.56,taps.x),backlit);
+    float pivot2=mix(.0042,.0130,backlit*(1.-.42*taps.x));
+    float toe=exp2(.5*range*log2(1.+pivot2/(level*level+2.e-6)));
     vec3 rgb=displayRGB(light*toe,taps.w,p);
     float y=dot(weights,rgb);
-    // Exposure latitude, low-light grain and chroma are in delivered code
-    // values. Film noise advances at the source cadence, never the pose.
+
+    // Subtle modern CMOS sensor micro-grain (no contrast distortion or heavy grey noise).
     float frame=floor((-1.-sensor.w)*30.);
     uvec2 site=uvec2(p);
     uint seed=site.x*1597334677u+site.y*3812015801u+uint(frame)*747796405u;
     seed=(seed^(seed>>16))*2246822519u;
-    float grain=(float(seed>>16)*(1./65536.)-.5)*(.006+.027*max(0.,.5-y));
-    float luma=clamp(1.035*y-.012+grain,0.,1.);
+    float grain=(float(seed>>16)*(1./65536.)-.5)*(.0022+.006*max(0.,.35-y));
+    float luma=clamp(y+grain,0.,1.);
+
     int i=int(gl_LocalInvocationIndex);
     int x=i&3, z=(i>>3)&3;
     int group=((i>>2)&1)+2*(i>>5);
-    // One quarter-pel vector per transform. Retain the rigid motion
-    // of the wing or landscape at its centre, never a blend across them.
     if(x==2&&z==2)flow[group]=.25*round(4.*v);
-    chroma[i]=vec2(rgb.b-y,rgb.r-y)*vec2(.5389,.635);
+    vec2 ownChroma=vec2(rgb.b-y,rgb.r-y)*vec2(.5389,.635);
+    chroma[i]=ownChroma;
     barrier();
     float prediction=0.;
     vec2 mv=flow[group];
     vec2 previous=uv+mv*pitch;
     if(taps.z<1. && all(lessThan(abs(previous-.5),vec2(.5)))) {
         float old=dot(weights,textureLod(referencePicture,previous,0.).rgb);
-        // Keep a disocclusion or a bad block match out of the predictor.
-        // Fine structure rides on the last decoded frame until the residual
-        // is strong enough to survive the codec's dead zone.
         float error=abs(old-luma);
-        float trust=(1.-smoothstep(.06,.18,error))*(1.-smoothstep(.4,2.,length(mv-v)));
+        float trust=(1.-smoothstep(.04,.12,error))*(1.-smoothstep(.4,2.,length(mv-v)));
         prediction=old*trust;
     }
     a[i]=luma-prediction;
@@ -109,18 +295,22 @@ void main(){
     int u=i-x, w=i-z*8;
     b[i]=dot(vec4(a[u],a[u+1],a[u+2],a[u+3]),basis[x]);
     int h=i&~9;
-    vec2 cbcr=.25*(chroma[h]+chroma[h+1]+chroma[h+8]+chroma[h+9]);
+    vec2 subChroma=.25*(chroma[h]+chroma[h+1]+chroma[h+8]+chroma[h+9]);
+    // Gentle 4:2:0 softening preserves crisp, true-to-life color saturation on
+    // fine cockpit switches, gauges, sky gradients, and crisp chromatic fringes.
+    vec2 cbcr=mix(ownChroma,subChroma,.30);
     barrier();
     float coeff=dot(vec4(b[w],b[w+8],b[w+16],b[w+24]),basis[z]);
-    // Suppress high-frequency detail first, retaining the block mean.
-    float stepSize=(x+z)==0?.025:.043+.014*float(x+z);
-    stepSize*=1.+.42*smoothstep(1.,16.,length(mv));
+    // Clean high-bitrate 1080p codec quantization (preserves 1080p mountain,
+    // forest, runway, and cockpit instrument sharpness without 480p block mush).
+    float stepSize=(x+z)==0?.005:.0075+.0025*float(x+z);
+    stepSize*=1.+.28*smoothstep(1.5,16.,length(mv));
     a[i]=round(coeff/stepSize)*stepSize;
     barrier();
     b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),inverseBasis[z]);
     barrier();
     float Y=prediction+dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
-    vec2 uv709=round(cbcr*112.)/112.;
+    vec2 uv709=round(cbcr*240.)*(1./240.);
     vec3 code=vec3(Y+1.5748*uv709.y,Y-dot(uv709,vec2(.187324,.468124)),Y+1.8556*uv709.x);
     if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));
 }

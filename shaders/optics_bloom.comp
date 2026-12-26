@@ -1,0 +1,111 @@
+#version 460
+// Multi-scale HDR optical lens PSF / veiling-glare pyramid and dilated near-field
+// hyperfocal Circle-of-Confusion tile bound. Operates in exposure-normalized linear
+// radiance so highlight wrap and glare scale physically across scenes and mounts.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D src;
+layout(binding=1,rgba16f) uniform writeonly image2D dst;
+layout(push_constant) uniform GlareParams {
+    vec4 params;   // x: exposure, y: wide (0 rectified / 1 wide), z: scaleY, w: stepX
+    ivec4 control; // x: stage mode (0..3)
+};
+
+const vec3 weights=vec3(.2126,.7152,.0722);
+
+vec3 expandColor(vec3 c) {
+    float r=c.x-c.z;
+    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
+}
+
+// Thin-lens near-field Circle-of-Confusion (in output pixels) for a fixed-focus
+// wearable camera. Wide FoV (wide=1) has shorter focal length and therefore
+// deeper hyperfocal DoF (H ~ f^2/(N*c)), keeping cockpit gauges crisp while
+// softening only the closest out-of-focus foreground elements.
+float nearCoC(float depth,float wide,float scaleY) {
+    float d=abs(depth);
+    if(d<.05||d>=64000.)return 0.;
+    float invH=mix(1./1.50,1./0.65,wide);
+    float k=mix(1.40,0.58,wide)*scaleY;
+    return min(k*max(0.,1./d-invH),2.6*scaleY);
+}
+
+// Isotropic 17-tap 2D circular Gaussian offsets (in glareTight texels) for
+// single-pass wide veiling glare (combined sigma ~21 px, ~60 px smooth reach).
+const vec2 wideRing1[6]=vec2[6](
+    vec2( 4.11628,  0.83441), vec2( 1.33529,  3.98212), vec2(-2.78099,  3.14771),
+    vec2(-4.11628, -0.83441), vec2(-1.33529, -3.98212), vec2( 2.78099, -3.14771)
+);
+const vec2 wideRing2[10]=vec2[10](
+    vec2( 7.66263,  4.32713), vec2( 3.63529,  8.01403), vec2(-1.79753,  8.61446),
+    vec2(-6.54463,  5.88284), vec2(-8.79597,  0.26626), vec2(-7.66263, -4.32713),
+    vec2(-3.63529, -8.01403), vec2( 1.79753, -8.61446), vec2( 6.54463, -5.88284),
+    vec2( 8.79597, -0.26626)
+);
+
+void main() {
+    ivec2 dstSize=imageSize(dst);
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(pixel,dstSize)))return;
+    int mode=control.x;
+
+    if(mode==0) {
+        // Stage 0: Fast 4-quad extract from resolved history into 1/4-res
+        // exposed linear radiance (.rgb) + exact 16-texel maximum near-field CoC (.a)
+        // via hardware textureGather(src, uv, 3) so 1-px thin wires are never missed.
+        vec2 invDst=1./vec2(dstSize);
+        vec2 baseUv=(vec2(pixel)+.5)*invDst;
+        vec2 qOff=.25*invDst;
+        float exposure=max(1e-5,params.x);
+        vec3 sumE=vec3(0.);
+        float maxC=0.;
+        const vec2 quads[4]=vec2[4](
+            vec2(-1.,-1.),vec2(1.,-1.),vec2(-1.,1.),vec2(1.,1.)
+        );
+        for(int i=0;i<4;++i) {
+            vec2 quv=baseUv+quads[i]*qOff;
+            vec3 c=textureLod(src,quv,0.).rgb;
+            vec3 e=max(vec3(0.),expandColor(c)*exposure);
+            float lum=dot(e,weights);
+            if(lum>10.) e*=(10.+4.*log2(1.+(lum-10.)*.25))/lum;
+            sumE+=e;
+            vec4 d4=textureGather(src,quv,3);
+            maxC=max(maxC,nearCoC(d4.x,params.y,params.z));
+            maxC=max(maxC,nearCoC(d4.y,params.y,params.z));
+            maxC=max(maxC,nearCoC(d4.z,params.y,params.z));
+            maxC=max(maxC,nearCoC(d4.w,params.y,params.z));
+        }
+        imageStore(dst,pixel,vec4(sumE*.25,maxC));
+        return;
+    }
+
+    vec2 uv=(vec2(pixel)+.5)/vec2(dstSize);
+    if(mode==1||mode==2) {
+        // Stages 1-2: Separable 9-tap (5 bilinear) Gaussian for tight optical halation
+        // (~8 px at 1080p) + 3-tap max-dilation of near-field CoC bound in .a.
+        vec2 stepUv=(mode==1)?vec2(params.w,0.):vec2(0.,1./float(dstSize.y));
+        vec3 acc=textureLod(src,uv,0.).rgb*.2270270;
+        acc+=(textureLod(src,uv+stepUv*1.3846154,0.).rgb
+             +textureLod(src,uv-stepUv*1.3846154,0.).rgb)*.3162162;
+        acc+=(textureLod(src,uv+stepUv*3.2307692,0.).rgb
+             +textureLod(src,uv-stepUv*3.2307692,0.).rgb)*.0702703;
+        ivec2 srcSize=textureSize(src,0);
+        ivec2 dOff=(mode==1)?ivec2(1,0):ivec2(0,1);
+        float c0=texelFetch(src,clamp(pixel-dOff,ivec2(0),srcSize-1),0).a;
+        float c1=texelFetch(src,clamp(pixel,ivec2(0),srcSize-1),0).a;
+        float c2=texelFetch(src,clamp(pixel+dOff,ivec2(0),srcSize-1),0).a;
+        imageStore(dst,pixel,vec4(acc,max(c0,max(c1,c2))));
+        return;
+    }
+
+    // Stage 3: Single-pass 17-tap isotropic 2D circular Gaussian directly from
+    // pre-filtered glareTight (480x270) into glareWide (120x68).
+    vec2 step2=vec2(params.w,1./float(textureSize(src,0).y));
+    vec3 acc=textureLod(src,uv,0.).rgb*.0620123;
+    for(int i=0;i<6;++i) {
+        acc+=textureLod(src,uv+wideRing1[i]*step2,0.).rgb*.0719742;
+    }
+    for(int i=0;i<10;++i) {
+        acc+=textureLod(src,uv+wideRing2[i]*step2,0.).rgb*.0506142;
+    }
+    imageStore(dst,pixel,vec4(acc,0.));
+}

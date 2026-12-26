@@ -1,6 +1,15 @@
 #include "camera_pipeline.hpp"
+#include <algorithm>
 
 namespace fly {
+namespace {
+struct GlarePush {
+    float exposure, wide, scaleY, stepX;
+    int32_t mode, pad0, pad1, pad2;
+};
+static_assert(sizeof(GlarePush) == 32);
+} // namespace
+
 void CameraPipeline::allocateSensor(const Gpu &gpu, VkExtent2D size) {
     hdr.create(gpu, size, VK_FORMAT_R16G16B16A16_SFLOAT,
                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -12,14 +21,36 @@ void CameraPipeline::allocateSensor(const Gpu &gpu, VkExtent2D size) {
 void CameraPipeline::createOptics(const Gpu &gpu) {
     auto size = hdr.extent;
     optics.create(gpu, hdr, final);
+    glareSampler = gpu.linear;
+    constexpr auto glareUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    // Fixed optical PSF grids persist across renderer resizes without reallocating.
+    constexpr VkExtent2D quarter{480, 270}, wide{120, 68};
+    glareTight.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
+    glareScratch.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
+    glareWide.create(gpu, wide, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
+    glareQuarterH.compute(gpu, "optics_bloom.comp",
+                          {texture(glareTight, gpu.linear), output(glareScratch)},
+                          sizeof(GlarePush));
+    glareQuarterV.compute(gpu, "optics_bloom.comp",
+                          {texture(glareScratch, gpu.linear), output(glareTight)},
+                          sizeof(GlarePush));
+    glareWidePass.compute(gpu, "optics_bloom.comp",
+                          {texture(glareTight, gpu.linear), output(glareWide)}, sizeof(GlarePush));
     for (auto &picture : recording) {
         picture.create(gpu, captureExtent(size), VK_FORMAT_R8G8B8A8_UNORM,
                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     for (unsigned i = 0; i < 2; ++i) {
+        glareExtract[i].compute(gpu, "optics_bloom.comp",
+                                {texture(optics.history[i], gpu.linear), output(glareTight)},
+                                sizeof(GlarePush));
+        for (uint32_t f = 0; f < framesInFlight; ++f) {
+            boundHistory[i][f] = optics.history[i].view;
+        }
         footage[i].compute(gpu, "glasses.comp",
                            {texture(optics.history[i], gpu.linear), output(recording[i]),
-                            texture(recording[i ^ 1], gpu.linear)},
+                            texture(recording[i ^ 1], gpu.linear), texture(glareTight, gpu.linear),
+                            texture(glareWide, gpu.linear)},
                            sizeof(ResolveFrame));
         playback[i].compute(gpu, gpu.nativeBgra ? "playback.native.comp" : "playback.comp",
                             {texture(recording[i], gpu.linear), output(final)});
@@ -49,6 +80,18 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             // Lens, shutter and codec artifacts belong after temporal resolve.
             // Reuse the resolved history without ever feeding artifacts back.
             optics.history[index].transition(cmd, sampled);
+            if (boundHistory[index][frame] != optics.history[index].view) {
+                VkDescriptorImageInfo info{glareSampler, optics.history[index].view,
+                                           sampled.layout};
+                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                write.dstSet = glareExtract[index].sets[frame];
+                write.dstBinding = 0;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                write.pImageInfo = &info;
+                vkUpdateDescriptorSets(glareExtract[index].device, 1, &write, 0, nullptr);
+                boundHistory[index][frame] = optics.history[index].view;
+            }
             auto parameters = optics.sampling.data;
             // Resolve has already consumed the jitter. These two components
             // describe the delivered lens for the subsequent recording pass.
@@ -57,6 +100,36 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             if (!predicting) {
                 parameters.filter.z = 1.f;
             }
+            // Build multi-scale HDR optical lens PSF (1/4-res tight halation + dilated
+            // near-field CoC bound, and 1/16-res broad veiling glare) before glasses.comp.
+            const float aspect = float(size.width) / float(std::max(1u, size.height));
+            const float aspectCorr = std::clamp((16.f / 9.f) / aspect, .5f, 2.f);
+            const float scaleY = float(recording[index].extent.height) / 1080.f;
+            GlarePush push{parameters.filter.w, parameters.filter.x, scaleY,
+                           aspectCorr / float(glareTight.extent.width), 0};
+            glareTight.transition(cmd, storeOnly);
+            glareExtract[index].bind(cmd, frame, &push);
+            run(cmd, glareTight.extent);
+            glareTight.transition(cmd, sampled);
+
+            push.mode = 1;
+            glareScratch.transition(cmd, storeOnly);
+            glareQuarterH.bind(cmd, frame, &push);
+            run(cmd, glareScratch.extent);
+            glareScratch.transition(cmd, sampled);
+
+            push.mode = 2;
+            glareTight.transition(cmd, storeOnly);
+            glareQuarterV.bind(cmd, frame, &push);
+            run(cmd, glareTight.extent);
+            glareTight.transition(cmd, sampled);
+
+            push.mode = 3;
+            glareWide.transition(cmd, storeOnly);
+            glareWidePass.bind(cmd, frame, &push);
+            run(cmd, glareWide.extent);
+            glareWide.transition(cmd, sampled);
+
             recording[index ^ 1].transition(cmd, sampled);
             recording[index].transition(cmd, storeOnly);
             footage[index].bind(cmd, frame, &parameters);
