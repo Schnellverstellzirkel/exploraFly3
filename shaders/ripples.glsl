@@ -1,4 +1,4 @@
-struct Ripples { vec2 slope; float unresolved; float alongShare; };
+struct Ripples { vec2 slope; float unresolved; float alongShare; vec2 pos; float mpp; float crest; };
 
 // Product rule for the gradient of sum w_i h_i in band coordinates.
 // Matches p=4 C1 hex weights v = b^2(b^2 + 2 b_x b_y b_z).
@@ -11,11 +11,12 @@ vec2 phaseSlope(WavePatch a,vec3 h) {
 }
 
 Ripples ripples(vec2 p,float mpp,vec4 gain) {
-    // Per-band along-wind slope variance fractions of the Donelan-Banner +
-    // Horvath spectrum (strongly collimated swell -> broader capillary ripples).
+    // Per-band along-wind slope variance fractions and reference RMS heights (m)
+    // of the 4.8 m/s Donelan-Banner + Horvath spectrum (L = 216, 36, 6, 1 m).
     const vec4 bandAlong=vec4(.9182,.8112,.7318,.7089);
+    const vec4 bandHeightRms=vec4(.135015,.034733,.005978,.000894);
     vec2 g=vec2(0.);
-    float variance=0.,alongVar=0.;
+    float variance=0.,alongVar=0.,crestSum=0.,crestNorm=0.;
     for(int i=0;i<4;i++) {
         vec4 band=waterBands[i]; // cos, sin, reciprocal period, mean-square slope
         float lod=log2(max(1.e-6,mpp*128.*band.z));
@@ -31,7 +32,8 @@ Ripples ripples(vec2 p,float mpp,vec4 gain) {
         vec4 x=textureLod(sea,vec3(a.uv0,i),lod);
         vec4 y=textureLod(sea,vec3(a.uv1,i),lod);
         vec4 z=textureLod(sea,vec3(a.uv2,i),lod);
-        vec2 s=x.yz*a.w.x+y.yz*a.w.y+z.yz*a.w.z+phaseSlope(a,vec3(x.x,y.x,z.x));
+        vec3 heights=vec3(x.x,y.x,z.x);
+        vec2 s=x.yz*a.w.x+y.yz*a.w.y+z.yz*a.w.z+phaseSlope(a,heights);
         vec3 residual=vec3(x.w-dot(x.yz,x.yz),y.w-dot(y.yz,y.yz),z.w-dot(z.yz,z.yz));
         float local=max(0.,dot(a.w*a.w,residual));
         float w=1.-smoothstep(3.,5.,lod);
@@ -39,6 +41,12 @@ Ripples ripples(vec2 p,float mpp,vec4 gain) {
         float v=amp*amp*(mix(band.w,local,w)+w*(1.-w)*dot(s,s));
         variance+=v;
         alongVar+=v*bandAlong[i];
+        // Dimensionless resolved wave-crest elevation (~N(0,1)) from the already
+        // fetched FFT height samples (zero extra texture fetches).
+        float cw=w*amp*sqrt(band.w);
+        crestSum+=cw*(dot(a.w,heights)/bandHeightRms[i]);
+        crestNorm+=cw*cw;
     }
-    return Ripples(g,variance,variance>1.e-12?alongVar/variance:.787);
+    float crest=crestSum*inversesqrt(crestNorm+1.e-6);
+    return Ripples(g,variance,variance>1.e-12?alongVar/variance:.787,p,mpp,crest);
 }
