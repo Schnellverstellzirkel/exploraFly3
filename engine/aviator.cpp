@@ -927,58 +927,101 @@ struct Grasp {
 };
 
 void fingers(Builder &b, Grasp fit) {
-    // Digit centres from index to little finger. The last two reach
-    // less far around the handle. Clearance for the column lever follows
-    // its forward surface between the first and second knuckles.
+    // Digit centres from index to little finger with anatomical interdigital
+    // spacing and slightly oval cross-sections so adjacent gloved fingers
+    // never interpenetrate. Knuckle ridges project primarily dorsally, and
+    // proximal roots emerge tangentially from the gauntlet metacarpal arch.
     b.detail = finger;
-    constexpr double offsets[]{27, 6, -15, -34};
-    constexpr double breadth[]{10.7, 11.1, 10.4, 9.3};
-    constexpr double reach[]{3.13, 3.37, 3.13, 2.77};
+    constexpr double offsets[]{27.5, 6.5, -13.8, -32.2};
+    constexpr double halfW[]{9.7, 9.9, 9.3, 8.3};
+    constexpr double halfD[]{10.0, 10.3, 9.7, 8.7};
+    constexpr double startA[]{-.32, -.34, -.36, -.38};
+    constexpr double stickReach[]{2.72, 3.00, 2.84, 2.48};
+    constexpr double throttleReach[]{2.60, 2.66, 2.54, 2.28};
+    const double *reach = fit.left ? throttleReach : stickReach;
     for (int i = 0; i < 4; ++i) {
         b.patch(
             clothing, 10, 16,
             [&](double u, double v) {
                 double q = 2 * pi * u;
                 double f = blend(.875, 1., v);
-                double a = std::lerp(-.36, reach[i], v) + .073 * f;
+                double a = std::lerp(startA[i], reach[i], v) + .073 * f;
                 double ca = std::cos(a), sa = std::sin(a);
                 double transverse = std::sin(q), outward = std::cos(q);
-                double ridge = bell((v - .369) / .081) + .72 * bell((v - .643) / .064);
-                double radius = breadth[i] * (1. - .126 * v + .065 * ridge) *
-                                std::cos(.5 * pi * std::max(0., 8 * v - 7));
-                double r = (fit.left ? 23.5 : 19.8) + breadth[i] - .7 + 1.35 * ridge;
-                r += (fit.left ? .5 : 4.7) * bell((a - 1.651) / .50) + outward * radius;
-                r += 4. * bell(v / .22);
+                double dorsal = .5 + .5 * outward;
+                double mcp = bell((v - .17) / .085);
+                double ridge = bell((v - .41) / .078) + .70 * bell((v - .68) / .062);
+                double tip = std::cos(.5 * pi * std::max(0., 8 * v - 7));
+                double root = .88 + .12 * blend(0., .16, v);
+                double rw = halfW[i] * root * (1. - .14 * v + .015 * ridge) * tip;
+                double rd = halfD[i] * root *
+                            (1. - .11 * v + .075 * ridge * dorsal + .040 * mcp * dorsal) * tip;
+                // Gentle palmar pad compression against the solid handle.
+                double palmFlat = 1. - .06 * (1. - dorsal) * blend(.18, .45, v);
+                double barrel = fit.left ? 23.6 : 20.3;
+                double r = barrel + halfD[i] * (1. - .05 * v) + .85 * ridge + .45 * mcp;
+                // Clear the forward brake lever on the control column.
+                r += (fit.left ? .4 : 6.6) * bell((a - 1.65) / .48);
+                // Ease only the dorsal root inside the gauntlet palm so the
+                // palmar face stays clear of the handle while no butt edge shows.
+                r -= 1.3 * dorsal * bell(v / .13);
+                r += outward * rd * palmFlat;
                 double z =
-                    offsets[i] * (1. - .09 * v) + radius * transverse - 1.7 * std::sin(pi * v);
+                    offsets[i] * (1. - .035 * v) + rw * transverse - .8 * std::sin(pi * v);
                 return fit.hand(r * ca, r * sa, z);
             },
             !fit.left, true);
     }
-    // Opposing thumb from a buried thenar pad to a domed tip.
-    const Loft<8> thumb({{{0., {24, -42, 6}},
-                          {.174, {18, -38, 15}},
-                          {.324, {6, -34, 24}},
-                          {.485, {-10, -32, 31}},
-                          {.614, {-24, -29, 32}},
-                          {.744, {-36, -21, 28}},
-                          {.86, {-41, -11, 23}},
-                          {1., {-44, 3, 18}}}});
+    // Purpose-built opposing thumb for each control: on the vertical column
+    // the thumb rises along the upper-aft-port shoulder directly beneath the
+    // recessed button guard; on the horizontal throttle it wraps cleanly under
+    // the aft-inboard barrel clear of both the inboard flange and central stalk.
+    const Loft<7> stickThumb({{{0., {24, -36, 9}},
+                               {.16, {15, -34, 15.5}},
+                               {.34, {4, -31.5, 22.5}},
+                               {.52, {-8, -29.5, 28}},
+                               {.70, {-18.5, -24.5, 30.5}},
+                               {.86, {-25.5, -16, 31}},
+                               {1., {-28.0, -7.5, 30}}}});
+    const Loft<7> throttleThumb({{{0., {25, -36, 12}},
+                                  {.16, {16, -35, 20}},
+                                  {.34, {4, -34, 27}},
+                                  {.52, {-10, -32.5, 28.5}},
+                                  {.70, {-22.5, -25.5, 26.5}},
+                                  {.86, {-30.5, -14.5, 22.5}},
+                                  {1., {-33.5, -4.5, 19}}}});
+    auto local = [&](double t) { return fit.left ? throttleThumb(t) : stickThumb(t); };
     auto bent = [&](double t) {
-        V3 p = thumb(t);
-        return fit.hand(p.x, p.y - (fit.left ? 3. : 0.) * bell((t - .48) / .25), p.z);
+        V3 p = local(t);
+        return fit.hand(p.x, p.y, p.z);
     };
     b.detail = thumbSkin;
     b.patch(
         clothing, 12, 16,
         [&](double u, double v) {
-            V3 axis = unit(bent(v + .015) - bent(v - .015));
-            V3 r = unit(cross(axis, fit.left ? east : zenith));
+            V3 p = local(v);
+            V3 world = fit.hand(p.x, p.y, p.z);
+            V3 axis = unit(bent(std::min(1., v + .015)) - bent(std::max(0., v - .015)));
+            // Orient dorsal (+up, u=0) radially away from the grip axis so the
+            // worn palmar pad (-up, u=0.5) faces directly into the handle and
+            // side seams (+/-r) lie along the radial/ulnar borders of the thumb.
+            V3 outLocal = unit(V3{p.x, p.y, fit.left ? 3. : 9.});
+            V3 outWorld = fit.hand(p.x + outLocal.x, p.y + outLocal.y, p.z + outLocal.z) - world;
+            V3 dorsal = unit(outWorld - axis * dot(outWorld, axis));
+            V3 r = unit(cross(axis, dorsal));
             V3 up = cross(r, axis);
             double a = 2 * pi * u;
-            double radius = .012 + .005 * bell((v - .12) / .218) + .0009 * bell((v - .645) / .074);
-            radius *= (.64 + .36 * blend(0, .153, v)) * std::cos(.5 * pi * std::max(0., 8 * v - 7));
-            return bent(v) + (r * std::sin(a) + up * (1.025 * std::cos(a))) * radius;
+            double sa = std::sin(a), ca = std::cos(a);
+            double dorsalSide = .5 + .5 * ca;
+            double ip = bell((v - .66) / .08);
+            double thenar = bell((v - .16) / .20);
+            double tip = std::cos(.5 * pi * std::max(0., 8 * v - 7));
+            double root = .62 + .38 * blend(0., .22, v);
+            double baseR = (.0108 + .0028 * thenar) * (1. - .11 * v) * root * tip;
+            double rWidth = baseR * (1.04 + .02 * ip);
+            double rDepth = baseR * (.88 + .08 * ip * dorsalSide) *
+                            (1. - .07 * (1. - dorsalSide) * blend(.25, .55, v));
+            return world + r * (sa * rWidth) + up * (ca * rDepth);
         },
         false, true);
 }
@@ -986,19 +1029,20 @@ void fingers(Builder &b, Grasp fit) {
 void gauntlet(Builder &b, const Limb &arm) {
     Grasp fit{arm.index == 8};
     double base = fit.left ? 8. : 39.;
-    double lift = fit.left ? 3. : 0.;
-    const Loft<12> shape({{{-163, {base, 54, 56}},
+    double lift = fit.left ? 3.5 : 0.;
+    const Loft<13> shape({{{-163, {base, 54, 56}},
                            {-155, {base, 54, 55}},
                            {-125, {base, 48, 50}},
                            {-99, {base, 39, 44}},
                            {-76, {base, 31, 39}},
                            {-60, {base * .79 + 5, 26, 39}},
                            {-47, {base * .5 + 13, 23, 41}},
-                           {-35, {26 + lift, 22, 44}},
-                           {-22, {31 + lift, 18, 45}},
-                           {-10, {35 + lift, 15, 45}},
-                           {1, {34 + lift, 13, 42}},
-                           {10, {30 + lift, 8, 36}}}});
+                           {-35, {26.5 + lift, 20.5, 43.5}},
+                           {-22, {30.8 + lift, 15.5, 44.5}},
+                           {-10, {32.2 + lift, 11.6, 43.8}},
+                           {1, {31.4 + lift, 10.0, 42.5}},
+                           {6, {30.8 + lift, 7.6, 40.2}},
+                           {10, {29.8 + lift, 3.8, 35.0}}}});
     V3 f = unit(arm.end - arm.joint), span = fit.left ? east : zenith;
     V3 side = unit(span - f * dot(f, span)), normal = cross(f, side) * (fit.left ? -1. : 1.);
     uint32_t first = b.vertices.size();
@@ -1009,14 +1053,26 @@ void gauntlet(Builder &b, const Limb &arm) {
             double y = shape.position(v), a = 2 * pi * u;
             V3 d = shape(y);
             double z = std::sin(a), outer = std::cos(a);
+            // Gently broaden the metacarpal dorsal arch toward a smooth
+            // superellipse so the index and pinky knuckles sit flush with
+            // the back of the glove while keeping continuous curvature.
+            double sq = 1. / std::sqrt(std::sqrt(z * z * z * z + outer * outer * outer * outer));
+            double arch = std::lerp(1., sq, .50 * blend(-60, -12, y) * (1. - .5 * blend(1, 10, y)));
+            double zb = z * arch, ob = outer * arch;
             double gather = bell((y + 64) / 20);
             double crease = 2.6 * gather * std::sin(4 * a + y * .16) +
-                            1.3 * bell((y + 6) / 22) * std::sin(a * 4);
+                            1.1 * bell((y + 10) / 20) * std::sin(a * 4) * (1. - blend(0, 10, y));
             crease += 2.1 * bell((y + 125) / 43) * std::sin(3 * a + y * .062);
-            double sideWidth = z * (d.z + crease);
-            double height = outer * (d.y + crease);
+            // Smooth C-infinity palmar-radial thenar fullness around a ~= 2.35 rad.
+            double da = std::remainder(a - 2.35, 2 * pi);
+            double thenar = 2.4 * bell((y + 34) / 16) * bell(da / .72);
+            double sideWidth = zb * (d.z + crease) + .55 * thenar;
+            double height = ob * (d.y + crease) - thenar;
+            // Real dorsal metacarpals slope gently from index (+z) to pinky (-z),
+            // leaving the palmar side flat and clear of the control grip.
+            double slope = (1.4 * z - 1.5 * z * z) * (.5 + .5 * outer) * blend(-45, 0, y);
             V3 cuff = arm.end + (f * (y + 68) + side * sideWidth + normal * height) * .001;
-            V3 palm = fit.hand(d.x + height - 5 * z * z, y, -4 + sideWidth);
+            V3 palm = fit.hand(d.x + height + slope, y, -2.5 + sideWidth);
             return cuff + (palm - cuff) * blend(-104, -45, y);
         },
         !fit.left, true);
