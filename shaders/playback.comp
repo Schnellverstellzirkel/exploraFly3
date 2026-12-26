@@ -1,0 +1,13 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "present.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D recording;
+DISPLAY_IMAGE(1) uniform writeonly image2D result;
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    if(any(greaterThanEqual(pixel,dims)))return;
+    vec2 uv=(vec2(pixel)+.5)/vec2(dims);
+    imageStore(result,pixel,textureLod(recording,uv,0.));
+}

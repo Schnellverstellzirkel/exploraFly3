@@ -1160,9 +1160,13 @@ The [camera reference](https://www.youtube.com/watch?v=SvJ_o_QdmI0)
 includes a delivery pipeline. A 1280 × 720 delivery provides evidence
 about the uploaded image, not the native lens alone.
 
-The optional pass consumes the resolved signal. It simulates SDR chroma
+The optional pass consumes the resolved signal. It integrates the source
+over a separate [480-line raster](https://support.google.com/youtube/answer/6375112)
+(854 × 480 at 16∶9, smaller displays retain their native resolution).
+The raster preserves aspect to the nearest even width. It simulates SDR chroma
 subsampling in 2 × 2 blocks and a separable 4 × 4 cosine transform with
-frequency-dependent quantization. It is an approximation of coding loss
+frequency-dependent quantization. Bilinear playback enlarges the encoded
+frame to the window. It is an approximation of coding loss
 and has no inter-frame video encoder. Motion remains at the display rate.
 The HUD bypasses it. A history-only shader avoids a second writer to the
 presentation target and the clean mode skips the footage dispatch.

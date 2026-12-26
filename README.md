@@ -12,7 +12,7 @@ Run `./fly` from this checkout to start in chase view. Press **C** or gamepad **
 
 Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In all six views, right-click to toggle free look and scroll to zoom. Right-click again to recenter at the same zoom. Middle-click resets the lens too. Crashes restart you near the impact. **F8** hides or restores the small controls guide. **F5** saves an unobstructed view. Use `--no-hints` to start with a clean display or `--hints` to include controls in an offline capture.
 
-**F4** toggles the glasses footage effect. It keeps your field of view and zoom. The bottom-right indicator and **F1** show the current state. Start in footage mode with `./fly --glasses --mount cockpit`.
+**F4** toggles a wide-angle, compressed 480p glasses feed. It keeps your field of view and zoom. The bottom-right indicator and **F1** show the current state. Start in footage mode with `./fly --glasses --mount cockpit`.
 
 ## Build from source
 

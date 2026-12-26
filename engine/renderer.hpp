@@ -62,7 +62,19 @@ struct Renderer {
     Pass crests, mist, reflection, shade, display;
     Buffer uniforms;
     Optics optics;
-    Pass footage[2];
+
+    // The compressed picture has its own sampling lattice. Keep square
+    // pixels at arbitrary aspect ratios and never magnify a smaller source.
+    static VkExtent2D captureExtent(VkExtent2D image) {
+        if (image.height <= 480) {
+            return image;
+        }
+        unsigned width = unsigned((uint64_t(image.width) * 240 + image.height / 2) / image.height);
+        return {std::min(image.width, std::max(2u, width * 2)), 480};
+    }
+
+    Image recording;
+    Pass footage[2], playback;
     void create(const Gpu &gpu, const Terrain &field, VkExtent2D size);
     int record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Scene &state,
                Frame *timer = nullptr);

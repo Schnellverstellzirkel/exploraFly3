@@ -58,6 +58,8 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     constexpr auto colorUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     Image depth, crest, hdr, final, history[2], mirrorZ, mirror, cloudView, cloudMirror;
     Mip mips[4];
+    Image recording;
+    recording.create(gpu, Renderer::captureExtent(size), r.recording.format, colorUsage);
     depth.create(gpu, size, r.depth.format, depthUsage);
     crest.create(gpu, size, r.crestZ.format, depthUsage);
     hdr.create(gpu, size, r.hdr.format, colorUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -121,7 +123,8 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     rebind(r.display, {slot(1, texture(hdr, gpu.linear)), slot(2, output(final))});
     rebind(r.optics.meterPass(), {slot(0, texture(hdr, gpu.linear))});
     for (int i = 0; i < 2; i++) {
-        rebind(r.footage[i], {slot(0, texture(history[i], gpu.linear)), slot(1, output(final))});
+        rebind(r.footage[i],
+               {slot(0, texture(history[i], gpu.linear)), slot(1, output(recording))});
         rebind(r.optics.resolved[i],
                {slot(0, texture(hdr, gpu.linear)), slot(1, texture(history[i ^ 1], gpu.linear)),
                 slot(2, output(history[i]))});
@@ -129,6 +132,8 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
                {slot(0, texture(hdr, gpu.linear)), slot(1, texture(history[i ^ 1], gpu.linear)),
                 slot(2, output(history[i])), slot(3, output(final))});
     }
+    rebind(r.playback, {slot(0, texture(recording, gpu.linear)), slot(1, output(final))});
+    swapImage(r.recording, recording);
     swapImage(r.depth, depth);
     swapImage(r.crestZ, crest);
     swapImage(r.hdr, hdr);

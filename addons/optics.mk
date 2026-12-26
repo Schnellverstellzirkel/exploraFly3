@@ -2,7 +2,7 @@ ADDON_OBJECTS += $(BUILD)/engine/optics.o
 $(BUILD)/shaders/resolved.comp.spv: shaders/optics.comp
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DHISTORY_ONLY --depfile $@.d $< -o $@
-ADDON_SHADERS += $(BUILD)/shaders/resolved.comp.spv $(BUILD)/shaders/glasses.comp.spv $(BUILD)/shaders/glasses.native.comp.spv
+ADDON_SHADERS += $(BUILD)/shaders/resolved.comp.spv $(BUILD)/shaders/glasses.comp.spv $(BUILD)/shaders/playback.comp.spv $(BUILD)/shaders/playback.native.comp.spv
 ADDON_SHADERS += $(BUILD)/shaders/optics.comp.spv $(BUILD)/shaders/optics_meter.comp.spv
 check: $(BUILD)/optics.ok
 $(BUILD)/optics: $(BUILD)/tests/optics.o $(BUILD)/engine/optics.o $(GPU)

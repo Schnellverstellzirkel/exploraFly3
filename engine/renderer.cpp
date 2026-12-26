@@ -181,11 +181,15 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover, relief.grades);
     optics.create(gpu, hdr, final);
+    recording.create(gpu, captureExtent(size), VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     for (unsigned i = 0; i < 2; ++i) {
-        footage[i].compute(gpu, gpu.nativeBgra ? "glasses.native.comp" : "glasses.comp",
-                           {texture(optics.history[i], gpu.linear), output(final)},
+        footage[i].compute(gpu, "glasses.comp",
+                           {texture(optics.history[i], gpu.linear), output(recording)},
                            sizeof(ResolveFrame));
     }
+    playback.compute(gpu, gpu.nativeBgra ? "playback.native.comp" : "playback.comp",
+                     {texture(recording, gpu.linear), output(final)});
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
 }
@@ -359,8 +363,12 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
             // Lens, shutter and codec artifacts belong after temporal resolve.
             // Reuse the resolved history without ever feeding artifacts back.
             optics.history[index].transition(cmd, sampled);
-            prepareDisplay(cmd, frame, footage[index], 1, final, timer);
+            recording.transition(cmd, storeOnly);
             footage[index].bind(cmd, frame, &optics.sampling.data);
+            run(cmd, recording.extent);
+            recording.transition(cmd, sampled);
+            prepareDisplay(cmd, frame, playback, 1, final, timer);
+            playback.bind(cmd, frame);
             run(cmd, size);
         }
     } else {

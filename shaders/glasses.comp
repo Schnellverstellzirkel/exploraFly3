@@ -1,12 +1,11 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#include "present.glsl"
 #include "display.glsl"
 // Simulate the delivered SDR signal. All operations happen after the flight
 // history, before the flight deck. A covered last row still reaches barriers.
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler2D history;
-DISPLAY_IMAGE(1) uniform writeonly image2D result;
+layout(binding=1,rgba8) uniform writeonly image2D result;
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
     vec4 bodyX,bodyY,bodyZ;
@@ -46,29 +45,34 @@ void main(){
     vec2 centre=vec2(p)+.5;
     vec2 pitch=1./vec2(dims);
     vec2 uv=centre*pitch;
-    float depth=texelFetch(history,p,0).w;
-    vec2 v=apparentMotion(centre,depth);
-    // A row near the top belongs to a slightly earlier instant. Model
-    // residual readout after electronic correction, in local pixel units.
-    vec2 row=limited(v*(.5-uv.y)*sensor.z,2.4);
-    vec2 radius=limited(.5*v*sensor.y,3.);
+    // Inverse radial distortion fixes the corners. The shoulders of the
+    // frame bend gently around a wide, uncorrected action-camera lens.
     vec2 corner=uv*2.-1.;
     float d=dot(corner,corner);
-    // Retain a small border for stabilization and a weak edge residual.
-    vec2 q=.5+(.5*corner)*(.992-.0014*d)+row*pitch;
-    vec3 signal=textureLod(history,q,0.).rgb;
-    if(dot(radius,radius)>.05){
-        vec2 axis=radius*pitch*.73;
-        signal=.34*signal+.33*(textureLod(history,q-axis,0.).rgb+textureLod(history,q+axis,0.).rgb);
-    }
-    vec3 light=expandColor(signal)*(1.-.058*d);
+    vec2 q=.5+.5*corner*(.90+.04*d+.005*d*d);
+    ivec2 sourceSize=textureSize(history,0);
+    vec2 source=q*vec2(sourceSize);
+    float depth=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0).w;
+    vec2 v=apparentMotion(source,depth)*vec2(dims)/vec2(sourceSize);
+    vec2 row=limited(v*(.5-uv.y)*sensor.z,5.);
+    vec2 radius=limited(.5*v*sensor.y,4.);
+    q+=row*pitch;
+    // Integrate an area in source pixels before the transfer function,
+    // combining the opening and closing shutter positions with the filter.
+    vec2 footprint=.247*pitch;
+    vec2 axis=radius*pitch*.66;
+    vec2 a0=footprint+axis;
+    vec2 a1=vec2(footprint.x,-footprint.y)-axis;
+    vec3 signal=.25*(textureLod(history,q+a0,0.).rgb+textureLod(history,q-a0,0.).rgb
+                    +textureLod(history,q+a1,0.).rgb+textureLod(history,q-a1,0.).rgb);
+    vec3 light=expandColor(signal)*(1.-.135*d);
     vec3 rgb=displayRGB(light,taps.w,p,sensor.x);
     float y=dot(weights,rgb);
     // Exposure latitude, low-light grain and chroma are in delivered code
     // values. Film noise advances at the source cadence, never the pose.
     float frame=floor((-1.-sensor.w)*30.);
     float grain=(dither(centre+vec2(frame*7.,frame*3.))-.5)*(.005+.022*max(0.,.5-y));
-    float luma=clamp(.035+.964*y+grain,0.,1.);
+    float luma=clamp(1.035*y-.012+grain,0.,1.);
     int i=int(gl_LocalInvocationIndex);
     a[i]=luma;
     chroma[i]=vec2(rgb.b-y,rgb.r-y)*vec2(.5389,.635);
@@ -80,13 +84,14 @@ void main(){
     vec2 cbcr=.25*(chroma[h]+chroma[h+1]+chroma[h+8]+chroma[h+9]);
     barrier();
     float coeff=dot(vec4(b[w],b[w+8],b[w+16],b[w+24]),basis[z]);
-    float stepSize=(.005+.0018*float(x+z));
+    // Suppress high-frequency detail first, retaining the block mean.
+    float stepSize=(x+z)==0?.025:.043+.014*float(x+z);
     a[i]=round(coeff/stepSize)*stepSize;
     barrier();
     b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),inverseBasis[z]);
     barrier();
     float Y=dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
-    vec2 uv709=round(cbcr*224.)/224.;
+    vec2 uv709=round(cbcr*78.)/78.;
     vec3 code=vec3(Y+1.5748*uv709.y,Y-dot(uv709,vec2(.187324,.468124)),Y+1.8556*uv709.x);
     if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));
 }
