@@ -67,3 +67,24 @@ build/traveler-probe /tmp/runway.png 13 12 1920 1
 The last argument selects the glasses pipeline. Use 0 for the resolved
 clean view. Paint coverage uses the projected footprint of a pixel along
 each marking, including the perspective shear at a grazing angle.
+
+## Motion track
+
+`assets/kerrville.track` stores 930 frames at 30 Hz covering `[118, 149)` s
+as 16 little-endian `float32` channels per frame (59,520 bytes total):
+
+- `0..2`: camera eye `(x, y, z)` in metres in the runway 12 frame
+- `3..5`: world orientation `(yaw, pitch, roll)` in radians
+- `6..8`: cabin-relative rotation vector in right/down/forward coordinates
+- `9..11`: cabin-relative translation offset in metres (right/down/forward)
+- `12`: unwrapped propeller centre phase in radians
+- `13..14`: rolling-shutter scan phase gradients across normalized X and Y
+- `15`: apparent rotor angular speed in rad/s (unfolded 2-blade alias; see fit notes)
+
+`Approach::sample` replays the track with cubic Hermite interpolation so
+the 30 Hz solved stations are matched exactly while staying smooth between
+frames. On visual inspection across 13 keyframes (`118`–`148` s), runway
+markings, horizon pitch, cabin parallax and rolling-shutter blade curvature
+stay registered through approach, flare and rollout; only the trailing `148` s
+sample shows a slight (~0.2 rad) propeller phase offset near the end of the
+window.

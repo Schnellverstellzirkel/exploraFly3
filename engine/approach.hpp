@@ -6,11 +6,14 @@ struct ApproachView {
     Camera camera;
     AirView cabin;
     double exposure = 12.;
-    double phase = 1.592, sweepX = -3.30, sweepY = .188;
-    double radiansPerSecond = 212.;
+    double phase{}, sweepX{}, sweepY{}, radiansPerSecond{};
 };
 
 struct Approach {
+    static constexpr int hz = 30, samples = 930;
+    static constexpr double length = double(samples) / hz;
+    using Key = std::array<float, 16>;
+    std::array<Key, samples> path;
     Buffer parameters;
     Buffer cockpit;
     Image depth;
