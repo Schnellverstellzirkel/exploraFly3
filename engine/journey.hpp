@@ -36,6 +36,7 @@ struct Journey {
     Pilot command;
     Wind wind;
     RigStabilizer stabilization;
+    HeadMotion head;
     SoundState sound;
     uint32_t route{}, index{};
     int64_t tick{};
@@ -52,6 +53,7 @@ struct Journey {
     void nextRoute();
     void select(uint32_t mount);
     void recenter();
+    void snapLook();
     void toggleGlasses();
     void look(double dx, double dy, double zoom);
     void resize(VkExtent2D extent);

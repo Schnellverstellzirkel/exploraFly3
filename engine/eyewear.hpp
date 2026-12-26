@@ -1,6 +1,7 @@
 #pragma once
 #include "mount.hpp"
 #include "rotation.hpp"
+#include "head.hpp"
 
 namespace fly::eyewear {
 // Effective rectilinear focal length for the delivered 1280 by 720 clip.
@@ -51,11 +52,10 @@ inline double drift(double phase, uint32_t stream) {
     return std::lerp(sample(index), sample(index + 1), u * u * u * (10. + u * (6. * u - 15.)));
 }
 
-// The user controls framing. The extra movement accounts for a rider
-// shifting in the straps, looking into a turn and bracing under load.
-// Near structure moves relative to the ridge even when the horizon is steady.
+// The voluntary turn has already placed the physical lens. Compose the
+// shoulder and head response with small residual movement in the straps.
 inline void motion(Camera &camera, const AirView &craft, double time, unsigned mountId,
-                   V3 rates = {}) {
+                   V3 rates = {}, const HeadMotion &rider = HeadMotion()) {
     if (!craft.visible) {
         return;
     }
@@ -64,11 +64,12 @@ inline void motion(Camera &camera, const AirView &craft, double time, unsigned m
     double carry = zoom * (pilot ? 1. : mountId == 4 || mountId == 5 ? .40 : .22);
     double close = 1. / (1. + std::max(0., craft.clearance) / 55.);
     double load = std::tanh(.38 * (craft.load - 1.));
-    double buffet = .76 + .42 * std::abs(load) + .5 * close + .42 * craft.boost;
+    double transition = HeadMotion::soft(length(rider.shoulder.rate) * 5.);
+    double buffet = .85 + .39 * std::abs(load) + .35 * close + .4 * craft.boost + .72 * transition;
     double power = std::clamp(craft.power, 0., 1.);
     double look = drift(.39 * time + .45, 1);
     double seat = drift(.63 * time, 2);
-    double lean = std::tanh(3.2 * rates.z - .42 * rates.y);
+    double lean = pilot ? 0. : std::tanh(3.2 * rates.z - .42 * rates.y);
     double scan = drift(.82 * time + .3, 3);
     double lateral = drift(3.8 * time, 4);
     double heave = drift(4.2 * time + .5, 5);
@@ -76,15 +77,23 @@ inline void motion(Camera &camera, const AirView &craft, double time, unsigned m
     // Centimetres of movement over a long glance, millimetres during a bump.
     // The short lever moves the physical camera before electronic stabilization.
     V3 turn = {
-        rad(1.04 * seat + .46 * scan - .76 * load) + (.0014 * heave + .0013 * flutter) * buffet,
-        rad(.71 * look + .55 * seat + .75 * lean) + (.00105 * lateral - .0006 * flutter) * buffet,
-        rad(4.1 * look + 1.25 * scan + 1.6 * lean) + (.0011 * lateral + .0007 * flutter) * buffet};
+        rad(.85 * seat + .46 * scan - .31 * load) + (.0014 * heave + .0014 * flutter) * buffet,
+        rad(.64 * look + .45 * seat + .75 * lean) + (.00105 * lateral - .0006 * flutter) * buffet,
+        rad(1.75 * look + .9 * scan + 1.6 * lean) + (.0011 * lateral + .0007 * flutter) * buffet};
+    if (pilot) {
+        turn += rider.turn.value;
+    }
     auto &b = camera.axes;
     auto head = spin(b.world(turn * carry));
     if (pilot) {
-        V3 travel{-.011 * look - .012 * lean + .0092 * buffet * lateral, .006 * seat - .003 * load,
-                  .006 * scan - .013 * load + .0061 * buffet * heave};
-        travel = travel / std::sqrt(1. + norm2(travel) / (.030 * .030));
+        V3 travel{-.008 * look + .013 * buffet * lateral, .005 * seat,
+                  .006 * scan + .0075 * buffet * heave};
+        travel = travel / std::sqrt(1. + norm2(travel) / (.030 * .030)) + rider.shoulder.value;
+        // The headrest starts 149 mm behind the pivot. Reserve room for
+        // the off-centre lens (116 mm radius) and the near plane.
+        if (travel.y < 0.) {
+            travel.y = .014 * HeadMotion::soft(travel.y / .014);
+        }
         Point centre = craft.centre + craft.axes.world(wyvern::eye + pivot);
         auto arm = camera.eye - centre;
         camera.eye += (head * arm - arm) + craft.axes.world(travel * zoom);

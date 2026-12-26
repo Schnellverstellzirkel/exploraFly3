@@ -55,6 +55,11 @@ struct Result {
 
 void run(const Terrain &field, Settings settings, bool dynamic, const char *keep = nullptr) {
     Journey live(field, settings);
+    if (dynamic) {
+        live.toggleGlasses();
+        live.step({});
+        live.look(rad(-82.), rad(-24.), 0.);
+    }
     for (int i = 0; i < 48; ++i) {
         live.step({.12, .85, 0.});
     }
@@ -69,8 +74,17 @@ void run(const Terrain &field, Settings settings, bool dynamic, const char *keep
             if (dynamic && i == 933) {
                 live.nextRoute();
             } else if (dynamic) {
-                if (i % 307 == 1) {
+                if (i % 307 == 173) {
                     live.toggleGlasses();
+                }
+                if (i == 63) {
+                    live.recenter();
+                }
+                if (i == 127) {
+                    live.look(rad(85.), rad(22.), 0.);
+                }
+                if (i == 523) {
+                    live.snapLook();
                 }
                 if (i % 400 == 0) {
                     live.select((i / 400) % 6);

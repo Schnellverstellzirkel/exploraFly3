@@ -311,6 +311,10 @@ void flyLive(Settings settings) {
                 trip.recenter();
             }
             trip.look(action.pan, action.tilt, action.zoom);
+            if (paused && trip.scene.sensor.glasses &&
+                (action.forward || action.pan != 0. || action.tilt != 0.)) {
+                trip.snapLook();
+            }
         }
         bool frozen = paused || !host.focused() || trip.finished();
         auto simSpeed = frozen ? Speed::paused : speed;
