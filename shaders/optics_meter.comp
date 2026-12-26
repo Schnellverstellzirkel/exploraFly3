@@ -1,21 +1,38 @@
 #version 460
 layout(local_size_x=128) in;
 layout(binding=0) uniform sampler2D hdr;
-layout(binding=1,std430) writeonly buffer Reading { uint counts[128]; };
+layout(binding=1,std430) writeonly buffer Reading {
+    uint counts[128];
+    float afDiopter;
+    float afWeight;
+    float afRawMean;
+    float afAnchor;
+};
 layout(push_constant) uniform Scale { float reference; };
 shared uint bins[128];
+shared uint afHist[64];
+shared float afD[128];
+shared float afW[128];
+shared float afNum[128];
+shared float afDen[128];
+shared float afAnchorVal;
+shared float afTotalW;
+shared float afRawVal;
 
 void main() {
     uint i=gl_LocalInvocationIndex;
-    bins[i]=0;
+    bins[i]=0u;
+    if (i<64u) afHist[i]=0u;
     barrier();
+    ivec2 dims=textureSize(hdr,0);
+    vec2 fdims=vec2(dims);
     // Exactly one sample in each of 64 × 32 strata and each fine row
     // and column. The modular steps minimize projected edge discrepancy
     // within this family of Latin hypercubes. See research/optics/strata.cpp.
-    for (uint j=i; j<2048; j+=128) {
-        uint x=j&63, y=j>>6;
-        vec2 uv=(vec2(x*32+((29*y)&31),y*64+((23*x)&63))+.5)/2048.;
-        vec4 sampleRGBA=texelFetch(hdr,ivec2(uv*vec2(textureSize(hdr,0))),0);
+    for (uint j=i; j<2048u; j+=128u) {
+        uint x=j&63u, y=j>>6u;
+        vec2 uv=(vec2(x*32u+((29u*y)&31u),y*64u+((23u*x)&63u))+.5)/2048.;
+        vec4 sampleRGBA=texelFetch(hdr,ivec2(uv*fdims),0);
         float light=dot(sampleRGBA.rgb,vec3(.2126,.7152,.0722));
         uint group=sampleRGBA.a<0.?64u:0u;
         // A quarter stop between centres with a linear contribution to
@@ -23,9 +40,96 @@ void main() {
         float index=clamp(44.+4.*log2(max(.0001,light*reference)),0.,63.);
         uint left=uint(index);
         uint t=uint(fract(index)*1024.+.5);
-        atomicAdd(bins[group+left],1024-t);
-        atomicAdd(bins[group+min(left+1,63)],t);
+        atomicAdd(bins[group+left],1024u-t);
+        atomicAdd(bins[group+min(left+1u,63u)],t);
+    }
+
+    // Center-weighted autofocus in diopter (1/m) space using a 128-tap
+    // equal-area Vogel disk (~20% of min screen dimension radius).
+    // Excludes analytic thin rigging (depth == 0) and spinning blades (<-65500).
+    float radiusPx=.20*min(fdims.x,fdims.y);
+    float u=(float(i)+.5)*(1./128.);
+    float theta=float(i)*2.3999632297;
+    vec2 pos=.5*fdims+vec2(cos(theta),sin(theta))*(sqrt(u)*radiusPx);
+    ivec2 coord=clamp(ivec2(pos),ivec2(0),dims-1);
+    float rawDepth=texelFetch(hdr,coord,0).a;
+    float d=0., w=0.;
+    if (rawDepth!=0. && rawDepth>-65500.) {
+        float ad=abs(rawDepth);
+        d=ad>=64960.?0.:clamp(1./max(.12,ad),0.,8.);
+        w=exp(-2.5*u);
+        uint bin=uint(clamp(floor(63.*sqrt(d*.125)+.5),0.,63.));
+        atomicAdd(afHist[bin],uint(w*65536.+.5));
+    }
+    afD[i]=d;
+    afW[i]=w;
+    afNum[i]=d*w;
+    afDen[i]=w;
+    barrier();
+
+    counts[i]=bins[i];
+
+    // Reduce raw Gaussian-weighted diopter mean across all 128 samples.
+    for (uint s=64u; s>0u; s>>=1u) {
+        if (i<s) {
+            afNum[i]+=afNum[i+s];
+            afDen[i]+=afDen[i+s];
+        }
+        barrier();
+    }
+
+    // Find the 35th-percentile far-to-near anchor in the center Gaussian disk.
+    // A foreground cockpit surface must cover >65% of central Gaussian weight
+    // to pull focus from distant terrain, preventing forward-flight gunsight
+    // hunting while snapping cleanly onto instruments or close subjects.
+    if (i==0u) {
+        afTotalW=afDen[0];
+        afRawVal=afDen[0]>1e-6?afNum[0]/afDen[0]:0.;
+        uint totalH=0u;
+        for (uint b=0u; b<64u; ++b) totalH+=afHist[b];
+        float anchor=0.;
+        if (totalH>0u) {
+            float target=.35*float(totalH);
+            float acc=0.;
+            for (uint b=0u; b<64u; ++b) {
+                float c=float(afHist[b]);
+                if (acc+c>=target) {
+                    float sub=c>0.?clamp((target-acc)/c,0.,1.):0.;
+                    float frac=clamp((float(b)+sub)*(1./63.),0.,1.);
+                    anchor=8.*frac*frac;
+                    break;
+                }
+                acc+=c;
+            }
+        }
+        afAnchorVal=anchor;
     }
     barrier();
-    counts[i]=bins[i];
+
+    // Tukey biweight Gaussian center average anchored on afAnchorVal.
+    // Assigns exact zero weight to distant foreground/background outliers
+    // (gunsight, headrest rim, canopy arch) while preserving a smooth
+    // center-weighted diopter average across any continuous subject.
+    float anchor=afAnchorVal;
+    float scale=.35+.25*anchor;
+    float err=abs(afD[i]-anchor)/(2.5*scale);
+    float tukey=max(0.,1.-err*err);
+    float rw=afW[i]*tukey*tukey;
+    afNum[i]=afD[i]*rw;
+    afDen[i]=rw;
+    barrier();
+
+    for (uint s=64u; s>0u; s>>=1u) {
+        if (i<s) {
+            afNum[i]+=afNum[i+s];
+            afDen[i]+=afDen[i+s];
+        }
+        barrier();
+    }
+    if (i==0u) {
+        afDiopter=afDen[0]>1e-6?afNum[0]/afDen[0]:0.;
+        afWeight=afTotalW;
+        afRawMean=afRawVal;
+        afAnchor=afAnchorVal;
+    }
 }

@@ -154,11 +154,86 @@ bool checkExposure() {
            base.iso, base.shutter * 1e6, base.gain, expected);
     return true;
 }
+
+bool checkAutofocus() {
+    // CoC scale must guard zero/invalid inputs, scale linearly with viewport height,
+    // grow strongly when zooming in (narrowing FOV -> longer focal length), and remain
+    // physically bounded at extreme telephoto zoom.
+    if (Autofocus::cocScale(0., 1080) != 0. || Autofocus::cocScale(.5, 0) != 0.) {
+        return false;
+    }
+    const double wide = Autofocus::cocScale(std::tan(rad(93.2) * .5), 1080);
+    const double chase = Autofocus::cocScale(std::tan(rad(44.5) * .5), 1080);
+    const double mid = Autofocus::cocScale(std::tan(rad(37.8) * .5), 1080);
+    const double tele = Autofocus::cocScale(std::tan(rad(11.3) * .5), 1080);
+    const double wide2160 = Autofocus::cocScale(std::tan(rad(93.2) * .5), 2160);
+    if (!(wide > 1.5 && wide < 4. && chase > wide * 2. && mid > chase && tele > mid * 5.) ||
+        std::abs(wide2160 - 2. * wide) > 1e-12) {
+        return false;
+    }
+    // Chase aircraft at 17.4 m vs infinity must stay cleanly inside the bypass deadzone.
+    if (chase * (1. / 17.4) > 0.65) {
+        return false;
+    }
+    // Headrest at 0.20 m (5 D) in wide cockpit must produce substantial bokeh (> 10 px @ 1080p).
+    if (wide * 5. < 10.) {
+        return false;
+    }
+
+    // Refresh-rate-independent exponential lens-motor damping across 24..1000 Hz.
+    constexpr double tau = 0.16;
+    const double expectedStep = 1.35 * (1. - std::exp(-.32 / tau));
+    for (int hz : {24, 60, 120, 144, 240, 1000}) {
+        Autofocus af;
+        // First valid reading after reset snaps immediately (camera cut / warm-up).
+        if (af.advance(0., true, .01, wide) != 0.) {
+            return false;
+        }
+        double current = 0.;
+        int steps = int(std::llround(.32 * hz));
+        for (int i = 0; i < steps; ++i) {
+            double next = af.advance(1.35, true, .32 / steps, wide);
+            if (next < current - 1e-12 || next > 1.350001) {
+                return false;
+            }
+            current = next;
+        }
+        if (std::abs(current - expectedStep) > 1e-9) {
+            return false;
+        }
+    }
+
+    // Anti-hunting deadband ignores tiny jitter, while prime/snap locks immediately.
+    Autofocus af;
+    af.advance(1.25, true, .01, mid, true);
+    if (std::abs(af.focusDiopter - 1.25) > 1e-12) {
+        return false;
+    }
+    af.advance(1.26, true, .016, mid); // inside 0.025 D deadband
+    if (std::abs(af.targetDiopter - 1.25) > 1e-12) {
+        return false;
+    }
+    af.advance(4.8, true, 0., wide, true); // prime snap at fixed clock
+    if (std::abs(af.focusDiopter - 4.8) > 1e-12) {
+        return false;
+    }
+    af.reset();
+    if (af.focusDiopter != 0. || !af.snapping) {
+        return false;
+    }
+    printf("Autofocus · wide %.2f chase %.2f mid %.2f tele %.1f px/D · 0.32 s rack %.5f D "
+           "(24–1000 Hz invariant)\n",
+           wide, chase, mid, tele, expectedStep);
+    return true;
+}
 } // namespace
 
 int main() {
     if (!checkExposure()) {
         return 10;
+    }
+    if (!checkAutofocus()) {
+        return 11;
     }
     // A digitally rectified camera has the selected field between edge rays
     // and maps all parallel horizontal edges to one vanishing point.

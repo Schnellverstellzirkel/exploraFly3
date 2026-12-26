@@ -2,12 +2,28 @@
 #extension GL_GOOGLE_include_directive : require
 #include "present.glsl"
 #include "display.glsl"
+#ifdef HISTORY_ONLY
+layout(local_size_x=16,local_size_y=16) in;
+#else
 layout(local_size_x=8,local_size_y=8) in;
+#endif
 layout(binding=0) uniform sampler2D hdr;
 layout(binding=1) uniform sampler2D history;
 layout(binding=2,rgba16f) uniform writeonly image2D nextFrame;
 #ifndef HISTORY_ONLY
 DISPLAY_IMAGE(3) uniform writeonly image2D result;
+#else
+layout(binding=4,std430) writeonly buffer DofTiles { uint tiles[]; };
+layout(binding=5,std140) uniform DofParams {
+    vec4 dofLens; // x: focusDiopter, y: cocScalePx, z: maxCocPx, w: cutFlag
+    vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
+    uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
+    uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+};
+layout(binding=6,std430) writeonly buffer DofHalf { uvec2 halfPlanes[]; };
+shared vec4 shQuad[256]; // rgb: Karis-encoded HDR, a: signedCoC (full-res px)
+shared float shNear[256];
+shared float shFar[256];
 #endif
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
@@ -50,66 +66,161 @@ float nearer(float a,float b) {
     return abs(a)<abs(b)?a:b;
 }
 
+#ifdef HISTORY_ONLY
+float pixelSignedCoC(float rawDepth) {
+    if (dofLens.y<=0. || abs(rawDepth)<1e-4) return 0.;
+    float ad=abs(rawDepth);
+    float d=ad>=64960.?0.:1./max(.08,ad);
+    return clamp(dofLens.y*(dofLens.x-d),-dofLens.z,dofLens.z);
+}
+
+vec3 bokehEncode(vec3 rgb, float expGain) {
+    float m=max(0.,max(rgb.r,max(rgb.g,rgb.b)))*expGain;
+    return rgb/(1.+.25*m);
+}
+#endif
+
 void main(){
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
     ivec2 dims=imageSize(nextFrame);
-    if(any(greaterThanEqual(pixel,dims)))return;
-    vec4 raw=texelFetch(hdr,pixel,0);
-    vec3 c=compact(raw.rgb);
-    // The thin rigging has analytic coverage at the display centre.
-    // Depth zero excludes it from both temporal and spatial reuse.
-    if(taps.z>=1.||raw.a==0.){
-        imageStore(nextFrame,pixel,vec4(c,raw.a));
+    bool inside=all(lessThan(pixel,dims));
 #ifndef HISTORY_ONLY
-        imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel,sensor.x),1));
+    if(!inside)return;
 #endif
-        return;
-    }
-    vec2 centre=vec2(pixel)+.5;
-    vec2 scale=1./vec2(dims);
-    vec2 uv=centre*scale;
-    vec4 west=textureLodOffset(hdr,uv,0.,ivec2(-1,0));
-    vec4 east=textureLodOffset(hdr,uv,0.,ivec2(1,0));
-    vec4 north=textureLodOffset(hdr,uv,0.,ivec2(0,-1));
-    vec4 south=textureLodOffset(hdr,uv,0.,ivec2(0,1));
-    vec3 w=compact(west.rgb),e=compact(east.rgb);
-    vec3 n=compact(north.rgb),s=compact(south.rgb);
-    vec3 lo=min(c,min(min(w,e),min(n,s)));
-    vec3 hi=max(c,max(max(w,e),max(n,s)));
-    // Evaluate the centred quadratic through each of the two three-point rows.
-    vec3 dx=taps.x*((w-e)+taps.x*(w+e-2.*c));
-    vec3 dy=taps.y*((n-s)+taps.y*(n+s-2.*c));
-    vec3 signal=clamp(c+.5*(dx+dy),lo,hi);
-
-    // Reproject the closest surface in the cross to retain thin silhouettes.
-    float depth=nearer(raw.a,nearer(nearer(west.a,east.a),nearer(north.a,south.a)));
-    if(depth==0.){depth=raw.a;signal=c;}
-    float distance=abs(depth);
-    vec4 point=vec4(centre,1.,distance>=64960.?0.:1./max(.001,distance));
-    vec3 pos=depth<0.?vec3(dot(bodyX,point),dot(bodyY,point),dot(bodyZ,point))
-                     :vec3(dot(worldX,point),dot(worldY,point),dot(worldZ,point));
-    vec2 prev=pos.xy/max(.001,pos.z);
-    vec2 speed=abs(prev-centre);
-    float motion=max(speed.x,speed.y);
-    bool prop=raw.a< -65500.;
-    if(!prop && pos.z>0. && motion<96. && all(greaterThanEqual(prev,vec2(.5))) &&
-       all(lessThanEqual(prev,vec2(dims)-.5))) {
-        float oldDepth=texelFetch(history,ivec2(prev),0).a;
-        float expected=distance>=64960.?depth:depth*pos.z;
-        float difference=abs(oldDepth-expected)/max(.001,abs(expected));
-        float reject=smoothstep(.04,.18,difference)*smoothstep(.05,.65,motion);
-        float weight=max(taps.z,max(reject,smoothstep(12.,96.,motion)));
-        float variance;
-        vec3 previous=previousColor(prev,scale,variance);
-        // Half-texel reprojection attenuates fine detail most strongly.
-        // Reduce the effective sample count from 15 to 5 at that phase.
-        weight=max(weight,mix(.125,1./3.,4.*variance));
-        if(oldDepth< -65500.||oldDepth==0.)weight=1.;
-        vec3 limited=clamp(previous,lo,hi);
-        signal=mix(limited,signal,weight);
-    }
-    imageStore(nextFrame,pixel,vec4(signal,prop?raw.a:depth));
+    float outDepth=0.;
+    vec3 outLinear=vec3(0.);
+    if(inside){
+        vec4 raw=texelFetch(hdr,pixel,0);
+        vec3 c=compact(raw.rgb);
+        // The thin rigging has analytic coverage at the display centre.
+        // Depth zero excludes it from both temporal and spatial reuse.
+        if(taps.z>=1.||raw.a==0.){
+            outDepth=raw.a;
+            outLinear=raw.rgb;
+            imageStore(nextFrame,pixel,vec4(c,raw.a));
 #ifndef HISTORY_ONLY
-    imageStore(result,pixel,vec4(displayRGB(expandColor(signal),taps.w,pixel,sensor.x),1));
+            imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel,sensor.x),1));
+            return;
+#endif
+        } else {
+            vec2 centre=vec2(pixel)+.5;
+            vec2 scale=1./vec2(dims);
+            vec2 uv=centre*scale;
+            vec4 west=textureLodOffset(hdr,uv,0.,ivec2(-1,0));
+            vec4 east=textureLodOffset(hdr,uv,0.,ivec2(1,0));
+            vec4 north=textureLodOffset(hdr,uv,0.,ivec2(0,-1));
+            vec4 south=textureLodOffset(hdr,uv,0.,ivec2(0,1));
+            vec3 w=compact(west.rgb),e=compact(east.rgb);
+            vec3 n=compact(north.rgb),s=compact(south.rgb);
+            vec3 lo=min(c,min(min(w,e),min(n,s)));
+            vec3 hi=max(c,max(max(w,e),max(n,s)));
+            // Evaluate the centred quadratic through each of the two three-point rows.
+            vec3 dx=taps.x*((w-e)+taps.x*(w+e-2.*c));
+            vec3 dy=taps.y*((n-s)+taps.y*(n+s-2.*c));
+            vec3 signal=clamp(c+.5*(dx+dy),lo,hi);
+
+            // Reproject the closest surface in the cross to retain thin silhouettes.
+            float depth=nearer(raw.a,nearer(nearer(west.a,east.a),nearer(north.a,south.a)));
+            if(depth==0.){depth=raw.a;signal=c;}
+            float distance=abs(depth);
+            vec4 point=vec4(centre,1.,distance>=64960.?0.:1./max(.001,distance));
+            vec3 pos=depth<0.?vec3(dot(bodyX,point),dot(bodyY,point),dot(bodyZ,point))
+                             :vec3(dot(worldX,point),dot(worldY,point),dot(worldZ,point));
+            vec2 prev=pos.xy/max(.001,pos.z);
+            vec2 speed=abs(prev-centre);
+            float motion=max(speed.x,speed.y);
+            bool prop=raw.a< -65500.;
+            if(!prop && pos.z>0. && motion<96. && all(greaterThanEqual(prev,vec2(.5))) &&
+               all(lessThanEqual(prev,vec2(dims)-.5))) {
+                float oldDepth=texelFetch(history,ivec2(prev),0).a;
+                float expected=distance>=64960.?depth:depth*pos.z;
+                float difference=abs(oldDepth-expected)/max(.001,abs(expected));
+                float reject=smoothstep(.04,.18,difference)*smoothstep(.05,.65,motion);
+                float weight=max(taps.z,max(reject,smoothstep(12.,96.,motion)));
+                float variance;
+                vec3 previous=previousColor(prev,scale,variance);
+                // Half-texel reprojection attenuates fine detail most strongly.
+                // Reduce the effective sample count from 15 to 5 at that phase.
+                weight=max(weight,mix(.125,1./3.,4.*variance));
+                if(oldDepth< -65500.||oldDepth==0.)weight=1.;
+                vec3 limited=clamp(previous,lo,hi);
+                signal=mix(limited,signal,weight);
+            }
+            outDepth=prop?raw.a:depth;
+            outLinear=expandColor(signal);
+            imageStore(nextFrame,pixel,vec4(signal,outDepth));
+#ifndef HISTORY_ONLY
+            imageStore(result,pixel,vec4(displayRGB(outLinear,taps.w,pixel,sensor.x),1));
+#endif
+        }
+    }
+#ifdef HISTORY_ONLY
+    // When DoF is enabled, perform BOTH:
+    // 1. CoC-weighted half-resolution (or 1/4-res >4K) Karis prefilter downsample
+    //    into halfPlanes[0 .. halfCap-1] (eliminates sub-pixel specular beading and
+    //    prevents sharp foreground/background cross-bleeding across 2x2 edges).
+    // 2. Per-16x16-tile (maxNearCoC, maxFarCoC) reduction into raw dofTiles.
+    if (dofLens.y>0.) {
+        uint li=gl_LocalInvocationIndex;
+        float sc=inside?pixelSignedCoC(outDepth):0.;
+        shQuad[li]=vec4(inside?bokehEncode(outLinear,dofTone.x):vec3(0.),sc);
+        shNear[li]=max(0.,-sc);
+        shFar[li]=max(0.,sc);
+        barrier();
+
+        uvec2 loc=gl_LocalInvocationID.xy;
+        uint hScale=dofHalfInfo.z;
+        if ((loc.x&(hScale-1u))==0u && (loc.y&(hScale-1u))==0u) {
+            uvec2 hp=uvec2(pixel)/hScale;
+            if (hp.x<dofHalfInfo.x && hp.y<dofHalfInfo.y) {
+                float dead=dofTone.z;
+                float minSC=1e6, maxSC=-1e6;
+                for (uint dy=0u; dy<hScale; ++dy) {
+                    for (uint dx=0u; dx<hScale; ++dx) {
+                        ivec2 q=pixel+ivec2(dx,dy);
+                        if (q.x<dims.x && q.y<dims.y) {
+                            float s=shQuad[(loc.y+dy)*16u+(loc.x+dx)].a;
+                            minSC=min(minSC,s);
+                            maxSC=max(maxSC,s);
+                        }
+                    }
+                }
+                bool hasNear=minSC<-dead;
+                bool hasFar=!hasNear && maxSC>dead;
+                vec3 sumRGB=vec3(0.);
+                float sumW=0.;
+                float outSC=hasNear?minSC:(hasFar?maxSC:0.);
+                for (uint dy=0u; dy<hScale; ++dy) {
+                    for (uint dx=0u; dx<hScale; ++dx) {
+                        ivec2 q=pixel+ivec2(dx,dy);
+                        if (q.x<dims.x && q.y<dims.y) {
+                            vec4 v=shQuad[(loc.y+dy)*16u+(loc.x+dx)];
+                            float w=hasNear?max(0.,-v.a):(hasFar?max(0.,v.a):1.);
+                            sumRGB+=v.rgb*w;
+                            sumW+=w;
+                        }
+                    }
+                }
+                vec3 avgRGB=sumW>1e-5?sumRGB/sumW:shQuad[li].rgb;
+                uint hIdx=hp.y*dofHalfInfo.x+hp.x;
+                halfPlanes[hIdx]=uvec2(packHalf2x16(avgRGB.rg),packHalf2x16(vec2(avgRGB.b,outSC)));
+            }
+        }
+
+        for(uint s=128u;s>0u;s>>=1u){
+            if(li<s){
+                shNear[li]=max(shNear[li],shNear[li+s]);
+                shFar[li]=max(shFar[li],shFar[li+s]);
+            }
+            barrier();
+        }
+        if(li==0u){
+            uvec2 tile=gl_WorkGroupID.xy;
+            if(tile.x<dofGrid.z && tile.y<dofGrid.w){
+                uint idx=tile.y*dofGrid.z+tile.x;
+                tiles[idx]=packHalf2x16(vec2(shNear[0],shFar[0]));
+            }
+        }
+    }
 #endif
 }

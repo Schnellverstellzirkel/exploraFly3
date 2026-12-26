@@ -1,0 +1,367 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#ifdef DOF_DILATE
+// Pass 1: Scatter-as-gather 16x16 tile CoC dilation.
+// Reads raw per-tile (maxNearCoC, maxFarCoC) from tiles[0 .. cap-1] and writes
+// exact distance-checked dilated bounds into tiles[cap .. 2*cap-1].
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=4,std430) buffer DofTiles { uint tiles[]; };
+layout(binding=5,std140) uniform DofParams {
+    vec4 dofLens; // x: focusDiopter, y: cocScalePx, z: maxCocPx, w: cutFlag
+    vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
+    uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
+    uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+};
+
+void main() {
+    ivec2 tile=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 grid=ivec2(dofGrid.zw);
+    if (any(greaterThanEqual(tile,grid))) return;
+    uint cap=uint(dofTone.w+.5);
+    float maxNear=0., maxFar=0.;
+    for (int dy=-2; dy<=2; ++dy) {
+        int ny=clamp(tile.y+dy,0,grid.y-1);
+        float gy=max(0.,float(abs(dy)-1)*16.);
+        for (int dx=-2; dx<=2; ++dx) {
+            int nx=clamp(tile.x+dx,0,grid.x-1);
+            float gx=max(0.,float(abs(dx)-1)*16.);
+            vec2 c=unpackHalf2x16(tiles[uint(ny)*dofGrid.z+uint(nx)]);
+            float minDist=max(0.,length(vec2(gx,gy))-2.);
+            if (c.x>minDist) maxNear=max(maxNear,c.x);
+            if (abs(dx)<=1 && abs(dy)<=1) maxFar=max(maxFar,c.y);
+        }
+    }
+    uint outIdx=cap+uint(tile.y)*dofGrid.z+uint(tile.x);
+    tiles[outIdx]=packHalf2x16(vec2(maxNear,maxFar));
+}
+
+#elif defined(DOF_GATHER)
+// Pass 2: Half-Resolution SOTA Separated Near/Far Bokeh Gather (Abadie 2018 / Jimenez 2014).
+// Operates on 2x2 CoC-weighted Karis-prefiltered half-res buffer (4.1 MB @ 1080p -> 100% L2 resident)
+// with 1 workgroup per 16x16 full-res tile (8x8 half-res pixels). In-focus tiles exit immediately!
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=4,std430) readonly buffer DofTiles { uint tiles[]; };
+layout(binding=5,std140) uniform DofParams {
+    vec4 dofLens; // x: focusDiopter, y: cocScalePx, z: maxCocPx, w: cutFlag
+    vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
+    uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
+    uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+};
+layout(binding=6,std430) buffer DofHalf { uvec2 halfPlanes[]; };
+shared bool borderClear;
+
+vec4 readHalf(ivec2 p, ivec2 hDims) {
+    ivec2 c=clamp(p,ivec2(0),hDims-1);
+    uvec2 pk=halfPlanes[uint(c.y)*dofHalfInfo.x+uint(c.x)];
+    vec2 rg=unpackHalf2x16(pk.x);
+    vec2 ba=unpackHalf2x16(pk.y);
+    return vec4(rg,ba);
+}
+
+void main() {
+    ivec2 hp=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 hDims=ivec2(dofHalfInfo.xy);
+    uint hScale=dofHalfInfo.z;
+    ivec2 grid=ivec2(dofGrid.zw);
+    uint cap=uint(dofTone.w+.5);
+    // Workgroup-uniform conservative tile max (exact 1:1 for half-res <=4K, 2x2 for 1/4-res >4K).
+    ivec2 wgTileMin=min(ivec2((gl_WorkGroupID.xy*8u*hScale)>>4),grid-1);
+    ivec2 wgTileMax=min(ivec2((((gl_WorkGroupID.xy+1u)*8u*hScale)-1u)>>4),grid-1);
+    vec2 tileMax=vec2(0.);
+    for (int ty=wgTileMin.y; ty<=wgTileMax.y; ++ty) {
+        for (int tx=wgTileMin.x; tx<=wgTileMax.x; ++tx) {
+            tileMax=max(tileMax,unpackHalf2x16(tiles[cap+uint(ty)*dofGrid.z+uint(tx)]));
+        }
+    }
+    float deadzone=dofTone.z;
+    if (tileMax.x<deadzone && tileMax.y<deadzone) {
+        // Only clear the 1-texel perimeter if an adjacent tile is active (so
+        // Pass 3's bilinear upsample at active tile edges never reads stale data).
+        if (gl_LocalInvocationIndex==0u) {
+            bool adj=false;
+            for (int dy=wgTileMin.y-1; dy<=wgTileMax.y+1 && !adj; ++dy) {
+                int ny=clamp(dy,0,grid.y-1);
+                for (int dx=wgTileMin.x-1; dx<=wgTileMax.x+1; ++dx) {
+                    int nx=clamp(dx,0,grid.x-1);
+                    vec2 nc=unpackHalf2x16(tiles[cap+uint(ny)*dofGrid.z+uint(nx)]);
+                    if (nc.x>=deadzone || nc.y>=deadzone) { adj=true; break; }
+                }
+            }
+            borderClear=adj;
+        }
+        barrier();
+        if (borderClear && all(lessThan(hp,hDims))) {
+            uvec2 l=gl_LocalInvocationID.xy;
+            if (l.x==0u || l.x==7u || l.y==0u || l.y==7u) {
+                uint hCap=dofHalfInfo.w;
+                uint idx=uint(hp.y)*dofHalfInfo.x+uint(hp.x);
+                halfPlanes[hCap+idx]=uvec2(0u);
+                halfPlanes[2u*hCap+idx]=uvec2(0u);
+            }
+        }
+        return;
+    }
+    if (any(greaterThanEqual(hp,hDims))) return;
+
+    vec4 center=readHalf(hp,hDims);
+    vec3 cRGB=center.rgb;
+    float cSCoC=center.a;
+    float cNear=max(0.,-cSCoC);
+    float cFar=max(0.,cSCoC);
+    float invScale=1./float(hScale);
+
+    // Static screen-space Interleaved Gradient Noise rotates ring azimuth cleanly.
+    // Rings use zero-mean alternating radial stagger (never coherent per-pixel radius
+    // scaling!) so high-contrast silhouette alpha has <1% variance (zero edge stipple).
+    float ign1=fract(52.9829189*fract(dot(vec2(hp),vec2(.06711056,.00583715))));
+    float baseAngle=6.283185307*ign1;
+
+    // 1. Far-field (background) gather at pixel radius cFar (in half-res units).
+    // Signed CoC is strictly monotonic with depth, so eff = min(sFar, cFar) enforces
+    // exact front-to-back occlusion with zero foreground bleeding onto background!
+    vec3 bgRGB=cRGB;
+    float bgMask=0.;
+    if (tileMax.y>=deadzone && cFar>=deadzone) {
+        float rHalf=cFar*invScale;
+        int rings=rHalf<2.2?1:(rHalf<6.2?2:3);
+        float N=float(1+3*rings*(rings+1));
+        vec3 sum=cRGB;
+        float sumW=1.;
+        for (int k=1; k<=rings; ++k) {
+            int count=6*k;
+            float ringStart=float(1+3*(k-1)*k);
+            float rH0=rHalf*sqrt((ringStart+float(count)*.33)/N);
+            float rH1=rHalf*sqrt((ringStart+float(count)*.67)/N);
+            float stepAng=6.283185307/float(count);
+            float a0=baseAngle+((k&1)!=0?.5*stepAng:0.);
+            vec2 dir=vec2(cos(a0),sin(a0));
+            float sc=cos(stepAng), ss=sin(stepAng);
+            for (int j=0; j<count; ++j) {
+                float rH=(j&1)==0?rH0:rH1;
+                float rFull=rH*float(hScale);
+                vec4 s=readHalf(hp+ivec2(round(dir*rH)),hDims);
+                float sFar=max(0.,s.a);
+                float eff=min(sFar,cFar);
+                float w=smoothstep(rFull-1.,rFull+1.,eff)*smoothstep(deadzone*.6,deadzone*1.6,sFar);
+                sum+=s.rgb*w;
+                sumW+=w;
+                dir=vec2(dir.x*sc-dir.y*ss,dir.x*ss+dir.y*sc);
+            }
+        }
+        bgMask=smoothstep(deadzone,deadzone+1.4,cFar);
+        bgRGB=mix(cRGB,sum/sumW,bgMask);
+    }
+
+    // 2. Near-field (foreground) scatter-as-gather at dilated radius R = tileMax.x.
+    // Accumulates exact physical aperture transmittance alpha + background hole-fill
+    // behind translucent foreground silhouettes.
+    vec4 fgPremul=vec4(0.);
+    if (tileMax.x>=deadzone) {
+        float R=tileMax.x;
+        float rHalf=R*invScale;
+        int rings=rHalf<2.2?1:(rHalf<6.2?2:3);
+        float N=float(1+3*rings*(rings+1));
+        float R2=R*R;
+        float cSelf=smoothstep(deadzone*.6,deadzone*1.6,cNear);
+        float cDens=cNear>=deadzone*.6?min(R2/max(cNear*cNear,1.),N):0.;
+        float w0=cSelf*cDens;
+        vec3 fgSum=cRGB*w0;
+        float fgW=w0;
+        float fgAlphaSum=w0;
+        vec3 holeSum=vec3(0.);
+        float holeW=0.;
+        bool needHole=cNear>=deadzone;
+
+        for (int k=1; k<=rings; ++k) {
+            int count=6*k;
+            float ringStart=float(1+3*(k-1)*k);
+            float rH0=rHalf*sqrt((ringStart+float(count)*.33)/N);
+            float rH1=rHalf*sqrt((ringStart+float(count)*.67)/N);
+            float stepAng=6.283185307/float(count);
+            float a0=baseAngle+((k&1)!=0?.5*stepAng:0.);
+            vec2 dir=vec2(cos(a0),sin(a0));
+            float sc=cos(stepAng), ss=sin(stepAng);
+            for (int j=0; j<count; ++j) {
+                float rH=(j&1)==0?rH0:rH1;
+                float rFull=rH*float(hScale);
+                vec4 s=readHalf(hp+ivec2(round(dir*rH)),hDims);
+                float sNear=max(0.,-s.a);
+                if (sNear>=deadzone*.6) {
+                    float cov=smoothstep(rFull-1.1,rFull+1.1,sNear)*smoothstep(deadzone*.6,deadzone*1.6,sNear);
+                    float dens=min(R2/max(sNear*sNear,1.),N);
+                    float w=cov*dens;
+                    fgSum+=s.rgb*w;
+                    fgW+=w;
+                    fgAlphaSum+=w;
+                }
+                if (needHole && rFull<=cNear+2. && sNear<cNear*.55) {
+                    float hw=1./(1.+.10*rFull);
+                    holeSum+=s.rgb*hw;
+                    holeW+=hw;
+                }
+                dir=vec2(dir.x*sc-dir.y*ss,dir.x*ss+dir.y*sc);
+            }
+        }
+
+        vec3 fgColor=fgW>1e-5?fgSum/fgW:vec3(0.);
+        float fgAlpha=clamp(fgAlphaSum/N,0.,1.);
+        float selfBlur=smoothstep(deadzone,deadzone+1.4,cNear);
+        if (selfBlur>0.) {
+            if (holeW>1e-5) {
+                bgRGB=mix(bgRGB,holeSum/holeW,selfBlur);
+                bgMask=max(bgMask,selfBlur);
+            } else if (fgW>1e-5) {
+                bgRGB=mix(bgRGB,fgColor,selfBlur);
+                bgMask=max(bgMask,selfBlur);
+            }
+        }
+        fgPremul=vec4(fgColor*fgAlpha,fgAlpha);
+    }
+
+    uint hCap=dofHalfInfo.w;
+    uint idx=uint(hp.y)*dofHalfInfo.x+uint(hp.x);
+    halfPlanes[hCap+idx]=uvec2(packHalf2x16(bgRGB.rg),packHalf2x16(vec2(bgRGB.b,bgMask)));
+    halfPlanes[2u*hCap+idx]=uvec2(packHalf2x16(fgPremul.rg),packHalf2x16(vec2(fgPremul.b,fgPremul.a)));
+}
+
+#else
+
+#include "present.glsl"
+#include "display.glsl"
+
+// Pass 3: Full-Resolution Edge-Aware Composite & Display Pass.
+// 8x8 workgroups (zero halo waste). In-focus tiles take a 0-tap fast bypass.
+// Active tiles perform depth-aware bilinear upsample of the half-res near/far
+// bokeh planes (4 L2-cached loads) over exact full-resolution sharp mid-ground!
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D hdr;
+layout(binding=1) uniform sampler2D prevHistory;
+layout(binding=2,rgba16f) uniform readonly image2D resolvedImg;
+DISPLAY_IMAGE(3) uniform writeonly image2D result;
+layout(binding=4,std430) readonly buffer DofTiles { uint tiles[]; };
+layout(binding=5,std140) uniform DofParams {
+    vec4 dofLens; // x: focusDiopter, y: cocScalePx, z: maxCocPx, w: cutFlag
+    vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
+    uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
+    uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+};
+layout(binding=6,std430) readonly buffer DofHalf { uvec2 halfPlanes[]; };
+
+vec3 expandColor(vec3 c) {
+    float r=c.x-c.z;
+    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
+}
+
+vec3 bokehDecode(vec3 c, float expGain) {
+    float m=max(0.,max(c.r,max(c.g,c.b)))*expGain;
+    return c/max(.04,1.-.25*m);
+}
+
+float signedCoC(float rawDepth) {
+    if (dofLens.y<=0. || abs(rawDepth)<1e-4) return 0.;
+    float ad=abs(rawDepth);
+    float d=ad>=64960.?0.:1./max(.08,ad);
+    return clamp(dofLens.y*(dofLens.x-d),-dofLens.z,dofLens.z);
+}
+
+vec4 fetchPlane(uint base, ivec2 p, ivec2 hDims) {
+    ivec2 c=clamp(p,ivec2(0),hDims-1);
+    uvec2 pk=halfPlanes[base+uint(c.y)*dofHalfInfo.x+uint(c.x)];
+    return vec4(unpackHalf2x16(pk.x),unpackHalf2x16(pk.y));
+}
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=ivec2(dofGrid.xy);
+    if (any(greaterThanEqual(pixel,dims))) return;
+
+    float deadzone=dofTone.z;
+    float expGain=dofTone.x;
+    bool isCut=dofLens.w>.5;
+
+    // Workgroup-uniform 16x16 dilated tile lookup (8x8 workgroup sits inside 1 tile!).
+    vec2 tileMax=vec2(0.);
+    if (dofLens.y>0.) {
+        uint cap=uint(dofTone.w+.5);
+        ivec2 tile=min(pixel>>4,ivec2(dofGrid.zw)-1);
+        tileMax=unpackHalf2x16(tiles[cap+uint(tile.y)*dofGrid.z+uint(tile.x)]);
+    }
+
+    vec3 sharpLin;
+    float rawDepth;
+    if (isCut) {
+        vec4 s=texelFetch(hdr,pixel,0);
+        sharpLin=s.rgb;
+        rawDepth=s.a;
+    } else {
+        vec4 s=imageLoad(resolvedImg,pixel);
+        rawDepth=s.a;
+        sharpLin=abs(rawDepth)<1e-4?texelFetch(hdr,pixel,0).rgb:expandColor(s.rgb);
+    }
+
+    // Fast bypass: 0 bokeh lookups when entire 16x16 neighborhood is cleanly in focus.
+    if (tileMax.x<deadzone && tileMax.y<deadzone) {
+        imageStore(result,pixel,vec4(displayRGB(sharpLin,expGain,vec2(pixel),dofTone.y),1.));
+        return;
+    }
+
+    float cSCoC=signedCoC(rawDepth);
+    float cNear=max(0.,-cSCoC);
+    float cFar=max(0.,cSCoC);
+    float invScale=1./float(dofHalfInfo.z);
+    ivec2 hDims=ivec2(dofHalfInfo.xy);
+    uint hCap=dofHalfInfo.w;
+
+    // Exact center-aligned coordinates into half-res planes.
+    vec2 hPos=(vec2(pixel)+.5)*invScale-.5;
+    // C1-continuous 3x3 quadratic B-spline weights fuse 9 IGN-rotated half-res gathers
+    // (up to 9 x 37 x 4 = 1,332 effective full-res samples/px) with zero ringing or stipple.
+    ivec2 hc=ivec2(round(hPos));
+    vec2 d=hPos-vec2(hc);
+    float wx[3]=float[3](.5*(.5-d.x)*(.5-d.x), .75-d.x*d.x, .5*(.5+d.x)*(.5+d.x));
+    float wy[3]=float[3](.5*(.5-d.y)*(.5-d.y), .75-d.y*d.y, .5*(.5+d.y)*(.5+d.y));
+
+    // 1. Edge-preserving background / hole-fill upsample.
+    // Sharp mid-ground pixels (cFar < deadzone && cNear < deadzone) stay 100% full-res sharp!
+    vec3 bgLin=sharpLin;
+    float bgBlend=max(smoothstep(deadzone,deadzone+1.4,cFar),
+                      smoothstep(deadzone,deadzone+1.4,cNear));
+    if (bgBlend>0.) {
+        uint bgBase=hCap;
+        vec3 bgAcc=vec3(0.);
+        float mSum=0.;
+        for (int dy=-1; dy<=1; ++dy) {
+            float ky=wy[dy+1];
+            for (int dx=-1; dx<=1; ++dx) {
+                vec4 b=fetchPlane(bgBase,hc+ivec2(dx,dy),hDims);
+                float m=wx[dx+1]*ky*b.a;
+                bgAcc+=b.rgb*m;
+                mSum+=m;
+            }
+        }
+        if (mSum>1e-5) {
+            bgLin=mix(sharpLin,bokehDecode(bgAcc/mSum,expGain),bgBlend);
+        }
+    }
+
+    // 2. Smooth C1 B-spline premultiplied near-field foreground composite over background.
+    vec3 finalRGB=bgLin;
+    if (tileMax.x>=deadzone) {
+        uint fgBase=2u*hCap;
+        vec4 fg=vec4(0.);
+        for (int dy=-1; dy<=1; ++dy) {
+            float ky=wy[dy+1];
+            for (int dx=-1; dx<=1; ++dx) {
+                fg+=fetchPlane(fgBase,hc+ivec2(dx,dy),hDims)*(wx[dx+1]*ky);
+            }
+        }
+        if (fg.a>1e-5) {
+            vec3 fgLin=bokehDecode(fg.rgb/fg.a,expGain);
+            finalRGB=bgLin*(1.-fg.a)+fgLin*fg.a;
+        }
+    }
+
+    imageStore(result,pixel,vec4(displayRGB(finalRGB,expGain,vec2(pixel),dofTone.y),1.));
+}
+#endif

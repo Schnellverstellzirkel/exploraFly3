@@ -36,6 +36,25 @@ struct LightMeter {
     double ev{}, compression{};
 };
 
+// Center-weighted diopter (1/m) autofocus with anti-hunting hysteresis,
+// refresh-rate-independent exponential lens-motor damping, and thin-lens CoC scaling.
+struct Autofocus {
+    static double cocScale(double tanHalfFovY, uint32_t height);
+    static float maxCoc(uint32_t height);
+
+    double focusDiopter{};
+    double targetDiopter{};
+    bool snapping{true};
+
+    void reset() {
+        focusDiopter = targetDiopter = 0.;
+        snapping = true;
+    }
+
+    double advance(double measuredDiopter, bool valid, double dt, double scalePx,
+                   bool snapNow = false);
+};
+
 // Three dot products on (pixel centre X,Y,1,1/axial distance) give a
 // homogeneous pixel position in the previous, centred camera.
 struct Reprojection {
@@ -77,6 +96,8 @@ struct Optics {
 
     void reset() {
         sampling.reset();
+        af.reset();
+        cocScalePx = maxCocPx = 0.f;
         metering = priming = false;
         write = 0;
     }
@@ -85,15 +106,24 @@ struct Optics {
     // histogram while keeping the world clock and temporal history fixed.
     void prime() { priming = true; }
 
+    float focusDiopter() const { return float(af.focusDiopter); }
+
+    float cocScale() const { return cocScalePx; }
+
+    float maxCoc() const { return maxCocPx; }
+
     Exposure exposure;
     void expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot = false);
     bool measure(VkCommandBuffer cmd, uint32_t frame);
     void draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly = false);
 
   private:
-    Buffer readings;
-    Pass histogram;
+    Buffer readings, dofTiles, dofParams, dofHalf;
+    Pass histogram, dofDilate, dofGather;
     LightMeter meter;
+    Autofocus af;
+    VkDeviceSize dofTileStride{}, dofParamStride{};
+    float cocScalePx{}, maxCocPx{};
     double seconds{};
     bool metering{}, priming{}, ready[framesInFlight]{};
 };

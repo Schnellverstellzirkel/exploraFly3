@@ -1,5 +1,7 @@
 #include "buffer_dependency.hpp"
 #include "optics.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace fly {
@@ -24,7 +26,91 @@ Reprojection mapping(VkExtent2D size, const Camera &now, const Camera &previous,
     return {row(a.forward * x + a.right * focal), row(a.forward * y - a.up * focal),
             row(a.forward)};
 }
+
+struct MeterPacket {
+    LightMeter::Histogram histogram;
+    float afDiopter;
+    float afWeight;
+    float afRawMean;
+    float afAnchor;
+};
+
+static_assert(sizeof(MeterPacket) == 528);
+
+struct DofUniform {
+    F4 lens; // x: focusDiopter, y: cocScalePx, z: maxCocPx, w: cutFlag
+    F4 tone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
+    uint32_t dimsX, dimsY, tilesX, tilesY;
+    uint32_t halfW, halfH, halfScale, halfCapacity;
+};
+
+static_assert(sizeof(DofUniform) == 64);
+
+// 16x16 tiles up to 8192x8192 (512x512 tiles), two halves (raw + dilated) per frame slot.
+constexpr uint32_t dofMaxTileSide = 512;
+constexpr uint32_t dofTileCapacity = dofMaxTileSide * dofMaxTileSide;
+constexpr VkDeviceSize dofTileBytes = VkDeviceSize(dofTileCapacity) * 2 * sizeof(uint32_t);
+// Half-res prefilter/bg/fg planes sized for up to 4K (1920x1080 half-res = 2.07M texels).
+// Resolutions above 4K seamlessly step to 1/4-res within the exact same static allocation.
+constexpr uint32_t dofHalfCapacity = 2048 * 1152;
+constexpr VkDeviceSize dofHalfPlaneBytes = VkDeviceSize(dofHalfCapacity) * 8;
+constexpr VkDeviceSize dofHalfTotalBytes = dofHalfPlaneBytes * 3;
+constexpr float dofDeadzonePx = 0.65f;
 } // namespace
+
+double Autofocus::cocScale(double tanHalfFovY, uint32_t height) {
+    if (!(tanHalfFovY > 1e-4) || !height) {
+        return 0.;
+    }
+    // Full-frame 35mm vertical sensor height (24 mm) at f/2.8 (matching the exposure meter).
+    // Smooth entrance-pupil floor (9.5 mm) keeps ultra-wide 124 deg cockpit views optically
+    // expressive on very close headrest/cockpit elements while keeping peripheral gauges
+    // readable, and a smooth 55 mm front-objective ceiling keeps extreme telephoto zoom bounded.
+    constexpr double sensorH = 0.024;
+    constexpr double fNumber = 2.8;
+    constexpr double minPupil = 0.0095;
+    constexpr double maxPupil = 0.055;
+    constexpr double knee = 0.0012;
+    const double focalM = 0.5 * sensorH / tanHalfFovY;
+    const double rawPupil = focalM / fNumber;
+    const double diff = rawPupil - minPupil;
+    const double floored = 0.5 * (rawPupil + minPupil + std::sqrt(diff * diff + knee * knee));
+    const double pupil = floored / std::sqrt(1. + (floored / maxPupil) * (floored / maxPupil));
+    const double focalPx = 0.5 * double(height) / tanHalfFovY;
+    return focalPx * 0.5 * pupil;
+}
+
+float Autofocus::maxCoc(uint32_t height) {
+    // 24 px radius at 1080p, scaled linearly with viewport height and capped to stay within
+    // the 2-tile (32 px) dilation reach minus the 1-px post-filter apron.
+    return float(std::clamp(double(height) * (24. / 1080.), 8., 30.));
+}
+
+double Autofocus::advance(double measuredDiopter, bool valid, double dt, double scalePx,
+                          bool snapNow) {
+    constexpr double maxDiopter = 6.5; // ~15.4 cm minimum focus distance
+    constexpr double tau = 0.16;       // physical lens focus-motor time constant (s)
+    if (valid && std::isfinite(measuredDiopter)) {
+        const double clamped = std::clamp(measuredDiopter, 0., maxDiopter);
+        const double deadband = std::max(0.012, 0.25 / std::max(1., scalePx));
+        if (snapNow || snapping || dt < 0. || std::abs(clamped - targetDiopter) > deadband) {
+            targetDiopter = clamped;
+        }
+        if (snapNow || snapping || dt < 0.) {
+            focusDiopter = targetDiopter;
+            snapping = false;
+            return focusDiopter;
+        }
+    } else if (dt < 0.) {
+        focusDiopter = targetDiopter = 0.;
+        snapping = true;
+        return focusDiopter;
+    }
+    if (dt > 0. && dt <= .15) {
+        focusDiopter += (targetDiopter - focusDiopter) * (1. - std::exp(-dt / tau));
+    }
+    return focusDiopter;
+}
 
 Camera Sampling::advance(VkExtent2D size, Camera camera, const AirView &craft, Light light,
                          double time) {
@@ -223,18 +309,31 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     seconds = time;
     metering = sensor.automatic;
     // Renderer::record reuses a frame slot only after its fence has signalled.
-    LightMeter::Histogram data;
-    if (ready[frame]) {
-        auto src = static_cast<const char *>(readings.ptr) + frame * sizeof(data);
-        std::memcpy(data.data(), src, sizeof(data));
+    MeterPacket packet{};
+    const bool hasReading = ready[frame];
+    if (hasReading) {
+        auto src = static_cast<const char *>(readings.ptr) + frame * sizeof(packet);
+        std::memcpy(&packet, src, sizeof(packet));
     }
-    bool primeNow = priming && ready[frame];
+    bool primeNow = priming && hasReading;
     if (primeNow || !sensor.automatic) {
         priming = false;
     }
-    exposure = meter.advance(source, sensor, ready[frame] ? &data : nullptr,
+    exposure = meter.advance(source, sensor, hasReading ? &packet.histogram : nullptr,
                              reset || primeNow ? -1 : dt, pilot);
     ready[frame] = false;
+
+    const uint32_t viewportHeight = history[0].extent.height;
+    const double coc = Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
+    cocScalePx = float(coc);
+    maxCocPx = Autofocus::maxCoc(viewportHeight);
+    if (sensor.automatic) {
+        const bool afValid = hasReading && packet.afWeight > 1e-4f;
+        af.advance(double(packet.afDiopter), afValid, reset ? -1. : dt, coc, primeNow);
+    } else {
+        af.reset();
+    }
+
     // Row readout left after stabilization and integration are measured in
     // displacements since the last sample, independent of the frame rate.
     double rate = !sampling.cut() && dt > .00001 && dt <= .15 ? 1. / dt : 0.;
@@ -253,7 +352,7 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     float reference = float(meter.reference);
     histogram.bind(cmd, frame, &reference);
     vkCmdDispatch(cmd, 1, 1, 1);
-    constexpr auto bytes = sizeof(LightMeter::Histogram);
+    constexpr auto bytes = sizeof(MeterPacket);
     bufferDependency(cmd, readings, frame * bytes, bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                      VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -264,31 +363,158 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
 
 void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
     static_assert(sizeof(ResolveFrame) == 128);
-    constexpr VkDeviceSize stride = sizeof(LightMeter::Histogram);
+    constexpr VkDeviceSize stride = sizeof(MeterPacket);
     readings.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     histogram.compute(gpu, "optics_meter.comp",
                       {texture(hdr, gpu.linear), storage(readings, stride)}, sizeof(float));
+
+    const auto &limits = gpu.properties.limits;
+    auto alignUp = [](VkDeviceSize bytes, VkDeviceSize align) {
+        return align > 1 ? (bytes + align - 1) / align * align : bytes;
+    };
+    dofTileStride = alignUp(dofTileBytes, limits.minStorageBufferOffsetAlignment);
+    dofParamStride = alignUp(sizeof(DofUniform), limits.minUniformBufferOffsetAlignment);
+    dofTiles.create(gpu, dofTileStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
+    dofParams.create(gpu, dofParamStride * framesInFlight, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+    dofHalf.create(gpu, dofHalfTotalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
+    std::memset(dofParams.ptr, 0, dofParams.size);
+
     for (auto &h : history) {
         h.create(gpu, hdr.extent, VK_FORMAT_R16G16B16A16_SFLOAT,
                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
+
+    dofDilate.compute(gpu, "optics_dof_dilate.comp",
+                      {slot(4, storage(dofTiles, dofTileStride)),
+                       slot(5, uniform(dofParams, dofParamStride))});
+    dofGather.compute(gpu, "optics_dof_gather.comp",
+                      {slot(4, storage(dofTiles, dofTileStride)),
+                       slot(5, uniform(dofParams, dofParamStride)), slot(6, storage(dofHalf))});
+
     for (unsigned i = 0; i < 2; ++i) {
         resolved[i].compute(gpu, "resolved.comp",
                             {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear),
-                             output(history[i])}, sizeof(ResolveFrame));
-        pass[i].compute(gpu, gpu.nativeBgra ? "optics.native.comp" : "optics.comp",
+                             output(history[i]), slot(4, storage(dofTiles, dofTileStride)),
+                             slot(5, uniform(dofParams, dofParamStride)),
+                             slot(6, storage(dofHalf))},
+                            sizeof(ResolveFrame));
+        pass[i].compute(gpu, gpu.nativeBgra ? "optics_dof.native.comp" : "optics_dof.comp",
                         {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear),
-                         output(history[i]), output(final)},
-                        sizeof(ResolveFrame));
+                         output(history[i]), output(final),
+                         slot(4, storage(dofTiles, dofTileStride)),
+                         slot(5, uniform(dofParams, dofParamStride)), slot(6, storage(dofHalf))});
     }
 }
 
 void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     auto size = history[write].extent;
+    const uint32_t tilesX = std::min((size.width + 15) / 16, dofMaxTileSide);
+    const uint32_t tilesY = std::min((size.height + 15) / 16, dofMaxTileSide);
+    uint32_t halfScale = 2;
+    uint32_t halfW = (size.width + 1) / 2, halfH = (size.height + 1) / 2;
+    if (uint64_t(halfW) * halfH > dofHalfCapacity) {
+        halfScale = 4;
+        halfW = (size.width + 3) / 4;
+        halfH = (size.height + 3) / 4;
+    }
+    const bool dofActive = !historyOnly && cocScalePx > 0.f &&
+                           uint64_t(halfW) * halfH <= dofHalfCapacity;
+    DofUniform params{
+        {float(af.focusDiopter), dofActive ? cocScalePx : 0.f, maxCocPx,
+         sampling.data.filter.z >= 1.f ? 1.f : 0.f},
+        {sampling.data.filter.w, sampling.data.sensor.x, dofDeadzonePx, float(dofTileCapacity)},
+        size.width,
+        size.height,
+        tilesX,
+        tilesY,
+        halfW,
+        halfH,
+        halfScale,
+        dofHalfCapacity};
+    std::memcpy(static_cast<char *>(dofParams.ptr) + frame * dofParamStride, &params,
+                sizeof(params));
+
+    if (dofActive) {
+        // Order reuse of the single shared half-res scratch buffer after prior frame's reads.
+        bufferDependency(cmd, dofHalf, 0, dofHalfTotalBytes,
+                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    }
+
     history[write ^ 1].transition(cmd, sampled);
     history[write].transition(cmd, storeOnly);
-    (historyOnly ? resolved[write] : pass[write]).bind(cmd, frame, &sampling.data);
-    vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
+    resolved[write].bind(cmd, frame, &sampling.data);
+    vkCmdDispatch(cmd, (size.width + 15) / 16, (size.height + 15) / 16, 1);
+
+    if (!historyOnly) {
+        if (dofActive) {
+            const VkDeviceSize sliceBase = frame * dofTileStride;
+            const VkDeviceSize halfTileBytes = VkDeviceSize(dofTileCapacity) * sizeof(uint32_t);
+            bufferDependency(cmd, dofTiles, sliceBase, halfTileBytes,
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            dofDilate.bind(cmd, frame);
+            vkCmdDispatch(cmd, (tilesX + 7) / 8, (tilesY + 7) / 8, 1);
+
+            // Order both dilated tile reads and halfSrc reads before half-res bokeh gather.
+            VkBufferMemoryBarrier2 barriers[2]{};
+            barriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+            barriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            barriers[0].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            barriers[0].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            barriers[0].dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+            barriers[0].srcQueueFamilyIndex = barriers[0].dstQueueFamilyIndex =
+                VK_QUEUE_FAMILY_IGNORED;
+            barriers[0].buffer = dofTiles.handle;
+            barriers[0].offset = sliceBase + halfTileBytes;
+            barriers[0].size = halfTileBytes;
+
+            barriers[1] = barriers[0];
+            barriers[1].buffer = dofHalf.handle;
+            barriers[1].offset = 0;
+            barriers[1].size = dofHalfPlaneBytes;
+
+            VkDependencyInfo gatherDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            gatherDep.bufferMemoryBarrierCount = 2;
+            gatherDep.pBufferMemoryBarriers = barriers;
+            vkCmdPipelineBarrier2(cmd, &gatherDep);
+
+            dofGather.bind(cmd, frame);
+            vkCmdDispatch(cmd, (halfW + 7) / 8, (halfH + 7) / 8, 1);
+
+            bufferDependency(cmd, dofHalf, dofHalfPlaneBytes, dofHalfPlaneBytes * 2,
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+
+        // Order storage-image read of history[write] after resolved[write] without layout change.
+        VkImageMemoryBarrier2 readResolved{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        readResolved.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        readResolved.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        readResolved.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        readResolved.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        readResolved.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        readResolved.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        readResolved.srcQueueFamilyIndex = readResolved.dstQueueFamilyIndex =
+            VK_QUEUE_FAMILY_IGNORED;
+        readResolved.image = history[write].handle;
+        readResolved.subresourceRange = history[write].range;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &readResolved;
+        vkCmdPipelineBarrier2(cmd, &dep);
+        history[write].use = {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                              VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+
+        pass[write].bind(cmd, frame);
+        vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
+    }
     write ^= 1;
 }
 } // namespace fly
