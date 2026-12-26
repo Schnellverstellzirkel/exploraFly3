@@ -660,7 +660,7 @@ bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
                 trip.recenter();
             }
             trip.look(action.pan, action.tilt, action.zoom);
-            if (paused && trip.scene.sensor.glasses &&
+            if (paused && (trip.scene.sensor.glasses || trip.rig.mount == 0) &&
                 (action.forward || action.pan != 0. || action.tilt != 0.)) {
                 trip.snapLook();
             }

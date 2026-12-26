@@ -216,12 +216,12 @@ void Journey::recenter() {
     auto base = initialView(rig.mount, aspect);
     rig.pan = base.pan;
     rig.tilt = base.tilt;
-    cut |= !scene.sensor.glasses;
+    cut |= !(scene.sensor.glasses || rig.mount == 0);
 }
 
 void Journey::snapLook() {
     head = HeadMotion(rig.pan, rig.tilt);
-    rig.snap = scene.sensor.glasses;
+    rig.snap = scene.sensor.glasses || rig.mount == 0;
 }
 
 void Journey::look(double dx, double dy, double zoom) {
@@ -259,7 +259,7 @@ void Journey::beginRecording() {
     leaveReplay();
     log.emplace();
     log->begin(aircraft, input(), tick, stabilization.memory(),
-               scene.sensor.glasses ? &head : nullptr);
+               (scene.sensor.glasses || rig.mount == 0) ? &head : nullptr);
     recording = true;
     full = false;
 }
@@ -267,7 +267,7 @@ void Journey::beginRecording() {
 void Journey::append(bool discontinuity) {
     if (recording && !full) {
         full = !log->push(aircraft, input(), discontinuity, tick,
-                          scene.sensor.glasses ? &head : nullptr);
+                          (scene.sensor.glasses || rig.mount == 0) ? &head : nullptr);
     }
 }
 
@@ -377,7 +377,7 @@ void Journey::step(Pilot p) {
         rig.rollOffset = chase::advance(rig.rollOffset, prior.pose, aircraft.pose, dt);
     }
     stabilization.advance(aircraft.rates);
-    if (scene.sensor.glasses) {
+    if (scene.sensor.glasses || rig.mount == 0) {
         if (rig.snap) {
             head = HeadMotion(rig.pan, rig.tilt);
         } else {
@@ -413,7 +413,7 @@ void Journey::sample(double fraction) {
     if (view.mount == 4 && lead > 0.) {
         view.rollOffset = chase::advance(view.rollOffset, aircraft.pose, shown.pose, lead);
     }
-    if (scene.sensor.glasses) {
+    if (scene.sensor.glasses || view.mount == 0) {
         // Predict from the canonical neck state, just as for the airframe.
         // The extra sample cannot feed back into the next input tick.
         HeadMotion rider = head;
