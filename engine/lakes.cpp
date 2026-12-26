@@ -332,15 +332,17 @@ Plane mirrorView(std::span<const Lake> lakes, const Camera &camera, double aspec
             return {};
         }
         // Signed support of the horizontal bounds against the view cone.
-        // A squared Lorentzian makes both the score and its derivative
-        // continuous when the last corner leaves the selection window.
-        double gap = 0.;
+        // Sum the squared positive excesses across all four side planes so
+        // both the score and its gradient stay continuous across frustum
+        // corners during banking, panning and zooming.
+        double gap2 = 0.;
         for (auto normal : inward) {
             double radius = std::abs(normal.x) * lake.half.x + std::abs(normal.y) * lake.half.y;
-            gap = std::max(gap, -dot(normal, d) - radius);
+            double outside = std::max(0., -dot(normal, d) - radius);
+            gap2 += outside * outside;
         }
         double variance = width * width * reach;
-        double response = variance / (variance + gap * gap);
+        double response = variance / (variance + gap2);
         return {lake.centre.z, score * response * response};
     };
 

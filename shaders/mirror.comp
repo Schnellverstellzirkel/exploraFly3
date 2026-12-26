@@ -24,7 +24,9 @@ void main(){
         float root=sqrt(x*x+g);
         float d=x>0.?g/(root+x):root-x;
         vec2 cell=gridPoint(grid,d*ray.xy);
-        if(d<65000.&&filteredElevation(heights,grid,cell)>options.z){
+        vec2 cellUv=gridUv(grid,cell);
+        bool insideMap=all(greaterThanEqual(cellUv,vec2(0.)))&&all(lessThanEqual(cellUv,vec2(1.)));
+        if(d<65000.&&insideMap&&filteredElevation(heights,grid,cell)>options.z){
             vec2 up=vec2(mirrorLens.right.z,-mirrorLens.up.z);
             vec2 stepDir=up*inversesqrt(max(dot(up,up),1.e-6));
             float sourceRay=z*dot(mirrorLens.forward.xyz,ray);
@@ -65,7 +67,10 @@ void main(){
     for(int s=1;s<=4;s*=2){
         barrier();
         if(((pixel.x|pixel.y)&(2*s-1))!=0)continue;
-        vec4 v=.25*(tile[i]+tile[i+s]+tile[i+8*s]+tile[i+9*s]);
+        vec4 a0=tile[i],a1=tile[i+s],a2=tile[i+8*s],a3=tile[i+9*s];
+        // Average linear radiance while keeping a conservative minimum hit
+        // distance so sky/cliff blends never pull foreground shores forward.
+        vec4 v=vec4(.25*(a0.rgb+a1.rgb+a2.rgb+a3.rgb),min(min(a0.a,a1.a),min(a2.a,a3.a)));
         tile[i]=v;
         ivec2 q=pixel/(2*s);
         if(s==1)imageStore(mirror1,q,v);

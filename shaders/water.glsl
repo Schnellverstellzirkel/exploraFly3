@@ -17,9 +17,94 @@ float fresnelWater(float cosine) {
 
 #include "waterglint.glsl"
 
-vec2 reflectUv(vec3 reflected){
+vec3 projectMirror(vec3 reflected){
     vec4 r=project(mirrorLens,reflected);
-    return .5+.5*r.xy/max(r.w,.01);
+    if(r.w<=1.e-3)return vec3(0.,0.,-1.);
+    return vec3(.5+.5*r.xy/r.w,r.w);
+}
+
+float mirrorBorder(vec3 u){
+    if(u.z<=0.)return 0.;
+    vec2 edge=min(u.xy,1.-u.xy);
+    return smoothstep(0.,.02,min(edge.x,edge.y));
+}
+
+// Guard each tap against leaving the mirror frustum or pulling a closer
+// piece of shore/cliff in front of the water crossing.
+vec4 sampleMirrorTap(vec2 uv,float lod,float dist){
+    vec2 edge=min(uv,1.-uv);
+    float inside=smoothstep(0.,.015,min(edge.x,edge.y));
+    if(inside<=0.)return vec4(0.);
+    vec4 s=textureLod(mirror,uv,lod);
+    float behind=smoothstep(.92*dist,1.02*dist,s.a);
+    return vec4(s.rgb,1.)*(inside*behind);
+}
+
+vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,vec3 skyFallback){
+    float dist=length(p);
+    vec3 flatReflection=vec3(ray.xy,-ray.z);
+    vec4 rc=project(mirrorLens,flatReflection);
+    if(rc.w<=1.e-3)return skyFallback;
+    float invW=1./rc.w;
+    vec3 centre=vec3(.5+.5*rc.xy*invW,rc.w);
+    float centreValid=mirrorBorder(centre);
+    if(centreValid<=0.)return skyFallback;
+    // The mirror holds radiance and the distance to the reflected object.
+    // Avoid pulling a nearby piece of shore into a distant patch of water.
+    vec4 object=textureLod(mirror,centre.xy,0.);
+    float leeway=clamp(1.-dist/max(1.,object.a),0.,1.);
+    vec3 uv=projectMirror(reflected);
+    float uvValid=mirrorBorder(uv);
+    vec2 baseUv=mix(centre.xy,uv.xy,leeway*uvValid);
+
+    // Unresolved water roughness is strongly anisotropic at grazing fjord angles:
+    // azimuthal spread scales with cos(theta_i) = -ray.z while elevation spread
+    // stays full strength. Keep horizontal mountain silhouettes crisp while
+    // retaining physically grounded vertical shimmer.
+    float c=clamp(-ray.z,.01,1.);
+    float hlen=length(ray.xy);
+    vec2 fxy=hlen>1.e-4?ray.xy/hlen:vec2(1.,0.);
+    vec2 rxy=vec2(-fxy.y,fxy.x);
+    vec3 tv=vec3(-c*fxy,hlen);
+    vec3 th=vec3(rxy,0.);
+    vec2 windDir=dot(breeze.xy,breeze.xy)>0.?normalize(breeze.xy):vec2(1.,0.);
+    float dv=dot(fxy,windDir),dh=dot(rxy,windDir);
+    // Match waterglint.glsl: total slope variance splits 73.5% along-wind, 26.5% cross-wind.
+    float sigmaV=sqrt(max(0.,sigma2*mix(.265,.735,dv*dv)));
+    float sigmaH=sqrt(max(0.,sigma2*mix(.265,.735,dh*dh)));
+    // Project the elevation and azimuth tangents through mirrorLens so roll,
+    // pitch, zoom and aspect stay exact.
+    vec4 rv=project(mirrorLens,tv);
+    vec4 rh=project(mirrorLens,th);
+    vec2 duvV=.5*(rv.xy-rc.xy*(rv.w*invW))*invW;
+    vec2 duvH=.5*(rh.xy-rc.xy*(rh.w*invW))*invW;
+    vec2 mirrorDims=vec2(textureSize(mirror,0));
+    vec2 stepV=duvV*(.65*leeway*sigmaV);
+    vec2 stepH=duvH*(.65*leeway*c*sigmaH);
+    float pxV=length(stepV*mirrorDims);
+    float pxH=length(stepH*mirrorDims);
+
+    // Choose mip level from the narrow (horizontal) axis plus a gentle floor so
+    // rough open ocean stays ghost-free without smearing fjord ridges to mip 3.
+    float lodH=.5*log2(1.+.25*pxH*pxH);
+    float lodV=min(2.5,max(lodH,log2(max(1.,pxV*.16))));
+    vec3 reflectedColor;
+    if(pxV<=1.25||pxV>=20.||lodH>=2.){
+        float lod=pxV<=1.25?lodH:lodV;
+        vec4 s=textureLod(mirror,baseUv,lod);
+        float ok=smoothstep(.92*dist,1.02*dist,s.a);
+        reflectedColor=mix(object.rgb,s.rgb,ok);
+    }else{
+        float weight=smoothstep(1.25,3.,pxV)*(1.-smoothstep(14.,20.,pxV));
+        vec2 span=stepV*(.85*weight);
+        // Unimodal 3-tap filter [0.25, 0.5, 0.25] avoids double-image ghosting
+        // on thin snow streaks and sharp ridges while staying lean.
+        vec4 acc=sampleMirrorTap(baseUv-span,lodV,dist)*.25
+                +sampleMirrorTap(baseUv,lodV,dist)*.5
+                +sampleMirrorTap(baseUv+span,lodV,dist)*.25;
+        reflectedColor=acc.a>1.e-4?acc.rgb/acc.a:object.rgb;
+    }
+    return mix(skyFallback,reflectedColor,centreValid);
 }
 
 vec3 water(vec3 p,vec3 ray,float footprint,float level){
@@ -35,21 +120,12 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level){
     vec3 reflected=reflect(ray,n);
     float halfPixel=.5*footprint*dot(lens.forward.xyz,ray)/max(.001,length(p));
     float specular=sunReflection(n,-ray,nv,ripple,reflected,halfPixel);
-    vec3 flatReflection=vec3(ray.xy,-ray.z);
     reflected.z=abs(reflected.z);
-    vec2 centre=reflectUv(flatReflection);
-    vec2 uv=reflectUv(reflected);
     float terrainShadow=cloudLight(p.xy,level)*sunlight*planeShade(aircraftMap,p,n);
     vec3 beam=direct.rgb*terrainShadow;
-    // The mirror holds radiance and the distance to the reflected object.
-    // Avoid pulling a nearby piece of shore into a distant patch of water.
-    vec4 object=textureLod(mirror,centre,0.);
-    float leeway=clamp(1.-length(p)/max(1.,object.a),.0,1.);
-    float angularScale=.25*leeway*float(textureSize(mirror,0).y)/mirrorLens.up.w;
-    float lod=.5*log2(1.+sigma2*angularScale*angularScale);
-    vec3 skyReturn=textureLod(mirror,mix(centre,uv,leeway),lod).rgb;
+    vec3 skyFallback=skyAt(reflected);
     float share=options.w*(1.-smoothstep(.75,4.+footprint,abs(level-options.z)));
-    if(share<1.)skyReturn=mix(skyAt(reflected),skyReturn,share);
+    vec3 skyReturn=share>0.?mix(skyFallback,sampleReflection(p,ray,reflected,sigma2,skyFallback),share):skyFallback;
     float f=fresnelWater(sqrt(nv*nv+sigma2*.85));
     float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
     vec3 skyFlux=cloudAmbient(p.xy,level)*mix(.12,1.,viewSky);
