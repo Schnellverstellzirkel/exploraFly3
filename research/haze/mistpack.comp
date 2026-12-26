@@ -1,0 +1,108 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "shadow.glsl"
+#define CLOUD_LIGHT_BINDING 6
+#include "cloudlight.glsl"
+#include "mist.glsl"
+
+#ifndef CLIP_UNDERGROUND
+#define CLIP_UNDERGROUND 1
+#endif
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D transmittance;
+layout(binding=2) uniform sampler2D multi;
+layout(binding=3) uniform sampler2D occlusion;
+layout(binding=4,rgba16f) uniform writeonly image3D scatter;
+#ifdef LOCAL_SOURCE
+#include "field.glsl"
+layout(binding=7) uniform sampler3D fieldLut;
+#endif
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec3 size=imageSize(scatter);
+    if(any(greaterThanEqual(pixel,size.xy)))return;
+    vec2 ndc=2.*(vec2(pixel)+.5)/vec2(size.xy)-1.;
+#ifdef REFLECTED_VOLUME
+    vec3 ray=viewRay(mirrorLens,ndc);
+    // Distances count up from the reflecting plane, so the first node
+    // always has transmittance one. Continue near-horizon samples along
+    // the most oblique ray still capable of reaching that plane.
+    float heightGap=.001*max(0.,grid.eye.z-options.z);
+    float slope=min(1.,heightGap/65.);
+    float footprint=2.02*length(vec2(mirrorLens.right.w,mirrorLens.up.w)/vec2(size.xy));
+    if(ray.z+footprint<slope && heightGap>.0065){
+        imageStore(scatter,ivec3(pixel,0),vec4(0));
+        return;
+    }
+    if(ray.z<slope){
+        ray.xy*=sqrt((1.-slope*slope)/max(1.e-8,1.-ray.z*ray.z));
+        ray.z=slope;
+    }
+    float eye=.001*(2.*options.z-grid.eye.z);
+    float advance=heightGap/max(ray.z,.0001);
+    const float rangeKm=65.;
+#else
+    vec3 ray=viewRay(lens,ndc);
+    float eye=sun.w;
+    const float advance=0.;
+    const float rangeKm=volumeRange*.001;
+#endif
+    float cosTheta=clamp(dot(ray,sun.xyz),-1.,1.);
+    vec2 phase=scatteringPhase(cosTheta);
+    float r=radius+eye;
+    vec3 radiance=vec3(0.),T=vec3(1.);
+    imageStore(scatter,ivec3(pixel,0),vec4(0));
+    float start=0.,aerosol=0.;
+#if CLIP_UNDERGROUND && !defined(REFLECTED_VOLUME)
+    // The normalized ray changes no faster than its unnormalized lateral
+    // coordinates. Cover the full interpolation footprint plus rounding.
+    float upperZ=ray.z+2.02*length(vec2(lens.right.w,lens.up.w)/vec2(size.xy));
+#endif
+    for(int i=1;i<size.z;i++){
+#if CLIP_UNDERGROUND && !defined(REFLECTED_VOLUME)
+        // sqrt(1+y) <= 1+y/2 gives an upper bound on the spherical altitude.
+        // Once the whole footprint crossed sea level no farther ground
+        // endpoint can sample this slice. Keep the straddling slice intact.
+        // The near 320 m crest patch can fall below mean sea level.
+        if(start>.4 && sun.w+start*(upperZ+start*(.5/radius))<-.002){
+#if CLIP_UNDERGROUND==2
+            // Audit variant only. Any subsequent trilinear read of the
+            // culled region produces a readily visible saturated pixel.
+            for(;i<size.z;i++)imageStore(scatter,ivec3(pixel,i),vec4(16000.));
+#endif
+            break;
+        }
+#endif
+        float f=float(i)/float(size.z-1);
+        float end=rangeKm*f*f;
+        float d=advance+.5*(end+start);
+        float dt=end-start;
+        start=end;
+        vec2 lateral=ray.xy*(d*1000.);
+        float h=clamp(eye+d*ray.z+dropAt(lateral)*.001,.0,airTop);
+        float sunCos=(r*sun.z+d*cosTheta)/(radius+h);
+        float visible=cloudLight(lateral,h*1000.)*airLight(occlusion,gridPoint(grid,lateral),h*1000.);
+        vec3 beam=sunlight(transmittance,h,sunCos);
+#ifdef LOCAL_SOURCE
+        vec3 bounce=fieldSource(fieldLut,multi,gridPoint(grid,lateral),h,sunCos);
+#else
+        vec3 bounce=indirect(multi,h,sunCos);
+#endif
+        vec3 betaR=rayleigh*exp(-h/8.);
+        float m=exp(-h/1.2);
+        float betaM=mie*m;
+        vec3 sigma=betaR+mieLoss*m+ozone*max(0.,1.-abs(h-25.)/15.);
+        vec3 source=beam*(phase.x*betaR+phase.y*betaM)*visible+bounce*(betaR+betaM);
+        vec3 tau=dt*sigma;
+        vec3 tr=exp(-tau);
+        radiance+=T*source*pathWeight(tau,tr,sigma);
+        T*=tr;
+        aerosol+=m*dt;
+        imageStore(scatter,ivec3(pixel,i),vec4(radiance*solarColor,aerosol));
+    }
+}

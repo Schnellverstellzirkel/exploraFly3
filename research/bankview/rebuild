@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Rebuild the Tafjord test area. See CREDIT.md for sources and prerequisites.
+set -euo pipefail
+cd "$(dirname "$0")"/../..
+bin=${BUILD:-build-bankview}
+dir=.cache/bankview
+data=$dir/data
+dest=${1:-$dir/assets}
+mkdir -p "$dest"
+make -s -j2 -f Makefile -f research/bankview/lab.mk BUILD="$bin" \
+    "$bin/bank-terrain" "$bin/survey-relief" "$bin/coast" "$bin/compress" "$bin/bank-cover"
+south=.cache/terrain/6804-4.tif
+north=$data/6904-3.tif
+unzip -p "$data/6904-3.zip" '6904_3_10m_z32.tif' > "$north.part"
+sha256sum --check <<EOF
+c83cd1499da0168f195ca19f70b3e990cdbe3aed03eeca8558d0a294e99c03af  $south
+78dbe1d7ab095507617480edc4078045bd7edf7f824c7b434776bc2e3f688fb8  $north.part
+EOF
+mv "$north.part" "$north"
+"$bin/bank-terrain" "$south" "$north" "$dir/prior.f32"
+"$bin/survey-relief" "$dir/prior.f32" "$data/ndh"{00,10,01,11}.tif "$dir/relief.f32"
+"$bin/coast" "$dir/relief.f32" "$dir/taf.r16" 2.5
+"$bin/compress" "$dir/taf.r16" "$dest/tafjord.efh.part"
+"$bin/bank-cover" "$data" "$dest/tafjord.efh.part" "$dest/tafjord.veg.part"
+for ext in efh veg; do
+    mv "$dest/tafjord.$ext.part" "$dest/tafjord.$ext"
+done
+sha256sum "$dest/tafjord.efh" "$dest/tafjord.veg"

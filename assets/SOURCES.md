@@ -1,0 +1,182 @@
+# World data
+
+## Northern fjord
+
+Adapted terrain data [©Kartverket](https://www.kartverket.no/), Norwegian
+Mapping Authority, [DTM 10](https://kartkatalog.geonorge.no/no/metadata/fd851873-f363-46f9-9fc6-bb1b403575df),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Terms of use](https://www.kartverket.no/en/api-and-data/terms-of-use).
+Accessed 2026-12-26 through the [UTM 32 distribution feed](https://nedlasting.geonorge.no/geonorge/ATOM-feeds/DTM10UTM32_AtomFeedDEM.xml).
+
+- [6803-1](https://nedlasting.geonorge.no/geonorge/Basisdata/DTM10UTM32/DEM/Basisdata_6803-1_Celle_25832_DTM10UTM32_DEM.zip)
+- [6804-4](https://nedlasting.geonorge.no/geonorge/Basisdata/DTM10UTM32/DEM/Basisdata_6804-4_Celle_25832_DTM10UTM32_DEM.zip)
+
+The game adapts relief around Geirangerfjord into a fictional island.
+The surveys were realigned, resampled, blended, cropped, shifted in elevation,
+given new coastlines and quantized. No accuracy or endorsement is implied.
+The scenery is unsuitable for navigation. The source checksums and reconstruction
+steps are in `tools/dtm`. Keep the credit with screenshots and other derivatives.
+
+## Cliff surface
+
+[Rock Face 03](https://polyhaven.com/a/rock_face_03) from Poly Haven,
+[CC0](https://polyhaven.com/license). The game uses a packed material
+derived from the diffuse, normal, ambient occlusion and displacement data.
+`tools/rock` contains source file hashes and generates the mip chain.
+
+## Oldedalen
+
+The Oldedalen island uses the same [©Kartverket](https://www.kartverket.no/)
+DTM 10 survey and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+license, combining 6803-1 above with [6803-2](https://nedlasting.geonorge.no/geonorge/Basisdata/DTM10UTM32/DEM/Basisdata_6803-2_Celle_25832_DTM10UTM32_DEM.zip).
+The centre of the island corresponds to E 379200 N 6845000 in UTM zone 32.
+A 34.05 m vertical shift brings the surface of Oldevatnet to the water plane.
+The outer coast and sea level are fictional. See `tools/dtm` for reconstruction.
+
+
+## Oldedalen canopy survey
+
+Surface and terrain elevation grids from [Høydedata](https://kartkatalog.geonorge.no/no/metadata/91bd03b1-54b5-4393-9fd0-3c927b4bb608)
+[©Kartverket](https://www.kartverket.no/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+accessed 2026-12-26 through the public
+[DOM](https://hoydedata.no/arcgis/rest/services/DOM/ImageServer)
+and [DTM](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
+services. Difference of surface and ground levels, sampled to a 1 m grid,
+filtered and quantized for the woodland. Objects above ground include
+structures and survey errors. The model is a visual approximation.
+
+## Corrected ground, agricultural plots and fractional cover
+
+Both Norwegian tiles include newer [DTM observations](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
+from the Norwegian Mapping Authority [© Kartverket](https://www.kartverket.no/)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The newer
+terrain was reprojected, aligned, fused with the older DTM and resampled.
+See [survey processing](../research/geology/README.md).
+
+Contains modified Copernicus Sentinel data 2018. [Conditions](https://dataspace.copernicus.eu/terms-and-conditions)
+and [licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel).
+Surface reflectance sampled from Sentinel-2 L2A, 6 June 2018 (S2A), 8 June 2018 (S2B), 1 July 2018 (S2B) and
+26 July 2018 (S2A), 32VLP and 32VMP, via [Earth Search](https://earth-search.aws.element84.com/v1/)
+and [AWS Sentinel COGs](https://registry.opendata.aws/sentinel-2-l2a-cogs/).
+The terrain model uses vegetation and snow indices, a fit to canopy
+height observations and relative reflectance. The plot survey adds local
+visible reflectance within mapped cultivated polygons from the same N50
+source as the trail data below. The dates and harvest conditions differ
+from the photos. See `tools/sentinel`, `research/geology/early`, 
+`tools/vegetation.cpp` and [pasture mapping](../research/plots/README.md).
+
+## Other regions and ground materials
+
+Contains modified Copernicus Sentinel data 2026 for Skye.
+Skye terrain adapts NASA JPL [NASADEM HGT V001](https://doi.org/10.5067/MEaSUREs/NASADEM/NASADEM_HGT.001).
+[Grass Ground](https://polyhaven.com/a/grass_ground) by Charlotte Baglioni,
+Poly Haven [CC0](https://polyhaven.com/license), provides the shortest-scale
+surface colour and normal variation. The metre-scale relief adapts a patch
+of Scottish terrain from the Scottish Government and JNCC.
+Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+See [regional credits, dates and alterations](../research/regions/README.md).
+
+## Aircraft finish
+
+[Metal 027](https://ambientcg.com/view?id=Metal027) and
+[Painted Metal 002](https://ambientcg.com/view?id=PaintedMetal002)
+by ambientCG under [CC0](https://docs.ambientcg.com/license/). These are
+procedural materials. We estimate surface gradients, finish variation and
+linear reflectance ratios offline. Colour and markings are modelled separately.
+`tools/enamel` contains archive hashes and the exact reconstruction steps.
+No historic airframe surface measurements are implied.
+
+## Norwegian lanes and trails
+
+The road and trail network in `assets/lanes.efl` adapts [N50 Kartdata](https://kartkatalog.geonorge.no/metadata/uuid/ea192681-d039-42ec-b1bc-f3ce04c189ac)
+[©Kartverket](https://www.kartverket.no/) and [NVDB Vegnett](https://kartkatalog.geonorge.no/metadata/uuid/ad17eb84-b6b7-4fd1-99d9-b1b920421705)
+©Statens vegvesen, Statens kartverk and the municipalities, via Geonorge,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Contains data under the [Norwegian Licence for Open Government Data (NLOD)](https://data.norge.no/nlod/en/2.0)
+distributed by [Statens vegvesen](https://dataut.vegvesen.no/dataset/vegnett-og-vegregulering-i-nvdb).
+The game matches calculated pavement widths from NVDB object type 838 to
+road segments. It supplies estimates where width data are missing.
+
+Accessed 2026-12-26. ExploraFly3 reprojects, simplifies, clips and quantizes
+the lines, omits tunnels and bridges, and interprets surface materials,
+widths and markings for fictional islands. Coverage is partial. These
+adaptations are unsuitable for navigation. No endorsement is implied.
+
+### Oldedalen crossings
+
+Three bridge profiles in `engine/lanes_spans.inc` adapt [NVDB Bru](https://dataut.vegvesen.no/dataset/bruer)
+object type 60 from Statens vegvesen under [NLOD 2.0](https://data.norge.no/nlod/en/2.0)
+and the [©Kartverket](https://www.kartverket.no/) DOM and DTM above under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The fitted deck
+curves follow the survey. Supports, approaches, parapets, materials and
+railings are visual approximations. Accessed 2026-12-26.
+
+## Tafjordfjella
+
+The terrain and cover in `tafjord.efh` and `tafjord.veg` adapt data from
+[©Kartverket](https://www.kartverket.no/), Norwegian Mapping Authority,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Terms of use](https://www.kartverket.no/en/api-and-data/terms-of-use).
+Accessed 2026-12-26. Sources include [DTM 10](https://kartkatalog.geonorge.no/no/metadata/fd851873-f363-46f9-9fc6-bb1b403575df)
+tiles [6804-4](https://nedlasting.geonorge.no/geonorge/Basisdata/DTM10UTM32/DEM/Basisdata_6804-4_Celle_25832_DTM10UTM32_DEM.zip)
+and [6904-3](https://nedlasting.geonorge.no/geonorge/Basisdata/DTM10UTM32/DEM/Basisdata_6904-3_Celle_25832_DTM10UTM32_DEM.zip),
+the newer [DTM](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
+and the Oldedalen [surface](https://hoydedata.no/arcgis/rest/services/DOM/ImageServer)
+and ground samples used to estimate canopy cover. The 10 m terrain grid
+centres on E 420440 N 6895000 in ETRS89 / UTM zone 32N. The surveys were
+aligned, resampled, blended, cropped, lowered by 2.5 m, given a fictional
+coastline and quantized. The scenery is unsuitable for navigation.
+
+Contains modified Copernicus Sentinel data 2018.
+[Sentinel data licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel).
+The cover map uses Sentinel-2 L2A granules 32VMP and 32VMQ from 8 June 2018
+(S2B) and 26 July 2018 (S2A) through the
+[AWS Sentinel COG archive](https://registry.opendata.aws/sentinel-2-l2a-cogs/).
+The two mosaics supply vegetation and snow indices, estimated canopy cover
+and relative reflectance. No endorsement is implied.
+
+From the project root, prepare the Norwegian source caches with `tools/dtm`,
+`tools/lidar`, `tools/sentinel` and `research/geology/early`, then run
+`python3 research/bankview/fetch.py` and `research/bankview/rebuild`.
+The last command rebuilds both assets in `.cache/bankview/assets/`.
+Source checks are in `research/bankview/fetch.py`, `spectra.sha256` and
+`rebuild`. Retain the credits when redistributing derivatives.
+
+## Oldedalen settlements
+
+`assets/olden.efb` adapts [Matrikkelen Bygningspunkt](https://kartkatalog.geonorge.no/metadata/uuid/24d7e9d1-87f6-45a0-b38e-3447f8d7f9a1),
+[Høydedata](https://kartkatalog.geonorge.no/no/metadata/91bd03b1-54b5-4393-9fd0-3c927b4bb608)
+and [N50 Kartdata](https://kartkatalog.geonorge.no/metadata/uuid/ea192681-d039-42ec-b1bc-f3ce04c189ac)
+[©Kartverket](https://www.kartverket.no/), plus
+[NVDB Vegnett](https://kartkatalog.geonorge.no/metadata/uuid/ad17eb84-b6b7-4fd1-99d9-b1b920421705)
+©Statens vegvesen, Statens kartverk and the municipalities, via Geonorge,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Accessed 2026-12-26. ExploraFly3 fits simplified roof volumes to sampled
+surface and terrain grids near registered building points, constrains their
+placement against roads, checks them against trails and quantizes them in local island
+coordinates. Facades, materials and details are fictional. Coverage is partial.
+The adaptation is unsuitable for navigation. No endorsement is implied.
+See also the [road and bridge sources](#norwegian-lanes-and-trails).
+
+## Desert and canyon data
+
+Contains modified Copernicus Sentinel data 2026. Namib relief adapts NASA JPL
+NASADEM HGT V001 and uses small-scale U.S. Geological Survey 3DEP residuals.
+The Canyonlands survey uses USGS 3DEP elevation and Sentinel-2A tile 12SWH.
+The game resamples these datasets, changes the datum and shapes coastlines
+and waterways for flight. See the [regional source notes](../research/regions/README.md).
+
+## Oldedalen crown envelopes
+
+`assets/olden.efc` adapts [Høydedata](https://kartkatalog.geonorge.no/no/metadata/91bd03b1-54b5-4393-9fd0-3c927b4bb608)
+and [Matrikkelen building points](https://wfs.geonorge.no/skwms1/wfs.matrikkelen-bygningspunkt?service=WFS&request=GetCapabilities)
+from [© Kartverket](https://www.kartverket.no/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+accessed 2026-12-26. Contains modified Copernicus Sentinel data (2018).
+The reconstruction infers peaks and crown extents from 1 m terrain and
+surface grids and the vegetation index, then excludes mapped building
+and road conflicts. Road and path sources, modifications and licences
+are listed under [Norwegian lanes and trails](#norwegian-lanes-and-trails).
+The [canopy study](../research/crowns/README.md) describes the processing
+and uncertainty. This is a visual approximation of the observed canopy.

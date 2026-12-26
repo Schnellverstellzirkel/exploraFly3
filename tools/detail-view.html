@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ExploraFly3 · Field comparisons</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101516;color:#f5f4ed;font:15px/1.45 system-ui,sans-serif}
+main{width:min(97%,1380px);margin:24px auto}
+header,nav,.pair,.heading,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:24px}
+h1{font-size:clamp(22px,3vw,34px);line-height:1.1;letter-spacing:-.03em;font-weight:510;margin:6px 0}
+small,footer,nav span{font-size:13px;color:#a8b7b5}
+small,.stamp{letter-spacing:.15em;font-size:11px;text-transform:uppercase;font-weight:650}
+nav{margin:22px 0}
+button,select{font:inherit;line-height:1.22;background:#202927;color:inherit;border:1px solid #35443f;border-radius:6px;padding:.5em .8em;cursor:pointer}
+button:hover,select:hover{border-color:#85b3a3}
+button[aria-pressed=true]{background:#c1e0cf;color:#13271e}
+a{color:#c1e0cf}
+#review{background:#121918;display:inline-block;text-align:left;padding:14px 16px 13px;border:1px solid #26302e;border-radius:9px}
+.heading{justify-content:space-between;align-items:baseline;margin:0 0 10px}
+#caption{font-size:16px;letter-spacing:-.02em;font-weight:550}
+#coords{font-variant-numeric:tabular-nums;font-size:12px;color:#acbcb7}
+.pair{gap:8px;align-items:start;flex-wrap:nowrap}
+.window{position:relative;overflow:hidden;background:#0e1114;cursor:grab;touch-action:none}
+.window:active{cursor:grabbing}
+.window img{position:absolute;image-rendering:pixelated;max-width:none;user-select:none;pointer-events:none}
+.stamp{display:block;color:#ccdad5;margin:8px 0 0}
+footer{justify-content:space-between;margin-top:24px;border-top:1px solid #34413d;padding:15px 0}
+#frame{overflow:auto;padding-bottom:5px}
+#status{color:#eab16e}
+@media(max-width:700px){.pair{flex-wrap:wrap} #review{padding:10px} .heading{gap:2px;max-width:320px} }
+</style></head>
+<body><main>
+<header><div><small>ExploraFly3 &nbsp; / &nbsp; Terrain study</small><h1>Field comparisons</h1></div>
+<select id="areas" aria-label="Feature"></select></header>
+<nav><span>Pixel scale</span><button data-zoom="1">1×</button><button data-zoom="2">2×</button><button data-zoom="3">3×</button><button data-zoom="4">4×</button>
+<button id="reset">Reset view</button><button id="baseline" aria-pressed="false">Show first render</button></nav>
+<div id="status"></div>
+<div id="frame"><section id="review">
+<div class="heading"><b id="caption"></b><span id="coords"></span></div>
+<div class="pair"><div><div class="window"><img id="photo" alt="Reference photograph" draggable="false"></div><span class="stamp">Photograph</span></div>
+<div><div class="window"><img id="game" alt="Vulkan frame" draggable="false"></div><span class="stamp" id="label">In engine</span></div></div>
+</section></div>
+<footer><span>Drag either view to pan together. The same source pixels appear on each side.</span>
+<span>Terrain adapted from <a href="https://www.kartverket.no/">© Kartverket</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></span></footer>
+</main><script>
+const areas=AREAS_JSON, photos=PHOTOS_JSON, byId=id=>document.getElementById(id);
+const choice=byId('areas'), photo=byId('photo'), game=byId('game'), baseline=byId('baseline');
+areas.forEach((v,i)=>choice.add(new Option(v[0],i)));
+let x,y,w,h,zoom=2,initial=false,key,drag=null;
+const buttons=Array.from(document.querySelectorAll('[data-zoom]'));
+function position(){
+  const W=key==='olden'?1280:key==='tafjord'?719:718, H=key==='olden'?786:1280;
+  x=Math.max(0,Math.min(W-w,Math.round(x)));y=Math.max(0,Math.min(H-h,Math.round(y)));
+  for(const image of [photo,game]){
+    image.style.width=W*zoom+'px';image.style.height=H*zoom+'px';
+    image.style.left=-x*zoom+'px';image.style.top=-y*zoom+'px';
+    image.parentNode.style.width=w*zoom+'px';image.parentNode.style.height=h*zoom+'px';
+  }
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.zoom===zoom)));
+  byId('coords').textContent=w+' × '+h+' px   ·   ('+x+', '+y+')   ·   '+zoom+'×';
+}
+function select(){
+  let title;
+  [title,key,x,y,w,h]=areas[choice.selectedIndex];
+  byId('caption').textContent=title;
+  byId('status').textContent='';
+  photo.src=photos[key];
+  game.src=window.overrideFrame && !initial ? window.overrideFrame : 'frames/'+key+(initial?'-initial':'')+'.png';
+  byId('label').textContent=initial?'First render':'In engine';
+  baseline.setAttribute('aria-pressed',String(initial));
+  position();
+}
+for(const img of [photo,game]){
+  img.onerror=()=>byId('status').textContent='Source missing. Run tools/detail in the project workspace.';
+  img.parentNode.addEventListener('pointerdown',e=>{
+    drag=[x,y,e.clientX,e.clientY];e.currentTarget.setPointerCapture(e.pointerId);
+  });
+  img.parentNode.addEventListener('pointermove',e=>{
+    if(!drag)return;
+    x=drag[0]-(e.clientX-drag[2])/zoom;y=drag[1]-(e.clientY-drag[3])/zoom;position();
+  });
+  img.parentNode.addEventListener('lostpointercapture',()=>drag=null);
+}
+choice.onchange=select;
+buttons.forEach(b=>b.onclick=()=>{zoom=Number(b.dataset.zoom);position()});
+byId('reset').onclick=select;
+baseline.onclick=()=>{const p=[x,y];initial=!initial;select();[x,y]=p;position()};
+select();
+</script></body></html>

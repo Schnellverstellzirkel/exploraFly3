@@ -1,0 +1,40 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "pages.glsl"
+
+layout(local_size_x=128) in;
+struct Site { ivec2 page; uint xy; float z; };
+layout(binding=0,std430) readonly buffer Source { Site sites[]; };
+layout(push_constant) uniform Parameters {
+    Lens lens;
+    PageEye eye;
+    PageEye cell;
+    vec4 absoluteXY;
+};
+
+#if METHOD == 0
+struct Result { vec4 relative; vec4 clip; vec4 localClip; vec4 absoluteClip; };
+layout(binding=1,std430) writeonly buffer Output { Result result[]; };
+#else
+layout(binding=1,std430) writeonly buffer Output { vec4 result[]; };
+#endif
+
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    Site s=sites[i];
+    vec2 within=(vec2(s.xy & 65535u,s.xy >> 16)+.5)*(1./512.);
+    vec2 world=(absoluteXY.xy+vec2(s.page)*128.+within)-absoluteXY.zw;
+    vec2 nearby=vec2(s.page-cell.index)*128.+within+cell.residual;
+    vec2 relative=pageRelative(s.page,s.xy,eye);
+#if METHOD == 0
+    result[i]=Result(vec4(relative,nearby),project(lens,vec3(relative,s.z)),
+                     project(lens,vec3(nearby,s.z)),project(lens,vec3(world,s.z)));
+#elif METHOD == 1
+    result[i]=project(lens,vec3(world,s.z));
+#elif METHOD == 2
+    result[i]=project(lens,vec3(nearby,s.z));
+#elif METHOD == 3
+    result[i]=project(lens,vec3(relative,s.z));
+#endif
+}

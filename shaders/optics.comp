@@ -1,0 +1,109 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "present.glsl"
+#include "display.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D hdr;
+layout(binding=1) uniform sampler2D history;
+layout(binding=2,rgba16f) uniform writeonly image2D nextFrame;
+DISPLAY_IMAGE(3) uniform writeonly image2D result;
+layout(push_constant) uniform Reprojection {
+    vec4 worldX,worldY,worldZ;
+    vec4 bodyX,bodyY,bodyZ;
+    vec4 taps;
+};
+
+// Reversible compression keeps sun glints from dominating a whole pixel.
+// Chroma stays signed in the history. Axial metres are never averaged.
+const float referenceExposure=12.;
+vec3 compact(vec3 rgb) {
+    float y=dot(rgb,vec3(.25,.5,.25));
+    return vec3(y,.5*(rgb.r-rgb.b),rgb.g-y)/(1.+referenceExposure*max(0.,y));
+}
+vec3 expandColor(vec3 c) {
+    float r=c.x-c.z;
+    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-referenceExposure*max(0.,c.x));
+}
+
+// Approximate separable cubic convolution with five bilinear reads.
+// Keep both one-dimensional corrections, omitting only their product.
+vec3 previousColor(vec2 pos,vec2 scale,out float variance) {
+    vec2 grid=floor(pos-.5)+.5;
+    vec2 t=pos-grid;
+    const float k=.75;
+    vec2 spread=t*(1.-t);
+    variance=max(spread.x,spread.y);
+    vec2 a=k*spread;
+    vec2 frac=t*(k+t*((3.-2.*k)+(k-2.)*t))/(1.+a);
+    vec2 uv=(grid+frac)*scale;
+    vec3 c=textureLod(history,uv,0.).rgb;
+    vec3 w=textureLod(history,vec2((grid.x-1.)*scale.x,uv.y),0.).rgb;
+    vec3 e=textureLod(history,vec2((grid.x+2.)*scale.x,uv.y),0.).rgb;
+    vec3 n=textureLod(history,vec2(uv.x,(grid.y-1.)*scale.y),0.).rgb;
+    vec3 s=textureLod(history,vec2(uv.x,(grid.y+2.)*scale.y),0.).rgb;
+    return c+a.x*(c-mix(w,e,t.x))+a.y*(c-mix(n,s,t.y));
+}
+
+float nearer(float a,float b) {
+    return abs(a)<abs(b)?a:b;
+}
+
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    if(any(greaterThanEqual(pixel,dims)))return;
+    vec4 raw=texelFetch(hdr,pixel,0);
+    vec3 c=compact(raw.rgb);
+    // The thin rigging has analytic coverage at the display centre.
+    // Depth zero excludes it from both temporal and spatial reuse.
+    if(taps.z>=1.||raw.a==0.){
+        imageStore(nextFrame,pixel,vec4(c,raw.a));
+        imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel),1));
+        return;
+    }
+    vec2 centre=vec2(pixel)+.5;
+    vec2 scale=1./vec2(dims);
+    vec2 uv=centre*scale;
+    vec4 west=textureLodOffset(hdr,uv,0.,ivec2(-1,0));
+    vec4 east=textureLodOffset(hdr,uv,0.,ivec2(1,0));
+    vec4 north=textureLodOffset(hdr,uv,0.,ivec2(0,-1));
+    vec4 south=textureLodOffset(hdr,uv,0.,ivec2(0,1));
+    vec3 w=compact(west.rgb),e=compact(east.rgb);
+    vec3 n=compact(north.rgb),s=compact(south.rgb);
+    vec3 lo=min(c,min(min(w,e),min(n,s)));
+    vec3 hi=max(c,max(max(w,e),max(n,s)));
+    // Evaluate the centred quadratic through each of the two three-point rows.
+    vec3 dx=taps.x*((w-e)+taps.x*(w+e-2.*c));
+    vec3 dy=taps.y*((n-s)+taps.y*(n+s-2.*c));
+    vec3 signal=clamp(c+.5*(dx+dy),lo,hi);
+
+    // Reproject the closest surface in the cross to retain thin silhouettes.
+    float depth=nearer(raw.a,nearer(nearer(west.a,east.a),nearer(north.a,south.a)));
+    if(depth==0.){depth=raw.a;signal=c;}
+    float distance=abs(depth);
+    vec4 point=vec4(centre,1.,distance>=64960.?0.:1./max(.001,distance));
+    vec3 pos=depth<0.?vec3(dot(bodyX,point),dot(bodyY,point),dot(bodyZ,point))
+                     :vec3(dot(worldX,point),dot(worldY,point),dot(worldZ,point));
+    vec2 prev=pos.xy/max(.001,pos.z);
+    vec2 speed=abs(prev-centre);
+    float motion=max(speed.x,speed.y);
+    bool prop=raw.a< -65500.;
+    if(!prop && pos.z>0. && motion<96. && all(greaterThanEqual(prev,vec2(.5))) &&
+       all(lessThanEqual(prev,vec2(dims)-.5))) {
+        float oldDepth=texelFetch(history,ivec2(prev),0).a;
+        float expected=distance>=64960.?depth:depth*pos.z;
+        float difference=abs(oldDepth-expected)/max(.001,abs(expected));
+        float reject=smoothstep(.04,.18,difference)*smoothstep(.05,.65,motion);
+        float weight=max(taps.z,max(reject,smoothstep(12.,96.,motion)));
+        float variance;
+        vec3 previous=previousColor(prev,scale,variance);
+        // Half-texel reprojection attenuates fine detail most strongly.
+        // Reduce the effective sample count from 15 to 5 at that phase.
+        weight=max(weight,mix(.125,1./3.,4.*variance));
+        if(oldDepth< -65500.||oldDepth==0.)weight=1.;
+        vec3 limited=clamp(previous,lo,hi);
+        signal=mix(limited,signal,weight);
+    }
+    imageStore(nextFrame,pixel,vec4(signal,prop?raw.a:depth));
+    imageStore(result,pixel,vec4(displayRGB(expandColor(signal),taps.w,pixel),1));
+}

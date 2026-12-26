@@ -1,0 +1,11 @@
+/build*/
+/.deps/
+/.cache/
+/work/runs/
+__pycache__/
+/.codex-attachments/
+/work/detail.html
+/release/
+/work/details/
+*.orig
+*.rej

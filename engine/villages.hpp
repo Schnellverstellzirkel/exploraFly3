@@ -1,0 +1,54 @@
+#pragma once
+#include "camera.hpp"
+#include "terrain.hpp"
+#include "pass.hpp"
+#include "villages_data.hpp"
+#include "villages_geometry.hpp"
+
+namespace fly {
+struct Villages {
+    struct Building {
+        Point anchor;
+        float radius{}, skirt{};
+        uint32_t axis{}, dimension{}, finish{}, noise{};
+    };
+    struct Range {
+        uint32_t start{},count{};
+    };
+    struct Batch {
+        uint32_t offset{}, count{};
+    };
+    // Two instance bins. Small, distant shapes retain the same measured mass
+    // and share one indexed template; close buildings draw the full mouldings.
+    static constexpr unsigned levels=2;
+    std::array<Range,levels> ranges{};
+    std::array<Batch,levels> batches{};
+    struct Extension {
+        Point anchor;
+        float radius;
+        int32_t firstVertex;
+        Range indices;
+        bool visible{};
+        uint32_t axis{}, dimension{}, offset{};
+        float centreZ{};
+    };
+    std::vector<Extension> extensions;
+    std::vector<Building> roofs;
+    VkDeviceSize indexOffset{},stride{};
+    Buffer geometry,instances;
+    Pass surface, shade;
+    VkSampler point{};
+    std::array<VkImageView,framesInFlight> receivers{};
+    bool shadows=true;
+    bool useCloudLayer{};
+
+    void create(const Gpu &gpu,const Terrain &field,Binding scene,const Image& shadow,
+                const Image& cloudShade,const Image& scatter,const Image& through,
+                std::span<const village::Structure> structures = {},const Image* cloudLayer = nullptr);
+    uint32_t draw(VkCommandBuffer cmd,uint32_t frame,const Camera& camera,Image& hdr,Image& depth);
+
+    // Explicit entry points for the allocation-free placement and culling tests.
+    void place(const Terrain& field);
+    uint32_t packVisible(const Camera& camera,VkExtent2D size,void* destination);
+};
+} // namespace fly

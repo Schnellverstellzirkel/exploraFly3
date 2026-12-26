@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# New NDH grid + the DTM10 level-water prior. Adapted from ©Kartverket.
+# Inputs, registration and licensing are described in README.md.
+set -euo pipefail
+cd "$(dirname "$0")"/../..
+bin=${BUILD:-build}
+data=${NDH_CACHE:-.cache/geology}
+dest=${1:-.cache/geology/dist}
+mkdir -p "$data" "$dest"
+base=https://hoydedata.no/arcgis/rest/services/DTM/ImageServer/exportImage
+fetch() {
+    local path="$data/$1.tif" bbox="$2" hash="$3"
+    if [[ ! -s "$path" ]]; then
+        local url="$base?bbox=$bbox&bboxSR=25832&imageSR=25832&size=2048,2048&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image"
+        curl -fsSL --retry 3 --max-time 120 "$url" -o "$path.part"
+        echo "$hash  $path.part" | sha256sum --check
+        mv "$path.part" "$path"
+    else
+        echo "$hash  $path" | sha256sum --check
+    fi
+}
+# PixelIsArea footprints. Nominal grid vertices coincide with sample centres.
+fetch fjSW 376515,6858715,396995,6879195 a69749a768e887698d369b3daab3b83cea1823b4932303932365052c9f41aff9
+fetch fjSE 396995,6858715,417475,6879195 1a5778c9185411222ffada1e4d56622bb7907fe23ca024b6a797ba707c858287
+fetch fjNW 376515,6879195,396995,6899675 6d970311db7668d336e99dd0a121ab28d50f6132d698c4e92d53bf029100703b
+fetch fjNE 396995,6879195,417475,6899675 0cf07eb91c45d5160532e65b4350f42c9e1e97001a840f5533bffeaf8fe02674
+fetch olSW 358715,6824515,379195,6844995 f665865b802613adb10c3d6770dd291a66a53f14d972f83c2f18ebf3f3400413
+fetch olSE 379195,6824515,399675,6844995 7c9e0cbd966a68c87418ac466530b24c26ac63ed0fa313369488940de4b26eae
+fetch olNW 358715,6844995,379195,6865475 79d38c5aa63aa6ee299fae58a2d55e12f2d5d1d7d98fe65408bf032cbc9d0e22
+fetch olNE 379195,6844995,399675,6865475 1278198776bb6a38f61140f383bfea6f1049424ed65699d2843b021aa56f0a5d
+
+make -s BUILD="$bin" "$bin/survey-relief" "$bin/coast" "$bin/compress"
+island() {
+    local name="$1" code="$2" shift="$3"
+    local channels=()
+    if [[ -f research/geology/$name-channels.tsv ]]; then
+        channels+=("research/geology/$name-channels.tsv")
+    fi
+    "$bin/survey-relief" ".cache/terrain/$name.f32" "$data/$code"{SW,SE,NW,NE}.tif "$data/$name-h.f32" "${channels[@]}"
+    "$bin/coast" "$data/$name-h.f32" "$data/$name.r16" "$shift"
+    "$bin/compress" "$data/$name.r16" "$dest/$name.efh.part"
+    mv "$dest/$name.efh.part" "$dest/$name.efh"
+}
+island fjord fj 2.5
+island olden ol 34.05

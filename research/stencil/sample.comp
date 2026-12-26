@@ -1,0 +1,49 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "stencil_filter.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) writeonly buffer Reports { vec4 results[]; };
+
+// One moving chart per eight frames. Cover a long release legend, the
+// interior and angled edge of the warning, and a narrow walkway label.
+void main(){
+    uvec3 id=gl_GlobalInvocationID;
+    uint frame=id.z&7u,angle=(id.z>>3u)&3u,scale=(id.z>>5u)&3u,aspect=(id.z>>7u)&3u;
+    uint chart=id.z>>9u;
+    float a=.18+.371*float(angle),b=.45+.651*float(angle);
+    float major=exp2(float(scale)+1.5);
+    float minor=major*exp2(-float(aspect));
+    vec2 l=major*vec2(cos(a),sin(a));
+    vec2 w=minor*vec2(-sin(a),cos(a));
+    vec2 dx=l*cos(b)+w*sin(b),dy=w*cos(b)-l*sin(b);
+    vec2 centre=vec2(.5,.375),extent=vec2(.5,.125);
+    vec2 grid=vec2(id.xy)+vec2(.343,.135)-vec2(32.,8.);
+    vec2 q=grid*vec2(5.81,5.25);
+    uint channel=2u;
+    if(chart==1u||chart==2u){
+        centre=extent=vec2(.5);
+        q=chart==1u?grid*vec2(5.81,9.25)+vec2(0,102):grid*vec2(2.3,7.1)-vec2(106,9);
+        channel=chart==1u?1u:0u;
+    }
+    if(chart==3u){
+        centre.x=extent.x=.25;
+        q=grid*vec2(3.,2.75);
+        channel=3u;
+    }
+    q+=.132*(float(frame)-3.5)*dx;
+    q*=1./512.;
+    vec2 uv=centre+q;
+    float iso=textureGrad(stencilAtlas,uv,dx/512.,dy/512.)[channel];
+    float test=stencilFilter(q,dx,dy,centre,extent)[channel];
+    float box=0.;
+    const int steps=32;
+    for(int y=0;y<steps;++y){
+        for(int x=0;x<steps;++x){
+            vec2 f=(vec2(x,y)+.5)/float(steps)-.5;
+            vec2 dq=(dx*f.x+dy*f.y)/512.;
+            box+=textureLod(stencilAtlas,centre+clamp(q+dq,-extent,extent),0.)[channel];
+        }
+    }
+    float reference=box/float(steps*steps);
+    results[id.x+64u*(id.y+16u*id.z)]=vec4(reference,iso,test,1.);
+}

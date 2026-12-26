@@ -1,0 +1,78 @@
+#version 460
+layout(local_size_x=128) in;
+layout(binding=0) uniform sampler2D heights;
+layout(binding=1,r32f) uniform writeonly image2D skyline;
+layout(push_constant) uniform Sweep { vec4 axis, slopes; };
+shared vec2 prefix[2][128];
+
+// The stored float is always finite and normal. Its bit pattern holds
+// the centre, half-width and signed ground distance, in metres.
+float encodeShadow(vec2 edge,float ground) {
+    float mid=.5*(edge.x+edge.y);
+    // 1/8 m over the receiver range. Coarser steps below -64 m reserve
+    // space for the horizon of a steep ray and the empty-ray sentinel.
+    float c=mid< -64.?(mid+2112.)*.25:(mid+128.)*8.;
+    uint centre=uint(round(clamp(c,0.,32767.)));
+    // A logarithmic scale with the minimum width of one centre increment.
+    const uint stepCode=(15u*(1u<<23u)+63u)/127u;
+    float r=max(.125,.5*(edge.y-edge.x));
+    uint width=(floatBitsToUint(r)-floatBitsToUint(.125)+stepCode/2u)/stepCode;
+    // Signed E4M5 with a small offset to represent zero. Keep the payload
+    // clear of the two reserved exponent patterns of binary32.
+    float d=ground-mid;
+    uint mag=min((floatBitsToUint(abs(d)+.125)-(124u<<23u)+(1u<<17u))>>18u,505u);
+    uint bits=(floatBitsToUint(d)&0x80000000u)|((mag+2u)<<22u)|(width<<15u)|centre;
+    return uintBitsToFloat(bits);
+}
+
+int shifted(int row,int i) {
+    // All rows in one column use the same integer shift, including when
+    // the unrounded coordinates straddle a half-cell boundary.
+    return row+int(floor(axis.z*float(i)+.5));
+}
+
+void main(){
+    ivec2 size=imageSize(skyline);
+    bool swapped=axis.x>0.;
+    ivec2 shape=swapped?size.yx:size;
+    int row=int(gl_WorkGroupID.x)-int(slopes.z);
+    int wrapped=(row+shape.y*shape.x)%shape.y;
+    int lane=int(gl_LocalInvocationID.x);
+    vec2 invSize=1./vec2(size);
+    vec2 rise=slopes.xy*float(lane);
+    vec2 carry=vec2(-4096.);
+    for(int base=0;base<shape.x;base+=128){
+        // Along one ray the minor coordinate is monotone. All lanes on
+        // this ray can skip a whole block outside the height field.
+        int b0=shifted(row,base),b1=shifted(row,base+127);
+        if(max(b0,b1)<0 || min(b0,b1)>=shape.y)continue;
+        int i=base+lane;
+        int a=int(axis.w)+int(axis.y)*i;
+        float b=float(row)+axis.z*float(i);
+        vec2 p=swapped?vec2(b,a):vec2(a,b);
+        bool valid=i<shape.x && uint(shifted(row,i))<uint(shape.y);
+        float h=textureLod(heights,(p+.5)*invSize,0.).r*(65535./16.)-128.;
+        // The sea is a receiver. Raising the submerged surface to sea
+        // level as a caster would clip distant mountain penumbrae.
+        vec2 best=valid?h+rise:vec2(-4096.);
+        prefix[0][lane]=best;
+        barrier();
+        int bank=0;
+        for(int s=1;s<128;s*=2){
+            if(lane>=s)best=max(best,prefix[bank][lane-s]);
+            bank^=1;
+            prefix[bank][lane]=best;
+            barrier();
+        }
+        // Seven stages finish on bank 1. The next block writes bank 0
+        // then synchronizes before bank 1 can be reused.
+        vec2 prev=carry;
+        if(lane>0)prev=max(prev,prefix[1][lane-1]);
+        carry=max(carry,prefix[1][127])-128.*slopes.xy;
+        if(valid){
+            ivec2 dest=swapped?ivec2(wrapped,a):ivec2(a,wrapped);
+            vec2 edge=max(vec2(-4096.),prev-rise);
+            imageStore(skyline,dest,vec4(encodeShadow(edge,max(0.,h))));
+        }
+    }
+}

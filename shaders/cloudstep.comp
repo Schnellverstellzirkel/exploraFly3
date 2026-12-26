@@ -1,0 +1,33 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "clouddistance.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler3D field;
+layout(binding=1,rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform Source { int mode; };
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv=(vec2(at)+.5)/vec2(imageSize(result));
+    float z=fract(dot(uv,vec2(2.47219,6.38219)));
+    float a=6.28318530718*(uv.x+1.79*uv.y);
+    float pitch=.27*sin(25.888*uv.y+1.535*uv.x);
+    vec3 dir=vec3(cos(a)*cos(pitch),sin(a)*cos(pitch),sin(pitch));
+    vec3 origin=vec3((uv-.5)*32768.,z*2048.);
+    const float stepSize=16.;
+    float optical=0.;
+    int samples=0,solid=0,first=2048;
+    for(int k=0;k<2048;){
+        vec3 p=origin+(float(k)+.5)*stepSize*dir;
+        if(p.z<0.||p.z>=2048.)break;
+        vec4 fieldValue=textureLod(field,p/vec3(32768.,32768.,2048.),0.);
+        samples++;
+        if(fieldValue.g>0.) {
+            optical+=fieldValue.g;
+            first=min(first,k);
+            solid++;
+        }
+        k+=mode==0?1:max(1,int(ceil(cloudStep(fieldValue)/stepSize)));
+    }
+    imageStore(result,at,vec4(optical,samples,solid,first));
+}

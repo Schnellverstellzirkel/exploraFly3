@@ -1,0 +1,137 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define SHORE_PLACE 1
+#include "shoreflora.glsl"
+#include "survey.glsl"
+#include "shadow.glsl"
+#include "ecology.glsl"
+#include "lanes.glsl"
+#define CLOUD_LIGHT_BINDING 7
+#include "cloudlight.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=2) readonly buffer Jobs {uvec2 jobs[];};
+layout(binding=3) uniform sampler2D heights;
+layout(binding=4) uniform sampler2D lakeMask;
+layout(binding=5) uniform sampler2D climate;
+layout(binding=6) uniform sampler2D occlusion;
+
+// Permuted congruential random numbers, keyed to *island* lattice cells.
+uint scramble(uint state) {
+    uint a=state*747796405u+2891336453u;
+    uint b=((a>>((a>>28u)+4u))^a)*277803737u;
+    return b^(b>>22u);
+}
+
+float groundPoint(ivec2 bin,out vec2 cell,out vec2 grade) {
+    // Decompose 1/512 m bins before floating conversion. Hardware rounds
+    // subtexel positions, so gather the four source heights directly.
+    ivec2 origin=bin/5120;
+    vec2 f=(vec2(bin-origin*5120)+.5)*(1./5120.);
+    cell=vec2(origin)+f;
+    vec4 z=textureGather(heights,(vec2(origin)+1.)*grid.anchor.zw,0)*(65535./16.)-128.;
+    vec2 edges=z.zx-z.w;
+    float crossTerm=z.y-z.x-z.z+z.w;
+    vec2 uv=fract(f*4.);
+    vec2 corner=floor(f*4.)*.25;
+    // Each 2.5 m square uses the SW-NE diagonal. Replace the bilinear
+    // product uv by min(u,v), precisely the piecewise-linear surface.
+    float product=f.x*f.y+.0625*(min(uv.x,uv.y)-uv.x*uv.y);
+    grade=(edges+crossTerm*(corner.yx+(uv.x<uv.y?vec2(.25,0.):vec2(0.,.25))))*.1;
+    return z.w+dot(edges,f)+crossTerm*product;
+}
+
+bool outside(vec3 p,float radius) {
+    float z=dot(lens.forward.xyz,p);
+    if(z+radius<lens.forward.w)return true;
+    vec2 lateral=vec2(dot(lens.right.xyz,p),-dot(lens.up.xyz,p));
+    vec2 aperture=vec2(lens.right.w,lens.up.w);
+    vec2 angle=aperture*(1.+abs(lens.offset.xy));
+    return any(greaterThan(abs(lateral),z*angle+radius*sqrt(1.+angle*angle)));
+}
+
+void main() {
+    uvec2 job=jobs[gl_WorkGroupID.x];
+    uint level=job.y;
+    uint stride=256u<<level;
+    uvec2 tile=uvec2(job.x&65535u,job.x>>16);
+    uvec2 coarse=tile*2048u+gl_LocalInvocationID.xy*stride;
+    uvec2 local=coarse%20971520u;
+    uint seed=local.x*0xb5297a4du+local.y*0x68e31da5u+level*0x1b56c4e9u;
+    uint a=scramble(seed), b=scramble(seed+0x9e3779b9u);
+    // Each octave has four times as many candidates at half the diameter.
+    // Inverse CDF for the corresponding truncated D^-2 cumulative count.
+    float ratio=.2*inversesqrt(1.-.75*(float(b>>16)+.5)*(1./65536.));
+    float diameter=ratio*float(stride)*(1./512.);
+    float reach=min(limits.x,limits.y*diameter);
+    float margin=.41*ratio;
+    vec2 jitter=margin+(1.-2.*margin)*unpackUnorm2x16(a);
+    uvec2 bin=coarse+uvec2(float(stride)*jitter);
+    uint xy=(bin.x&65535u)|(bin.y<<16u);
+    vec2 rel=pageRelative(ivec2(bin>>16u),xy,eye);
+    if(dot(rel,rel)>reach*reach)return;
+    vec2 cell,grade;
+    float h=groundPoint(ivec2(bin),cell,grade);
+    float slope=length(grade);
+    if(h<=.12 || slope>=1.15)return;
+    vec3 root=vec3(rel,h-grid.eye.z-dropAt(rel));
+    float d2=dot(root,root);
+    if(d2>=reach*reach || outside(root,diameter*2.15))return;
+
+    int region=regionAt(cell);
+    vec4 survey=landSurvey(cell,region);
+    float lake=textureLod(lakeMask,gridUv(grid,cell),0.).x;
+    if(lake>.391 || survey.b>.82 || survey.g>.79 || survey.r>.83)return;
+    vec2 p=mod(cell,4096.)*grid.eye.w;
+    float bare=(1.-smoothstep(.15,.83,survey.r))*(1.-smoothstep(.08,.72,survey.b));
+    float snow=1.-smoothstep(.12,.79,survey.g);
+    float coast=1.-smoothstep(1.2,6.,h);
+    float beach=max(coast,smoothstep(.008,.165,lake));
+    float alpine=smoothstep(820.,1470.,h);
+    vec4 shape=textureLod(climate,gridUv(grid,cell),0.);
+    // Use slopes along the local fall line to distinguish a sheltered
+    // debris toe below a rock face from a bare convex ridge.
+    vec2 uphill=grade/max(.02,slope);
+    float a45=filteredElevation(heights,grid,cell+4.5*uphill);
+    float a120=filteredElevation(heights,grid,cell+12.*uphill);
+    float supply=smoothstep(.45,1.1,max((a45-h)/45.,(a120-h)/120.));
+    float concave=1.-smoothstep(.36,.58,shape.a);
+    float repose=smoothstep(.12,.63,slope)*(1.-smoothstep(.785,1.15,slope));
+    float talus=repose*(.18+.82*supply)+.48*concave*supply;
+    float blocks=alpine*(1.-smoothstep(.15,.51,slope));
+    float deposited=max(.84*beach,max(talus,.52*blocks));
+    float patches=.64*landNoise(p/22.)+.36*landNoise(p/5.);
+    float exposure=smoothstep(.28,.65,patches);
+    float habitat=deposited*(.24+1.30*exposure)*(1.-smoothstep(.84,1.15,slope));
+    // Fall sorting is strongest at concave toes. Large outliers are
+    // rarer on exposed summit plateaus and reworked shorelines.
+    float sorted=concave*supply*(1.-smoothstep(.18,.73,slope));
+    float scale=1.-smoothstep(.9,5.1,diameter)*(.91-.57*sorted);
+    float chance=habitat*bare*snow*scale;
+    if((float(b&65535u)+.5)*(1./65536.)>=chance)return;
+
+    if(laneClearance(region,p)<diameter*.82+.22)return;
+    uint key=scramble(seed+0x3c6ef372u);
+    // Transport preferentially abrades the mobile size classes. Keep
+    // angular blocks on coasts as well as in unworked glacial deposits.
+    float abrasion=.76*beach*(1.-smoothstep(.2,1.2,diameter));
+    uint shapeId=float(key&65535u)<abrasion*65536.?48u+(key&15u):(key%48u);
+    key=(key&~63u)|shapeId;
+    float yaw=6.28318530718*(float(key>>16)*(1./65536.));
+    vec2 axis=vec2(cos(yaw),sin(yaw));
+    vec3 x=normalize(vec3(axis,dot(axis,grade)));
+    vec3 n=normalize(vec3(-grade,1.));
+    float sky=shape.b;
+    float beam=groundLight(occlusion,cell)*cloudLight(rel,h);
+    vec3 diffuse=cloudAmbient(rel,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*sky);
+    float groundSun=beam*max(0.,dot(n,sun.xyz))*direct.g*.318309886;
+    float fraction=groundSun/max(.0001,diffuse.g+groundSun);
+    float fade=1.-smoothstep(.64,1.,sqrt(d2)/reach);
+    if(fade<.001)return;
+    float wet=coast*(1.-smoothstep(.12,1.,h))+smoothstep(.26,.41,lake);
+    uvec4 data=uvec4(packSnorm4x8(vec4(x,sky)),packSnorm4x8(vec4(n,beam)),key,
+                     packUnorm4x8(vec4(survey.a,fraction,wet,survey.r)));
+    uint i=atomicAdd(count,1u);
+    atomicAdd(contacts,1u);
+    clasts[i]=Clast(vec4(root,diameter*fade),data);
+}

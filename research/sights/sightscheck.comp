@@ -1,0 +1,10 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define SIGHT_FRESNEL_ONLY
+#include "sights.glsl"
+layout(local_size_x=64) in;
+layout(binding=0,std430) writeonly buffer Results { float value[]; };
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    value[i]=sightReflectance(float(i)/float(value.length()-1));
+}

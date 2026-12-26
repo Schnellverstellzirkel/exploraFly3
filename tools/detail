@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Build a local inspector referencing the unaltered photographs and GPU frames."""
+from pathlib import Path
+import json
+import sys
+import os
+
+root=Path(__file__).resolve().parents[1]
+os.chdir(root)
+areas=json.loads(Path('research/matching/areas.json').read_text())
+photos={}
+for key,f in [('olden','1000154371.jpg'),('vatn','1000154367.jpg'),('tafjord','1000154368.jpg')]:
+    path=next(Path('.codex-attachments').glob('**/'+f),Path('work')/f)
+    photos[key]=os.path.relpath(path,'work')
+web=Path('tools/detail-view.html').read_text()
+out=Path('work/detail.html')
+out.write_text(web.replace('AREAS_JSON',json.dumps(areas)).replace('PHOTOS_JSON',json.dumps(photos)))
+if len(sys.argv)>1:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(channel='chrome',headless=True,args=['--disable-gpu','--mute-audio'])
+        page=browser.new_page(viewport={'width':3200,'height':2200},device_scale_factor=1)
+        if len(sys.argv)>4: page.add_init_script('window.overrideFrame='+json.dumps(Path(sys.argv[4]).resolve().as_uri()))
+        page.goto(out.resolve().as_uri())
+        page.add_style_tag(content='main {width: 100%} #frame {overflow:visible}')
+        page.select_option('#areas',value=sys.argv[1])
+        zoom=int(sys.argv[2]) if len(sys.argv)>2 else 2
+        page.locator('[data-zoom="%d"]'%zoom).click()
+        page.evaluate('Promise.all([...document.images].map(i=>i.decode()))')
+        if page.locator('#status').text_content():raise ValueError('Missing source file')
+        target=Path(sys.argv[3] if len(sys.argv)>3 else 'work/details/'+sys.argv[1]+'.png')
+        target.parent.mkdir(exist_ok=True,parents=True)
+        page.locator('#review').screenshot(path=target)
+        browser.close()
+        print(target)

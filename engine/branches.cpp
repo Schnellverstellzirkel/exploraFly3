@@ -1,0 +1,507 @@
+#include "branches_private.hpp"
+#include <cassert>
+#include <memory>
+
+namespace fly::branches {
+namespace {
+using namespace detail;
+
+// Work in metres on the template, then scale to the surveyed crown.
+constexpr double height = 16.;
+constexpr double radius[] = {2.35, 2.45, 2.8};
+constexpr double crownBase[speciesCount][variants] = {
+    {.19, .29, .408, .51}, {.371, .48, .566, .67}, {.208, .304, .382, .49}};
+
+struct Sample {
+    V3 p, normal;
+    double u, v, tint;
+    int tile;
+    V3 probe{};
+};
+
+// Integrate optical depth in a small transient volume around one tree.
+// Reuse this solution for all its LODs. Store the hemispheric mean
+// and one directional gradient per vertex for the runtime sky and sun.
+struct Field {
+    static constexpr int n = 20, h = 40, count = n * n * h;
+    static constexpr double step = .45;
+    float density[count], transmission[count], halfDepth[5][count];
+    double sprayDepth;
+    F4 light[count];
+
+    template <class Fn> static void cell(V3 p, Fn op) {
+        V3 q = p / step + V3{(n - 1) * .5, (n - 1) * .5, 1};
+        int x = std::clamp(int(q.x), 0, n - 2);
+        int y = std::clamp(int(q.y), 0, n - 2);
+        int z = std::clamp(int(q.z), 0, h - 2);
+        double tx = std::clamp(q.x - x, 0., 1.), ty = std::clamp(q.y - y, 0., 1.);
+        double tz = std::clamp(q.z - z, 0., 1.);
+        for (int k = 0; k < 8; ++k) {
+            double w = (k & 1 ? tx : 1 - tx) * (k & 2 ? ty : 1 - ty) * (k & 4 ? tz : 1 - tz);
+            op(((z + (k >> 2)) * n + y + ((k >> 1) & 1)) * n + x + (k & 1), w);
+        }
+    }
+
+    F4 at(V3 p) const {
+        F4 result{};
+        double total = 0.;
+        cell(p, [&](int i, double w) {
+            // Light at vegetation, conditioned on an occupied point.
+            // One mean spray regularizes empty cells at the silhouette.
+            w *= density[i] + sprayDepth;
+            total += w;
+            result.x += light[i].x * float(w);
+            result.y += light[i].y * float(w);
+            result.z += light[i].z * float(w);
+            result.w += light[i].w * float(w);
+        });
+        return pack(result.xyz() / total, result.w / total);
+    }
+
+    void sweep(int dx, int dy, int dz, double weight, double xyScale) {
+        V3 d = unit(V3{double(dx), double(dy), double(dz)});
+        // Horizontal fit with the covariance of the sampled hemisphere.
+        // Match the zenith ray exactly in the zero-mean (z³ - 1/4) basis.
+        double vertical = ((dx || dy) ? -weight : 1. - weight) * (4. / 3.);
+        F4 fit = pack(V3{xyScale * d.x * weight, xyScale * d.y * weight, vertical}, weight);
+        const auto *attenuation = halfDepth[dx * dx + dy * dy + 3 * dz - 1];
+        const int stride = (dz * n + dy) * n + dx;
+        for (int z = h - 1; z >= 0; --z) {
+            for (int j = 0; j < n; ++j) {
+                int y = dy > 0 ? n - 1 - j : j;
+                bool outside = z + dz >= h || y + dy < 0 || y + dy >= n;
+                for (int k = 0; k < n; ++k) {
+                    int x = dx > 0 ? n - 1 - k : k;
+                    int i = (z * n + y) * n + x;
+                    bool edgeCell = outside || x + dx < 0 || x + dx >= n;
+                    float t = (edgeCell ? 1.f : transmission[i + stride]) * attenuation[i];
+                    transmission[i] = t * attenuation[i];
+                    light[i].x += fit.x * t;
+                    light[i].y += fit.y * t;
+                    light[i].z += fit.z * t;
+                    light[i].w += fit.w * t;
+                }
+            }
+        }
+    }
+
+    void solve(const Sample *vertices, const uint16_t *idx, size_t countIndices,
+               const Cover &cover) {
+        std::fill_n(density, count, 0.f);
+        std::fill_n(light, count, F4{});
+        double area = 0., areaZ = 0.;
+        int sprays = 0;
+        sprayDepth = 0.;
+        for (size_t i = 0; i < countIndices; i += 3) {
+            const Sample &a = vertices[idx[i]];
+            V3 b = vertices[idx[i + 1]].p, c = vertices[idx[i + 2]].p;
+            // A two-sided patch projects half its area on average.
+            // Stems occlude only once, on their outward faces. Cropping
+            // transparent strips leaves the occupied area unchanged.
+            double run = 2. * std::abs(a.u - .5);
+            V3 normal = cross(b - a.p, c - a.p);
+            double fill = a.tint <= 0 ? .5 : cover[a.tile].coverage / run;
+            double size = length(normal) * fill;
+            double depth = .25 * size / (step * step);
+            if (a.tint > 0) {
+                sprayDepth += depth;
+                // The first triangle of each spray starts at its left root.
+                sprays += a.v == 0. && a.u < .5;
+            }
+            area += size;
+            areaZ += std::abs(normal.z) * fill;
+            cell((a.p + b + c) / 3., [&](int j, double w) { density[j] += float(depth * w); });
+        }
+        sprayDepth /= sprays;
+        // Projected area changes with incidence. Fit the lowest even
+        // polynomial in cos(elevation from zenith) with the measured
+        // vertical projection and the exact isotropic mean.
+        for (int k = 0; k < 5; ++k) {
+            int length2 = k < 2 ? k + 1 : k - 1;
+            double mu2 = k < 2 ? 0. : 1. / length2;
+            double directional = 1. + (2. * areaZ / area - 1.) * (1.5 * mu2 - .5);
+            float path = -.5f * std::sqrt(float(length2)) * float(directional);
+            for (int i = 0; i < count; ++i) {
+                halfDepth[k][i] = std::exp(path * density[i]);
+            }
+        }
+        // Three rings, exact first and third moments under a uniform
+        // hemisphere. The middle ring mixes cube edges and corners.
+        constexpr double z = .5 * (.7071067811865475 + .5773502691896258);
+        constexpr double z3 = .5 * (.35355339059327373 + .19245008972987526);
+        constexpr double middle = .25 / (z - z3);
+        constexpr double top = .5 - middle * z;
+        constexpr double xyScale = 2. / (1. - top - middle * 5. / 12.);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                if (!x && !y) {
+                    continue;
+                }
+                sweep(x, y, 0, (1. - middle - top) / 8., xyScale);
+                sweep(x, y, 1, middle / 8., xyScale);
+            }
+        }
+        sweep(0, 0, 1, top, xyScale);
+    }
+};
+
+uint32_t signedCode(double t, int range) {
+    return uint32_t(int(std::round(std::clamp(t, -1., 1.) * range))) & uint32_t(2 * range + 1);
+}
+
+Vertex encode(const Sample &v, double r, F4 fit) {
+    // Leaves share the direction of their visibility gradient. Wood
+    // needs its geometric normal, leaving a signed axial coefficient.
+    V3 normal = v.tint > 0 ? unit(fit.xyz(), v.normal) : v.normal;
+    double slope = v.tint > 0 ? length(fit.xyz()) / 1.5 : .5 + .375 * fit.z;
+    slope = std::clamp(slope, 0., 1.);
+    uint32_t xy = signedCode(v.p.x / (1.5 * r), 32767) | signedCode(v.p.y / (1.5 * r), 32767) << 16;
+    uint32_t z = signedCode(v.p.z / (height * 1.125), 32767) |
+                 uint32_t(std::clamp(fit.w, 0.f, 1.f) * 255 + .5f) << 16 |
+                 uint32_t(slope * 255 + .5) << 24;
+    uint32_t n = signedCode(normal.x, 127) | signedCode(normal.y, 127) << 8 |
+                 signedCode(normal.z, 127) << 16 | signedCode(v.tint, 127) << 24;
+    auto uv = [](int cell, double t) {
+        return uint32_t((cell * tileSize + edge + extent * t) * (65535. / Library::width) + .5);
+    };
+    return {xy, z, n, uv(v.tile & 3, v.u) | uv(v.tile >> 2, v.v) << 16};
+}
+
+// Position along the actual discrete centreline, so short side shoots
+// stay attached even after reducing the parent to only a few spans.
+template <class Position> V3 centre(Position point, double t, int spans) {
+    double s = t * spans;
+    int i = std::clamp(int(s), 0, spans - 1);
+    return point(double(i) / spans) * (i + 1 - s) + point(double(i + 1) / spans) * (s - i);
+}
+
+struct Limb {
+    V3 a, b, bend, width;
+
+    V3 point(double side, double t) const {
+        return a + (b - a) * t + 4. * t * (1. - t) * bend + width * side;
+    }
+
+    V3 stem(double t, int spans) const {
+        return centre([&](double v) { return point(0., v); }, t, spans);
+    }
+
+    Limb child(Offshoot o, double roll, double drift, double drop, int spans) const {
+        V3 up = unit(cross(b - a, width), zenith);
+        V3 root = stem(o.start, spans);
+        V3 end = point(o.x, o.y) + drift * up;
+        V3 dir = unit(end - root);
+        V3 lateral = unit(cross(up, dir));
+        V3 side = lateral * std::cos(roll) + cross(dir, lateral) * std::sin(roll);
+        return {root, end, -drop * zenith, side * (o.width * length(width))};
+    }
+};
+
+struct Trunk {
+    V3 lean, arc;
+    double radius;
+
+    V3 point(double t) const { return (height * zenith + lean + arc * (4. * (1. - t))) * t; }
+
+    double at(double t) const {
+        double base = std::max(0., 1. - 19. * std::max(t, 0.));
+        return radius * std::sqrt(std::max(.0001, 1. - t)) * (1. + .53 * base * base);
+    }
+};
+
+struct Builder {
+    Library &lib;
+    const Cover &cover;
+    Field &field;
+    std::vector<Sample> points;
+    Species species;
+    int lod;
+
+    void triangle(int a, int b, int c) {
+        assert(points.size() <= UINT16_MAX);
+        lib.indices.push_back(uint16_t(a));
+        lib.indices.push_back(uint16_t(b));
+        lib.indices.push_back(uint16_t(c));
+    }
+
+    // A transported frame avoids cracks between rings on leaning trunks.
+    template <class Position, class Taper>
+    void tube(Position at, Taper thickness, int sides, int spans, bool main = false) {
+        V3 x = east;
+        int previous = 0;
+        for (int j = 0; j <= spans; ++j) {
+            double t = double(j) / spans;
+            V3 p = at(t);
+            V3 z = unit(at(t + .001) - at(t - .001), zenith);
+            V3 y = unit(cross(z, x), north);
+            x = unit(cross(y, z));
+            int first = int(points.size());
+            double tint = main ? -.8 : -.4;
+            if (j == spans) {
+                points.push_back({p, z, .5, double(j % 2), tint, bark(species)});
+                for (int i = 0; i < sides; ++i) {
+                    triangle(previous + i, previous + i + 1, first);
+                }
+                break;
+            }
+            double r = thickness(t);
+            for (int i = 0; i <= sides; ++i) {
+                double angle = (2 * pi / sides) * (i % sides);
+                V3 normal = x * std::cos(angle) + y * std::sin(angle);
+                double lobe = main ? 1. + .069 * std::cos(5. * angle + 2. * t) : 1.;
+                points.push_back({p + r * lobe * normal, normal, double(i) / sides, double(j % 2),
+                                  tint, bark(species)});
+                if (i && j) {
+                    triangle(previous + i - 1, previous + i, first + i - 1);
+                    triangle(previous + i, first + i, first + i - 1);
+                }
+            }
+            previous = first;
+        }
+    }
+
+    void woody(Limb l, double r, int sides, int spans) {
+        tube([&](double t) { return l.point(0., t); }, [&](double t) { return r * (1. - t); },
+             sides, spans);
+    }
+
+    void blade(Limb l, V3 outward, int tile, double tint, int bands) {
+        V3 w = unit(l.width), tip = unit(l.b - l.a);
+        for (int j = 0; j <= bands; ++j) {
+            double t = double(j) / bands;
+            V3 normal = outward + (.64 * t - .27) * tip + zenith * (.15 + .35 * t);
+            int i = int(points.size());
+            const auto &mask = cover[tile];
+            double bound = bands == 1 ? mask.half : j == 0 ? mask.root : j == 2 ? mask.tip : .5;
+            for (int k = 0; k < 2; ++k) {
+                double side = k ? bound : -bound;
+                V3 p = l.point(side, t);
+                // Fold along the diagonal. Each end stays centred on the
+                // parent stem, and the shared edge passes through the
+                // middle of the parabola even at two triangles per strip.
+                if (bands == 1) {
+                    p += (k == j ? -1. : 1.) * l.bend;
+                }
+                V3 n = unit(normal + side * w);
+                // Terminal shoots use the centroid of each linear basis.
+                // Larger strips span several voxels. Match the second
+                // moments of their masked support without probing empty
+                // corners beyond the foliage.
+                double along = lod == 0 ? 1. / 3. : mask.probeLength;
+                double lateral = lod == 0 ? side / 3. : (k ? mask.probeWidth : -mask.probeWidth);
+                double v = t + (j == 0 ? 1. : j == bands ? -1. : 0.) * (.5 - .5 * along) / bands;
+                V3 probe = l.point(lateral, v);
+                points.push_back({p, n, side + .5, t, tint * (.86 + .24 * t), tile, probe});
+            }
+            if (j) {
+                triangle(i - 2, i - 1, i);
+                triangle(i, i - 1, i + 1);
+            }
+        }
+    }
+
+    void bough(Limb main, V3 radial, double weight, uint32_t seed) {
+        Random random{seed};
+        double lengthMain = length(main.b - main.a);
+        double drop = species == spruce ? .15 : species == birch ? .19 : .021;
+        double brightness = .8 + .083 * random.signedUnit();
+        if (lod == 2) {
+            main.b.z -= lengthMain * drop * .53;
+            blade(main, radial, spray(species, 3), brightness, 1);
+            return;
+        }
+
+        int mainSpans = lod == 0 ? 3 : lengthMain > 1.11 ? 2 : 1;
+        int mainSides = lod == 0 && lengthMain > 1.5 ? 4 : 3;
+        woody(main, weight, mainSides, mainSpans);
+        Random bud{seed ^ 0x31a69c3u};
+        for (auto fan : fans(species)) {
+            double hand = fan.x < 0. ? -1. : 1.;
+            double roll = .68 * hand + .69 * random.signedUnit();
+            double drift = .157 * lengthMain * random.signedUnit();
+            double sag = (species == spruce ? .039 : species == birch ? -.05 : .018) * lengthMain;
+            Limb branch = main.child(fan, roll, drift, sag, mainSpans);
+            branch.b.z -= drop * lengthMain * std::min(.82, 3. * std::abs(fan.x));
+            double shade = brightness * (.985 + .07 * random.signedUnit());
+            if (lod == 1) {
+                blade(branch, radial, fan.tile, shade, 1);
+                continue;
+            }
+            int spans = lengthMain > 1.18 ? 2 : 1;
+            woody(branch, weight * .39, 3, spans);
+            for (auto shoot : sprigs(species)) {
+                double angle = .76 * bud.signedUnit();
+                double offset = .059 * lengthMain * bud.signedUnit();
+                double droop = .011 * lengthMain * (1. + bud.signedUnit());
+                Limb sprig = branch.child(shoot, angle, offset, droop, spans);
+                if (species == spruce || species == birch) {
+                    sprig.b.z -= (.015 + .09 * bud()) * lengthMain;
+                }
+                int bands = norm2(sprig.b - sprig.a) > .23 ? 2 : 1;
+                blade(sprig, radial, shoot.tile, shade * (.96 + .11 * bud.signedUnit()), bands);
+            }
+        }
+    }
+
+    void tree(int variant) {
+        Random rnd{0xb50254u + 3127u * (species * variants + variant)};
+        double r = radius[species];
+        double base = crownBase[species][variant];
+        double crooked = species == spruce ? .085 : species == pine ? .265 : .40;
+        Trunk trunk{{crooked * rnd.signedUnit(), crooked * rnd.signedUnit()},
+                    {crooked * rnd.signedUnit(), crooked * rnd.signedUnit()},
+                    r * (.052 - .0032 * variant)};
+        const int sides[] = {12, 6, 3}, spans[] = {18, 8, 3};
+        auto along = [](double t) { return 1.04 * t - .04; };
+        tube([&](double t) { return trunk.point(along(t)); },
+             [&](double t) { return trunk.at(along(t)); }, sides[lod], spans[lod], true);
+
+        auto attach = [&](double t) {
+            return centre([&](double v) { return trunk.point(along(v)); }, (t + .04) / 1.04,
+                          spans[lod]);
+        };
+        // Forked deciduous leaders emerge from the lower third of the
+        // live crown. Their upper shoots retain the same reach envelope.
+        int forkSpans = lod == 2 ? 2 : 5;
+        Limb fork[3]{};
+        if (species == birch) {
+            for (int i = 0; i < 3; ++i) {
+                double angle = 2. * pi * (i + .16 * rnd.signedUnit()) / 3.;
+                V3 radial{std::cos(angle), std::sin(angle)};
+                double root = base + (.14 * i - .09) * (1. - base);
+                double tip = .72 + .075 * i;
+                V3 end = trunk.point(tip) + (.31 + .15 * rnd()) * r * radial;
+                V3 bend = r * (.13 * radial + .109 * rnd.signedUnit() * cross(zenith, radial));
+                fork[i] = {attach(root), end, bend, {}};
+                woody(fork[i], .052 - .008 * i, lod == 0 ? 6 : 3, forkSpans);
+            }
+        }
+        // A loose set of whorls. Shoot survival and a random phase for each
+        // growth interval keep the mature boughs from forming regular spokes.
+        int rings = species == spruce ? 21 - variant : species == pine ? 14 : 16;
+        for (int i = 0; i < rings; ++i) {
+            double phase = rnd() * 2. * pi;
+            int members = (species == spruce ? 4 : 3) + int(rnd() * 2.5);
+            for (int j = 0; j < members; ++j) {
+                double t = (i + .43 + .355 * rnd.signedUnit()) / rings;
+                double z = base + (.975 - base) * t;
+                double angle = phase + 2. * pi * (j + .28 * rnd.signedUnit()) / members;
+                V3 radial{std::cos(angle), std::sin(angle)};
+                V3 side = cross(zenith, radial);
+                double fullness = (species == spruce ? 1.01
+                                   : species == pine ? .966
+                                                     : .932) +
+                                  .147 * rnd.signedUnit();
+                double ellipse =
+                    std::sqrt(std::max(.01, 1. - (1.85 * t - .865) * (1.85 * t - .865)));
+                double profile = species == spruce ? std::pow(1. - t, .51) : ellipse;
+                double reach = r * profile * fullness;
+                double lift = species == spruce ? -.157 + .876 * t
+                              : species == pine ? .139 + .77 * t
+                                                : .62 + .61 * t;
+                lift += .258 * rnd.signedUnit();
+                double apex = height * (.995 - z);
+                V3 start = attach(z);
+                V3 end = start + radial * reach + side * (.117 * reach * rnd.signedUnit());
+                double desired = reach * lift;
+                double ratio = std::max(0., desired / apex);
+                end.z += desired / std::sqrt(std::sqrt(1. + ratio * ratio * ratio * ratio));
+                if (species == birch && (i + j) % 4) {
+                    int section = int((angle + .333 * pi + 2. * pi) * 1.5 / pi) % 3;
+                    auto &scaffold = fork[section];
+                    double z0 = scaffold.a.z, z1 = scaffold.b.z;
+                    double f = (start.z - z0) / (z1 - z0);
+                    if (f > 0. && f < 1.) {
+                        start = scaffold.stem(f, forkSpans);
+                    }
+                }
+                double pitch = .56 * rnd.signedUnit() + (j % 2 ? .65 : -.65);
+                V3 dir = unit(end - start);
+                V3 lateral = unit(cross(zenith, dir));
+                double breadth = (species == spruce ? 1.03 : species == pine ? 1.22 : 1.07) * reach;
+                V3 width =
+                    breadth * (lateral * std::cos(pitch) + cross(dir, lateral) * std::sin(pitch));
+                double sag = species == spruce ? -.087 : species == pine ? -.103 : .089;
+                V3 bend = (zenith * sag + side * (.137 * rnd.signedUnit())) * reach;
+                double thick = std::min(trunk.at(z) * .62, .006 + .0085 * length(end - start));
+                bough({start, end, bend, width}, radial, thick, rnd.state);
+            }
+        }
+        for (int i = 0; i < 3; ++i) {
+            double a = 2. * pi * i / 3.;
+            V3 side{std::sin(a), -std::cos(a)};
+            V3 f = cross(zenith, side);
+            V3 end = trunk.point(1.) + .037 * f;
+            Limb bud{attach(.945), end, .057 * f, side * .36};
+            blade(bud, unit(zenith + f), spray(species, i & 1), .87, lod == 2 ? 1 : 2);
+        }
+        if (lod < 2) {
+            // Broken lower whorls. Spruce retains a fringe of bare
+            // twigs. Pine loses them earlier and birch often leaves
+            // just a dark scar in the white bark.
+            int num = species == spruce ? 27 : species == pine ? 14 : 4;
+            for (int i = 0; i < num; ++i) {
+                double t = (i + rnd()) / num;
+                double z = base * (.27 + .72 * t);
+                double a = rnd() * (2 * pi);
+                double fraction = species == spruce ? 1. : species == pine ? .58 : .39;
+                double reach = .112 + fraction * (.29 + rnd()) * t;
+                V3 axis{std::cos(a), std::sin(a), -.35 + .34 * rnd.signedUnit()};
+                V3 p = attach(z), q = p + axis * reach;
+                V3 bend = (.085 * zenith + .124 * rnd.signedUnit() * cross(zenith, axis)) * reach;
+                Limb stub{p, q, bend, {}};
+                double diameter = .024 + .035 * rnd();
+                woody(stub, .5 * diameter, 3, lod ? 1 : 2);
+                if (lod || reach < .47 || species != spruce) {
+                    continue;
+                }
+                V3 width = .25 * reach * cross(zenith, axis);
+                for (int j = 0; j < 3; ++j) {
+                    double f = .42 + .17 * j;
+                    V3 tip = stub.point(0., f + .27) + width * (j % 2 ? 1. : -1.);
+                    tip.z -= reach * (.07 + .05 * j);
+                    woody({stub.stem(f, 2), tip, {}, {}}, diameter * .21, 3, 1);
+                }
+            }
+        }
+    }
+
+    void emit(int variant, int level) {
+        lod = level;
+        points.clear();
+        Draw &draw = lib.draw[species][variant][lod];
+        draw.firstVertex = uint32_t(lib.vertices.size());
+        draw.firstIndex = uint32_t(lib.indices.size());
+        tree(variant);
+        draw.indexCount = uint32_t(lib.indices.size()) - draw.firstIndex;
+        if (lod == 0) {
+            field.solve(points.data(), lib.indices.data() + draw.firstIndex, draw.indexCount,
+                        cover);
+        }
+        for (const Sample &v : points) {
+            lib.vertices.push_back(
+                encode(v, radius[species], field.at(v.tint < 0. ? v.p : v.probe)));
+        }
+    }
+};
+} // namespace
+
+Library build() {
+    Library lib;
+    Cover cover = detail::makeAtlas(lib);
+    auto field = std::make_unique<Field>();
+    Builder b{lib, cover, *field};
+    b.points.reserve(22000);
+    lib.vertices.reserve(220000);
+    lib.indices.reserve(550000);
+    for (auto s : {spruce, pine, birch}) {
+        b.species = s;
+        for (int variant = 0; variant < variants; ++variant) {
+            for (int lod = 0; lod < levels; ++lod) {
+                b.emit(variant, lod);
+            }
+        }
+    }
+    return lib;
+}
+} // namespace fly::branches

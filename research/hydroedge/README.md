@@ -1,0 +1,374 @@
+# Waterline coverage
+
+This isolated study uses the rendered depth of the moving terrain mesh. The
+terrain is derived from [© Kartverket](https://www.kartverket.no/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the
+[world data notes](../../assets/SOURCES.md) for survey and modification
+details and [Skye sources](../regions/README.md) for the Scottish check.
+No photograph enters the rendering path. Camera registration and local
+reference regions come from the [alignment study](../matching/README.md).
+
+## What the camera sees
+
+The two water surfaces enter the renderer in different ways.
+
+* The sea intersects rendered relief. Mean sea level clips negative terrain
+  heights. A sky or distant mountain depth may therefore sit immediately
+  beside a beach depth. A moving, displaced crest can be nearer than the
+  mean surface.
+* An elevated lake is part of the relief itself. A bilinear R8 field
+  encodes the result of a flood over nearly level cells followed by a
+  five-tap binomial filter in both axes. The water material begins at
+  the existing 0.448 contour.
+
+These are renderer categories. The Oldevatnet headland uses the
+mean-sea-level path in the current data. The Vatnedalsvatnet cove
+uses the elevated-lake path.
+
+A single centre test produces binary visibility as either contour crosses
+a pixel. At a cliff, the water visible *behind* an unrelated foreground
+face has a different projected depth and often a different atmospheric
+path. That is a visibility discontinuity. A one-layer shoreline filter
+cannot reliably reconstruct both surfaces.
+
+## Design and references
+
+[Windfoil](https://arxiv.org/abs/2610.02468) and
+[anti-aliased triangle splatting](https://brent-zoomers.github.io/ats/)
+integrate known primitives over a square pixel. The latter also compares
+the error of temporal differences against dense reference frames.
+[Analytic visibility with vectorization](https://research.nvidia.com/labs/rtr/publication/zhou2021vectorization/)
+maintains visibility regions for multiple overlapping triangles.
+[NVIDIA's differentiable rasterizer](https://nvlabs.github.io/nvdiffrast/)
+documents the limitations of preserving a single visible surface per pixel.
+Our problem is narrower. A local shoreline is the zero set of a scalar
+field, so one straight crossing needs only a signed centre value and
+two raster-space derivatives. The shader does not construct an edge mesh
+or maintain a per-pixel list of visible triangles. Its local linearization
+can miss a tiny island or an occluding face.
+
+For an affine field with centre value `f`, take `a ≥ b` as the sorted
+absolute derivatives per pixel. The projected coordinates of a uniformly
+distributed point on the square contribute two independent uniforms of
+widths `a` and `b`. The tail of their sum is quadratic and the middle
+is linear. Let `t = (a+b)/2 − |f|`. The smaller area is
+
+* zero for `t ≤ 0`,
+* `t²/(2ab)` for `0 < t < b`,
+* `(t−b/2)/a` otherwise.
+
+The implementation uses a single expression after rejecting full and
+empty pixels. It handles an axis-parallel edge without dividing by zero.
+A double-precision polygon clipping oracle in
+[`tests/hydroedge.cpp`](../../tests/hydroedge.cpp) independently computes
+the area. Across 16,381 directions, magnitudes, zeros and degeneracies,
+the maximum error on llvmpipe was 1.33e−7. For actual R16 output on an
+83 × 75 oblique contour fixture the largest absolute errors were 0.000513
+with terrain clipped at sea level, 0.000510 with a moving-surface depth
+gradient, and 0.000459 on a tilted lake mask. The fixture also tests
+empty sky, a disconnected foreground slab, and hidden distant depths.
+
+### Elevated lakes
+
+Use [ray differentials](https://pbr-book.org/4ed/Textures_and_Materials/Texture_Sampling_and_Antialiasing)
+to map the projected pixel onto the depth surface. If `z` is reversed
+depth, `n` the near plane, `r` the unnormalized camera ray with forward
+component one and `p=n r/z`, differentiating gives
+`dp=(n dr − p dz)/z`. The shallower of the forward and backward depth
+changes per axis rejects many occluders. Multiplying the resulting
+2 × 2 horizontal Jacobian in cells by the bilinear mask gradient supplies
+the raster-space derivatives. A gather at the middle of the four taps
+avoids hardware subtexel rounding. The interpolator retains fractions
+relative to the eye so large atlas coordinates do not remove local
+precision. Large footprints use a bounded four-quadrant integral.
+An R8 endpoint allows an early out on small footprints. At a saturated
+vertex all 25 source classifications agree. The separable weights are
+`[1,4,6,4,1]`, with one count subtracted at the centre for 8-bit storage.
+At 1½ cells of displacement per axis, the overlap with each original
+support interval retains at least `(15+11)/2=13` of 16 units. Even the
+worst diagonal shift thus changes the interpolated fraction by at most
+`(256−13²)/255`, below the 0.448 threshold in either direction.
+
+### Mean sea level
+
+The first prototype fitted an affine difference between reversed terrain
+depth and the tangent sea depth using the visible side of the coastline.
+On the Olden headland it reduced mixed-pixel RMS error from 0.278 to
+0.165. It overpredicted the water fraction when the next dry pixel lay on
+a different facet. On the oblique Skye view it increased whole-image
+error. Such a fit is accurate on a single plane, as the synthetic test
+confirms. A single projected derivative cannot represent multiple facets.
+
+The second prototype reuses the rendered terrain geometry. The mask
+queries a four-neighbour depth cross. A half-plane crossing the pixel
+must change the state of at least one axial neighbour, since the maximum
+absolute component of its normal is at least half the L1 norm. Only
+candidate pixels need further work. With camera clearance and mesh
+density, the shader locates the active 16 × 16 patch level using the
+same distance-to-tile criterion as the CPU. The main diagonal of a
+2 × 2 group of cells stays fixed during geomorphing. A coordinate swap
+reduces the eight possible facets to four, located by signed edge tests.
+The three selected nodes sample the same 10 m terrain and curvature as
+the raster pass. This reproduces the visible proxy under a changing
+level of detail.
+
+An intersection with the tangent water plane gives a local signed
+terrain height. For local eye coordinates let the water plane satisfy
+`N·x = D` and the terrain facet satisfy `n·x = B`. Any ray through
+the initial contact `p` with pixel offset vector `s` hits the tangent
+plane at `q = (p+s)D / (D + N·s)`. The sign of `n·q − B` therefore
+equals the sign of `(n − NB/D)·(p+s)` while that hit lies in front
+of the eye. This last expression is affine in the two pixel coordinates.
+The shader integrates it over each of four pixel quadrants. A signed
+centre disagreement rejects a foreground occultation. A true displaced
+crest retains the depth-based calculation because the height field does
+not encode the displaced water mesh.
+
+## Study method
+
+* Olden is a 284 × 174 crop at (330, 374) in the native 1280 × 786 photo
+  alignment. Vatn is a 275 × 165 crop at (162, 426) in the 718 × 1280
+  alignment. Off-axis projection preserves the original pixel centres.
+* Bank, Upper, Outer and Skye cover unfamiliar viewpoints, a banked
+  fjord approach, an elevated lake from 7.6 km, the outer coast from
+  10.3 km, and foreground occlusion over the sea. Their deliberate
+  320 × 180 sampling stresses minification.
+* The reference rerasterizes terrain at 16 times the width and height,
+  retaining the same patch density. A separate bounded shader classifies
+  all 256 positions per pixel. The smoke test compares this reduction
+  with native per-sample labels. Mixed pixels have fractional reference
+  water coverage and no sky samples. Whole-frame statistics also count
+  false coverage on purely wet and dry pixels.
+* The four-position comparison uses the [Vulkan standard locations](https://docs.vulkan.org/spec/latest/chapters/primsrast.html#primsrast-multisampling)
+  through four offset projections. Each position gets a fresh material
+  lookup, so this is a quality comparison with four visibility and
+  material tests. It does not time hardware MSAA. The latter alone
+  [samples geometric coverage](https://docs.vulkan.org/samples/latest/samples/performance/msaa/README.html)
+  while a centre-sampled texture classification can still alias.
+* Temporal error is the RMS difference of consecutive errors over eight
+  frames. The pan test translates by (0.173, 0.109) pixels each frame.
+  The flight test advances the eye at 96 m/s while turning 1.2°/s at
+  60 Hz. It rebuilds mesh selection and geomorphing. The edge metric
+  includes every pixel with either a current mixed reference or a
+  change in reference coverage. The all-pixel metric includes every
+  valid consecutive pair, including spurious activity on stable dry
+  and wet pixels. These tests run before history filtering. Lighting,
+  atmosphere and post-processing are outside the mask comparison.
+* The separate radiance comparison uses **full native frame dimensions**
+  at the registered camera. A 4 × 4 grid of camera offsets rerasterizes
+  the terrain and evaluates colour and surface labels at every tap. The
+  baseline and candidate use the same fixed scene, reflection and
+  atmosphere inputs. The footprint remains native at each tap to avoid
+  changing material LOD as a side effect of oversampling. Errors are
+  RMS over the three linear HDR components. Mixed pixels have both
+  wet and dry labels across those 16 samples. Sky is excluded.
+
+## Coverage results
+
+Measured on the RTX 4060 Laptop GPU. Fractions use zero for wholly dry
+and one for wholly wet. P, 4 and A denote the centre, four Vulkan
+positions and the analytic method. Each row accumulates all eight pan
+frames against the 256-position reference.
+
+| View | Mixed pixels | Spatial RMS P / 4 / A | Temporal RMS P / 4 / A |
+|---|---:|---|---|
+| Olden | 3,329 | .2710 / .0926 / .0525 | .3119 / .1376 / .0557 |
+| Vatn | 2,545 | .2440 / .0930 / .0226 | .2545 / .1111 / .0156 |
+| Bank | 3,514 | .2570 / .0953 / .0798 | .2667 / .1144 / .0641 |
+| Upper | 6,071 | .2583 / .0946 / .0249 | .2837 / .1283 / .0270 |
+| Outer | 10,239 | .2596 / .1002 / .0343 | .3066 / .1439 / .0385 |
+| Skye | 962 | .2848 / .0876 / .2605 | .3142 / .1263 / .2834 |
+
+The entire visible image includes candidate changes outside the true
+edge. The last column counts analytic errors larger than 1/64 on fully
+wet or fully dry pixels. These counts include the margins of the crop,
+where the shader's neighbour access clamps to the border.
+
+| View | Visible samples | Spatial RMS P / A | Temporal RMS P / A | Outside |
+|---|---:|---|---|---:|
+| Olden | 395,328 | .02487 / .00489 | .03039 / .00549 | 78 |
+| Vatn | 363,000 | .02043 / .00190 | .02229 / .00137 | 3 |
+| Bank | 425,275 | .02337 / .00747 | .02535 / .00625 | 88 |
+| Upper | 460,800 | .02965 / .00286 | .03435 / .00327 | 8 |
+| Outer | 460,800 | .03870 / .00521 | .04861 / .00620 | 182 |
+| Skye | 367,532 | .01457 / .01421 | .01692 / .01616 | 59 |
+
+The largest remaining error is a visibility discontinuity. In the Skye
+pan the analytic filter produced only 233 partially shaded pixels for
+962 mixed reference pixels. Four independent visibility samples win
+there. On Olden a rare isolated pixel retained a 0.9414 coverage error.
+A CPU replay experiment rejected back-facing contact facets. It reduced
+Skye's single-frame false positives from seven to five but increased
+Olden's mixed RMS from .0570 to .0682. A quadrant can still contain a
+visible boundary when its centre lies on a hidden face. The measured
+shader therefore retains the centre-sign guard and leaves general
+silhouette antialiasing to the visibility and temporal stages.
+
+The separate moving-camera run gives the following temporal RMS. The
+first three columns condition on shoreline activity and the last two
+count every common visible pixel.
+
+| View | Centre | 4 | Area | All centre | All area |
+|---|---:|---:|---:|---:|---:|
+| Olden | .3097 | .1189 | .0617 | .03039 | .00613 |
+| Vatn | .3101 | .1127 | .0321 | .02958 | .00307 |
+| Bank | .2514 | .1163 | .1055 | .02371 | .01005 |
+
+The Olden frame sequence therefore reduces edge error in consecutive
+differences by 80%. The lower-contrast Vatn lake reduces it by 90%.
+This statistic measures stability of the visible water fraction. A
+radiance check is needed to evaluate how much of that gain survives
+material shading.
+
+## Native radiance
+
+This test rerenders all 16 positions of the registered image. The
+Olden and Vatn crop rows select pixels inside those full frames, leaving
+the neighbours outside the crop available to the shader.
+
+| Region | Mixed | Centre RGB RMS | Area RGB RMS |
+|---|---:|---:|---:|
+| Olden, 1280 × 786 | 2,878 | .004524 | .002104 |
+| Olden headland | 334 | .004072 | .001293 |
+| Vatn, 718 × 1280 | 2,361 | .003222 | .002222 |
+| Vatn cove | 257 | .000908 | .000183 |
+| Bank, 1280 × 720 | 1,409 | .002502 | .000986 |
+
+At the two photo-registered subregions the mixed-pixel HDR RMS falls
+by 68% and 80% respectively. The all-visible-pixel gains are much
+smaller. On Olden the RMS over 845,252 visible pixels moves from
+.002078 to .002065, while on Vatn the RMS over 919,040 pixels moves
+from .001569 to .001565. The shoreline occupies a small part of each
+image. These numbers compare two engine outputs to a denser rendering
+of the same scene. They do not measure photographic fidelity.
+
+## Rendering cost
+
+The full-pass test initializes the renderer once and redispatches
+the instrumented material pass over a preserved terrain prepass. Both
+paths shade to the same RGBA16F target with an explicit barrier. The
+scene-mask flag suppresses later geometry during setup, then the
+comparison explicitly switches it off for radiance and timing. Aircraft,
+temporal history, CPU readback and startup are outside the GPU interval.
+At 1920 × 1080 the two registered views retain the vertical field of view
+and change aspect. Skim is a 49 m pass approaching the coast over the
+displaced crest mesh. Four views retained identical category and
+axial-depth outputs at all 8,294,400 locations. The test also rejects
+non-finite radiance on both paths.
+
+The GPU series alternates AB and BA within every submission. Each view
+warms up for 64 pairs and measures 256 pairs. Times in ms give p50,
+p95 and p99 for the shader dispatches, including binding and target
+ordering on the GPU timeline. The delta is the median of within-pair
+differences. Individual p95 and p99 values are noisy on this busy laptop.
+These measurements estimate the added cost on warm inputs. They exclude
+the rest of the frame and do not provide a reliable upper bound.
+
+| View | Centre | Area | Paired Δ median | Changed HDR pixels |
+|---|---|---|---:|---:|
+| Olden | .492 / 1.519 / 1.859 | .550 / 1.736 / 1.789 | .052 | 5,000 |
+| Vatn | .551 / .850 / 1.766 | .604 / 1.213 / 1.829 | .052 | 3,243 |
+| Bank | .536 / 1.026 / 1.754 | .584 / 1.448 / 1.809 | .047 | 2,586 |
+| Skim | .540 / .969 / 1.748 | .570 / 1.522 / 1.917 | .032 | 2,427 |
+
+On the pinned Ryzen 7 7840HS, Vulkan command encoding for an existing
+pipeline and descriptor set measured 63.32 ns median per bind, increasing
+to 67.94 ns with the eight-byte push. The paired delta p50, p95 and p99
+were 4.55, 5.17 and 42.90 ns. The CPU test alternates the frame slot on
+128 binds per timed block, uses 32 warmup pairs followed by 256 measured
+pairs and discards the command buffers. It estimates incremental API
+cost. It excludes pipeline creation, submission and any second query for
+terrain clearance.
+
+The proposed shader reads two overlapping D32 gathers for the centre and
+four neighbours. In the worst case these request eight 32-bit values
+per visible pixel instead of one. At 1080p that corresponds to up to
+58.1 MB of additional logical requests, before cache reuse. Actual DRAM
+traffic depends on cache hits. A surviving mean-sea candidate uses at most
+15 additional four-texel R16 gathers, three for the centre and three for
+each of four quadrants. An inland candidate uses at most four additional
+four-texel R8 gathers. The near-crest fallback can request two more land
+and four crest gathers. Mixed pixels evaluate both materials. The method
+adds no image, descriptor, persistent coverage buffer, CPU allocation,
+transfer or dispatch to the proposed game path. Readbacks, oversampling
+and extra pipelines belong to the isolated experiment.
+
+## Integration
+
+The experiment is opt-in. The complete comparison kernel is
+[`hydroedge_land.comp`](../../shaders/hydroedge_land.comp). The reusable
+functions live in [`hydroedge.glsl`](../../shaders/hydroedge.glsl) and
+[`hydroedge_mesh.glsl`](../../shaders/hydroedge_mesh.glsl).
+
+1. Supply an eight-byte push constant to the land compute pipeline.
+   Its `vec2` holds the same terrain density and squared camera clearance
+   used to select the **main camera's** patches. Reuse the main
+   `Relief::draw` local clearance through an output parameter if integrating.
+   The standalone test recomputes it once outside timing.
+2. Keep the mean sea hit separate from displaced crest depth. Reuse
+   `textureGather(depthTex,vec2(pixel)*pitch,0).y` for the centre
+   depth and pass the full gather to `hydroEdge`. The inputs require
+   clamp-to-edge sampling. Both samplers already have this mode.
+3. Preserve the centre test for categorical diagnostics and axial depth.
+   Blend the two **linear** material radiances by `HydroEdge.water`
+   before atmospheric travel. `HydroEdge.lake` selects the water
+   level supplied to the unchanged four-argument `water` function.
+   Keep the zero- and one-coverage branches to skip unused shading.
+
+The facet lookup depends on the active patch topology, collapse curve,
+height-displacement function near water, curvature and R8 lake filter.
+Recheck them together when changing terrain selection or flood-mask
+generation. Camera-dependent erosion would also have to match the
+rasterized displacement at these contacts. Large foreshortened lake
+footprints, tiny disconnected islands, sky boundaries, displaced waves
+and separate foreground silhouettes remain approximate. One centre
+radiance evaluation per material assumes a small depth and lighting
+variation across the footprint. Integration with temporal reconstruction
+should be tested for excess blur. The study measures sampling error
+against the engine's active geometry. Survey elevation, hydrological
+classification and physical agreement with the real coast are separate
+sources of error.
+
+## Reproduction
+
+From the repository root, build the private targets with the project
+toolchain. The check targets validate SPIR-V and compare the expected
+descriptor numbers before dispatch. Run the tiny software tests first.
+
+```sh
+make -s -j2 -f Makefile -f research/hydroedge/lab.mk BUILD=build-hydroedge \
+    hydroedge-check hydroedge-shading-check
+for exe in hydroedge hydroedge-shading; do
+    FLY_GPU=llvmpipe LP_NUM_THREADS=1 \
+    VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+        tools/validate build-hydroedge/"$exe" smoke
+done
+```
+
+The following commands select the measured discrete device. Replace
+the selector and ICD path as appropriate for other hardware. The test
+lab needs the corresponding local survey assets.
+
+```sh
+export FLY_GPU='RTX 4060'
+tools/validate build-hydroedge/hydroedge smoke
+for view in olden vatn upper outer bank skye; do
+    build-hydroedge/hydroedge pan "$view"
+done
+for view in olden vatn bank; do
+    build-hydroedge/hydroedge flight "$view"
+done
+build-hydroedge/hydroedge compare olden
+build-hydroedge/hydroedge bench olden
+build-hydroedge/hydroedge-shading bind
+for view in olden vatn bank skim; do
+    tools/validate build-hydroedge/hydroedge-shading native "$view"
+    build-hydroedge/hydroedge-shading "$view"
+done
+```
+
+The one-frame `compare` test is useful when modifying the contour
+solver. The `bench` test isolates mask work with a common RGBA16F output.
+Use the full-pass timing to assess integration cost. All study shaders
+are static. Each production integration loop uses four iterations.
+Only the independent dense reference reads a 16 × 16 grid.

@@ -1,0 +1,30 @@
+#version 460
+layout(local_size_x=128) in;
+layout(binding=0) uniform sampler2D hdr;
+layout(binding=1,std430) writeonly buffer Reading { uint counts[64]; };
+layout(push_constant) uniform Scale { float reference; };
+shared uint bins[64];
+
+void main() {
+    uint i=gl_LocalInvocationIndex;
+    if (i<64) bins[i]=0;
+    barrier();
+    // Exactly one sample in each of 64 × 32 strata and each fine row
+    // and column. The modular steps minimize projected edge discrepancy
+    // within this family of Latin hypercubes. See research/optics/strata.cpp.
+    for (uint j=i; j<2048; j+=128) {
+        uint x=j&63, y=j>>6;
+        vec2 uv=(vec2(x*32+((29*y)&31),y*64+((23*x)&63))+.5)/2048.;
+        vec3 sampleRGB=texelFetch(hdr,ivec2(uv*vec2(textureSize(hdr,0))),0).rgb;
+        float light=dot(sampleRGB,vec3(.2126,.7152,.0722));
+        // A quarter stop between centres with a linear contribution to
+        // each neighbour prevents jumps across bin edges.
+        float index=clamp(36.+4.*log2(max(.001,light*reference)),0.,63.);
+        uint left=uint(index);
+        uint t=uint(fract(index)*1024.+.5);
+        atomicAdd(bins[left],1024-t);
+        atomicAdd(bins[min(left+1,63)],t);
+    }
+    barrier();
+    if (i<64) counts[i]=bins[i];
+}

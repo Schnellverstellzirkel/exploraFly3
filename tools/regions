@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Rebuild individual flight islands and common grass. See research/regions/README.md."""
+from pathlib import Path
+import json
+import math
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import urllib.parse
+
+os.chdir(Path(__file__).resolve().parents[1])
+cache = Path(".cache/regions")
+cache.mkdir(exist_ok=True, parents=True)
+build = Path(os.environ.get("BUILD","build"))
+runner = shlex.split(os.environ.get("REGIONAL_RUNNER",""))
+
+def local(*args):
+    subprocess.run([*runner, *args], check=True)
+
+def compile_tools(*names):
+    local("make", "-s", "BUILD="+str(build), *(build/name for name in names))
+
+def download(url, output=None, portion=None):
+    command = ["curl", "-fsSL", "--retry", "3", "--max-time", "180"]
+    if portion:
+        command += ["--range", f"{portion[0]}-{portion[1]-1}"]
+    if output is not None:
+        subprocess.run([*command, "-o", output, url], check=True)
+    else:
+        data = subprocess.check_output([*command, url])
+        if portion and len(data) != portion[1] - portion[0]:
+            raise ValueError("COG byte range unavailable")
+        return data
+
+def partial(url, path, rect):
+    """Populate only the header and selected tiles of a checksum-pinned survey."""
+    import tifffile
+    header = 65536 if "ftp.natt.is/" in url else 32768
+    path.write_bytes(download(url, portion=(0, header)))
+    with tifffile.TiffFile(path) as source:
+        raster = source.pages[0]
+        layout=(raster.shape,raster.tilewidth,raster.tilelength)
+        if layout not in [((10980,10980),1024,1024), ((10012,10012),512,512),
+                          ((10812,10812),512,512), ((5490,5490),1024,1024),
+                          ((37001,52002),512,512)]:
+            raise ValueError("Unexpected regional survey grid")
+        count = math.ceil(raster.imagewidth / raster.tilewidth)
+        offsets, lengths = raster.dataoffsets, raster.databytecounts
+    x0,y0,x1,y1 = rect
+    with path.open("r+b") as output:
+        output.truncate(max(o+n for o,n in zip(offsets,lengths)))
+        if layout[0]==(37001,52002):
+            # The national Icelandic mosaic interleaves worker outputs.
+            # Its tile offsets run out of order, even within a single row.
+            blocks=sorted((offsets[i],offsets[i]+lengths[i])
+                          for y in range(y0,y1) for i in range(y*count+x0,y*count+x1))
+            spans=[]
+            for start,end in blocks:
+                if spans and start<=spans[-1][1]+65536:
+                    spans[-1]=(spans[-1][0],end)
+                else:
+                    spans.append((start,end))
+            for start,end in spans:
+                output.seek(start)
+                output.write(download(url,portion=(start,end)))
+            return
+        for y in range(y0,y1):
+            first, last = y*count+x0, y*count+x1-1
+            start, end = offsets[first], offsets[last]+lengths[last]
+            output.seek(start)
+            output.write(download(url,portion=(start,end)))
+
+def fetch(url, name, digest, rect=None):
+    def verify(path):
+        value = subprocess.check_output([*runner, "sha256sum", path], text=True).split()[0]
+        if value != digest:
+            raise ValueError(f"Checksum mismatch for {path}")
+    path = cache / name
+    if not path.exists():
+        print(f"Acquiring {name}", flush=True)
+        temp = path.with_suffix(".partial")
+        if "nasademeuwest.blob" in url:
+            # The public Planetary Computer endpoint signs this one object on demand.
+            endpoint = "https://planetarycomputer.microsoft.com/api/sas/v1/sign?"
+            url = json.loads(download(endpoint+urllib.parse.urlencode({"href":url})))["href"]
+        if rect:
+            partial(url,temp,rect)
+        else:
+            download(url,temp)
+        verify(temp)
+        temp.replace(path)
+    else:
+        verify(path)
+    return path
+
+def scene(name, rect, hashes):
+    _, grid, date, *_ = name.split("_")
+    base = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs"
+    base += f"/{grid[:2]}/{grid[2]}/{grid[3:]}/{date[:4]}/{int(date[4:6])}/{name}"
+    for band,digest in hashes.items():
+        fetch(f"{base}/{band}.tif",f"{name}-{band}.tif",digest,rect)
+
+def publish(name):
+    target = Path("assets")/name
+    temp = cache/(name+".staging")
+    shutil.copyfile(cache/name,temp)
+    temp.replace(target)
+
+def grass():
+    compile_tools("regional-grass")
+    (cache/"grass").mkdir(exist_ok=True)
+    source = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground"
+    channels = {
+        "diff": "a79cc5ed65af0f80261b39a383b64a8c5272c5144d724deb43dbc29f0e4cd19b",
+        "nor_gl": "7000e2ccd479bb7b66dcdf4faef7b47554324566886314ca620cbf03e274e826",
+        "ao": "5f6c3623404f9c3f0ef4d27fb96cc3bf107554352e1193e8480ab3e2c9fb187d",
+    }
+    inputs = []
+    for channel,digest in channels.items():
+        name = f"grass_ground_{channel}_1k.jpg"
+        inputs.append(fetch(f"{source}/{name}",f"grass/{name}",digest))
+    lidar = "https://srsp-open-data.s3.eu-west-2.amazonaws.com/lidar/national-lidar-programme"
+    for layer,digest in {
+        "dtm":"669a81aae8e2d16740eeed3ea0f507277bfa085fc7d55a571fedc8db940a6c3c",
+        "dsm":"782e182e68f25c2062a3ed234631d2e3f5a40e3b156b7d8e1b14ea8808334c14",
+    }.items():
+        name = f"NG2505_50cm_{layer.upper()}_ScotlandNationalLiDAR.tif"
+        inputs.append(fetch(f"{lidar}/{layer}/27700/gridded/{name}",f"grass/canna-{layer}.tif",digest))
+    local(build/"regional-grass",*inputs,cache/"grass.mat.zst")
+    publish("grass.mat.zst")
+
+def island(name, level, *surveys):
+    elevation = "regional-dunes" if name=="dunes" else "regional-height"
+    compile_tools(elevation,"coast","compress","regional-cover")
+    grid = cache / name
+    parameters = surveys if name=="dunes" else (name,*surveys)
+    local(build/elevation,*parameters,grid.with_suffix(".f32"))
+    local(build/"coast",grid.with_suffix(".f32"),grid.with_suffix(".r16"),str(level))
+    local(build/"compress",grid.with_suffix(".r16"),grid.with_suffix(".efh"))
+    local(build/"regional-cover",name,cache)
+    for target in [f"{name}.efh",f"regional-{name}.zst"]:
+        publish(target)
+
+def skye():
+    url = "https://nasademeuwest.blob.core.windows.net/nasadem-cog/v001/NASADEM_HGT_n57w007.tif"
+    dem = fetch(url,"skye.tif","dffaf70a1617beed9c864fd039f7b648eff9e909cd04498cceba0ff1e0d828ca")
+    scene("S2A_29VPD_20260715_0_L2A",(3,0,8,4),{
+        "B02":"b8e450214a16841d62cdb0abf9d4d6cedfa927d2b51be0d75a6826f453a54d2c",
+        "B03":"dd44f446a1624b2d177805421865cda021992bb0d9ea01214e28cf9e15c69d5f",
+        "B04":"443d69ed3d1ce5659e7d7431ce4bd6c6bc010156c3f4054ec2002a74f013db52",
+        "B08":"653ecded8ab23c571e3310659275f13f768b1c2d4782a0ce2f2067a938a17375",
+    })
+    scene("S2A_29VPE_20260715_0_L2A",(3,9,8,11),{
+        "B02":"8a337f7215142d5f24636b73403251cb98193224021c7ef673cb41971c0a0843",
+        "B03":"f319595b33c210913a43ba3af2ecc72216e0286d9f901f2a26e62272c190d9f7",
+        "B04":"45f08b0b6db0da189d22a02e1539b98fe2b7b1e61f7fcd9a85fcc8241e1e4ec5",
+        "B08":"39c3bcf0608225b64ff33a1ca1857e05022433c4b94c2194659ef417e5b62b59",
+    })
+    island("skye",1.75,dem)
+
+def dunes():
+    url = "https://nasademeuwest.blob.core.windows.net/nasadem-cog/v001/NASADEM_HGT_s25e015.tif"
+    dem = fetch(url,"dunes.tif","bd74801d8079bbeac808dbe58bf3870585cf5d652c274f6c5024bc1797adbd96")
+    name = "S2A_33JWN_20261221_1_L2A"
+    scene(name,(1,1,6,6),{
+        "B02":"6de25a5147e158daf9c83a98a80fd26d7c9a3cf93ea2493e37bb6616dfe4c621",
+        "B03":"e2f39701c31085ebdaaf7bc3e330d6ec6cfc53a4171a7ccc270b5f3b095bd3f1",
+        "B04":"eaea25d4157afcc446d29b15439ed6f17ae72e7f00aead891cf89637f242b133",
+    })
+    base = "https://storage.googleapis.com/gcp-public-data-sentinel-2/tiles/33/J/WN/"
+    high = fetch(base+"S2A_MSIL1C_20261221T085301_N0513_R107_T33JWN_20261221T140544.SAFE/"
+                 "GRANULE/L1C_T33JWN_A060050_20261221T091322/IMG_DATA/T33JWN_20261221T085301_B04.jp2",
+                 "toa-20261221.jp2","3ed1d3528ead1be0a4ac6fecbad0003bb30692e9e17807b9928a3de0110dae4c")
+    low = fetch(base+"S2A_MSIL1C_20260714T084731_N0512_R107_T33JWN_20260714T140649.SAFE/"
+                "GRANULE/L1C_T33JWN_A057762_20260714T090753/IMG_DATA/T33JWN_20260714T084731_B04.jp2",
+                "toa-20260714.jp2","c9ded727e53f813c8a624677cb04b5cedf0ce10afa278483bf74f9e9de3d14e8")
+    data="https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/33/J/WN/2026/12/"
+    fetch(data+name+"/SCL.tif",name+"-SCL.tif",
+          "a1eb67c7be54802cbb1ef3849da798cf3c9c5312e486b67e04489e7244cf9c95")
+    usgs = "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/"
+    sand = fetch(usgs+"CO_SanLuisJuanMiguel_2020_D20/TIFF/USGS_1M_13_x45y418_CO_SanLuisJuanMiguel_2020_D20.tif",
+                 "sands.tif","b200579a73a4fb252c4bced1aaa260a0d7125f449d8145dfefb58eddcfe7ec99",(4,2,8,5))
+    source = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dry_ground_01"
+    channels = {
+        "diff":"75222fc97a82b635a09cf8f2891dd58bc42e49599b9fda920b2c50193fe85e9f",
+        "nor_gl":"8faf30f0656721f861dba573006c3f90e38fcda8dad481d2369145b114c6b45e",
+        "ao":"2d2ca6ed343dfc04d6e4b1e6177d8bd0fe8bc50edc84c40f615ebc10cdd97840",
+    }
+    inputs = []
+    (cache/"grass").mkdir(exist_ok=True)
+    for channel,digest in channels.items():
+        filename = f"dry_ground_01_{channel}_1k.jpg"
+        inputs.append(fetch(f"{source}/{filename}",f"grass/{filename}",digest))
+    compile_tools("regional-grass")
+    local(build/"regional-grass","ripples",sand,*inputs,cache/"aeolian.mat.zst")
+    publish("aeolian.mat.zst")
+    island("dunes",390,dem,high,low,cache/(name+"-B04.tif"))
+
+def canyon():
+    base="https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/historical"
+    west=fetch(base+"/n39w111/USGS_13_n39w111_20260630.tif","canyon-111.tif",
+               "b7d455de6998b53a4338e202de92d3310986d6513ed455261ca0488fa4bde203",(16,11,22,20))
+    east=fetch(base+"/n39w110/USGS_13_n39w110_20260630.tif","canyon-110.tif",
+               "ce7c2fb79691a68a74c59c654bac3821b10b9fc9e78667f9918f8f7461ca4db1",(0,11,6,20))
+    name="S2A_12SWH_20260629_0_L2A"
+    scene(name,(6,4,11,9),{
+        "B02":"c25eee8ef40029f8861e2d71e7593887ee9095dd25c970ed6cb307d14dfb3ac3",
+        "B03":"1e8e766af89425a7631c67c61b91aa1b4e164a6cb612d1919de3376985e55584",
+        "B04":"e004fe60cbe24856c49dc5034dafc6f22e544f331813affe6d1aa4c3da5e2d4a",
+        "B08":"4702b7cb54259e521c61b6797e8684e2057f1a4098036bbf165d00d3a5391a6e",
+    })
+    island("canyon",0,west,east,cache/(name+"-B03.tif"),cache/(name+"-B08.tif"))
+
+if __name__=="__main__":
+    jobs={"skye":skye,"grass":grass,"dunes":dunes,"canyon":canyon}
+    chosen=sys.argv[1:] or list(jobs)
+    if set(chosen)-jobs.keys(): raise SystemExit("Available targets: "+" ".join(jobs))
+    for job in chosen:
+        jobs[job]()

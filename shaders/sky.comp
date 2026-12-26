@@ -1,0 +1,129 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D beamLut;
+layout(binding=1) uniform sampler2D bounceLut;
+layout(binding=2,rgba16f) uniform writeonly image2D sky;
+layout(push_constant) uniform Source { float height, sunZ, limb; int steps; };
+
+// Downwelling irradiance over pi at sea level, packed by Sky::create.
+vec3 groundFlux(float mu) {
+    float t=sign(mu)*(sqrt(.04+3.2*abs(mu))-.2)/1.6;
+    const float lo=(sqrt(.68)-.2)/1.6;
+    vec2 size=textureSize(bounceLut,0);
+    float x=((t+lo)/(1.+lo)*(size.x-1.)+.5)/size.x;
+    return vec3(textureLod(bounceLut,vec2(x,.5/size.y),0.).a,
+                textureLod(bounceLut,vec2(x,1.5/size.y),0.).a,
+                textureLod(bounceLut,vec2(x,2.5/size.y),0.).a);
+}
+
+// Angular extent of a tangent chord over one molecular scale height.
+const float molecularAngle=sqrt(2.*8./radius);
+vec3 discBeam(float h,float mu) {
+    float margin=mu-horizon(h);
+    if(margin>=molecularAngle)return sunlight(beamLut,h,mu);
+    float w=sunRadius*sqrt(max(1.e-8,1.-mu*mu));
+    if(margin<=-w)return vec3(0);
+    if(margin>=w){
+        // Two points match the variance of a projected uniform disc.
+        float delta=.5*w*(1.-smoothstep(.5*molecularAngle,molecularAngle,margin));
+        return .5*(sunlight(beamLut,h,mu-delta)+sunlight(beamLut,h,mu+delta));
+    }
+    // Visible circular segment. Its first two moments join smoothly to
+    // the whole disc as it leaves the planet's shadow.
+    float t=-margin/w;
+    float q=sqrt(max(0.,1.-t*t));
+    float area=max(0.,acos(t)-t*q);
+    float centre=clamp(2.*q*q*q/max(3.*area,1.e-9),t,1.);
+    float spread=sqrt(max(0.,.25+.75*t*centre-centre*centre));
+    float a=mu+w*max(t,centre-spread),b=mu+w*min(1.,centre+spread);
+    return (.5*area/pi)*(sunlight(beamLut,h,a)+sunlight(beamLut,h,b));
+}
+
+void main() {
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy), size=imageSize(sky);
+    if(any(greaterThanEqual(at,size)))return;
+    int seam=skySeam(size.y);
+    bool ground=at.y<seam;
+    int j=ground?at.y:at.y-seam;
+    float t=float(j)/float(ground?seam-1:size.y-seam-1);
+    float r=radius+height;
+    float g=height*(2.*radius+height);
+    float mu,distance;
+    if(ground){
+        distance=mix(height,sqrt(g),t*t);
+        mu=clamp(-(distance*distance+g)/(2.*r*distance),-1.,0.);
+    }else{
+        mu=sin(mix(limb,.5*pi,t*t));
+        distance=toSpace(height,mu);
+    }
+    float u=float(at.x)/float(size.x-1);
+    float cosTheta=clamp(sqrt(max(0.,(1.-sunZ*sunZ)*(1.-mu*mu)))*(1.-2.*u*u)+mu*sunZ,-1.,1.);
+    float x=r*mu;
+
+    // Densest samples at the point of minimum altitude, including interior
+    // tangencies. Signed square-root coordinates span both monotone legs.
+    float closest=clamp(-x,0.,distance);
+    // At twilight sunlight varies rapidly across the whole chord. Spread
+    // samples by one local aerosol scale length and increase the budget
+    // continuously. A newly added last segment starts at zero length.
+    float low=1.-smoothstep(0.,2.*molecularAngle,sunZ);
+    float count=float(steps)*(1.+.8*low);
+    float lengthScale=low*1.2/(sqrt(2.*1.2/radius)+abs(x+closest)/r);
+    float root=sqrt(lengthScale);
+    float first=root-sqrt(closest+lengthScale);
+    float stepSize=(sqrt(distance-closest+lengthScale)-root-first)/count;
+    int bins=int(ceil(count));
+    vec2 phase=scatteringPhase(cosTheta);
+    vec3 outLight=vec3(0),T=vec3(1);
+    float start=0.;
+    for(int i=1;i<=bins;i++){
+        float f=first+float(i)*stepSize;
+        float end=i==bins?distance:clamp(closest+f*(2.*root+abs(f)),start,distance);
+        float d=.5*(end+start);
+        float dt=end-start;
+        start=end;
+        float a=d*(d+2.*x);
+        float h=clamp(height+a/(r+sqrt(r*r+a)),0.,airTop);
+        float sunCos=(r*sunZ+d*cosTheta)/(radius+h);
+        // Midpoint correction from the second derivative of an exponential
+        // density on this spherical chord. Without this, wide end intervals
+        // lose a measurable part of the near-sun aerosol column.
+        float slope=(x+d)/(radius+h);
+        float slope2=slope*slope;
+        float bend=(1.-slope2)/(radius+h);
+        vec2 invScale=vec2(1./8.,1./1.2);
+        vec2 corrected=exp(-h*invScale)*(1.+dt*dt/24.*invScale*(slope2*invScale-bend));
+        vec3 betaR=rayleigh*corrected.x;
+        float m=corrected.y;
+        float betaM=mie*m;
+        vec3 sigma=betaR+mieLoss*m+ozone*max(0.,1.-abs(h-25.)/15.);
+        float beamH=h,beamCos=sunCos;
+        if(low>0.){
+            // First moment of density times view transmittance in a bin.
+            // A shared green-channel slope keeps one beam lookup per source.
+            float R=betaR.y*phase.x,M=betaM*phase.y;
+            float scale=(R/8.+M/1.2)/max(1.e-20,R+M);
+            float offset=clamp(-dt*(slope*scale+sigma.y)/12.,-.25,.25);
+            float s=d+low*offset*dt;
+            float ds=s*(s+2.*x);
+            beamH=clamp(height+ds/(r+sqrt(r*r+ds)),0.,airTop);
+            beamCos=(r*sunZ+s*cosTheta)/(radius+beamH);
+        }
+        vec3 single=discBeam(beamH,beamCos)*(betaR*phase.x+betaM*phase.y);
+        vec3 source=single+indirect(bounceLut,h,sunCos)*(betaR+betaM);
+        vec3 tau=dt*sigma;
+        vec3 tr=exp(-tau);
+        outLight+=T*source*pathWeight(tau,tr,sigma);
+        T*=tr;
+    }
+    if(ground){
+        float sunCos=(r*sunZ+distance*cosTheta)/radius;
+        vec3 surface=discBeam(0.,sunCos)*max(0.,sunCos)/pi+groundFlux(sunCos);
+        outLight+=T*vec3(.024,.061,.079)*surface;
+    }
+    imageStore(sky,at,vec4(outLight*solarColor,dot(T,vec3(1./3.))));
+}

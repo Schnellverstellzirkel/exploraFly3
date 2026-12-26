@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "villages.glsl"
+layout(std430,binding=1) readonly buffer Mesh { uvec4 corners[]; };
+struct Instance { vec4 origin; uvec4 info; };
+layout(std430,binding=2) readonly buffer Instances { Instance houses[]; };
+layout(location=0) out vec4 localPos;
+layout(location=1) out vec3 relative;
+layout(location=2) flat out uvec4 info;
+layout(location=3) flat out uint rule;
+void main(){
+    Instance house=houses[gl_InstanceIndex];
+    info=house.info;
+    uvec4 data=corners[gl_VertexIndex];
+    rule=data.x;
+    if((rule&15u)==10u){
+        vec3 p=vec3(unpackSnorm2x16(data.y)*64.,uintBitsToFloat(data.w));
+        info=uvec4(0x7fffu,data.z,0u,0u);
+        localPos=vec4(p,unpackUnorm4x8(data.z).w);
+        relative=house.origin.xyz+p;
+        gl_ClipDistance[0]=grid.eye.z+relative.z;
+        relative.z-=dropAt(relative.xy);
+        gl_Position=project(lens,relative);
+        return;
+    }
+    vec4 m=villageMeasures(info.y);
+    uint part=(rule>>8)&15u;
+    uint use=info.z&255u;
+    if((part==1u && !hasChimney(use,m)) || (part==2u && !hasPorch(use,m))){
+        gl_Position=vec4(0.,0.,0.,-1.);
+        return;
+    }
+    vec4 w=unpackSnorm4x8(data.y);
+    vec3 delta=vec3(unpackSnorm2x16(data.z)*8.,uintBitsToFloat(data.w));
+    if((rule&4096u)!=0u){
+        // Retract fine trim below its sampling limit before dropping the draw.
+        float d=dot(lens.forward.xyz,house.origin.xyz)*pixelScale.z;
+        float fade=smoothstep(.095,.21,d);
+        if(part==2u)delta.y=mix(delta.y,.36,fade);
+        if(part==1u)delta.z-=fade*.3;
+    }
+    vec2 xy=w.xy*m.xy+delta.xy;
+    float z=(w.z<0.?-house.origin.w:dot(m.zw,w.zw))+delta.z;
+    // The wall end follows the roof, with the top edge inside the deck.
+    if((rule&15u)<=GABLE && w.z>0.)z=m.z+m.w*(1.-abs(xy.y)/m.y)-.07;
+    localPos=vec4(xy,z,1.);
+    relative=house.origin.xyz+vec3(villageAxes(info.x)*xy,z);
+    relative.z-=dropAt(relative.xy);
+    gl_ClipDistance[0]=grid.eye.z+house.origin.z+z;
+    gl_Position=project(lens,relative);
+}

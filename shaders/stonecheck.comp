@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(binding=0) uniform sampler2D stone;
+#define ROCK_INPUT
+#include "stone.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1,rgba8) uniform writeonly image2D result;
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    vec2 p=vec2(pixel)/128.-3.107;
+    vec4 fixedTile=textureLod(stone,p,2.);
+    vec4 varied=irregular(p,2.);
+    imageStore(result,pixel,vec4(fixedTile.b,varied.b,fixedTile.g,varied.g));
+}

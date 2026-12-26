@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build variants with FLY_JOB=cpu .cache/reserved .../dispatch build
+# Time them with .cache/reserved taskset -c 14 .../dispatch run
+set -euo pipefail
+out=.cache/flightdeck/groups-${FLIGHTDECK_SPLIT:-adaptive}
+build=${BUILD:-build-flightdeck}
+for group in 8x8 16x8 8x16 16x16 32x4 32x8; do
+    dest=$out/$group
+    if [[ $1 == build ]]; then
+        mkdir -p "$dest/shaders"
+        cp "$build/flightdeck_split" "$dest/flightdeck"
+        cp "$build/shaders/flightdeckbackdrop.comp.spv" "$dest/shaders/"
+        sed -E "s/local_size_x=[0-9]+,local_size_y=[0-9]+/local_size_x=${group%x*},local_size_y=${group#*x}/" shaders/flightdeck.comp > "$dest/flightdeck.comp"
+        .deps/usr/bin/glslangValidator -V --target-env vulkan1.2 -Ishaders "$dest/flightdeck.comp" -o "$dest/shaders/flightdeck.comp.spv"
+    elif [[ $1 == run ]]; then
+        echo "Threads $group"
+        "$dest/flightdeck" "${2:-1920}" "${3:-1080}" "${4:-256}" | tee "$dest/stats" | grep '^mode'
+    else
+        exit 1
+    fi
+done

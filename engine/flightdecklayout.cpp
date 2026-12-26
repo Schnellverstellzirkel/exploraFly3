@@ -1,0 +1,459 @@
+#include "flightdecklayout.hpp"
+#include "devicesHelp.hpp"
+#include "flight.hpp"
+#include "telemetry.hpp"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+
+namespace fly::deck {
+namespace {
+constexpr double none = std::numeric_limits<double>::quiet_NaN();
+
+float channel(double value) {
+    return std::isfinite(value) ? float(std::clamp(value, -1., 1.)) : 0.f;
+}
+
+constexpr uint32_t pack(int x, int y) {
+    return uint32_t(x) | uint32_t(y) << 16;
+}
+
+constexpr uint32_t ink(uint32_t r, uint32_t g, uint32_t b) {
+    return r | (g << 8) | (b << 16);
+}
+
+// Linear-light tints. All text contrasts with the paper even over white.
+constexpr uint32_t white = ink(222, 233, 239), silver = ink(112, 149, 171);
+constexpr uint32_t mint = ink(60, 211, 170), amber = ink(255, 171, 71);
+constexpr uint32_t rule = ink(20, 33, 40);
+
+struct Box {
+    int x, y, w, h;
+
+    Box left(int n) {
+        Box b{x, y, n, h};
+        x += n;
+        w -= n;
+        return b;
+    }
+
+    Box top(int n) {
+        Box b{x, y, w, n};
+        y += n;
+        h -= n;
+        return b;
+    }
+};
+
+enum Align { left, centre, right };
+
+struct Number {
+    char value[24];
+
+    std::string_view format(double v, bool sign = false, int digits = 0, bool decimal = false,
+                            std::string_view suffix = {}) {
+        if (!std::isfinite(v) || std::abs(v) > 999999.) {
+            return "--";
+        }
+        int n = int(std::round(v * (decimal ? 10 : 1)));
+        auto p = value;
+        if (n < 0 || (n > 0 && sign)) {
+            *p++ = n < 0 ? '-' : '+';
+        }
+        n = std::abs(n);
+        int whole = decimal ? n / 10 : n;
+        if (digits >= 3 && whole < 100) {
+            *p++ = '0';
+        }
+        if (digits >= 2 && whole < 10) {
+            *p++ = '0';
+        }
+        p = std::to_chars(p, value + sizeof value, whole).ptr;
+        if (decimal) {
+            *p++ = '.';
+            *p++ = char('0' + n % 10);
+        }
+        p = std::copy(suffix.begin(), suffix.end(), p);
+        return {value, size_t(p - value)};
+    }
+};
+
+struct Sheet {
+    Packet &out;
+    const Type &type;
+    int count{};
+
+    void put(Box b, Shape shape = paper, uint32_t color = 0, int u = 0, int v = 0) {
+        // Bound long gutters and graphs so a handful of workgroups never
+        // serialise an entire panel. Glyphs normally need a single piece.
+        for (int j = 0; j < b.h; j += 64) {
+            for (int i = 0; i < b.w; i += 48) {
+                if (count >= int(std::size(out.pieces))) {
+                    ++count;
+                    return;
+                }
+                out.pieces[count++] = {pack(b.x + i, b.y + j),
+                                       pack(std::min(48, b.w - i), std::min(64, b.h - j)),
+                                       pack(u + i, v + j), color | (shape << 24)};
+            }
+        }
+    }
+
+    Box inset(Box b, int horizontal, int vertical) {
+        put(b.top(vertical));
+        auto line = b.top(b.h - vertical);
+        put(b);
+        put(line.left(horizontal));
+        auto result = line.left(line.w - horizontal);
+        put(line);
+        return result;
+    }
+
+    void write(Box b, const Face &face, std::string_view str, uint32_t color = white,
+               Align align = left) {
+        int width = face.width(str);
+        auto font = &face;
+        while ((width > b.w || font->height > b.h) && font != type.faces.data()) {
+            --font;
+            width = font->width(str);
+        }
+        if (font->height > b.h) {
+            put(b);
+            return;
+        }
+        put(b.top((b.h - font->height) / 2));
+        auto line = b.top(font->height);
+        put(b);
+        int gap = std::max(0, line.w - width);
+        if (align != left) {
+            put(line.left(align == centre ? gap / 2 : gap));
+        }
+        while (!str.empty()) {
+            auto glyph = font->next(str);
+            if (glyph.width > line.w) {
+                break;
+            }
+            put(line.left(glyph.width), text, color, glyph.x, glyph.y);
+        }
+        put(line);
+    }
+};
+
+using Rows = std::span<const DeviceHint>;
+constexpr size_t split = [] {
+    for (size_t i = 0; i < std::size(deviceHelp); i++) {
+        if (deviceHelp[i].key.empty() && deviceHelp[i].action == "System") {
+            return i;
+        }
+    }
+    return std::size(deviceHelp);
+}();
+static_assert(split > 0 && split < std::size(deviceHelp));
+
+struct Guide {
+    const Face *body{}, *title{}, *small{};
+    int keys{}, col{}, boxWidth{}, boxHeight{}, gap{}, padding{}, ruleWidth{}, bodyHeight{};
+    bool single{};
+
+    void size(const Type &type, int cap, bool stacked) {
+        single = stacked;
+        body = &type.atMost(cap);
+        title = &type.atMost((3 * body->cap + 1) / 2);
+        small = &type.atMost((4 * body->cap + 2) / 5);
+        gap = body->cap;
+        padding = gap * 2;
+        ruleWidth = std::max(1, gap / 16);
+        keys = 0;
+        int widest = 0;
+        for (auto &row : deviceHelp) {
+            keys = std::max(keys, body->width(row.key));
+            widest = std::max(widest, body->width(row.action));
+        }
+        keys += gap * 2;
+        col = keys + widest;
+        auto height = [&](Rows rows) {
+            int space = 0;
+            for (auto &row : rows.subspan(1)) {
+                space += row.key.empty() ? gap : 0;
+            }
+            return int(rows.size()) * body->height + space;
+        };
+        auto rows = Rows(deviceHelp);
+        bodyHeight = single ? height(rows)
+                            : std::max(height(rows.first(split)), height(rows.subspan(split)));
+        boxWidth = 2 * padding + (single ? col : 2 * col + 3 * gap);
+        boxHeight =
+            2 * padding + title->height + bodyHeight + 3 * gap + small->height + 2 * ruleWidth;
+    }
+
+    void render(Sheet &sheet, Box area, std::string_view credit) const {
+        Box page = sheet.inset({area.x + (area.w - boxWidth) / 2, area.y + (area.h - boxHeight) / 2,
+                                boxWidth, boxHeight},
+                               padding, padding);
+        Box titleRow = page.top(title->height);
+        sheet.write(titleRow.left(titleRow.w * 2 / 3), *title, guideTitle);
+        sheet.write(titleRow, *small, "F1   Close", mint, right);
+        sheet.put(page.top(gap));
+        sheet.put(page.top(ruleWidth), solid, rule);
+        sheet.put(page.top(gap / 2));
+        auto lines = page.top(bodyHeight);
+        auto column = [&](Box b, Rows rows) {
+            for (auto &entry : rows) {
+                if (entry.key.empty()) {
+                    if (&entry != rows.data()) {
+                        sheet.put(b.top(gap));
+                    }
+                    sheet.write(b.top(body->height), *body, entry.action, mint);
+                } else {
+                    auto line = b.top(body->height);
+                    sheet.write(line.left(keys), *body, entry.key, silver);
+                    sheet.write(line, *body, entry.action);
+                }
+            }
+            sheet.put(b);
+        };
+        if (single) {
+            column(lines, deviceHelp);
+        } else {
+            column(lines.left(col), Rows(deviceHelp).first(split));
+            sheet.put(lines.left(3 * gap));
+            column(lines, Rows(deviceHelp).subspan(split));
+        }
+        sheet.put(page.top(gap));
+        sheet.put(page.top(ruleWidth), solid, rule);
+        sheet.put(page.top(page.h - small->height));
+        sheet.write(page, *small, credit, silver);
+    }
+};
+
+struct Scale {
+    const Face &body, &label, &number;
+    int pad;
+    bool wrap;
+
+    Scale(const Type &type, int cap, bool compact = false)
+        : body(type.atMost(cap)),
+          label(type.atMost(std::min(body.cap, std::max(10, body.cap - 2)))),
+          number(type.atMost((body.cap * 4 + 2) / 3)), pad(body.cap * 2 / 3), wrap(compact) {}
+
+    int flightWidth() const { return pad * 2 + body.cap * (wrap ? 24 : 44); }
+
+    int flightHeight() const { return pad * 2 + (label.height + number.height) * (wrap ? 2 : 1); }
+
+    int perfWidth() const { return pad * 2 + body.cap * 16; }
+
+    int perfHeight() const { return pad * 2 + number.height + body.cap * 2 + pad / 2; }
+};
+
+void flight(Sheet &sheet, Box area, const Scale &size, const FlightdeckData &input) {
+    const auto &small = size.label;
+    const auto &body = size.body;
+    const auto &num = size.number;
+    auto content = sheet.inset(area, size.pad, size.pad);
+    auto b = content.top(small.height + num.height);
+    auto info = read(input);
+    auto field = [&](int width, std::string_view label, std::string_view value,
+                     uint32_t color = white) {
+        auto slot = b.left(body.cap * width);
+        sheet.write(slot.top(small.height), small, label, silver, centre);
+        sheet.write(slot, num, value, color, centre);
+    };
+    Number n;
+    field(5, "TAS kt", n.format(info.knots));
+    field(7, "ALT ft", n.format(info.feet));
+    field(7, "AGL ft", n.format(info.clearance), mint);
+    field(5, "HDG", n.format(info.heading, false, 3, false, "°"));
+    if (size.wrap) {
+        b = sheet.inset(content, body.cap * 2, 0);
+    }
+    field(6, "BANK", n.format(info.bank, true, 0, false, "°"));
+    field(5, "THR %", n.format(info.throttle));
+    auto mode = b.left(body.cap * 6);
+    sheet.write(mode.top(small.height), small, "MODE", silver, centre);
+    sheet.write(mode, body, info.status.substr(0, 32), input.status.empty() ? mint : amber, centre);
+    sheet.out.roll = info.roll;
+    sheet.out.pitch = info.pitch;
+    sheet.out.yaw = info.yaw;
+    sheet.out.stickWidth = b.w;
+    sheet.out.stickHeight = b.h;
+    sheet.put(b, stick);
+}
+
+void performance(Sheet &sheet, Box area, const Scale &size, const Telemetry *perf) {
+    auto b = sheet.inset(area, size.pad, size.pad);
+    auto history = perf ? perf->history() : std::span<const float>{};
+    double fps = history.empty() ? none : perf->fps();
+    double ms = history.empty() ? none : perf->stats().p99;
+    auto title = b.top(size.number.height);
+    Number n;
+    sheet.write(title.left(5 * size.body.cap), size.number, n.format(fps), mint);
+    sheet.write(title.left(3 * size.body.cap), size.label, "FPS", silver);
+    sheet.write(title.left(3 * size.body.cap), size.label, "P99", silver, right);
+    sheet.write(title, size.label, n.format(ms, false, 0, true, " ms"), white, right);
+    sheet.put(b.top(size.pad / 2));
+
+    // Rate relative to the labelled frame budget. The midpoint is the
+    // target. A bounded reciprocal scale avoids both clipping and jumps
+    // when an isolated fast interval enters or leaves the window.
+    static_assert(Telemetry::graph == 120);
+    double budget = perf ? perf->budget() : Telemetry::defaultBudget;
+    sheet.write(b.left(size.body.cap * 3), size.label, n.format(1000. / budget), silver);
+    std::fill_n(sheet.out.samples, 32, 0);
+    uint32_t i = Telemetry::graph - uint32_t(history.size());
+    double prev = history.empty() ? 0. : history.front();
+    for (double dt : history) {
+        // A two-frame interval spans both frame slots. P99 remains raw.
+        // Zero marks uncollected history. Keep a multi-second stall visible.
+        auto y = std::max(1u, uint32_t(.5 + 255. * (budget / (budget + .5 * (dt + prev)))));
+        prev = dt;
+        sheet.out.samples[i / 4] |= y << (8 * (i % 4));
+        ++i;
+    }
+    sheet.out.graphWidth = b.w;
+    sheet.out.graphHeight = b.h;
+    sheet.put(b, graph);
+}
+} // namespace
+
+Instruments read(const FlightdeckData &input) {
+    if (!input.aircraft) {
+        return {none, none, none, none, none,
+                none, 0,    0,    0,    input.status.empty() ? "--" : input.status};
+    }
+    const auto &a = *input.aircraft;
+    const auto &act = a.actuators;
+    auto axes = a.pose.axes();
+    double heading = none, bank = none;
+    if (axes.forward.x * axes.forward.x + axes.forward.y * axes.forward.y > 1e-12) {
+        heading = std::round(deg(std::atan2(axes.forward.x, axes.forward.y)));
+        if (heading < 0) {
+            heading += 360;
+        }
+        bank = deg(std::atan2(-axes.right.z, axes.up.z));
+    }
+    auto status = input.status;
+    if (status.empty()) {
+        status = act.brake > .02   ? "Brake"
+                 : act.level       ? "Level"
+                 : act.cruise      ? "Cruise"
+                 : act.boost > .01 ? "Power"
+                                   : "Glide";
+    }
+    return {a.speed * (3600. / 1852.),
+            a.location.z / .3048,
+            input.agl / .3048,
+            heading,
+            bank,
+            (a.lever >= 0. ? a.lever : a.power) * 100.,
+            channel(act.roll),
+            channel(act.pitch),
+            channel(act.yaw),
+            status};
+}
+
+uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const FlightdeckData &input,
+                GuideCache *cache) {
+    if ((!input.help && !input.performance && !input.telemetry) || size.width < 64 ||
+        size.height < 32 || size.width > 65535 || size.height > 65535) {
+        return 0;
+    }
+    int w = int(size.width), h = int(size.height);
+    int cap = std::clamp((h + 30) / 60, 10, maxBodyCap);
+    int edge = std::min(cap, std::min(w, h) / 24);
+    bool compact = w - 2 * edge < 460;
+    Scale flightSize(type, std::min(cap, (w - 2 * edge) / (compact ? 26 : 46)), compact);
+    Scale perfSize(type, std::min(cap, (w - 2 * edge) / 18));
+    bool showFlight = input.telemetry && flightSize.flightWidth() + 2 * edge <= w &&
+                      flightSize.flightHeight() + 2 * edge <= h;
+    bool showPerf =
+        input.performance && perfSize.perfWidth() + 2 * edge <= w &&
+        perfSize.perfHeight() + 2 * edge + (showFlight ? flightSize.flightHeight() + edge : 0) <= h;
+    Sheet sheet{out, type};
+    auto resizeHint = [&]() {
+        auto &font = type.atMost(10);
+        std::string_view hint = "Enlarge window for controls";
+        if (font.width(hint) + edge * 2 > w) {
+            hint = "Resize window";
+        }
+        int width = font.width(hint) + edge * 2;
+        if (width > w) {
+            return 0u;
+        }
+        sheet.write({(w - width) / 2, (h - font.height) / 2, width, font.height}, font, hint, white,
+                    centre);
+        return uint32_t(sheet.count);
+    };
+    auto credit = input.credit.substr(0, sizeof(GuideCache::credit));
+    int mode = input.performance + 2 * input.telemetry;
+    if (cache && input.help && cache->pieces && cache->size.width == size.width &&
+        cache->size.height == size.height && cache->mode == mode &&
+        credit == std::string_view(cache->credit, cache->length)) {
+        sheet.count = cache->pieces;
+        showPerf = cache->performance;
+        showFlight = cache->telemetry;
+    } else if (cache) {
+        cache->pieces = 0;
+    }
+    if (input.help && !sheet.count) {
+        Box available{edge, edge, w - 2 * edge, h - 2 * edge};
+        if (showPerf) {
+            available.top(perfSize.perfHeight() + edge);
+        }
+        if (showFlight) {
+            available.h -= flightSize.flightHeight() + edge;
+        }
+        Guide page;
+        auto fit = [&](Box area) {
+            for (int height = cap; height >= Type::sizes.front();) {
+                page.size(type, height, false);
+                if (page.boxWidth <= area.w && page.boxHeight <= area.h) {
+                    return true;
+                }
+                if (page.boxWidth > area.w && page.boxHeight <= area.h) {
+                    page.size(type, height, true);
+                    if (page.boxWidth <= area.w && page.boxHeight <= area.h) {
+                        return true;
+                    }
+                }
+                height = page.body->cap - 1;
+            }
+            return false;
+        };
+        // At tiny sizes prioritise the controls. Avoid overdraw with the
+        // live indicators and keep every invocation in bounds.
+        if (!fit(available)) {
+            showPerf = showFlight = false;
+            available = {0, 0, w, h};
+            if (!fit(available)) {
+                return resizeHint();
+            }
+        }
+        page.render(sheet, available, credit);
+        if (cache) {
+            cache->size = size;
+            cache->mode = mode;
+            cache->performance = showPerf;
+            cache->telemetry = showFlight;
+            cache->pieces = sheet.count;
+            cache->length = credit.size();
+            std::copy(credit.begin(), credit.end(), cache->credit);
+        }
+    }
+    if (showPerf) {
+        performance(
+            sheet,
+            {w - edge - perfSize.perfWidth(), edge, perfSize.perfWidth(), perfSize.perfHeight()},
+            perfSize, input.timing);
+    }
+    if (showFlight) {
+        flight(sheet,
+               {(w - flightSize.flightWidth()) / 2, h - edge - flightSize.flightHeight(),
+                flightSize.flightWidth(), flightSize.flightHeight()},
+               flightSize, input);
+    }
+    if (!sheet.count) {
+        return resizeHint();
+    }
+    return sheet.count <= int(std::size(out.pieces)) ? uint32_t(sheet.count) : 0;
+}
+} // namespace fly::deck

@@ -1,0 +1,43 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "cloudconstants.glsl"
+#define CLOUD_SOURCE_BINDING 1
+#include "cloudsource.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler3D field;
+layout(binding=2,std430) buffer Cases { vec4 values[]; };
+layout(push_constant) uniform Source { vec4 direction; };
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    int id=at.y*256+at.x;
+    vec2 uv=(vec2(at)+.5)/256.;
+    float z=fract(dot(uv,vec2(37.281,81.712)));
+    vec3 p=vec3(fract(uv+z*vec2(.18139,.52904)),z);
+    vec3 dim=vec3(textureSize(field,0));
+    if((at.x&1)==0)p=(floor(p*dim)+.5)/dim;
+    vec4 value=textureLod(field,p,0.);
+    int table=id*2;
+    if(value.g<.003){
+        values[table]=vec4(0.);
+        values[table+1]=vec4(0.);
+        return;
+    }
+    const int count=512;
+    vec2 slope=cloudSlope(direction.xyz)*(cloudDepth/cloudPeriod);
+    vec2 depth=vec2(0.);
+    for(int k=0;k<count;k++){
+        float h=(float(k)+.5)/float(count);
+        float dens=textureLod(field,vec3(p.xy+slope*(h-p.z),h),0.).g;
+        depth+=dens*(h>p.z?vec2(1.,0.):vec2(0.,1.));
+    }
+    depth*=cloudDepth*cloudExtinction/(float(count)*max(.06,direction.z));
+    vec2 expected=cloudCoord(depth);
+    vec2 predicted=value.ra;
+    float angle=cloudAngle(1.-2.*fract(dot(uv,vec2(29.267,51.984))));
+    vec2 real=cloudSource(expected,angle);
+    vec2 shown=cloudSource(predicted,angle);
+    values[table]=vec4(value.g,depth.x,predicted.x,expected.x);
+    values[table+1]=vec4(abs(predicted.y-expected.y),abs(shown-real),real.r);
+}

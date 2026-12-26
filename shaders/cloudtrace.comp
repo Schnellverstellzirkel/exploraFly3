@@ -1,0 +1,26 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "air.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(push_constant) uniform Source { vec4 sun,weather,cloudBeam,cloudDiffuse,probe; };
+layout(binding=0) uniform sampler3D field;
+#define CLOUD_SOURCE_BINDING 1
+layout(binding=3) uniform sampler2D cloudShade;
+#include "cloudconstants.glsl"
+#include "cloudground.glsl"
+#include "cloudsky.glsl"
+layout(binding=2,rgba16f) uniform writeonly image2D result;
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv=(vec2(at)+.5)/vec2(imageSize(result));
+    float latitude=3.14159265359*(uv.y-.5);
+    float azimuth=6.28318530718*uv.x;
+    vec3 ray=vec3(cos(latitude)*cos(azimuth),cos(latitude)*sin(azimuth),sin(latitude));
+    vec4 q;
+    if(probe.y==0.)q=vec4(cloudSky(field,ray,probe.x,65000.,vec3(.04,.07,.1)),1.);
+    else q=cloudTrace(field,ray,probe.x,65000.,probe.yz);
+    imageStore(result,at,q);
+}

@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define MIRRORED 1
+#include "landscape_surface.glsl"
+#include "basins.glsl"
+#include "wateroptics.glsl"
+
+layout(binding=25) uniform sampler2D lakeMask;
+layout(binding=26) uniform sampler2D beamLut;
+layout(binding=27) uniform sampler2D fluxLut;
+layout(push_constant) uniform Sampling { int samples; };
+
+float fresnel(float c) {
+    float x=c*inversesqrt(7./9.+c*c);
+    vec2 u=x*vec2(1.,16./9.);
+    vec2 r=(1.-u)/(1.+u);
+    return .5*dot(r,r);
+}
+
+// Store direct and diffuse outgoing surface radiance divided by the
+// extraterrestrial normal irradiance. Sample in world space so the
+// result remains fixed while the aircraft moves or the camera rolls.
+vec4 sampleGround(vec2 uv,float width){
+    vec2 cell=uv/grid.anchor.zw-.5;
+    float h=max(0.,filteredElevation(heights,grid,cell));
+    vec3 beam=sunlight(beamLut,.001*h,sun.z);
+    vec3 flux=indirect(fluxLut,.001*h,sun.z);
+    vec3 L;
+    if(h<=.001||textureLod(lakeMask,uv,0.).x>.448){
+        float directSun=airLight(occlusion,cell,h);
+        float sky=textureLod(climate,uv,0.).b;
+        float s=max(0.,sun.z),f=fresnel(s);
+        vec3 col=beam*(directSun*s*(1.-f)/pi)+flux*(.933542*mix(.12,1.,sky));
+        // Two Gauss points for the outgoing water angular mean. Redistribute
+        // the delta reflection of the sun uniformly over the upper hemisphere.
+        L=vec3(0.);
+        for(int i=0;i<2;++i){
+            float nv=.5+(float(i)-.5)*.57735026919;
+            vec3 ray=vec3(sqrt(1.-nv*nv),0.,-nv);
+            vec3 body=waterColumn(cell,h,basinAt(cell),nv,col,ray,vec3(0,0,1),width,.0025);
+            L+=.5*mix(body,flux*sky,fresnel(nv));
+        }
+        L+=beam*(directSun*f/(2.*pi));
+    }else{
+        vec3 point=vec3(relativeXY(grid,cell),h-grid.eye.z);
+        L=landscape(point,h,width,vec3(0,0,1),beam,flux);
+    }
+    return vec4(L,.001*h);
+}
+void main(){
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size=imageSize(result);
+    if(any(greaterThanEqual(id,size)))return;
+    vec2 stepSize=1./(vec2(size)*float(samples));
+    float width=grid.eye.w*stepSize.x/grid.anchor.z;
+    vec4 outCell=vec4(0.);
+    for(int y=0;y<samples;y++)for(int x=0;x<samples;x++){
+        vec2 uv=vec2(id)/vec2(size)+(vec2(x,y)+.5)*stepSize;
+        outCell+=sampleGround(uv,width);
+    }
+    imageStore(result,id,outCell/float(samples*samples));
+}

@@ -1,0 +1,181 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "mist.glsl"
+#include "shadow.glsl"
+#define CLOUD_LIGHT_BINDING 6
+#include "cloudlight.glsl"
+#include "segment.glsl"
+#include "packed.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D depthTex;
+layout(binding=2) uniform sampler2D hdr;
+layout(binding=3) uniform sampler3D scatter;
+layout(binding=4) uniform sampler3D through;
+layout(binding=5) uniform sampler2D occlusion;
+layout(binding=7) uniform sampler2D beamLut;
+layout(binding=8) uniform sampler2D bounceLut;
+layout(binding=9) uniform sampler2D mirrorZ;
+layout(binding=10) uniform sampler2D mirror;
+layout(binding=11) uniform sampler2D sky;
+layout(binding=12) uniform sampler2D lakeMask;
+layout(binding=14) uniform sampler3D packedAir;
+struct Probe {
+    vec4 path;        // km, ray vertical, start & end height km
+    vec4 light;       // HDR linear, 1 terrain 2 lake 3 sea 4 mirror
+    vec4 air;         // production scatter, visibility at endpoint
+    vec4 trans;       // production attenuation, cosine to sun
+    vec4 sharedAir;   // Sun/Sky common profile, mean visibility
+    vec4 sharedT;     // corresponding attenuation, mean terrain visibility
+    vec4 oldAir;      // separate coastal aerosol, mean cloud visibility
+    vec4 oldT;        // corresponding attenuation, eye km
+    vec4 molecular;   // legacy direct by molecule, platform of reflection (km)
+    vec4 aerosol;     // legacy direct by background aerosol, mirrored start (km)
+    vec4 coast;       // legacy direct by coastal aerosol
+    vec4 secondary;   // legacy indirect
+    vec4 clearLower;  // direct molecular term with legacy extinction, no occlusion
+    vec4 candidate;
+    vec4 candidateT;
+    vec4 candidate2;   // Is this mirror direction visible on the flat water surface?
+};
+layout(binding=13,std430) writeonly buffer Data { Probe entries[]; };
+layout(push_constant) uniform Parameters { uvec2 dims; uint pitch; uint steps; uint reflected; };
+
+// An independent midpoint quadrature of the finite path. Integrate constant
+// extinction analytically within each step, using a local Taylor expansion
+// where subtraction would lose precision. Units are km and per-km.
+vec3 integral(vec3 sigma,float dt) {
+    vec3 t=sigma*dt;
+    vec3 Taylor=dt*(1.-t*(.5-t*(1./6.-t/24.)));
+    return mix((1.-exp(-t))/max(sigma,vec3(1.e-14)),Taylor,lessThan(t,vec3(.025)));
+}
+float altitude(float h0,float mu,float d) {
+    float base=radius+h0;
+    float q=d*(d+2.*base*mu);
+    return clamp(h0+q/(base+sqrt(base*base+q)),0.,airTop);
+}
+
+void main() {
+    uvec2 index=gl_GlobalInvocationID.xy;
+    uvec2 point=index*pitch;
+    if(any(greaterThanEqual(point,dims)))return;
+    uint id=index.y*((dims.x+pitch-1)/pitch)+index.x;
+    ivec2 px=ivec2(point);
+    vec2 uv=(vec2(point)+.5)/vec2(dims);
+    bool bounce=reflected!=0u;
+    Lens view=bounce?mirrorLens:lens;
+    vec3 ray=viewRay(view,2.*uv-1.);
+    float depth=bounce?texelFetch(mirrorZ,px,0).x:texelFetch(depthTex,px,0).x;
+    float hit=depth>0.?view.forward.w/(depth*dot(view.forward.xyz,ray)):1.e12;
+    float sea=bounce?1.e12:seaHit(grid.eye.z,ray);
+    float d=.001*min(hit,sea);
+    entries[id].light=vec4(0.);
+    if(d>=.72*volumeRange*.001||d<=0.)return;
+    float camera=bounce?.001*(2.*options.z-grid.eye.z):sun.w;
+    float start=0.;
+    vec3 current,atten,light;
+    float mat;
+    if(bounce) {
+        vec4 object=texelFetch(mirror,px,0);
+        // Ignore edge extension where mirror.comp selected another ray.
+        if(abs(object.a-d*1000.)>1.+d)return;
+        start=clamp(.001*(grid.eye.z-options.z)/max(ray.z,.0001),0.,d);
+        if(d-start<=.005||ray.z<=0.)return;
+        float limb=asin(horizon(max(.00001,.001*options.z)));
+        vec3 skyLight=skyColor(sky,ray,sun.xyz,limb);
+        atten=exp(-(rayleigh+.008)*(d-start));
+        current=(1.-atten)*skyLight;
+        light=object.rgb;
+        mat=4.;
+    } else {
+        current=travel(scatter,through,uv,d*1000.,vec3(0));
+        atten=travel(scatter,through,uv,d*1000.,vec3(1))-current;
+        vec2 cell=gridPoint(grid,ray.xy*(d*1000.));
+        mat=sea<hit?3.:textureLod(lakeMask,gridUv(grid,cell),0.).r>.448?2.:1.;
+        light=texelFetch(hdr,px,0).rgb;
+    }
+    float c=clamp(dot(ray,sun.xyz),-1.,1.);
+    float g=.8;
+    float pr=3.*(1.+c*c)/(16.*pi);
+    float pm=3.*(1.-g*g)*(1.+c*c)/(8.*pi*(2.+g*g)*pow(1.+g*g-2.*g*c,1.5));
+    float hs=altitude(camera,ray.z,start),he=altitude(camera,ray.z,d);
+    vec2 xy=ray.xy*(1000.*d);
+    vec2 cell=gridPoint(grid,xy);
+    float surfaceLight=cloudLight(xy,he*1000.)*(mat==1.||mat==4.?
+        groundLight(occlusion,cell):airLight(occlusion,cell,he*1000.));
+    float dt=(d-start)/float(steps);
+    vec3 T=vec3(1),commonT=T,baseLight=vec3(0);
+    vec3 molecular=baseLight,aerosol=baseLight,coast=baseLight,secondary=baseLight,unshadowed=baseLight;
+    vec3 vis=vec3(0.);
+    for(uint i=0u;i<steps;i++){
+        float x=start+dt*(float(i)+.5);
+        float h=altitude(camera,ray.z,x);
+        float mu=((radius+camera)*sun.z+x*c)/(radius+h);
+        vec2 rel=ray.xy*(1000.*x);
+        float terrain=airLight(occlusion,gridPoint(grid,rel),1000.*h);
+        float cloud=cloudLight(rel,1000.*h),lit=terrain*cloud;
+        vis+=vec3(lit,terrain,cloud);
+        vec3 directSun=sunlight(beamLut,h,mu)*solarColor;
+        vec3 multiple=indirect(bounceLut,h,mu)*solarColor;
+        vec3 R=rayleigh*exp(-h/8.);
+        float M=exp(-h/1.2);
+        float low=.011*exp(-h/.38);
+        vec3 ext=R+mieLoss*M+ozone*max(0.,1.-abs(h-25.)/15.);
+        vec3 k=commonT*integral(ext,dt);
+        baseLight+=k*(directSun*lit*(pr*R+pm*mie*M)+multiple*(R+mie*M));
+        commonT*=exp(-dt*ext);
+        ext+=low;
+        k=T*integral(ext,dt);
+        molecular+=k*directSun*lit*pr*R;
+        aerosol+=k*directSun*lit*pm*mie*M;
+        coast+=k*directSun*lit*pm*.95*low;
+        secondary+=k*multiple*(R+mie*M+.95*low);
+        unshadowed+=k*directSun*pr*R;
+        T*=exp(-dt*ext);
+    }
+    vis/=float(steps);
+    Probe p;
+    p.path=vec4(d-start,ray.z,hs,he);
+    p.light=vec4(light,mat);
+    p.air=vec4(current,surfaceLight);
+    p.trans=vec4(atten,c);
+    p.sharedAir=vec4(baseLight,vis.x);
+    p.sharedT=vec4(commonT,vis.y);
+    p.oldAir=vec4(molecular+aerosol+coast+secondary,vis.z);
+    p.oldT=vec4(T,camera);
+    p.molecular=vec4(molecular,.001*options.z);
+    p.aerosol=vec4(aerosol,start);
+    p.coast=vec4(coast,0.);
+    p.secondary=vec4(secondary,0.);
+    p.clearLower=vec4(unshadowed,0.);
+    p.candidate2=vec4(0.);
+    if(bounce){
+        FiniteAir test=reflectedSegment(beamLut,bounceLut,occlusion,ray,start,d,int(reflected));
+        p.candidate=vec4(test.light,0.);
+        p.candidateT=vec4(test.through,0.);
+        vec3 viewBack=vec3(ray.xy,-ray.z);
+        vec4 clip=project(lens,viewBack);
+        vec2 screen=.5+.5*clip.xy/max(1.e-6,clip.w);
+        ivec2 extent=textureSize(depthTex,0);
+        if(clip.w>0. && all(greaterThanEqual(screen,vec2(0))) && all(lessThan(screen,vec2(1)))){
+            float z=texelFetch(depthTex,ivec2(screen*vec2(extent)),0).r;
+            float ground=z>0.?lens.forward.w/(z*clip.w):1.e12;
+            float wet=seaHit(grid.eye.z,viewBack);
+            bool water=wet<ground;
+            if(ground<wet){
+                vec2 object=gridPoint(grid,viewBack.xy*ground);
+                water=textureLod(lakeMask,gridUv(grid,object),0.).r>.448;
+            }
+            float level=grid.eye.z+viewBack.z*min(wet,ground)+dropAt(viewBack.xy*min(wet,ground));
+            if(water && abs(level-options.z)<4. && options.w>.5)p.candidate2.x=1.;
+        }
+    } else {
+        PackedPath test=packedPath(packedAir,uv,d*1000.,ray.z);
+        p.candidate=vec4(test.light,0.);
+        p.candidateT=vec4(test.through,0.);
+    }
+    entries[id]=p;
+}

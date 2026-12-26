@@ -1,0 +1,24 @@
+#pragma once
+#include "sky.hpp"
+#include "waves.hpp"
+#include "terrain.hpp"
+
+namespace fly {
+// std140 layout shared by all camera passes in scene.glsl.
+struct Uniforms {
+    SkyFrame sky;
+    GridFrame grid;
+    F4 options;
+    F4 sweep;
+    Lens mirrorLens;
+    std::array<F4, water::bands> waves, phase;
+    F4 wingCentre, lightX, lightY;
+    F4 weather;
+    Regions regions;
+    F4 breeze;
+    F4 cloudBeam, cloudDiffuse;
+};
+
+constexpr VkDeviceSize sceneStride = 1024;
+static_assert(sizeof(Uniforms) <= sceneStride);
+} // namespace fly

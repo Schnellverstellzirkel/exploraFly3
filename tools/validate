@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+localroot=$(cd "$(dirname "$0")"/.. && pwd)/.deps/usr
+if [[ -f $localroot/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ]]; then
+    export VK_ADD_LAYER_PATH="$localroot/share/vulkan/explicit_layer.d"
+    export LD_LIBRARY_PATH="$localroot/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+"$@" 2>&1 | tee "$log"
+if grep -Eq 'VUID-|SYNC-HAZARD|Validation Error|Validation Warning|Failed to find layer|ERROR: *\[Loader' "$log"; then
+    exit 1
+fi

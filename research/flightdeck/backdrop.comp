@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "present.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+DISPLAY_IMAGE(0) uniform writeonly image2D result;
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 sz=imageSize(result);
+    if(any(greaterThanEqual(p,sz))) return;
+    float level=float((p.x * 255) / (sz.x-1))/255.;
+    vec3 rgb=vec3(level,1.-level,float(p.y*255/(sz.y-1))/255.);
+    if (p.y < 32) rgb = vec3(1.);
+    imageStore(result,p,vec4(rgb,1.));
+}

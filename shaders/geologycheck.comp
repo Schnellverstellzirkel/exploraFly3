@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define ROCK_INPUT
+#define GEOLOGY_INPUT
+layout(binding=0) uniform sampler2D stone;
+layout(binding=1) uniform sampler2D geologyLayers;
+layout(binding=2) uniform sampler2D geologyBlocks;
+layout(binding=3,std430) writeonly buffer Probe { vec4 probes[]; };
+layout(push_constant) uniform Settings {
+    vec4 anchor;
+    vec4 slope;
+    vec4 optics;
+    vec4 survey;
+    vec4 sun;
+    vec4 period;
+};
+#include "stone.glsl"
+#include "geology.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+
+// Probe a plane under an orthographic camera. Indices 0 and 1 address
+// two instants a quarter pixel apart. Indices 2 to 21 cover the union
+// of the two 4x4 box integration grids. The last checks phase repetition.
+void main() {
+    uvec2 size=gl_NumWorkGroups.xy*gl_WorkGroupSize.xy;
+    uint k=gl_GlobalInvocationID.z;
+    float cosine=optics.x;
+    vec3 n=normalize(slope.xyz);
+    vec3 t=normalize(cross(n,vec3(-.2,.9,.13)));
+    vec3 b=cross(n,t);
+    vec3 v=n*cosine+t*sqrt(max(0.,1.-cosine*cosine));
+    vec2 pixel=vec2(gl_GlobalInvocationID.xy)-.5*vec2(size-1u);
+    float footprint=optics.y;
+    if(k==1u)pixel.x+=.25;
+    if(k>=2u && k<22u) {
+        pixel+=.25*(vec2((k-2u)%5u,(k-2u)/5u)-1.5);
+        footprint*=.25;
+    }
+    vec3 p=anchor.xyz+(t*(pixel.x/cosine)+b*pixel.y)*optics.y;
+    if(k==22u)p+=period.xyz;
+    Geology g=geology(p,n,vec4(.5,.5,.75,slope.w),v,
+                      footprint*inversesqrt(max(.18,cosine)),survey);
+    float y=dot(g.albedo,vec3(.2126,.7152,.0722));
+    float l=y*(.3+.7*max(0.,dot(g.normal,sun.xyz)))+2.19911486*g.specular;
+    bool valid=all(greaterThanEqual(g.albedo,vec3(0.))) && all(lessThanEqual(g.albedo,vec3(1.)))
+        && abs(dot(g.normal,g.normal)-1.)<2.e-5 && dot(n,g.normal)>0.
+        && g.snow>=0. && g.snow<=1. && g.tundra>=0. && g.tundra<=1.
+        && g.specular>=0. && !isinf(g.specular);
+    uint index=(k*size.y+gl_GlobalInvocationID.y)*size.x+gl_GlobalInvocationID.x;
+    probes[index]=vec4(l,y,g.snow,valid?g.specular:-1.);
+}

@@ -1,0 +1,292 @@
+#include "shoreflora.hpp"
+#include "shoreflora_mesh.hpp"
+#include "scene.hpp"
+#include "lanes.hpp"
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <map>
+#include <vector>
+
+using namespace fly;
+
+namespace {
+constexpr VkExtent2D dims{127, 83};
+constexpr int syntheticSide = 96;
+constexpr auto stride = sceneStride;
+
+struct Instance {
+    F4 root;
+    uint32_t t, n, seed, cover;
+};
+
+static_assert(sizeof(Instance) == 32);
+
+struct Header {
+    VkDrawIndexedIndirectCommand rocks;
+    VkDrawIndirectCommand shadows;
+    uint32_t reserved[3];
+};
+
+static_assert(sizeof(Header) == 48);
+
+void require(bool condition, const char *reason) {
+    if (!condition) {
+        throw std::runtime_error(reason);
+    }
+}
+
+void fill(VkCommandBuffer cmd, Image &img, F4 v) {
+    VkClearColorValue c{{v.x, v.y, v.z, v.w}};
+    img.transition(cmd, copyTo);
+    vkCmdClearColorImage(cmd, img.handle, copyTo.layout, &c, 1, &img.range);
+    img.transition(cmd, sampled);
+}
+
+void snapshot(VkCommandBuffer cmd, const Buffer &src, Buffer &dst, uint32_t frame) {
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d.memoryBarrierCount = 1;
+    d.pMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &d);
+    VkBufferCopy region{shore::streamStride * frame, 0, shore::streamStride};
+    vkCmdCopyBuffer(cmd, src.handle, dst.handle, 1, &region);
+    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    b.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    vkCmdPipelineBarrier2(cmd, &d);
+}
+
+double rnd(int i, int j) {
+    return .625 * std::sin(.63 * i + .91 * j);
+}
+
+struct Fixture {
+    const Gpu &gpu;
+    Terrain f;
+    Tiles tiles;
+    Image hdr, depth, heights, survey, stone, shadow, climate, mask, scatter, through;
+    Buffer pixels, instances, uniforms, laneTable;
+    ShoreFlora render;
+    std::array<uint16_t, syntheticSide * syntheticSide> samples;
+    static constexpr double centre = syntheticSide * 5.;
+    static constexpr VkImageUsageFlags rw =
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    Fixture(const Gpu &device) : gpu(device) {
+        f.width = f.height = gridSide;
+        f.origin = {-.125, 1.375, 0};
+        tiles.trees.resize(1);
+        auto &nodes = tiles.trees.front().nodes;
+        nodes.resize(87381, Range{2049, 32000});
+        heights.create(gpu, {syntheticSide, syntheticSide}, VK_FORMAT_R16_UNORM, rw);
+        for (auto *img : {&survey, &stone, &shadow, &climate, &mask}) {
+            img->create(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, rw);
+        }
+        for (auto *img : {&scatter, &through}) {
+            img->create(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, rw, 1, 2);
+        }
+        hdr.create(gpu, dims, VK_FORMAT_R16G16B16A16_SFLOAT,
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+        depth.create(gpu, dims, VK_FORMAT_D32_SFLOAT,
+                     rw | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        instances.create(gpu, shore::streamStride, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+        pixels.create(gpu, 8 * dims.width * dims.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+        uniforms.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+        // The second region contains a five metre track centred along
+        // y=480 m. All four neighbouring lane cells see the segment.
+        std::vector<uint32_t> laneRoots(lanes::roots + 16);
+        for (unsigned slot : {10u, 11u, 14u, 15u}) {
+            laneRoots[(lanes::rootSide + 3) * lanes::rootSide + 3] |= 65536u << slot;
+            laneRoots[lanes::roots + slot] = uint32_t(laneRoots.size() / 2) << 8 | 1u;
+            unsigned y = slot >= 12 ? 512 : 1536;
+            laneRoots.push_back(128u | y << 11 | 100u << 22);
+            laneRoots.push_back(1920u | y << 11);
+        }
+        laneTable.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, laneRoots.data(),
+                         laneRoots.size() * 4);
+        render.create(gpu, uniform(uniforms, stride), heights, mask, survey, stone, climate, shadow,
+                      shadow, scatter, through, depth, laneTable);
+        auto cmd = gpu.begin();
+        fill(cmd, stone, {.51f, .50f, .50f, .58f});
+        fill(cmd, shadow, {0, 0, 0, 0});
+        fill(cmd, climate, {.5f, .5f, .85f, .36f});
+        fill(cmd, scatter, {0, 0, 0, 0});
+        fill(cmd, through, {1, 1, 1, 1});
+        gpu.finish(cmd);
+    }
+
+    void terrain(double altitude0, double slope) {
+        for (int j = 0; j < syntheticSide; ++j) {
+            for (int i = 0; i < syntheticSide; ++i) {
+                double h = altitude0 + slope * (i * 10. - centre);
+                if (slope != 0.) {
+                    h += rnd(i, j);
+                }
+                samples[j * syntheticSide + i] =
+                    uint16_t(std::clamp(std::round((h + 128.) * 16.), 0., 65535.));
+            }
+        }
+        Buffer stage;
+        stage.create(gpu, sizeof samples, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+        memcpy(stage.ptr, samples.data(), sizeof samples);
+        auto cmd = gpu.begin();
+        heights.transition(cmd, copyTo);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {syntheticSide, syntheticSide, 1};
+        vkCmdCopyBufferToImage(cmd, stage.handle, heights.handle, copyTo.layout, 1, &copy);
+        heights.transition(cmd, sampled);
+        gpu.finish(cmd);
+    }
+
+    double surface(double x, double y) const {
+        // Independent, triangle-by-triangle reference, evaluating the four
+        // finest-grid corners and the triangle barycentrics separately.
+        auto bilinear = [&](double u, double v) {
+            u *= .1;
+            v *= .1;
+            int i = int(u), j = int(v);
+            require(i >= 0 && j >= 0 && i < syntheticSide - 1 && j < syntheticSide - 1,
+                    "probe moved outside");
+            auto z = samples.data() + j * syntheticSide + i;
+            auto row = [&](int k) { return std::lerp(altitude(z[k]), altitude(z[k + 1]), u - i); };
+            return std::lerp(row(0), row(syntheticSide), v - j);
+        };
+        double u = std::floor(x / 2.5) * 2.5, v = std::floor(y / 2.5) * 2.5;
+        double a = (x - u) / 2.5, b = (y - v) / 2.5;
+        double z =
+            bilinear(u, v) * (1. - std::max(a, b)) + bilinear(u + 2.5, v + 2.5) * std::min(a, b);
+        return z + (a > b ? bilinear(u + 2.5, v) : bilinear(u, v + 2.5)) * std::abs(a - b);
+    }
+
+    using Keys = std::map<std::pair<int, int>, uint32_t>;
+
+    Keys run(const char *label, int frame, double h, F4 cover = {}, float lake = 0.,
+             double offset = 0., bool flat = false, bool roads = false) {
+        Camera camera{f.origin + V3{centre + offset, centre + offset * .43, h + 17.},
+                      orientation(.1, rad(-90)), rad(62)};
+        Uniforms scene{};
+        scene.sky = {camera.lens(double(dims.width) / dims.height),
+                     pack(unit({.21, .69, .79})),
+                     {1.8f, 1.75f, 1.6f, 0},
+                     {.52f, .61f, .72f, 0}};
+        scene.grid = relativeGrid(f, camera.eye);
+        if (roads) {
+            scene.regions.set(0, 0, Region::olden);
+        }
+        scene.grid.anchor.z = scene.grid.anchor.w = 1.f / syntheticSide;
+        std::memcpy(static_cast<char *>(uniforms.ptr) + frame * stride, &scene, sizeof scene);
+        auto cmd = gpu.begin();
+        fill(cmd, survey, cover);
+        fill(cmd, mask, {lake, 0, 0, 0});
+        hdr.transition(cmd, copyTo);
+        VkClearColorValue background{{.25f, .25f, .25f, 17.f}};
+        vkCmdClearColorImage(cmd, hdr.handle, copyTo.layout, &background, 1, &hdr.range);
+        depth.transition(cmd, copyTo);
+        VkClearDepthStencilValue z{.1f / 17.f, 0};
+        vkCmdClearDepthStencilImage(cmd, depth.handle, copyTo.layout, &z, 1, &depth.range);
+        depth.transition(cmd, sampled);
+        uint32_t groups = render.prepare(cmd, frame, f, tiles, camera, dims, 128.);
+        require(groups > 0 && groups <= shore::maxGroups, "workgroup count");
+        render.draw(cmd, frame, hdr, depth);
+        hdr.readback(cmd, pixels);
+        snapshot(cmd, render.stream, instances, frame);
+        gpu.finish(cmd);
+        auto header = static_cast<const Header *>(instances.ptr);
+        uint32_t count = header->rocks.instanceCount;
+        require(header->rocks.indexCount == shore::shapeIndices &&
+                    count == header->shadows.instanceCount && header->shadows.vertexCount == 6 &&
+                    count <= groups * shore::candidates,
+                "indirect payload");
+        Keys cells;
+        double worst = 0.;
+        auto item = reinterpret_cast<const Instance *>(header + 1);
+        for (uint32_t i = 0; i < count; ++i) {
+            auto &a = item[i];
+            auto p = a.root.xyz();
+            double x = p.x + camera.eye.x - f.origin.x, y = p.y + camera.eye.y - f.origin.y;
+            double zWorld = p.z + camera.eye.z + (p.x * p.x + p.y * p.y) / (2 * 6371000.);
+            if (roads) {
+                require(std::abs(y - centre) > 2.719 + .82 * a.root.w, "track obstruction");
+            }
+            require(std::isfinite(zWorld + x + y) && a.root.w >= 0. && a.root.w <= 6.4,
+                    "geometry payload");
+            worst = std::max(worst, std::abs(zWorld - surface(x, y)));
+            int ix = int(x * 512.), iy = int(y * 512.);
+            require(std::abs(x * 512. - (ix + .5)) < .015 && std::abs(y * 512. - (iy + .5)) < .015,
+                    "page position");
+            cells.emplace(std::pair{ix, iy}, a.seed);
+        }
+        require(worst < .00075, "anchor height");
+        unsigned shaded = 0, contacts = 0;
+        auto t = static_cast<const uint16_t *>(pixels.ptr);
+        for (unsigned i = 0; i < dims.width * dims.height; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                require((t[i * 4 + j] & 0x7c00) != 0x7c00, "nonfinite shading");
+            }
+            if (t[i * 4 + 3] != 0x4c40) {
+                ++shaded;
+            } else if (t[i * 4 + 1] < 0x3400) {
+                ++contacts;
+            }
+        }
+        printf("%s %u groups %u instances %u axial changes %u contacts |dz|max %.6fm\n", label,
+               groups, count, shaded, contacts, worst);
+        if (flat) {
+            require(shaded > 0 && contacts > 0, "empty rock or contact draw");
+        }
+        if (!count) {
+            require(!shaded && !contacts, "empty draw changed the frame");
+        }
+        return cells;
+    }
+};
+} // namespace
+
+int main() try {
+    Gpu gpu;
+    gpu.open();
+    Fixture x(gpu);
+    constexpr F4 bare{.1f, 0, 0, .5f};
+    x.terrain(1., 0.);
+    auto bank = x.run("bare bank", 0, 1., bare, 0., 0., true);
+    require(!bank.empty(), "no shoreline");
+    auto roads = x.run("bank track", 1, 1., bare, 0., 0., true, true);
+    require(!roads.empty() && roads.size() < bank.size(), "track culling");
+    unsigned polished = 0;
+    for (auto &cell : bank) {
+        polished += (cell.second & 63u) >= 48u;
+    }
+    require(polished > 20 && polished < bank.size(), "abrasion range");
+    require(x.run("crown", 1, 1., {.52f, 0, 1, .5f}).empty(), "forest leak");
+    require(x.run("snow", 0, 1., {.1f, 1, 0, .5f}).empty(), "snow leak");
+    require(x.run("lake", 1, 1., bare, .85f).empty(), "lake leak");
+    x.terrain(200., 0.);
+    require(x.run("level valley", 0, 200., bare).empty(), "valley leak");
+    require(!x.run("lake shore", 1, 200., bare, .21f, 0., true).empty(), "no elevated shoreline");
+    x.terrain(950., .68);
+    auto talus = x.run("talus", 0, 950., bare);
+    auto shifted = x.run("shifted", 1, 950., bare, 0., .713);
+    unsigned stable = 0;
+    for (auto &[p, q] : talus) {
+        require((q & 63u) < 48u, "coastal abrasion on talus");
+        auto it = shifted.find(p);
+        if (it != shifted.end()) {
+            require(it->second == q, "unstable shape");
+            ++stable;
+        }
+    }
+    printf("%u clasts matched across a fractional camera move\n", stable);
+    require(stable >= 20 && stable > .75 * talus.size(), "insufficient stable anchors");
+} catch (const std::exception &e) {
+
+    fprintf(stderr, "%s\n", e.what());
+    return 2;
+}

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Optional DRI3 path nested under the private Weston created by isolated.
+set -euo pipefail
+if [[ ${FLY_ISOLATED_DISPLAY:-} != 1 || ${WAYLAND_DISPLAY:-} != fly-private ||
+      ! -S ${XDG_RUNTIME_DIR:-}/fly-private || -v DISPLAY || $# == 0 ]]; then
+    echo "Use research/host/isolated wayland $0 executable [args...]" >&2
+    exit 2
+fi
+pids=()
+cleanup() {
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    for ignored in {1..20}; do
+        running=0
+        for pid in "${pids[@]}"; do
+            if kill -0 "$pid" 2>/dev/null; then running=1; fi
+        done
+        [[ $running == 1 ]] || break
+        sleep .01
+    done
+    for pid in "${pids[@]}"; do kill -KILL "$pid" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 124' TERM
+
+export XAUTHORITY="$XDG_RUNTIME_DIR/xauth"
+touch "$XAUTHORITY"
+export DISPLAY=:$((300 + RANDOM % 1900))
+xauth add "$DISPLAY" . "$(mcookie)"
+Xwayland "$DISPLAY" -geometry "${WSI_WIDTH:-1600}x${WSI_HEIGHT:-900}" \
+    -auth "$XAUTHORITY" -nolisten tcp -noreset >"$XDG_RUNTIME_DIR/xserver.log" 2>&1 &
+pids+=("$!")
+for ignored in {1..150}; do
+    if xdpyinfo >"$XDG_RUNTIME_DIR/extensions" 2>/dev/null; then break; fi
+    kill -0 "${pids[0]}" 2>/dev/null || break
+    sleep .01
+done
+if ! grep -q DRI3 "$XDG_RUNTIME_DIR/extensions" || ! grep -q Present "$XDG_RUNTIME_DIR/extensions"; then
+    cat "$XDG_RUNTIME_DIR/xserver.log" >&2
+    echo "Accelerated Xwayland requires DRI3 and Present" >&2
+    exit 1
+fi
+
+unset WAYLAND_DISPLAY
+export SDL_VIDEODRIVER=x11 XDG_SESSION_TYPE=x11
+openbox --sm-disable >"$XDG_RUNTIME_DIR/openbox.log" 2>&1 &
+pids+=("$!")
+for ignored in {1..150}; do
+    if xprop -root _NET_SUPPORTED | grep -q '_NET_WM_STATE'; then
+        "$@"
+        exit 0
+    fi
+    sleep .01
+done
+cat "$XDG_RUNTIME_DIR/openbox.log" >&2
+exit 1

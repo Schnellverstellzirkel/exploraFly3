@@ -1,0 +1,200 @@
+ExploraFly3 CPU numerical checks, 26 December 2026
+Ryzen 7 7840HS, Linux x86-64
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+Ubuntu clang version 18.1.3 (1ubuntu1)
+
+SHA-256 of tested terrain inputs
+c6fb37c9074f7bf8ec2c86b0a3620c19e49315baa85768eb0fadea5b3fb7d2fc  assets/fjord.efh
+f6a27885e3527761e25ccb40e4ee5b7dd21fac341bed1d1cce1e4bf983eaf66d  assets/olden.efh
+d06f2aefa9e1d39c61e2d03d0bdded330682f7d7a78c39c9896763d7fdfda47f  assets/skye.efh
+416f1f947112032c4df7b77e0d86e57ba8d858146845b11d6e019993e006b333  assets/tafjord.efh
+f7ee934feb2c2e92474c6b96f266bf28c53f8323e78846958c1eda90f93f41be  assets/dunes.efh
+
+Flight, camera, plateau and horizon checks
+Camera 184320 projections, max 0.00129794 px, depth 3.19588e-07 rel, reflection/ray 6.76192e-08, mount 4.10681e-11 m
+Rotation worst 1.98603e-15, interpolation 1.77636e-15 rad, 4s coning 2.05708e-05 rad at 240 Hz, ratio 3.99985
+Timeline 50000 frames, 474040 ticks, 27284362517405 ns clipped, max error 4.54747e-13 s
+Flight 5 cadences, 8640 ticks, 44 finite values per tick identical within build
+Terrain 1938 visible sample hits, peak 3110 patches, seam 2.37923e-07 m near and 0.00390609 m distant
+Sea 81920 rays, common hits rel 2.35425e-07 ordinary / 0.000489773 tangent, 1702 near-limb classifications differ by <= 6.77181e-09 rad
+gcc / clang agree bit for bit at 8640 ticks
+gcc / sanitize agree bit for bit at 8640 ticks
+
+Terrain and close-contact checks
+assets/fjord.efh
+  29486 shoreline cells excluded, 0 edge heights differing from open-ocean sentinel
+  11786847 land cells, area RMS 0.013363 m, peak absolute p95/99/99.9 0.04590/0.11426/0.33105 m
+  signed extrema -4.03223 / +3.99414 m, 11172 above +25 cm and 11510 below -25 cm
+  highest excess at -3038.75 3101.25, CPU 859.92383 vs triangle 863.91797 m
+  correction and contact vs 131072 barycentric samples 3.00631e-11 / 1.92131e-11 m
+assets/olden.efh
+  34019 shoreline cells excluded, 0 edge heights differing from open-ocean sentinel
+  11118962 land cells, area RMS 0.011967 m, peak absolute p95/99/99.9 0.04297/0.10742/0.29395 m
+  signed extrema -3.35449 / +2.89648 m, 8377 above +25 cm and 8359 below -25 cm
+  highest excess at 13431.25 2411.25, CPU 1376.56836 vs triangle 1379.46484 m
+  correction and contact vs 131072 barycentric samples 4.55884e-11 / 3.71188e-11 m
+assets/skye.efh
+  28856 shoreline cells excluded, 0 edge heights differing from open-ocean sentinel
+  5459114 land cells, area RMS 0.001049 m, peak absolute p95/99/99.9 0.00293/0.00781/0.02441 m
+  signed extrema -0.30371 / +0.32422 m, 4 above +25 cm and 3 below -25 cm
+  highest excess at 6991.25 -2518.75, CPU 380.73828 vs triangle 381.06250 m
+  correction and contact vs 131072 barycentric samples 7.74492e-12 / 6.09646e-12 m
+assets/dunes.efh
+  20434 shoreline cells excluded, 0 edge heights differing from open-ocean sentinel
+  11360574 land cells, area RMS 0.000897 m, peak absolute p95/99/99.9 0.00391/0.00781/0.01465 m
+  signed extrema -0.05762 / +0.03809 m, 0 above +25 cm and 0 below -25 cm
+  highest excess at -8318.75 -13438.75, CPU 443.60059 vs triangle 443.63867 m
+  correction and contact vs 131072 barycentric samples 3.86535e-12 / 2.89901e-12 m
+assets/tafjord.efh
+  28731 shoreline cells excluded, 0 edge heights differing from open-ocean sentinel
+  11860409 land cells, area RMS 0.010453 m, peak absolute p95/99/99.9 0.03809/0.08984/0.25391 m
+  signed extrema -3.01758 / +2.46289 m, 6025 above +25 cm and 6302 below -25 cm
+  highest excess at -3908.75 10681.25, CPU 483.68945 vs triangle 486.15234 m
+  correction and contact vs 131072 barycentric samples 2.09184e-11 / 1.40972e-11 m
+
+Water reference with --holdout
+Equal-height disconnected lakes, weights 0 / 1
+assets/fjord.efh
+  Flood 96 / 96 bodies, reversal changes 1954 of 380576 lake cells (0.5134%)
+  lake      47162/74880 water rays, 407 majority views
+  215 sea rays, 29 mixed views, 46862 at best with one plane (99.36%)
+  prior 90.73% missed 33  support 94.35% missed 18  4x4 93.10% missed 29  family 92.92% missed 23  camera 97.49% missed 3  cosine 97.63% missed 3  live 97.70% missed 3
+  coast     51486/74880 water rays, 479 majority views
+  51479 sea rays, 2 mixed views, 51482 at best with one plane (99.99%)
+  prior 93.08% missed 33  support 90.94% missed 44  4x4 99.99% missed 0  family 93.08% missed 33  camera 91.66% missed 40  cosine 96.59% missed 15  live 97.71% missed 11
+  approach  17924/74880 water rays, 111 majority views
+  527 sea rays, 124 mixed views, 17265 at best with one plane (96.32%)
+  prior 89.38% missed 5  support 91.79% missed 1  4x4 89.75% missed 5  family 89.49% missed 5  camera 92.14% missed 0  cosine 92.28% missed 0  live 92.62% missed 0
+  prior 51017 moving samples, 30 switches, 10 abrupt, 39 jumps >25%, peak 0.991, step 0 m
+  support 51017 moving samples, 13 switches, 0 abrupt, 0 jumps >25%, peak 0.0513, step 0 m
+  4x4 51017 moving samples, 121 switches, 95 abrupt, 283 jumps >25%, peak 1, step 1138 m
+  family 51017 moving samples, 25 switches, 10 abrupt, 34 jumps >25%, peak 0.991, step 0.9664 m
+  camera 51017 moving samples, 12 switches, 0 abrupt, 0 jumps >25%, peak 0.0991, step 0.01289 m
+  cosine 51017 moving samples, 9 switches, 0 abrupt, 0 jumps >25%, peak 0.0806, step 0.01996 m
+  live 51017 moving samples, 10 switches, 0 abrupt, 0 jumps >25%, peak 0.0265, step 0.02641 m
+assets/olden.efh
+  Flood 139 / 138 bodies, reversal changes 926 of 181848 lake cells (0.5092%)
+  lake      42052/74880 water rays, 360 majority views
+  321 sea rays, 64 mixed views, 41110 at best with one plane (97.76%)
+  prior 86.89% missed 41  support 88.04% missed 36  4x4 86.23% missed 40  family 91.02% missed 22  camera 91.85% missed 18  cosine 92.04% missed 19  live 91.86% missed 20
+  coast     51805/74880 water rays, 481 majority views
+  51777 sea rays, 3 mixed views, 51788 at best with one plane (99.97%)
+  prior 95.83% missed 20  support 95.10% missed 21  4x4 99.94% missed 0  family 95.83% missed 20  camera 95.75% missed 20  cosine 98.19% missed 9  live 99.28% missed 3
+  approach  10138/74880 water rays, 29 majority views
+  1464 sea rays, 207 mixed views, 8580 at best with one plane (84.63%)
+  prior 70.58% missed 1  support 70.30% missed 1  4x4 69.70% missed 4  family 71.20% missed 1  camera 71.15% missed 1  cosine 71.38% missed 1  live 72.78% missed 1
+  prior 51204 moving samples, 29 switches, 1 abrupt, 14 jumps >25%, peak 0.8, step 0 m
+  support 51204 moving samples, 16 switches, 0 abrupt, 0 jumps >25%, peak 0.0893, step 0 m
+  4x4 51204 moving samples, 266 switches, 201 abrupt, 582 jumps >25%, peak 1, step 1756 m
+  family 51204 moving samples, 21 switches, 1 abrupt, 10 jumps >25%, peak 0.8, step 0.5428 m
+  camera 51204 moving samples, 10 switches, 0 abrupt, 0 jumps >25%, peak 0.184, step 0.6536 m
+  cosine 51204 moving samples, 8 switches, 0 abrupt, 0 jumps >25%, peak 0.137, step 0.6266 m
+  live 51204 moving samples, 10 switches, 0 abrupt, 0 jumps >25%, peak 0.0497, step 0.1037 m
+assets/skye.efh
+  Flood 46 / 46 bodies, reversal changes 339 of 35931 lake cells (0.9435%)
+  lake      39751/74880 water rays, 323 majority views
+  2201 sea rays, 158 mixed views, 38719 at best with one plane (97.40%)
+  prior 81.81% missed 43  support 83.28% missed 39  4x4 94.33% missed 4  family 87.36% missed 27  camera 89.25% missed 19  cosine 89.48% missed 18  live 90.51% missed 18
+  coast     59860/74880 water rays, 563 majority views
+  59838 sea rays, 12 mixed views, 59838 at best with one plane (99.96%)
+  prior 98.66% missed 7  support 98.60% missed 7  4x4 99.95% missed 0  family 98.66% missed 7  camera 98.66% missed 7  cosine 99.03% missed 5  live 99.53% missed 2
+  approach  12819/74880 water rays, 6 majority views
+  8453 sea rays, 484 mixed views, 10692 at best with one plane (83.41%)
+  prior 50.54% missed 0  support 50.78% missed 0  4x4 75.43% missed 0  family 52.68% missed 0  camera 52.68% missed 0  cosine 53.79% missed 0  live 63.99% missed 1
+  prior 51539 moving samples, 22 switches, 4 abrupt, 11 jumps >25%, peak 1, step 23.25 m
+  support 51539 moving samples, 20 switches, 0 abrupt, 0 jumps >25%, peak 0.142, step 0 m
+  4x4 51539 moving samples, 149 switches, 84 abrupt, 336 jumps >25%, peak 1, step 139.2 m
+  family 51539 moving samples, 13 switches, 4 abrupt, 11 jumps >25%, peak 1, step 23.25 m
+  camera 51539 moving samples, 7 switches, 0 abrupt, 0 jumps >25%, peak 0.0143, step 0.3984 m
+  cosine 51539 moving samples, 8 switches, 0 abrupt, 0 jumps >25%, peak 0.0189, step 0.4506 m
+  live 51539 moving samples, 11 switches, 0 abrupt, 0 jumps >25%, peak 0.0414, step 0.2533 m
+assets/tafjord.efh
+  Flood 165 / 164 bodies, reversal changes 1494 of 422043 lake cells (0.354%)
+  lake      42597/74880 water rays, 367 majority views
+  174 sea rays, 34 mixed views, 42114 at best with one plane (98.87%)
+  prior 95.44% missed 8  support 96.59% missed 3  4x4 97.63% missed 0  family 95.80% missed 7  camera 96.71% missed 3  cosine 97.00% missed 2  live 97.08% missed 2
+  coast     51585/74880 water rays, 474 majority views
+  51585 sea rays, 0 mixed views, 51585 at best with one plane (100.00%)
+  prior 100.00% missed 0  support 100.00% missed 0  4x4 100.00% missed 0  family 100.00% missed 0  camera 100.00% missed 0  cosine 100.00% missed 0  live 100.00% missed 0
+  approach  10152/74880 water rays, 23 majority views
+  490 sea rays, 113 mixed views, 8911 at best with one plane (87.78%)
+  prior 73.33% missed 0  support 71.40% missed 0  4x4 73.00% missed 0  family 74.43% missed 0  camera 72.04% missed 0  cosine 72.72% missed 0  live 74.12% missed 0
+  prior 51165 moving samples, 25 switches, 4 abrupt, 18 jumps >25%, peak 0.923, step 903.5 m
+  support 51165 moving samples, 9 switches, 0 abrupt, 0 jumps >25%, peak 0.107, step 0 m
+  4x4 51165 moving samples, 248 switches, 187 abrupt, 484 jumps >25%, peak 1, step 1462 m
+  family 51165 moving samples, 23 switches, 4 abrupt, 18 jumps >25%, peak 0.923, step 903.5 m
+  camera 51165 moving samples, 8 switches, 0 abrupt, 0 jumps >25%, peak 0.171, step 0.01221 m
+  cosine 51165 moving samples, 7 switches, 0 abrupt, 0 jumps >25%, peak 0.157, step 0 m
+  live 51165 moving samples, 10 switches, 0 abrupt, 0 jumps >25%, peak 0.0493, step 0 m
+  Combined  437331/898560 water rays, 3623 majority views
+  228524 sea rays, 1230 mixed views, 428946 at best with one plane (98.08%)
+  prior 90.96% missed 191  support 91.42% missed 170  4x4 94.70% missed 82  family 92.24% missed 145  camera 92.95% missed 111  cosine 94.01% missed 72  live 94.81% missed 61
+
+Water reference with --extreme, movement and overall results
+assets/fjord.efh
+  prior 51369 moving samples, 35 switches, 8 abrupt, 34 jumps >25%, peak 0.993, step 26.5 m
+  live 51369 moving samples, 10 switches, 0 abrupt, 0 jumps >25%, peak 0.0489, step 0.02807 m
+assets/olden.efh
+  prior 51195 moving samples, 25 switches, 5 abrupt, 13 jumps >25%, peak 0.995, step 0 m
+  live 51195 moving samples, 11 switches, 0 abrupt, 0 jumps >25%, peak 0.185, step 0.4182 m
+assets/skye.efh
+  prior 51521 moving samples, 19 switches, 5 abrupt, 13 jumps >25%, peak 1, step 12.25 m
+  live 51521 moving samples, 9 switches, 0 abrupt, 0 jumps >25%, peak 0.0905, step 0.1911 m
+assets/tafjord.efh
+  prior 51238 moving samples, 34 switches, 4 abrupt, 11 jumps >25%, peak 1, step 0 m
+  live 51238 moving samples, 23 switches, 0 abrupt, 0 jumps >25%, peak 0.246, step 0.02143 m
+Aspect 0.5625
+  Combined  142054/314496 water rays, 1114 majority views
+  74893 sea rays, 284 mixed views, 139713 at best with one plane (98.35%)
+  prior 91.10% missed 50  support 91.66% missed 47  4x4 95.71% missed 22  family 92.00% missed 43  camera 92.73% missed 36  cosine 93.32% missed 31  live 94.10% missed 26
+Aspect 1.7778
+  Combined  133082/314496 water rays, 1021 majority views
+  72577 sea rays, 410 mixed views, 130371 at best with one plane (97.96%)
+  prior 90.66% missed 40  support 91.30% missed 36  4x4 95.31% missed 16  family 91.54% missed 33  camera 92.35% missed 26  cosine 92.98% missed 20  live 93.99% missed 18
+Aspect 3.2000
+  Combined  125118/314496 water rays, 976 majority views
+  69505 sea rays, 427 mixed views, 122676 at best with one plane (98.05%)
+  prior 90.25% missed 40  support 90.95% missed 37  4x4 95.59% missed 13  family 91.15% missed 31  camera 92.02% missed 25  cosine 92.66% missed 19  live 93.79% missed 15
+
+Selector elapsed times in ns on logical CPU 14, GCC -O3 -ffp-contract=off
+Equal-height disconnected lakes, weights 0 / 1
+assets/fjord.efh
+  prior wall ns/call n=4608 p50 330 p95 691 p99 811
+  support wall ns/call n=4608 p50 341 p95 711 p99 842
+  4x4 wall ns/call n=4608 p50 2955 p95 6462 p99 9939
+  family wall ns/call n=4608 p50 731 p95 1433 p99 1663
+  camera wall ns/call n=4608 p50 802 p95 1563 p99 1824
+  cosine wall ns/call n=4608 p50 802 p95 1593 p99 1823
+  live wall ns/call n=4608 p50 381 p95 822 p99 1082
+  sum 7289046.430358540
+assets/olden.efh
+  prior wall ns/call n=4608 p50 511 p95 852 p99 1042
+  support wall ns/call n=4608 p50 551 p95 901 p99 1103
+  4x4 wall ns/call n=4608 p50 2875 p95 5560 p99 11241
+  family wall ns/call n=4608 p50 1152 p95 1854 p99 2274
+  camera wall ns/call n=4608 p50 1213 p95 2013 p99 2484
+  cosine wall ns/call n=4608 p50 1273 p95 2044 p99 2405
+  live wall ns/call n=4608 p50 481 p95 1062 p99 1583
+  sum 8808625.377179494
+assets/skye.efh
+  prior wall ns/call n=4608 p50 200 p95 321 p99 401
+  support wall ns/call n=4608 p50 221 p95 351 p99 441
+  4x4 wall ns/call n=4608 p50 1743 p95 3166 p99 3727
+  family wall ns/call n=4608 p50 440 p95 691 p99 832
+  camera wall ns/call n=4608 p50 471 p95 752 p99 892
+  cosine wall ns/call n=4608 p50 491 p95 771 p99 901
+  live wall ns/call n=4608 p50 200 p95 411 p99 561
+  sum 2073706.232769614
+assets/tafjord.efh
+  prior wall ns/call n=4608 p50 831 p95 1152 p99 1332
+  support wall ns/call n=4608 p50 881 p95 1212 p99 1423
+  4x4 wall ns/call n=4608 p50 3667 p95 6252 p99 11422
+  family wall ns/call n=4608 p50 1823 p95 2484 p99 2895
+  camera wall ns/call n=4608 p50 1943 p95 2675 p99 3136
+  cosine wall ns/call n=4608 p50 2053 p95 2755 p99 3226
+  live wall ns/call n=4608 p50 861 p95 1433 p99 1763
+  sum 24900314.317831658
+Six-tile proxy 562 bodies, 31472 bytes of metadata, sum 6907866.647039160
+  prior wall ns/call n=17280 p50 1533 p95 2385 p99 2645 p99.9 18144
+  live wall ns/call n=17280 p50 1062 p95 1733 p99 2134 p99.9 12744
+  2 / 3456 lists >8 entries, max 9 initially and 7 after pruning

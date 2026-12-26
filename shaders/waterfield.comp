@@ -1,0 +1,104 @@
+#version 460
+// Immutable bathymetry and wind exposure. One texel per 4 x 4 survey posts.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D heights;
+layout(binding=1) uniform sampler2D lakes;
+layout(binding=2,rgba8) uniform writeonly image2D coast;
+layout(push_constant) uniform Weather {vec4 breeze;};
+
+float heightAt(vec2 uv) {
+    return textureLod(heights,uv,0.).x*(65535./16.)-128.;
+}
+bool waterAt(vec2 uv) {
+    return heightAt(uv)<-.015625 || textureLod(lakes,uv,0.).x>.448;
+}
+vec2 bedProfile(vec2 uv,vec2 perMeter,bool wet,float level) {
+    const int count=12;
+    float sum=0.,depth=0.;
+    for(int i=0;i<count;i++) {
+        float a=(6.28318530718/count)*float(i);
+        vec2 delta=perMeter*vec2(cos(a),sin(a));
+        float low=0.,high=8.;
+        for(int j=0;j<(wet?8:4);j++){
+            if(waterAt(uv+high*delta)!=wet)break;
+            low=high;
+            high=1.65*high+8.;
+        }
+        if(high>(wet?800.:96.))continue;
+        // Refine the coastline on the same height and mask fields as the
+        // main pass. Signed distances on the dry side keep the shore sharp.
+        for(int j=0;j<4;j++) {
+            float mid=.5*(low+high);
+            if(waterAt(uv+mid*delta)==wet)low=mid;
+            else high=mid;
+        }
+        float d=.5*(low+high);
+        vec2 shore=uv+d*delta;
+        if(!wet)delta=-delta;
+        float z=wet?level:max(0.,heightAt(shore-delta*8.));
+        float s0=(heightAt(shore+delta*25.)-z)/25.;
+        float s1=(heightAt(shore+delta*60.)-z)/60.;
+        float s2=(heightAt(shore+delta*120.)-z)/120.;
+        float slope=clamp(.5*s0+.3*s1+.2*s2,.015,.94);
+        // For a plane with gradient g, d along a ray is D/cos(a) and
+        // the slope along that ray is g*cos(a). Their product is exact.
+        float w=8./d;
+        w*=w;
+        w*=w;
+        w*=w;
+        sum+=w;
+        depth+=w*d*slope;
+    }
+    // A clipped eighth cosine moment has angular mean 35/256. Twelve
+    // equally spaced directions integrate it exactly for a straight bank.
+    if(sum<=0.)return wet?vec2(512.,.35):vec2(-64.,.1);
+    float d=8.*sqrt(sqrt(sqrt((count*(35./256.))/sum)));
+    float slope=clamp(depth/(sum*d),.015,.94);
+    slope=mix(slope,.35,smoothstep(300.,512.,d));
+    return vec2(wet?min(d,512.):-min(d,64.),slope);
+}
+float windAt(vec2 uv,vec2 upwind,float level) {
+    const float radius[4]=float[4](470.,780.,1280.,1770.);
+    float shelter=0.;
+    for(int i=0;i<4;i++) {
+        float r=radius[i];
+        shelter=max(shelter,(heightAt(uv+upwind*r)-(level+10.))/(r+45.));
+    }
+    return 1.-.68*smoothstep(.03,.61,shelter);
+}
+float reach(vec2 uv,vec2 perMeter) {
+    // Upwind open-water distance, integrated over a directional spread.
+    float lengthSum=0.,weightSum=0.;
+    for(int i=-3;i<=3;i++) {
+        float a=.24*float(i),c=cos(a),s=sin(a);
+        vec2 upwind=-(mat2(c,s,-s,c)*breeze.xy)*perMeter;
+        float low=0.,high=24.;
+        for(int j=0;j<12;j++) {
+            if(high>=breeze.w || !waterAt(uv+upwind*high))break;
+            low=high;
+            high*=1.75;
+        }
+        if(high<breeze.w) {
+            for(int j=0;j<3;j++){
+                float mid=.5*(high+low);
+                if(waterAt(uv+upwind*mid))low=mid;
+                else high=mid;
+            }
+        }
+        weightSum+=c*c;
+        lengthSum+=c*c*min(high,breeze.w);
+    }
+    return sqrt(lengthSum/(weightSum*breeze.w));
+}
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(pixel,imageSize(coast))))return;
+    vec2 uv=(vec2(pixel)+.5)/imageSize(coast);
+    vec2 perMeter=.1/textureSize(heights,0);
+    float level=max(0.,heightAt(uv));
+    bool wet=waterAt(uv);
+    vec2 bed=bedProfile(uv,perMeter,wet,level);
+    float wind=windAt(uv,-breeze.xy*perMeter,level);
+    float fetch=wet?reach(uv,perMeter):0.;
+    imageStore(coast,pixel,vec4(sqrt(64.+bed.x)/24.,sqrt(bed.y),wind,fetch));
+}

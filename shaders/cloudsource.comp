@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define CLOUD_SOURCE_BINDING 1
+#include "cloudsource.glsl"
+layout(local_size_x=128) in;
+layout(binding=0,std430) buffer Cases { vec4 probes[]; };
+void main(){
+    int k=int(gl_GlobalInvocationID.x);
+    vec3 q=probes[k].xyz;
+    vec2 uv=cloudCoord(q.xy);
+    float v=cloudAngle(q.z);
+    vec2 result=cloudSource(uv,v);
+    probes[k]=vec4(result,uv);
+}

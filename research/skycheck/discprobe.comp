@@ -1,0 +1,48 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) writeonly buffer Data { vec4 results[]; };
+layout(push_constant) uniform Test { float width; };
+shared vec4 sums[64];
+// Positive, finite input below 65504. Manually decode the packed bits so
+// the compiler cannot fold a consecutive pack/unpack into an identity.
+float roundHalf(float x) {
+    uint h=packHalf2x16(vec2(x,0)) & 65535u;
+    if(h<1024u)return float(h)*exp2(-24.);
+    return uintBitsToFloat((h+112u*1024u)<<13);
+}
+void main(){
+    int idx=int(gl_WorkGroupID.x);
+    vec2 shift=vec2((idx%9)-4,((idx/9)%9)-4);
+    const float positions[3]=float[3](0.,.5,.9);
+    float lateral=positions[idx/81];
+    vec3 centre=vec3(lateral,1.,lateral*.4);
+    vec3 sun=normalize(centre+vec3(shift.x,0.,shift.y)*(2.*width/9.));
+    Lens lens=Lens(vec4(1,0,0,1),vec4(0,1,0,.1),vec4(0,0,1,1),vec4(0));
+    vec4 sum=vec4(0.);
+    int span=int(ceil(1.75*sunRadius/width))+5;
+    for(int y=int(gl_LocalInvocationID.y)-span;y<=span;y+=8){
+        for(int x=int(gl_LocalInvocationID.x)-span;x<=span;x+=8){
+            vec3 ray=normalize(centre+vec3(float(x),0.,float(y))*(2.*width));
+            vec3 q=ray-sun;
+            float chord2=dot(q,q);
+            float weight=4.*width*width*ray.y*ray.y*ray.y*dot(ray,sun);
+            float legacy=(1.-smoothstep(sunRadius-width,sunRadius+width,sqrt(chord2)))/
+                         (pi*sunRadius*sunRadius);
+            float cheap=radialDisc(chord2,width);
+            float geometric=pixelDisc(ray,sun,lens,width,chord2);
+            float hdr=roundHalf(geometric);
+            sum+=weight*vec4(legacy,cheap,geometric,hdr);
+        }
+    }
+    int lane=int(gl_LocalInvocationIndex);
+    sums[lane]=sum;
+    for(int s=32;s>0;s/=2) {
+        barrier();
+        if(lane<s)sums[lane]+=sums[lane+s];
+    }
+    if(lane==0)results[idx]=sums[0];
+}

@@ -1,0 +1,251 @@
+#include "optics.hpp"
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include <exception>
+
+using namespace fly;
+
+int main() try {
+    Gpu gpu;
+    gpu.open();
+    // Odd dimensions exercise workgroup and texture boundaries.
+    constexpr int w = 143, h = 79;
+    constexpr VkExtent2D size{w, h};
+    Image hdr, final;
+    hdr.create(gpu, size, VK_FORMAT_R16G16B16A16_SFLOAT,
+               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    final.create(gpu, size, VK_FORMAT_R8G8B8A8_UNORM,
+                 VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    Buffer input, copy;
+    input.create(gpu, w * h * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+    copy.create(gpu, w * h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    Optics optics;
+    optics.create(gpu, hdr, final);
+    auto resolve = [&]() {
+        auto cmd = gpu.begin();
+        hdr.transition(cmd, copyTo);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {w, h, 1};
+        vkCmdCopyBufferToImage(cmd, input.handle, hdr.handle, copyTo.layout, 1, &region);
+        hdr.transition(cmd, sampled);
+        final.transition(cmd, storeOnly);
+        // Repeated frame slot zero is intentional. History follows submission order.
+        optics.draw(cmd, 0);
+        final.readback(cmd, copy);
+        gpu.finish(cmd);
+        return static_cast<const unsigned char *>(copy.ptr);
+    };
+
+    auto render = [&](int frame, double offset, bool moving, bool reset) {
+        if (reset) {
+            optics.sampling.reset();
+        }
+        Camera camera;
+        double focal = .5 * h / std::tan(camera.verticalFov * .5);
+        AirView craft{moving, false, {offset * 20 / focal, 20., 0.}};
+        auto pose = optics.sampling.advance(size, camera, craft, {}, frame / 180.);
+        auto dst = static_cast<_Float16 *>(input.ptr);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                double u = x + .5 + .5 * w * pose.offsetX - w * .5;
+                double v = y + .5 + .5 * h * pose.offsetY - h * .5;
+                bool surface = moving ? std::abs(u - offset) < 8 && std::abs(v) < 18 : u > .253 * v;
+                float depth = surface ? (moving ? -20 : 20) : 130;
+                float light = surface ? .11f : .0025f;
+                for (int j = 0; j < 3; j++) {
+                    *dst++ = _Float16(light);
+                }
+                *dst++ = _Float16(depth);
+            }
+        }
+        return resolve();
+    };
+    auto first = render(0, 0, false, true);
+    std::array<unsigned char, w * h * 4> cold;
+    std::memcpy(cold.data(), first, cold.size());
+    const int low = first[0], high = first[(w - 1) * 4];
+    if (high - low < 90) {
+        return 1;
+    }
+    int partial = 0;
+    for (int frame = 1; frame <= 24; frame++) {
+        auto data = render(frame, 0, false, false);
+        for (int i = 0; i < w * h; i++, data += 4) {
+            if (data[3] != 255 || data[0] < low - 2 || data[0] > high + 2) {
+                return 2;
+            }
+            if (frame > 16 && data[0] > low + 5 && data[0] < high - 5) {
+                partial++;
+            }
+        }
+    }
+    int trail = 0;
+    for (int frame = 0; frame < 24; frame++) {
+        double offset = (frame - 12) * 4.25;
+        auto data = render(frame, offset, true, false);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++, data += 4) {
+                if (std::abs(x + .5 - w * .5 - offset) > 10 || std::abs(y + .5 - h * .5) > 20) {
+                    trail = std::max(trail, std::abs(int(data[0]) - low));
+                }
+            }
+        }
+    }
+    if (std::memcmp(render(0, 0, false, true), cold.data(), cold.size())) {
+        return 3;
+    }
+    // A centred analytic sample must not spread into adjacent pixels.
+    // Move one prefiltered vertical rigging strand a pixel per frame.
+    auto signal = static_cast<_Float16 *>(input.ptr);
+    auto strand = [&](int frame) {
+        optics.sampling.advance(size, {}, {}, {}, frame / 120.);
+        for (int i = 0; i < w * h; ++i) {
+            bool hit = !frame || i % w == w / 2 - 8 + frame;
+            _Float16 light = _Float16(hit ? .045f : .0025f);
+            signal[4 * i] = signal[4 * i + 1] = signal[4 * i + 2] = light;
+            signal[4 * i + 3] = _Float16(hit ? 0 : 130);
+        }
+        return resolve();
+    };
+    optics.reset();
+    std::memcpy(cold.data(), strand(0), cold.size());
+    int spill = 0;
+    for (int frame = 1; frame <= 16; ++frame) {
+        auto output = strand(frame);
+        for (int i = 0; i < w * h; ++i) {
+            int measured = output[4 * i];
+            if (i % w == w / 2 - 8 + frame) {
+                if (measured != cold[4 * i]) {
+                    return 11;
+                }
+            } else {
+                spill = std::max(spill, std::abs(measured - low));
+            }
+        }
+    }
+    printf("Analytic strand, centre unchanged and peak spill %d/255\n", spill);
+    if (spill > 1) {
+        return 12;
+    }
+    // Single-frame transfer over primaries, signed out-of-gamut inputs and
+    // scene-linear exposure brackets. Compare the GPU's analytical slope
+    // with an independent pair of double-precision endpoint evaluations.
+    optics.reset();
+    optics.sampling.advance(size, {}, {}, {.exposure = 1}, 0.);
+    constexpr V3 colours[] = {{1, 1, 1},     {1, 0, 0},      {0, 1, 0},       {0, 0, 1},
+                              {.8, .5, .3},  {.35, .8, .2},  {.21, .33, .79}, {-.07, .72, 1.},
+                              {1, .1, -.28}, {-.2, -.1, -.6}};
+    for (int i = 0; i < w * h; ++i) {
+        V3 rgb = colours[i % std::size(colours)] * std::exp2(-14. + 28. * i / (w * h));
+        signal[4 * i] = _Float16(rgb.x);
+        signal[4 * i + 1] = _Float16(rgb.y);
+        signal[4 * i + 2] = _Float16(rgb.z);
+        signal[4 * i + 3] = _Float16(10);
+    }
+    auto shown = resolve();
+    double error = 0;
+    for (int i = 0; i < w * h; ++i) {
+        V3 x{signal[4 * i], signal[4 * i + 1], signal[4 * i + 2]};
+        double sensor[] = {dot(x, {.6787649647, .1722751552, .1489598801}),
+                           dot(x, {.1381599687, .6914825815, .1703574498}),
+                           dot(x, {.0617154255, .2329016026, .7053829719})};
+        auto [lo, hi] = std::minmax_element(sensor, sensor + 3);
+        auto evaluate = [](double z) {
+            double q = std::max(0., z);
+            double f = q * (q + .0335);
+            return f / (f + .0335 + .18 / .82);
+        };
+        auto interp = [&](double value) {
+            if (*hi - *lo < 1e-10) {
+                return evaluate(value);
+            }
+            double weight = (value - *lo) / (*hi - *lo);
+            double secant = std::lerp(evaluate(*lo), evaluate(*hi), weight);
+            if (*hi <= 0.) {
+                return 0.;
+            }
+            double ratio = evaluate(*hi) / *hi;
+            double slope = (evaluate(*hi) - evaluate(*lo)) / (*hi - *lo);
+            return slope > ratio ? std::lerp(secant, value * ratio, .8) : secant;
+        };
+        double out[] = {interp(x.x), interp(x.y), interp(x.z)};
+        auto [min, max] = std::minmax_element(out, out + 3);
+        double foot = std::min(0., *min);
+        double peak = std::max(1., *max);
+        for (int k = 0; k < 3; ++k) {
+            double y = (out[k] - foot) / (peak - foot);
+            double code = 255 * (y < .0031308 ? 12.92 * y : 1.055 * std::pow(y, 1. / 2.4) - .055);
+            double diff = std::abs(shown[i * 4 + k] - code);
+            error = std::max(error, diff);
+        }
+    }
+    printf("Camera response, %d RGB samples over 28 stops, max dithered error %.4f/255\n", w * h,
+           error);
+    if (error > 1.01) {
+        return 10;
+    }
+    // Uniform targets exactly three stops apart from the grey corresponding
+    // to the horizontal irradiance. Read through both independent frame slots.
+    SkyFrame source{};
+    source.sun.z = 1;
+    source.direct = pack({.3125, .3125, .3125});
+    Sensor camera{.automatic = true};
+    auto expose = [&](unsigned index, float value) {
+        auto slot = index % framesInFlight;
+        double time = index / 60.;
+        optics.sampling.advance(size, {}, {}, {}, time);
+        optics.expose(slot, source, camera, time);
+        if (source.lens.offset.z != float(optics.exposure.shutter) ||
+            source.ambient.w != optics.sampling.data.filter.w) {
+            return -1.;
+        }
+        auto cmd = gpu.begin();
+        hdr.transition(cmd, copyTo);
+        VkClearColorValue light{{value, value, value, 40}};
+        vkCmdClearColorImage(cmd, hdr.handle, copyTo.layout, &light, 1, &hdr.range);
+        hdr.transition(cmd, sampled);
+        if (!optics.measure(cmd, slot)) {
+            return -1.;
+        }
+        gpu.finish(cmd);
+        return optics.exposure.gain;
+    };
+    optics.sampling.reset();
+    double gain = expose(0, .015625f);
+    if (gain <= 0 || expose(1, .015625f) != gain) {
+        return 6;
+    }
+    for (unsigned i = 2; i < 10; ++i) {
+        if (std::abs(expose(i, .015625f) - gain) > 1e-8) {
+            return 7;
+        }
+    }
+    double darkest = 0, brightest = 0;
+    for (unsigned i = 10; i < 80; ++i) {
+        darkest = expose(i, .001953125f);
+    }
+    for (unsigned i = 80; i < 170; ++i) {
+        brightest = expose(i, .125f);
+    }
+    double lift = std::log2(darkest / gain), trim = std::log2(brightest / gain);
+    double expected = 3. - std::exp(2. - 2. * (70 - framesInFlight) / 60);
+    if (std::abs(lift - expected) > 1e-5 || trim > -.70 || trim < -.74 ||
+        !std::isfinite(lift + trim)) {
+        return 8;
+    }
+    optics.sampling.reset();
+    if (std::abs(expose(170, .125f) - gain) > 1e-8) {
+        return 9;
+    }
+    printf("Asynchronous metering, shadow +%.5f, bright %.5f EV, reset matches\n", lift, trim);
+    printf("Temporal resolve, %d partial edge pixels over 8 phases and %d/255 worst trail outside "
+           "a moving silhouette\n",
+           partial, trail);
+    return partial > h * 4 && trail <= 2 ? 0 : 4;
+} catch (const std::exception &error) {
+
+    fprintf(stderr, "%s\n", error.what());
+    return 5;
+}

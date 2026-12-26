@@ -1,0 +1,141 @@
+# Westland Wyvern S.4
+
+This is an original free-flight game aircraft. Physical dimensions and selected operating points come from published references. The detailed contours, paint wear, coefficients and stability aids are game approximations. No aircraft mesh, artwork or behaviour from another game is used. Do not use the game as flight instruction or performance data.
+
+## 1. Which airframe?
+
+[British Aircraft’s S.4 data](https://www.britishaircraft.co.uk/aircraft/westland/wyvern/566/) and [Dynavector’s historical notes](https://www.dynavector.co.jp/airmodel/english/e_s_4.html) agree on the span, overall length, loaded weight and sea-level maximum speed. The surviving museum TF.1 has a different nose and powerplant. The model uses the production turboprop. The [photographs, section drawing and three-view collected on Maquettes-Missiles](https://maquettes-missiles.blogspot.com/2017/03/le-westland-wyvern.html) inform the silhouette. Model coordinates are in metres from a datum near the wing, positive right, forward and up.
+
+| Quantity | Value used | Interpretation |
+|---|---:|---|
+| Wingspan | 13.4112 m | 44 ft |
+| Length | 12.8778 m | 42 ft 3 in |
+| Planform | 32.98058 m² | 355 ft² |
+| Mass | 9,616.16 kg | 21,200 lb using the SI conversion |
+| Propeller diameter | 3.9624 m | 13 ft for each of two coaxial four-blade rotors |
+| Sea-level speed | 171.216 m/s | Calibration target of 383 mph |
+| Clean stall | 59.16 m/s | Approx. 115 knots, flaps up, loaded |
+
+The [Pilot's Notes, A.P. 4272C-P.N., Part III](https://www.scribd.com/document/649634498/Westland-Wyvern-Pilot-s-Manual) provide a useful clean stall constraint. The scanned table has imperfect OCR. The game treats the value as approximate and neglects instrument error and position correction.
+
+## 2. Can the surface and flight model agree on a wing?
+
+The initial loft interpolates cross-sections with shape-preserving Hermite slopes, following the [PCHIP method](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html). Each wing station uses a modified [NACA four-digit thickness distribution](https://www.pdas.com/naca456thick4.html) with the final coefficient changed for closure, parabolic camber, incidence and twist. This is a geometric fit. The exact S.4 airfoil and distributed washout remain unverified.
+
+Thin-airfoil theory integrates the mean-line slope under the substitution x/c = (1 − cos θ)/2. With the loft’s 4m x(1−x) camber law, the local zero-lift offset is −2m radians relative to the chord. See [Georgia Tech’s derivation](https://sankar.gatech.edu/sites/default/files/Thin_Airfoil_Theory.pdf). Integrating the incidence and camber offsets with local chord weights gives −3.58689° relative to the fuselage. This measurement is independent of the simulation constant, and `tests/foil.cpp` will fail if the two drift apart. The same quadrature gives 32.97628 m², within 0.014% of the target.
+
+The attached curve uses finite-wing lift slope 4.34965/rad, fitted efficiency 0.825 and [induced drag proportional to lift squared](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-coefficient/). The zero-lift drag 0.02938501 closes the full-power balance at 383 mph. Static peak lift 1.3337 sets the 115 knot stall. Both points are fits. In reverse flow the separated force depends on actual wind direction so both sides of ±π join continuously. The lag of 4.24 mean-chord transit times follows [Ayancik and Mulleners on dynamic stall](https://www.cambridge.org/core/journals/journal-of-fluid-mechanics/article/all-you-need-is-time-to-generalise-the-gomankhrabrov-dynamic-stall-model/5DAFFF508F0811B159C53499531D1BDB). Here it drives one aggregate separation fraction. A linear-in-time target cuts hysteresis integral error from 0.001506 to 0.0000225 in the 65 m/s sinusoidal test. The energy-preserving lift rotation, moving-frame rates and separated-flow solver build on [the initial engine studies](../engine/README.md). Their earlier fictional glider numbers do not describe the S.4.
+
+## 3. How does thrust build?
+
+[The NACA altitude tests of an early Python, RM E51I14](https://ntrs.nasa.gov/citations/19930086856), describe the annular inlet, axial compressor, annular arrangement of eleven combustion chambers, planetary reduction, coaxial rotors and governor. The production [S.4 Pilot's Notes, Part I §§8–9](https://www.scribd.com/document/646343033/Wyvern-s4-Small) describe a different operating schedule. The game holds 7,800 engine rpm in flight and transitions to 8,000 at maximum power. The propeller shaft reduction of 6.5 is an estimate. Flight idle in glide mode gives zero net thrust while maintaining governed rotation. There is no shutdown or feather command.
+
+Dynavector gives 3,670 shaft hp and 1,180 lbf residual jet thrust. A single [actuator disk](https://www.nasa.gov/aeronautics/aeronautics-stem/bga/propeller-analysis/) represents the pair since both sweep the same area. Delivered power includes an assumed factor of 0.84 and a density lapse. At airspeed v, induced velocity u satisfies P = 2ρA u(v+u)². Disk thrust is 2ρA u(v+u). Adding residual thrust as a separate term avoids counting the jet twice. This model stays finite at rest. The inverse solves directly for u from the sum of jet and disk thrust, then recovers fractional power for the trim controller. The first-order power response uses 1.1 s increasing and 0.55 s decreasing time constants. The useful check on the transient is the order of magnitude of the NACA acceleration tests. These constants, pitch schedule and throttle mapping are estimates.
+
+The computed static thrust is 59.50 kN. Over 474,390 density, speed and power combinations the worst fractional work residual is 3.6 × 10⁻¹⁵, thrust balance residual 2 × 10⁻¹¹ N, and inverse error 2.4 × 10⁻¹⁵. A full-power run from 125 m/s reaches 99% power in 4.46 s and 171.203 m/s after 300 s at sea level. Wrapped prop phase integrates trapezoidal RPM. Accumulated error against unwrapped turns is below 10⁻⁷ turn across that run.
+
+## 4. What does neutral stick mean?
+
+Powered trim holds 125 m/s when energy permits, with a throttle override and airbrakes. The assisted controller transports the last commanded flight path through bank and power changes. It releases that correction under direct pitch command, near vertical, during glide and when slow. This removes a measured 0.78 m/s persistent sink after a 600 ms bank input while preserving climb and dive control. A separate level command recovers toward wings level. Full stick can enter separated flow and neutral unloads the wing when dynamic pressure falls. Pitch, yaw and roll are assisted rate commands. There is no measured inertia tensor or certification of the moment derivatives, and no modelling of engine failure, structural damage or exact compressibility limits.
+
+For glide the optimum speed drops as density rises. Including dV/dt ≈ V² sin(γ)/(2H), with an approximate 10 km density scale height, reduced the final speed error after 160 s descending from 3,500 m from over 1 m/s to 0.03 m/s. A separate energy test checks every tick in that descent.
+
+| Probe | Result on the development machine |
+|---|---|
+| 240 Hz steady circles at +30°, −45°, +60°, −120° | Under 1 mm path error for each run |
+| Full roll input | 52.4°/s at 83 ms, 60.34° bank from a 600 ms tap, 0.94 m total settled height loss |
+| Glide | 95.42 m/s vs local optimum 95.39, sink 8.27 m/s, L/D 10.966 |
+| Stall and recovery | 56.9% separation at 18.68° incidence, below 0.01% after 16 s under level assist |
+| Loop from 171 m/s | Full inversion, 816 m gain at the top, 0.009 m/s residual climb after recovery |
+| 60 s gust replay | Identical position, velocity, orientation, engine power and phase at 37 and 239 presentation Hz |
+| Simulation CPU | About 0.7–1.7 µs/tick including scripted inputs on logical CPU 15, with competing jobs |
+
+The 240 Hz solver follows a prescribed wind vector. A full spatial flow solution, independently moving control linkages and pilot workload are outside these tests.
+
+## 5. Reproduce the checks
+
+```sh
+make BUILD=build-plane build-plane/{wing,separation,controls,rates,trim,turn,forces,propulsion,handling,foil,loft,wyvern}.ok
+```
+
+All figures describe deterministic in-game tests or local timings. Absolute flight measurements require real data at matched weight, temperature and configuration.
+
+## 6. Do the two aircraft draws fetch over PCIe?
+
+The initial model had 31,368 vertices and 54,986 non-degenerate triangles. Both self-shadow and colour read from mapped, host-cached buffers. For immutable data the [Vulkan allocation guide](https://github.com/KhronosGroup/Vulkan-Guide/blob/main/chapters/memory_allocation.adoc) recommends staging on discrete devices. The aircraft now shares one device-local allocation between a storage range and a trailing index range. One startup transfer and a [transfer-to-index/vertex-shader read dependency](https://docs.vulkan.org/guide/latest/synchronization_examples.html) cover both passes. Per-frame animation stays in push constants and vertex transforms. A byte comparison found identical PNGs before and after the change. The original metal shader follows the [Filament material model](https://google.github.io/filament/main/filament.html) for GGX with height-correlated Smith visibility and Schlick Fresnel, with simplified sky and ground radiance.
+
+| Original geometry, 1920 × 1080 chase, RTX 4060 Laptop | Median shadow | Median colour | Sum of medians |
+|---|---:|---:|---:|
+| Host-cached | 0.1925 ms | 0.2273 ms | 0.4198 ms |
+| Device-local | 0.0272 ms | 0.0543 ms | 0.0815 ms |
+
+130 frames after 40 warmups, GPU timestamps via `build-plane/wyvern-shot /tmp/chase.png chase 1 130`. The stage figures include transitions. These are measurements of the first hull, before detailing. The new path also passed Vulkan validation on the Radeon 780M. Terrain in every game capture is adapted from [© Kartverket under CC BY 4.0](../../assets/SOURCES.md).
+
+## 7. Which visible features distinguish the S.4?
+
+The [formation photograph](https://i.pinimg.com/originals/06/25/93/0625935f5c374f888200f94e2defb7dc.jpg) has no reliable photographer credit in the mirror. The livery study uses the 813 NAS aircraft coded 272, serial VZ749. [The Air-Britain and Aeroplane photographs indexed here](https://aviadejavu.ru/Site/Crafts/Craft20546.htm) identify the airframe. It wore several schemes. The chosen treatment follows the photographed formation with its simple tail, white spinner nose, dark rear rotor and large aft Royal Navy legend. Dimensions of details are estimates from several oblique photographs and the 1997 Mike Badrocke cutaway reproduced in the [Air International scan](https://aviadejavu.ru/Site/Arts/Art62350.htm). Livery and geometry are drawn in code, with no external artwork or photographs in the renderer.
+
+The [BS 381C digital chart](https://www.clubhyper.com/images/Digital%20BS381C%20Colour%20Chart.pdf) supplies the initial reflectance colour estimates. Its sRGB values for 640 Extra Dark Sea Grey and 210 Sky are converted to linear RGB. They are approximations to chart swatches. The [Type D roundel reference](https://www.ipmsottawa.com/files/RAF_Roundels_1939-1945.pdf) gives the post-war concentric 1, 2 and 3 diameter proportions. The airframe’s dorsal paint boundary follows an elliptical-height chart on the loft so it narrows continuously with the rear fuselage. The two Python outlets use conformal fairings, full rolled metal lips and recessed darkened ducts. The underlying body remains closed behind them, approximating the depth of the pipe. An initially visible singularity at the centre of each cap exposed a scale-dependent fallback in the mesh derivative normal. Dividing by the derivative step before testing singularity fixed the general case. A 3 m to 3 mm ellipsoid test now checks the analytic surface normals at all three scales with a minimum dot product of 0.99999997.
+
+## 8. Can one lettering representation work on a distant wing and inside the cockpit?
+
+The reference [carrier-deck photograph of 270](https://i.postimg.cc/CMW05D7k/2--RARE--Original--Royal--Navy--Photo--Westland--Wyvern.jpg) shows angular black aircraft figures, while the [folded-wing photographs](https://i.postimg.cc/Vs3qH0kP/2-RARE-Original-Royal-Navy-Photo-Westland-Wyvern.jpg) locate serials relative to the roundel. A single procedural alphabet supports these markings and small instrument labels. [Green’s distance field method](https://advances.realtimerendering.com/s2007/Green-Improved_Alpha-Tested_Magnification_for_Vector_Textures_and_Special_Effects%28Siggraph07%20Course%20Notes%29.pdf), [Chlumský et al. on multi-channel corners](https://onlinelibrary.wiley.com/doi/10.1111/cgf.13265) and [Lengyel's recent Slug retrospective](https://terathon.com/blog/decade-slug.html) motivate separate treatment of outline quality and footprint. Here all glyphs share a simple centreline representation. One byte encodes unsigned distance to that centreline. Three further bytes store coverages for three pen widths. The close view thresholds distance with pixel-scale filtering, and the distant view interpolates preintegrated area. Both come from one trilinear texture operation. This choice trades exact sharp mitres and arbitrary curves for predictable fetch and shader cost on small engraved or stencilled characters.
+
+The four 512² through 64² RGBA8 levels total 1,392,640 bytes. Generation measured 3.41 ms once on the CPU. Per-tile mean normal-weight coverage deviated by at most 0.00086 across the chain, and the three weights remain monotonically ordered at every texel. `tests/lettering.cpp` also rejects missing digits, capitals or contaminated blank space.
+
+## 9. Where could a camera physically sit?
+
+The following are proposed camera placements relative to the actual model, in body metres. No historical S.4 camera installation is implied. The aircraft axes are right, forward and up. [The photographed folded aircraft](https://commons.wikimedia.org/wiki/File:Westland_Wyvern_S.4_VZ765_%27181%27_Stretton_25.06.55_edited-2.jpg) and cutaway show why a fin, an outboard wing skin and the cockpit have very different near-field occluders. `tests/mounts.cpp` evaluates the closest point of every mesh triangle, tests that even the far corner of a 92° × 60.44° near plane fits, and traces the centre ray against opaque surfaces excluding spinning blades. The camera moves rigidly with the airframe. These are geometric sightlines. No claim is made for structural feasibility or airworthiness.
+
+| View | Local position, m | Yaw / pitch | Near | Closest surface, 110,937-vertex build |
+|---|---|---|---:|---:|
+| Fin | 0, −5.75, 3.404 | 0° / −12° | 45 mm | 138 mm |
+| Port | −5.88, 0.18, 0.035 | 90° / 8° | 35 mm | 243 mm |
+| Cockpit | 0, −0.17, 1.52 | 0° / −6.5° | 35 mm | 67 mm |
+
+Run `build-plane/wyvern-shot /tmp/fin.png fin`, or substitute `port`, `eye`, `portrait`, `profile`, `formation`, `mark`, `pipe`, `fold`, `pilot`, `plan`, `belly`, `tail`, `inside` or `gauges`. The 719 × 1280 portrait aims to reproduce the viewing angle of the supplied glider photograph with an actual Wyvern nose and canopy. The optional scale, timed frame count, world position, orientation and sun heading/elevation are positional arguments in that order. The views exercise the regular renderer. No screenshot is sampled as game content.
+
+
+## 10. Building rigid, closed flying controls
+
+The [production Pilot’s Notes, A.P. 4272C-P.N. §§19, 22 and 26–28](https://scottbouch.com/rtfm/uk/sequential/ap/4272/c/pn/ed2/ap4272c-pn-ed2-p1.pdf#page=8) describe torsion-bar spring tabs, two outer flap panels and a later additional pair of brake panels on the inner wing. [Badrocke’s cutaway](https://aviadejavu.ru/Site/Arts/Art62350.htm) items 43–49, 99–110 and 140–149 show the relationship between the split brake and the landing flap. This early VZ749 model deploys the lower half of each outer brake with the upper plate. The later additional inner installation is omitted. The game has no separate landing configuration.
+
+[OpenVSP’s 2026 detached conformals](https://groups.google.com/g/openvsp/c/u8fO3PhP_LQ) and [Bogatyrev’s control surface study](https://www.icas.org/icas_archive/ICAS2020/data/papers/ICAS2020_0784_paper.pdf) suggest keeping the neutral aerofoil source and hinge transform separate. Each interval of the analytic wing, fin or stabilizer has a common profile at the shared boundary. Ahead of a pin the stationary skin ends in a concave shroud. Behind it the moving skin has a round nose and two closing ribs. A cap fan uses the exact diameter of each rib to avoid T junctions. The moving surface is a closed mesh even at zero incidence. Sky visibility rotates with the control. For the split brake the [aircraft lighting study](../aircraftlight/) also bakes the open state because its internal surfaces are occluded when stowed.
+
+Estimated stops, in degrees, are aileron 23 up and 16 down, elevator 24 up and 19 down, rudder ±28, brake upper 97 and lower 63. Stops, span cuts and shroud clearances are visual estimates. These angles have no status as rigging data. The game’s load and rate model determines the aerodynamic response. No hinge torques are solved.
+
+`engine/hinges.inc` supplies the exact same stations to the C++ shell and the GLSL rigid transforms in both the depth and colour passes. Bind-pose material coordinates stay attached. At 10 µm vertex welding tolerance, `tests/hinges.cpp` found 0 unmatched or multiply traversed edges on the 5,004 triangles in the nine shells. Edge length residual in the double precision motion test was 1.33 × 10⁻¹⁵ m. The largest displacement was 0.688 m on the upper brake. Exercise these native camera views with `brakes`, `airfoil`, and `controls`. Four optional numbers after the sun angles override pitch, roll, yaw and brake command.
+
+## 11. What happens when the pilot takes over?
+
+The [handling study](../handling/) isolated a sign reversal when applying full pitch while rolling past knife-edge. A bank-dependent neutral load is still useful at centre stick. Full deflection now interpolates toward the same +5.5 or −3 g command in all attitudes. This is a controller limit. Actual load still depends on speed and separated flow. The level command requests movement through the same damped stick as the pilot, exposing actual control motion to the cockpit and external views. The gain 4ω/27 comes from the repeated root of s(s + ω)² + kω² after compensating the rate lag. With ω = 48 rad/s the 60° bank recovery at 125 m/s reduced the measured peak roll acceleration from 2,955 to 874°/s². Recovery consequently takes longer from low-speed inverted flight.
+
+The power lever indicates the commanded fraction before engine lag. It follows pilot input and cruise trim. At a 200 ms control step the measured lever fraction was 0.846 with shaft output still 0.079. An explicit glide and zero boost seats the closing spring at its indicated 1% detent. Without this, a positive residual as small as a subnormal double kept best-glide trim disabled. The pressure-based dial reading uses the [subsonic pitot-static relations in NACA TN 1605](https://ntrs.nasa.gov/api/citations/19930082253/downloads/19930082253.pdf#page=9) and the existing atmosphere. An unavailable radio-height reading has a separate flag and cannot be mistaken for sea level.
+
+## 12. What changed after fitting real silhouettes?
+
+The [independent survey](../fuselagefit/) projected the mesh into several historical photographs. The 21 held-out fin and deck cuts on VZ749, VZ751 and VW870 improved from 8.54 to 3.19 pixels RMS with a lower aft crown and a taller fin. The crown correction ends ahead of the sliding hood. Fin height is now 3.275 m above the local datum. The [empennage study](../empennage/) separately matched the [WN334 underside photograph](https://aviadejavu.ru/Images6/MY/MY96-11/11-2.jpg). Measured roundels differ above and below the wing. Fitted upper centre is |x| = 4.32 m, y = −0.111 m and radius 0.435 m. Lower centre is |x| = 4.76 m, y = 0.118 m and radius 0.396 m. Serial paint crosses the fold according to visible seams. These are multi-aircraft estimates, with differences between paint schemes and optical distortions.
+
+## 13. Surface gradients at different scales
+
+[Wang et al.](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf) give the double-reflection transport used by the elliptical tubing and canopy sweeps. This avoids arbitrary roll at near-straight samples. The [framing study](../framing/) subsequently replaced the bulging central optical pane with planar armour and a separate casing. Reprojection in a 63-ray centre field found no obstruction. The frame test also measured 0.101 µm maximum plane error after float conversion.
+
+The fuselage chart is longitudinal distance and a scaled local ellipse angle. Wing chart coordinates measure distance to each chord edge. Every seam carries a signed gap distance, position along the run, width and fastener spacing in metres. The code integrates the fractional width of narrow joints and transitions a distant fastener row to the area of its heads per metre. A Gaussian groove is differentiated after broadening with the pixel footprint. [Mikkelsen’s surface-gradient method](https://jcgt.org/published/0009/03/04/) converts the screen derivatives to tangent-plane slopes without storing an extra tangent field. Nearest-seam coordinates can jump at a Voronoi boundary, so each derivative is bounded against the original continuous chart. That removed diagonal highlights crossing otherwise blank panels. [Normal-map filtering research](https://www.jcgt.org/published/0010/02/02/paper-lowres.pdf) motivates separate treatment of resolved normal and unresolved roughness. The present bevel model remains an approximation. [Directional staining](../grime/), [service inscriptions](../stencil/), [lighting transfer](../aircraftlight/), [wing fold](../fold/), [intakes](../cooling/) and [airframe lights](../rigging/) have separate measurements.
+
+A combined 103,647-vertex, 154,213-triangle build before the new canopy and shutter pass measured the following GPU stages on the RTX 4060 Laptop at 1920 × 1080. The sample includes full cockpit geometry, directional visibility and moving surfaces. Figures use 40 warmups and 92 recorded frames at a fixed camera with advancing propeller phase.
+
+| Camera | Shadow median / p95 | Colour median / p95 | Sum of medians |
+|---|---:|---:|---:|
+| Chase | 0.0491 / 0.0518 ms | 0.1147 / 0.1167 ms | 0.1638 ms |
+| Inside | 0.0451 / 0.0483 ms | 0.3717 / 0.3768 ms | 0.4168 ms |
+
+The aircraft cost varies significantly with projected cockpit coverage. These numbers exclude the world, temporal reconstruction, post-processing and presentation.
+
+## 14. Recovering naval marking shapes
+
+The earlier generic line font had a diagonal 2 and round stroke ends. Both conflict with the [carrier-deck 270 close-up](https://i.postimg.cc/CMW05D7k/2--RARE--Original--Royal--Navy--Photo--Westland--Wyvern.jpg) and VZ749 formation view. Twelve original polygonal outlines now occupy unused punctuation cells in the same RGBA atlas. Their red channel stores signed distance to the outline. For each of the other channels, integrate the oriented area of every segment clipped to the texel’s y extent. The primitive of clamp(x, 0, 1) gives the exact remaining x contribution. This is a one-time straight-edge analogue of the coverage ideas used in [Vello](https://github.com/linebender/vello/blob/main/vello_shaders/shader/fine.wgsl). The new sheet still occupies 1,392,640 bytes and generated in 3.97 ms on one run.
+
+The [Vulkan sampling model](https://docs.vulkan.org/spec/latest/chapters/textures.html) linearly reconstructs each mip. With a uniform pixel, the projected covariance is JJᵀ/12. The convolution of a box-filtered mip texel with a linear tent has variance s²/4, averaged over texel phase. The filter chooses a mip scale from the smaller eigenvalue, interpolates in variance and places one, two or four symmetric samples along the larger eigenvector. The aspect ratio is capped at four. A sample near a cell edge may read the next glyph to preserve filtered area. Distant unresolved words converge toward their integrated ink occupancy. Fitting moments does not reproduce an exact parallelogram filter. This limited filter targets distant sloping fuselage labels with the same atlas as the close view.
+
+`make BUILD=build-plane build-plane/naval && tools/validate build-plane/naval` measures 110,592 sample locations at 3, 5, 8, 12, 22 and 44 pixels per character height, with three stretch ratios, five orientations and all three texts. The reference averages a 16 × 16 grid of finest-level outline samples per pixel. It measures filter error on the encoded shape, excluding inaccuracies in the drawing and distance field. The first anisotropic two-probe version improved RMS coverage error from 0.14263 to 0.05279 on the RTX 4060. Allowing four probes on elongated pixels reduced this to 0.03895. Recovering adjacent letters lowered the 3-pixel case’s mean bias from −0.01315 to −0.00113. With neighbouring ink included in both methods, final RMS fell from 0.14092 for maximum-coordinate-width filtering to 0.03734 for the covariance method. These are local comparisons against the project’s earlier filter.
+

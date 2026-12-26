@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(push_constant) uniform Test {
+    vec4 controls,rotors,origin;
+    uint count,offset;
+} craft;
+#include "cockpit_motion.glsl"
+struct Vertex {vec4 point;vec4 normal;vec4 param;};
+struct Result {vec4 point;vec4 normal;};
+layout(std430,binding=0) readonly buffer Mesh {Vertex vertices[];};
+layout(std430,binding=1) writeonly buffer Data {Result result[];};
+
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=craft.count)return;
+    Vertex v=vertices[i];
+    int part=int(v.param.z);
+    vec3 n=v.normal.xyz,p=v.point.xyz;
+    if(part!=0)cockpitMotion(part,p,n);
+    result[craft.offset+i]=Result(vec4(p,1.),vec4(n,0.));
+}

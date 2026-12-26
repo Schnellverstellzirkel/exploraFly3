@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Norwegian open roads and trails for ExploraFly3. Credits in README.md.
+set -euo pipefail
+cd "$(dirname "$0")"/../..
+mkdir -p .cache/lanes
+cd .cache/lanes
+fetch() {
+    local path="$1" url="$2"
+    if [[ ! -s "$path" ]]; then
+        curl --compressed -fsSL --retry 2 -H 'X-Client: ExploraFly3/scenery' \
+            --max-time 120 --max-filesize 30000000 "$url" -o "$path.part"
+        mv "$path.part" "$path"
+    fi
+}
+for place in 4651_Stryn 1525_Stranda; do
+    fetch "$place.zip" "https://nedlasting.geonorge.no/geonorge/Basisdata/N50Kartdata/SOSI/Basisdata_${place}_25832_N50Kartdata_SOSI.zip"
+    fetch "$place-nv.zip" "https://nedlasting.geonorge.no/geonorge/Samferdsel/NVDB-Vegnett/SOSI/Samferdsel_${place}_5973_NVDB-Vegnett_SOSI.zip"
+done
+
+url='https://nvdbapiles.atlas.vegvesen.no/vegobjekter/api/v4/vegobjekter/838?kommune=4651,1525&srid=5972&inkluder=egenskaper,geometri&antall=10000'
+start=''
+pages=()
+for ((page=0; page<16; page++)); do
+    file="widths$page.json"
+    pages+=("$file")
+    fetch "$file" "$url$start"
+    key=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["metadata"];print(d.get("neste",{}).get("start","") if d["returnert"] else "")' "$file")
+    [[ -z "$key" ]] && break
+    [[ "$key" =~ ^[0-9]+:[0-9]+$ ]]
+    start="&start=$key"
+done
+[[ -z "$key" ]]
+fetch bridges.json 'https://nvdbapiles.atlas.vegvesen.no/vegobjekter/api/v4/vegobjekter/60?kommune=4651,1525&srid=5972&inkluder=egenskaper,geometri&antall=1000'
+sha256sum 4651_Stryn*.zip 1525_Stranda*.zip "${pages[@]}" bridges.json

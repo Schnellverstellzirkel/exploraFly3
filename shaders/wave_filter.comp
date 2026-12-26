@@ -1,0 +1,30 @@
+#version 460
+layout(local_size_x=16,local_size_y=16) in;
+layout(binding=0,std430) readonly buffer Surface { vec4 surface[]; };
+layout(binding=1,rgba16f) uniform writeonly image2DArray base;
+layout(binding=2,rgba16f) uniform writeonly image2DArray halfSize;
+layout(binding=3,rgba16f) uniform writeonly image2DArray quarter;
+layout(binding=4,rgba16f) uniform writeonly image2DArray eighth;
+layout(binding=5,rgba16f) uniform writeonly image2DArray sixteenth;
+shared vec4 tile[256];
+
+void main(){
+    ivec3 p=ivec3(gl_GlobalInvocationID);
+    int i=int(gl_LocalInvocationIndex);
+    vec3 a=surface[(p.z*128+p.y)*128+p.x].xyz;
+    // Preserve the second moment. Variance lost to filtering enters
+    // the reflectance model once the corresponding waves go unresolved.
+    tile[i]=vec4(a,dot(a.yz,a.yz));
+    imageStore(base,p,tile[i]);
+    for(int s=1;s<=8;s*=2) {
+        barrier();
+        if(((p.x|p.y)&(2*s-1))!=0)continue;
+        vec4 v=.25*(tile[i]+tile[i+s]+tile[i+s*16]+tile[i+s*17]);
+        tile[i]=v;
+        ivec3 q=ivec3(p.xy/(2*s),p.z);
+        if(s==1)imageStore(halfSize,q,v);
+        if(s==2)imageStore(quarter,q,v);
+        if(s==4)imageStore(eighth,q,v);
+        if(s==8)imageStore(sixteenth,q,v);
+    }
+}

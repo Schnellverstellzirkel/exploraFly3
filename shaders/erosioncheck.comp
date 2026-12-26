@@ -1,0 +1,30 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "erosion.glsl"
+layout(local_size_x=64) in;
+layout(binding=0) uniform sampler2D heights;
+layout(binding=1,std430) readonly buffer Input { vec4 probes[]; };
+layout(binding=2,std430) writeonly buffer Output { vec4 results[]; };
+layout(binding=3) uniform sampler2D lakes;
+layout(push_constant) uniform Source { GridFrame grid; };
+
+void main(){
+    uint index=gl_GlobalInvocationID.x;
+    vec4 probe=probes[index];
+#ifdef EROSION_BASE
+    results[index]=vec4(elevation(heights,grid,probe.xy),0.,0.,1.);
+#elif defined(EROSION_VERTEX)
+    results[index]=vec4(erosionHeight(heights,grid,probe.xy,0.),0.,0.,1.);
+#elif defined(EROSION_WATER)
+    results[index]=vec4(erosionHeight(heights,grid,probe.xy,lakes),0.,0.,1.);
+#elif defined(EROSION_CHECK)
+    results[index]=vec4(erosionSurface(heights,grid,probe.xy,probe.z),
+                        elevation(heights,grid,probe.xy));
+#elif defined(EROSION_WETCHECK)
+    results[index]=vec4(erosionSurface(heights,grid,probe.xy,lakes),
+                        elevation(heights,grid,probe.xy));
+#else
+    results[index]=vec4(erosionSurface(heights,grid,probe.xy,0.),1.);
+#endif
+}

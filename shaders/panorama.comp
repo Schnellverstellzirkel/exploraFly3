@@ -1,0 +1,95 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define MIRRORED 1
+#define PANORAMA 1
+#include "landscape.glsl"
+#include "panorama.glsl"
+#include "basins.glsl"
+#include "wateroptics.glsl"
+#define CLOUD_SOURCE_BINDING 16
+#include "cloudsky.glsl"
+layout(binding=15) uniform sampler3D cloudField;
+
+layout(binding=8,rgba16f) uniform writeonly image2D probe1;
+layout(binding=9,rgba16f) uniform writeonly image2D probe2;
+layout(binding=10,rgba16f) uniform writeonly image2D probe3;
+shared vec4 samples[64];
+
+// Adaptive march over the same georeferenced heightfield as the view.
+// The probe is small enough to generate every frame as the airframe moves.
+// This is an angular visibility approximation. It can miss narrow spires.
+float separation(vec3 p){
+    return grid.eye.z+p.z+dropAt(p.xy)-filteredElevation(heights,grid,gridPoint(grid,p.xy));
+}
+float probeDistance(vec3 origin,vec3 ray,float limit){
+    float invSlope=1./max(.1,1.45*length(ray.xy)-ray.z);
+    float t=.75,lo=0.;
+    for(int k=0;k<88;++k){
+        if(t>=limit)break;
+        vec3 p=origin+t*ray;
+        if(p.z+grid.eye.z>=4000.&&ray.z>=0.)break;
+        float gap=separation(p);
+        if(gap<=0.){
+            for(int j=0;j<5;++j){
+                float m=.5*(lo+t);
+                if(separation(origin+m*ray)>0.)lo=m;else t=m;
+            }
+            return t;
+        }
+        lo=t;
+        t+=max(4.+.087*t,gap*invSlope);
+    }
+    return volumeRange+1.;
+}
+vec3 waterIncident(vec3 ray,vec3 point,vec2 cell,float h,float footprint){
+    float ndv=clamp(-ray.z,0.,1.);
+    float f=.0204+.9796*pow(1.-ndv,5.);
+    float beam=cloudLight(point.xy,h)*airLight(occlusion,cell,h);
+    vec3 flux=cloudAmbient(point.xy,h)*.933542+direct.rgb*(max(0.,sun.z)*beam*.96/pi);
+    vec3 body=waterColumn(cell,h,basinAt(cell),ndv,flux,ray,vec3(0,0,1),footprint,.0025);
+    return mix(body,skyAt(vec3(ray.xy,-ray.z)),f);
+}
+vec4 capture(vec3 ray){
+    vec3 origin=wingCentre.xyz;
+    float ocean=seaHit(grid.eye.z+origin.z,ray);
+    float land=probeDistance(origin,ray,min(volumeRange,ocean));
+    float d=min(ocean,land);
+    vec3 skyLight=skyAt(ray);
+    vec3 light=skyLight;
+    if(d<volumeRange){
+        vec3 p=origin+ray*d;
+        vec2 cell=gridPoint(grid,p.xy);
+        float h=land<ocean?grid.eye.z+p.z+dropAt(p.xy):0.;
+        float footprint=d*(2./(float(imageSize(result).y)*probeScale))*(1.+abs(ray.z));
+        // At input 1 the capture receives the lake mask in place of
+        // mirror depth. It sees every quadrant, even behind the viewer.
+        bool wet=land>=ocean || textureLod(depthTex,gridUv(grid,cell),0.).r>.448;
+        vec3 surface=wet?waterIncident(ray,p,cell,h,footprint):landscape(p,h,footprint);
+        vec3 tr=exp(-(rayleigh+.008)*(.001*d));
+        light=mix(skyLight,surface,tr);
+    }
+    light=cloudSky(cloudField,ray,grid.eye.z+origin.z,min(d,volumeRange),light,origin.xy);
+    return vec4(light,min(d,volumeRange));
+}
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    vec2 uv=(vec2(pixel)+.5)/vec2(dims);
+    vec3 ray=probeRay(uv);
+    int i=int(gl_LocalInvocationIndex);
+    vec4 colour=capture(ray);
+    imageStore(result,pixel,colour);
+    samples[i]=colour;
+    // Every invocation reaches every barrier. Each surviving lane owns a
+    // disjoint square and replaces its top left value after reduction.
+    for(int s=1;s<=4;s*=2){
+        barrier();
+        if(((pixel.x|pixel.y)&(2*s-1))!=0)continue;
+        vec4 v=.25*(samples[i]+samples[i+s]+samples[i+8*s]+samples[i+9*s]);
+        samples[i]=v;
+        ivec2 q=pixel/(2*s);
+        if(s==1)imageStore(probe1,q,v);
+        if(s==2)imageStore(probe2,q,v);
+        if(s==4)imageStore(probe3,q,v);
+    }
+}

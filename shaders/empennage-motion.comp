@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Exercise the live aircraft transform over all controls. The input buffer
+// contains moving points from both the underlying panels and their fittings.
+struct Controls { vec4 controls; };
+Controls craft;
+#include "surfaces.glsl"
+layout(local_size_x=64) in;
+struct Vertex {vec4 point;vec4 normal;vec4 param;};
+struct Pose {vec4 point;vec4 normal;};
+layout(std430,binding=0) readonly buffer Mesh {Vertex vertices[];};
+layout(std430,binding=1) writeonly buffer Results {Pose poses[];};
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    uint j=gl_GlobalInvocationID.y;
+    uint size=vertices.length();
+    if(i>=size)return;
+    float control=2.*float(j)/float(gl_NumWorkGroups.y-1u)-1.;
+    craft.controls=vec4(control,0.,control,0.);
+    Vertex v=vertices[i];
+    vec3 n=v.normal.xyz,p=v.point.xyz;
+    surfaceMotion(int(v.param.z),p,n);
+    poses[j*size+i]=Pose(vec4(p,1.),vec4(n,0.));
+}

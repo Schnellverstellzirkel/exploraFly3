@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Four CC0 texture channels from Poly Haven, packed offline for runtime use.
+set -euo pipefail
+cd "$(dirname "$0")"/..
+make -s build/pack-material
+mkdir -p .cache/material assets
+source=rock_face_03
+url=https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/$source
+fetch() {
+    local path=.cache/material/rock_$1.jpg
+    if ! [[ -e "$path" ]]; then
+        curl -fsSL --retry 2 -o "$path" "$url/${source}_${1}_1k.jpg"
+    fi
+    echo "$2  $path" | sha256sum --check
+}
+fetch diff ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d
+fetch nor_gl c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0
+fetch ao be3536db0cf69c950fff97a196310f486cef8b23d16e6eb48743a58fadef0917
+fetch disp fb053bfd46cef976da9cfee67f045367469cddd69469dcacd67d3fca4bd41545
+build/pack-material .cache/material/rock_{diff,nor_gl,ao,disp}.jpg assets/rock.mat.zst

@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D occlusion;
+layout(push_constant) uniform Settings { GridFrame grid; vec4 sweep; vec4 mapping; vec4 sun; };
+#if FORMAT == 0
+#include "baseline/shadow.glsl"
+#elif FORMAT==7
+#include "shadow.glsl"
+#else
+#include "query.glsl"
+#endif
+#ifdef COST
+layout(binding=1,r32f) uniform writeonly image2D outImage;
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    vec2 cell=vec2(pixel)*mapping.xy+mapping.zw;
+    float h=grid.eye.z+.05*float(pixel.y);
+#ifdef SKY
+    float f=airLight(occlusion,cell,h);
+#else
+    float f=groundLight(occlusion,cell);
+#endif
+    imageStore(outImage,pixel,vec4(f));
+}
+#else
+layout(binding=1,std430) readonly buffer Input { vec4 points[]; };
+layout(binding=2,std430) writeonly buffer Output { vec4 result[]; };
+void main(){
+    uint id=gl_GlobalInvocationID.x+gl_GlobalInvocationID.y*gl_NumWorkGroups.x*8u;
+    vec4 data=points[id];
+    vec2 cell=data.xy;
+#if FORMAT == 0
+    vec4 v=shadowEnvelope(occlusion,cell);
+    vec2 e=vec2(.5*(v.y+v.x),1.6+.5*(v.y-v.x));
+#else
+    vec2 e=envelopeAt(occlusion,cell).yz;
+#endif
+    result[id]=vec4(groundLight(occlusion,cell),airLight(occlusion,cell,data.z),e);
+}
+#endif

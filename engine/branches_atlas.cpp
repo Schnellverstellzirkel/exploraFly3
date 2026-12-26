@@ -1,0 +1,396 @@
+#include "branches_private.hpp"
+
+namespace fly::branches::detail {
+namespace {
+struct Ink {
+    uint8_t r = 128, g = 128, b = 128, a = 0;
+};
+
+using Tile = std::vector<Ink>;
+
+uint8_t channel(double x) {
+    return uint8_t(std::clamp(x + .5, 0., 255.));
+}
+
+Ink pigment(double brightness, double warm = 0) {
+    double l = brightness * 127.5;
+    return {channel(l * (1. + warm)), channel(l), channel(l * (1. - .54 * warm)), 255};
+}
+
+void over(Ink &dst, Ink ink, double alpha) {
+    if (alpha >= 1.) {
+        dst = ink;
+    } else if (alpha > 0) {
+        double a = alpha * 255;
+        double b = dst.a * (1. - alpha);
+        double t = a / (a + b);
+        auto blend = [=](int l, int r) { return uint8_t(l + t * (r - l) + .5); };
+        dst = {blend(dst.r, ink.r), blend(dst.g, ink.g), blend(dst.b, ink.b), channel(a + b)};
+    }
+}
+
+// Normalized tile coordinates, origin on the stem at its attachment.
+inline V3 pixel(V3 p) {
+    return p * extent + V3{tileSize * .5 - .5, edge - .5};
+}
+
+template <class Paint> void rectangle(Tile &tile, V3 p, V3 end, double r, Paint paint) {
+    int x0 = std::max(0, int(std::min(p.x, end.x) - r));
+    int y0 = std::max(0, int(std::min(p.y, end.y) - r));
+    int x1 = std::min(tileSize - 1, int(std::max(p.x, end.x) + r));
+    int y1 = std::min(tileSize - 1, int(std::max(p.y, end.y) + r));
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            paint(tile[y * tileSize + x], V3{x - p.x, y - p.y});
+        }
+    }
+}
+
+void line(Tile &tile, V3 start, V3 end, double radius, double taper, Ink ink) {
+    V3 p = pixel(start), d = pixel(end) - p;
+    double inv = 1. / std::max(1.e-10, norm2(d));
+    rectangle(tile, p, p + d, radius + .5, [&](Ink &dst, V3 v) {
+        double t = std::clamp(dot(v, d) * inv, 0., 1.);
+        double size = radius * (1. - taper * t);
+        double dist2 = norm2(v - t * d);
+        if (dist2 < (size + .5) * (size + .5)) {
+            over(dst, ink, std::min(2. * size, size + .5 - std::sqrt(dist2)));
+        }
+    });
+}
+
+void leaf(Tile &tile, V3 start, V3 end, double width, double light, double warm) {
+    V3 p = pixel(start), d = pixel(end) - p;
+    double inv = 1. / length(d);
+    V3 side = cross(zenith, d) * inv;
+    double radius = width * .5 * extent;
+    rectangle(tile, p, p + d, radius + .5, [&](Ink &dst, V3 v) {
+        double t = dot(v, d) * inv * inv;
+        if (t <= 0. || t >= 1.) {
+            return;
+        }
+        // Silver birch has a broadly triangular blade and toothed margins.
+        double x = dot(side, v);
+        double edgeRadius = radius * std::min(std::sqrt(4.5 * t), 1.28 * (1. - t));
+        double tooth = 7. * t + .1 * x;
+        double distance = edgeRadius - std::abs(x) - .7 * (tooth - std::floor(tooth));
+        if (distance <= -.5) {
+            return;
+        }
+        double vein = std::max(0., .8 - std::abs(x));
+        double shade = 1. + .17 * vein + (x < 0 ? -.103 : .103);
+        over(dst, pigment(light * shade, warm), .5 + distance);
+    });
+}
+
+void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd) {
+    V3 dir = unit(b - a), side = cross(zenith, dir);
+    if (s == birch) {
+        int count = 4 + int(22 * length(b - a));
+        for (int j = 0; j < count; ++j) {
+            double t = (j + rnd()) / count;
+            double sign = j % 2 ? -1. : 1.;
+            V3 base = a + t * (b - a);
+            V3 d = unit(dir * (.38 + rnd()) + side * sign);
+            V3 tap = base + .026 * d;
+            line(tile, base, tap, .47, .28, pigment(.74, .55));
+            double len = .074 + .055 * rnd();
+            double width = len * (.42 + .47 * rnd());
+            double light = gain * (.77 + .58 * rnd());
+            double warm = .24 * rnd.signedUnit();
+            leaf(tile, tap, tap + d * len, width, light, warm);
+        }
+        return;
+    }
+    // Project individual needles. Pine grows them in pairs, longer and
+    // further towards the tip. Dimensions use a nominal 40 cm spray.
+    bool paired = s == pine;
+    int count = int((paired ? 310. : 570.) * length(b - a));
+    for (int j = 0; j < count; ++j) {
+        double t = (j + rnd()) / count;
+        V3 base = a + t * (b - a);
+        double reach = (paired ? .097 : .040) * (.78 + .45 * rnd());
+        double depth = rnd.signedUnit();
+        double inclination = (paired ? .74 : .53) + .21 * rnd.signedUnit();
+        double spread = std::sqrt((1. - depth * depth) * (1. - inclination * inclination));
+        spread *= rnd() < .5 ? 1. : -1.;
+        for (int k = 0; k <= int(paired); ++k) {
+            double light = gain * (.69 + .65 * rnd()) * (.83 + .34 * t);
+            V3 tip = base + reach * (dir * inclination + side * (spread + .13 * rnd.signedUnit()));
+            line(tile, base, tip, paired ? .52 : .44, .45, pigment(light, .09 * depth));
+        }
+    }
+}
+
+void terminal(Tile &tile, Species s, int which) {
+    Random rnd{0x74f3003u + uint32_t(spray(s, which)) * 0x126ad1u};
+    Ink wood = pigment(.64, .79);
+    V3 tip{.016 * rnd.signedUnit(), s == spruce ? .95 : .87};
+    line(tile, {}, tip, 2.2, .82, wood);
+    int count = s == spruce ? 14 : 9;
+    for (int j = 0; j < count; ++j) {
+        double f = j / double(count);
+        double t = .058 + .67 * f + .04 * rnd.signedUnit();
+        V3 start = t * tip;
+        double x = (s == spruce ? .43 : .348) * (1. - .59 * f * f) * (.73 + .33 * rnd());
+        double y = t + (.29 - .119 * f) * (.82 + .44 * rnd());
+        V3 end{j % 2 ? x : -x, y};
+        double gain = (.82 + .35 * f) * (1. + .12 * rnd.signedUnit());
+        line(tile, start, end, 1.24, .69, wood);
+        if (s == spruce) {
+            for (double u : {.39, .70}) {
+                V3 branch = start + (end - start) * u;
+                V3 bud = branch + .125 * unit(north + .24 * unit(end - start));
+                line(tile, branch, bud, .71, .61, wood);
+                foliage(tile, s, branch, bud, gain, rnd);
+            }
+        }
+        foliage(tile, s, start + (s == pine ? .32 : .04) * (end - start), end, gain, rnd);
+    }
+    foliage(tile, s, tip * .66, tip, 1.14, rnd);
+}
+
+// Orthographically project one lower-order spray into its parent. The
+// smaller branch's attachment, orientation and extent are shared with
+// the geometric version. This is a startup bake, never a camera billboard.
+void stamp(Tile &tile, const Tile &src, Offshoot o) {
+    V3 p = pixel({0., o.start}), axis = pixel({o.x, o.y}) - p;
+    V3 up = axis / norm2(axis), side = cross(unit(axis), zenith);
+    rectangle(tile, p, p + axis, o.width * extent * .5, [&](Ink &dst, V3 v) {
+        double u = dot(side, v) / o.width;
+        double t = dot(up, v);
+        if (std::abs(u) >= extent * .5 || t < 0. || t >= 1.) {
+            return;
+        }
+        int x = int(u + tileSize * .5), y = int(t * extent + edge);
+        Ink srcPixel = src[y * tileSize + x];
+        over(dst, srcPixel, srcPixel.a / 255.);
+    });
+}
+
+uint32_t mixBits(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+
+// Wrap on integer cell boundaries so trunk strips join at the back seam.
+double noise(double x, double y, int nx, int ny) {
+    x *= nx;
+    y *= ny;
+    int i = int(std::floor(x)), j = int(std::floor(y));
+    auto at = [=](int a, int b) {
+        return double(mixBits((uint32_t(a) & (nx - 1)) + (uint32_t(b) & (ny - 1)) * 257u));
+    };
+    x -= i;
+    y -= j;
+    double a = at(i, j) * (1 - x) + at(i + 1, j) * x;
+    double b = at(i, j + 1) * (1 - x) + at(i + 1, j + 1) * x;
+    return (a * (1 - y) + b * y) * (1. / 2147483648.) - 1.;
+}
+
+void stem(Tile &tile, int species) {
+    for (int j = 0; j < tileSize; ++j) {
+        for (int i = 0; i < tileSize; ++i) {
+            double u = (i - edge + .5) / extent, v = (j - edge + .5) / extent;
+            double grain = noise(u, v, 128, 128), broad = noise(u, v, 8, 4);
+            double x = u + .015 * broad + .005 * noise(u, v, 16, 16);
+            double y = v + .005 * broad + .003 * grain;
+            double scale = noise(x, y, 16, 8), fine = noise(x, y, 64, 32);
+            double value, warmth;
+            if (species == birch) {
+                double lenticel = noise(x, y, 16, 128);
+                double black = std::clamp((lenticel - .42 + .24 * broad) * 5., 0., 1.);
+                double patches = std::clamp(-5. * (scale + .55 + .17 * fine), 0., 1.);
+                value = 1.08 + .10 * grain + .14 * lenticel - .82 * std::max(black, patches);
+                warmth = .045 * fine;
+            } else {
+                double groove = std::max(0., 1. - 8. * std::abs(scale + .12 * fine));
+                double flakes = std::max(0., 1. - 9. * std::abs(fine + .16 * grain));
+                value = 1.17 + .29 * scale + .28 * fine + .24 * grain - .76 * groove - .41 * flakes;
+                warmth = (species == pine ? .22 : .103) * broad;
+            }
+            tile[j * tileSize + i] = pigment(value, warmth);
+        }
+    }
+}
+
+int reduce(Tile &tile, int n) {
+    // Alpha-weighted color filtering prevents the empty area brightening
+    // or darkening the branch. Always reduce the unmodified coverage.
+    for (int y = 0; y < n; y += 2) {
+        for (int x = 0; x < n; x += 2) {
+            int p = y * n + x;
+            int r = 0, g = 0, b = 0, a = 0;
+            for (int k : {p, p + 1, p + n, p + n + 1}) {
+                Ink c = tile[k];
+                r += c.r * c.a;
+                g += c.g * c.a;
+                b += c.b * c.a;
+                a += c.a;
+            }
+            Ink p2;
+            if (a) {
+                p2 = {uint8_t((r + a / 2) / a), uint8_t((g + a / 2) / a), uint8_t((b + a / 2) / a),
+                      uint8_t((a + 2) / 4)};
+            }
+            tile[(y / 2) * (n / 2) + x / 2] = p2;
+        }
+    }
+    return n / 2;
+}
+
+double quantile(const Tile &tile, int n, double cover) {
+    // Invert the bilinear alpha distribution once instead of repeatedly
+    // rethresholding. Four quarter-texel samples per cell, integer weights.
+    int counts[4081]{};
+    int steps = n <= 16 ? 8 : 2;
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            int i = y * n + x;
+            int a = tile[i].a, b = x + 1 < n ? tile[i + 1].a : 0;
+            int c = y + 1 < n ? tile[i + n].a : 0;
+            int d = y + 1 < n && x + 1 < n ? tile[i + n + 1].a : 0;
+            if (steps == 2) {
+                counts[a * 9 + b * 3 + c * 3 + d]++;
+                counts[b * 9 + a * 3 + d * 3 + c]++;
+                counts[c * 9 + d * 3 + a * 3 + b]++;
+                counts[d * 9 + c * 3 + b * 3 + a]++;
+            } else {
+                for (int v = 1; v < 16; v += 2) {
+                    int left = (16 - v) * a + v * c, right = (16 - v) * b + v * d;
+                    for (int u = 1; u < 16; u += 2) {
+                        counts[((16 - u) * left + u * right + 8) >> 4]++;
+                    }
+                }
+            }
+        }
+    }
+    int want = int(steps * steps * n * n * cover + .5);
+    int threshold = 4080;
+    while (threshold && (want -= counts[threshold]) > 0) {
+        --threshold;
+    }
+    return std::clamp(threshold / 16., 8., 247.);
+}
+
+// Along one row of a bilinear texture we can find the outermost passing
+// fragment by intersecting the outer texel pair with the threshold. A
+// filtered value between rows/mips is bounded by the union of their masks.
+void contour(const Tile &tile, int n, int y, const uint8_t alpha[256], Mask &mask) {
+    auto row = tile.data() + n * y;
+    double width = 0.;
+    for (int sign : {-1, 1}) {
+        int x = sign > 0 ? n - 1 : 0;
+        int outer = 0;
+        for (int i = 0; i < n / 2; ++i, x -= sign) {
+            int a = alpha[row[x].a];
+            if (a >= 128) {
+                double offset = (a - 127.5) / (a - outer);
+                width = std::max(width, n * .5 - .5 - i + offset);
+                break;
+            }
+            outer = a;
+        }
+    }
+    if (width <= 0.) {
+        return;
+    }
+    double active = n * (double(extent) / tileSize);
+    double bound = std::min(.5, width / active + .002);
+    mask.half = std::max(mask.half, bound);
+    // A six-vertex patch uses two trapezoids. One extra row of support
+    // encloses interpolation, including anisotropic branch projections.
+    double dist = std::min(.5, (std::abs(y + .5 - n * .5) + 1.) / active);
+    double &end = y < n / 2 ? mask.root : mask.tip;
+    end = std::max(end, .5 - (.5 - bound) / (2. * dist));
+}
+
+Mask exportTile(Library &lib, Tile &tile, int id) {
+    Mask mask{};
+    // RMS distance from the tile centre, weighted by foliage occupancy.
+    // These are also suitable sampling points for the two-sided light bake.
+    double area = 0.;
+    for (int y = 0; y < tileSize; ++y) {
+        double dy = y + .5 - tileSize * .5;
+        for (int x = 0; x < tileSize; ++x) {
+            double dx = x + .5 - tileSize * .5;
+            double alpha = tile[y * tileSize + x].a;
+            area += alpha;
+            mask.probeWidth += alpha * dx * dx;
+            mask.probeLength += alpha * dy * dy;
+        }
+    }
+    mask.probeWidth = std::sqrt(mask.probeWidth / area) / extent;
+    mask.probeLength = 2. * std::sqrt(mask.probeLength / area) / extent;
+    area /= 255. * tileSize * tileSize;
+    int offset = 0, n = tileSize;
+    for (int mip = 0; mip < Library::mips; ++mip) {
+        int width = Library::width >> mip;
+        double pivot = id >= 12 ? 127.5 : quantile(tile, n, area);
+        // Keep the transfer affine, so it commutes with bilinear filtering.
+        double scale = 127.5 / std::max(pivot, 255. - pivot);
+        uint8_t alpha[256];
+        for (int i = 0; i < 256; ++i) {
+            alpha[i] = channel(127.5 + (i - pivot) * scale);
+        }
+        for (int y = 0; y < n; ++y) {
+            if (id < 12) {
+                contour(tile, n, y, alpha, mask);
+            }
+            int out = 4 * (offset + ((id >> 2) * n + y) * width + (id & 3) * n);
+            for (int x = 0; x < n; ++x) {
+                Ink c = tile[y * n + x];
+                lib.atlas[out++] = c.r;
+                lib.atlas[out++] = c.g;
+                lib.atlas[out++] = c.b;
+                lib.atlas[out++] = alpha[c.a];
+            }
+        }
+        offset += width * width;
+        if (mip + 1 < Library::mips) {
+            n = reduce(tile, n);
+        }
+    }
+    mask.coverage = id >= 12 ? 1. : area * (tileSize * tileSize) / (extent * extent);
+    return mask;
+}
+} // namespace
+
+Cover makeAtlas(Library &lib) {
+    int bytes = 0;
+    for (int i = 0; i < Library::mips; ++i) {
+        bytes += 4 * (Library::width * Library::width >> (2 * i));
+    }
+    lib.atlas.resize(bytes);
+    Cover coverage{};
+    std::array<Tile, 4> row;
+    for (auto &tile : row) {
+        tile.resize(tileSize * tileSize);
+    }
+    for (auto s : {spruce, pine, birch}) {
+        for (auto &tile : row) {
+            std::fill(tile.begin(), tile.end(), Ink{});
+        }
+        terminal(row[0], s, 0);
+        terminal(row[1], s, 1);
+        for (int col : {2, 3}) {
+            line(row[col], {}, {0., .92}, col == 2 ? 1.82 : 2.1, .84, pigment(.72, .9));
+        }
+        for (auto o : sprigs(s)) {
+            stamp(row[2], row[o.tile & 3], o);
+        }
+        for (auto o : fans(s)) {
+            stamp(row[3], row[2], o);
+        }
+        for (int k = 0; k < 4; ++k) {
+            coverage[spray(s, k)] = exportTile(lib, row[k], spray(s, k));
+        }
+        stem(row[0], s);
+        coverage[bark(s)] = exportTile(lib, row[0], bark(s));
+    }
+    return coverage;
+}
+} // namespace fly::branches::detail

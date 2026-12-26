@@ -1,0 +1,181 @@
+#include "sound.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <cstdlib>
+#include <vector>
+
+using namespace fly;
+
+namespace {
+constexpr int rate = Sound::rate;
+using Samples = std::vector<float>;
+
+double square(double x) {
+    return x * x;
+}
+
+double db(double energy) {
+    return 10 * std::log10(energy + 1.e-30);
+}
+
+Samples clip(SoundState s, int seconds = 2) {
+    Samples output(seconds * 2 * rate);
+    Sound sound;
+    sound.render(s, output.data(), rate);
+    sound.render(s, output.data(), rate * seconds);
+    return output;
+}
+
+struct Stats {
+    double rms{}, high{}, balance{}, coherence{}, peak{}, dc{};
+
+    explicit Stats(const Samples &x) {
+        double ll = 0, rr = 0, lr = 0, last = 0;
+        for (size_t i = 0; i < x.size(); i += 2) {
+            double l = x[i], r = x[i + 1];
+            if (!std::isfinite(l + r)) {
+                std::fprintf(stderr, "Nonfinite audio at frame %zu\n", i / 2);
+                std::abort();
+            }
+            peak = std::max({peak, std::abs(l), std::abs(r)});
+            ll += l * l;
+            rr += r * r;
+            lr += l * r;
+            dc += l + r;
+            high += square(l - last);
+            last = l;
+        }
+        rms = db((ll + rr) / x.size());
+        high = db(2 * high / x.size());
+        balance = db(rr) - db(ll);
+        coherence = lr / std::sqrt(ll * rr + 1.e-40);
+        dc /= x.size();
+    }
+};
+
+// Project onto a physical order at its exact fractional frequency.
+double tone(const Samples &x, double hz) {
+    double phase = 2 * std::numbers::pi * hz / rate;
+    double c = std::cos(phase), s = std::sin(phase);
+    double a = 1, b = 0, real = 0, imaginary = 0;
+    for (size_t i = 0; i < x.size(); i += 2) {
+        double sample = x[i] + x[i + 1];
+        real += a * sample;
+        imaginary += b * sample;
+        double next = a * c - b * s;
+        b = a * s + b * c;
+        a = next;
+    }
+    return db(2 * (square(real) + square(imaginary)) / square(double(x.size())));
+}
+
+bool pressure() {
+    Stats calm(clip({})), slow(clip({.speed = 30})), fast(clip({.speed = 60}));
+    Stats cruise(clip({.speed = 125})), thin(clip({.speed = 125, .density = .6f}));
+    double delta = fast.rms - slow.rms, air = fast.high - slow.high;
+    std::printf("Airflow · 30→60 m/s %+.1f dB (%+.1f high) · 125 m/s %.1f dBFS · "
+                "L/R r %.2f · thin air %+.1f dB\n",
+                delta, air, cruise.rms, cruise.coherence, thin.rms - cruise.rms);
+    return calm.peak == 0 && delta > 5 && delta < 10 && air > delta + 4 && cruise.rms > fast.rms &&
+           cruise.rms < -20 && std::abs(cruise.balance) < 1 && cruise.coherence > .15 &&
+           cruise.coherence < .85 && thin.rms < cruise.rms - 1;
+}
+
+bool buffet() {
+    Stats attached(clip({.speed = 65})), warning(clip({.speed = 65, .alpha = .23f}));
+    Stats separated(clip({.speed = 65, .alpha = .45f, .separation = 1}));
+    Stats inverted(clip({.speed = 65, .alpha = -.30f}));
+    std::printf("Buffet · 65 m/s attached/pre-stall/separated %.1f %.1f %.1f dBFS · "
+                "inverted onset %+.1f dB\n",
+                attached.rms, warning.rms, separated.rms, inverted.rms - attached.rms);
+    return warning.rms > attached.rms + 2 && separated.rms > warning.rms + 2 &&
+           separated.high - attached.high < separated.rms - attached.rms &&
+           inverted.rms > attached.rms + 1;
+}
+
+bool bank() {
+    Stats right(clip({.speed = 125, .roll = 1.68f})), left(clip({.speed = 125, .roll = -1.68f}));
+    Stats aft(clip({.speed = 125, .roll = 1.68f, .wingPan = -1}));
+    Stats leeward(clip({.speed = 125, .slip = .11f}));
+    Stats straight(clip({.speed = 125})), brake(clip({.speed = 125, .brake = 1}));
+    std::printf("Bank · R−L %+.1f/%+.1f dB rolling right/left · aft %+.1f dB · "
+                "slip %+.1f dB · brake %+.1f dB\n",
+                right.balance, left.balance, aft.balance, leeward.balance,
+                brake.rms - straight.rms);
+    return right.balance > 1 && left.balance < -1 && aft.balance < -1 && leeward.balance < -1 &&
+           brake.rms > straight.rms + 1;
+}
+
+bool propellers() {
+    SoundState s{.rpm = 1200, .power = .75f, .speed = 125, .induced = 3.4f};
+    auto axis = clip(s);
+    s.axial = 0;
+    auto broadside = clip(s);
+    s.rpm = float(8000. / 6.5);
+    s.power = 1;
+    auto takeoff = clip(s);
+    double bpf = double(s.rpm) / 15;
+    double axial = tone(axis, 160) - tone(axis, 80);
+    double disc = tone(broadside, 80) - tone(broadside, 160);
+    double shift = tone(takeoff, bpf) - tone(takeoff, 80);
+    std::printf("Rotors · 80/160 Hz broadside %+.1f dB · 160/80 Hz on axis %+.1f dB · "
+                "%.3f/80 Hz takeoff %+.1f dB\n",
+                disc, axial, bpf, shift);
+    return axial > 4 && disc > 4 && shift > 15 && tone(axis, 320) > tone(axis, 340) + 10;
+}
+
+bool machinery() {
+    auto cruise = clip({.rpm = 1200, .power = .67f, .axial = 1});
+    double shaft = tone(cruise, 130), first = tone(cruise, 4680), last = tone(cruise, 9100);
+    std::printf("Python · shaft 130 Hz %.1f dBFS · compressor 4680/9100 Hz %.1f %.1f dBFS\n",
+                shaft, first, last);
+    return shaft > tone(cruise, 131) + 10 && first < shaft - 10 && first > -72 &&
+           last < first - 4 && last > -83;
+}
+
+bool continuity() {
+    Sound whole, pieces;
+    SoundState s{.speed = 125};
+    std::array<float, 1600> a, b;
+    for (int i = 0; i < 120; ++i) {
+        s.speed = 125 + float(i) * .1f;
+        s.windUp = std::sin(i * .05f);
+        s.volume = (i >= 30 && i < 60) ? 0.f : 1.f;
+        whole.render(s, a.data(), 800);
+        int start = 0;
+        while (start < 800) {
+            int length = std::min(800 - start, 1 + (i * 13 + start) % 257);
+            pieces.render(s, b.data() + 2 * start, length);
+            start += length;
+        }
+        if (a != b || (s.volume == 0 && a.back() != 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
+int main() {
+    if (!pressure()) {
+        return 1;
+    }
+    if (!continuity()) {
+        return 2;
+    }
+    if (!buffet()) {
+        return 3;
+    }
+    if (!bank()) {
+        return 4;
+    }
+    if (!propellers()) {
+        return 5;
+    }
+    if (!machinery()) {
+        return 6;
+    }
+}

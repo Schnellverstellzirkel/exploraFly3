@@ -1,0 +1,58 @@
+#include "relief.hpp"
+#include <cstdint>
+
+namespace fly {
+namespace {
+constexpr int indexCount = patchCells * patchCells * 6;
+constexpr VkDeviceSize stride = 2 * maxPatches * sizeof(Patch);
+
+struct Params {
+    Lens lens;
+    GridFrame grid;
+    F4 limits;
+};
+
+static_assert(patchCells == 16 && morphStart == .75);
+} // namespace
+
+void Relief::create(const Gpu &gpu, const Terrain &field) {
+    tiles.build(field);
+    heights.upload(gpu, {uint32_t(field.width), uint32_t(field.height)}, VK_FORMAT_R16_UNORM,
+                   field.values.data(), field.values.size() * sizeof(uint16_t));
+    instances.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    uint16_t order[indexCount];
+    auto ptr = order;
+    // Small blocks retain rows in the post-transform cache.
+    for (int block = 0; block < patchCells; block += 8) {
+        for (int y = 0; y < patchCells; ++y) {
+            for (int x = block; x < block + 8; ++x) {
+                int a = y * (patchCells + 1) + x, b = a + 1, c = a + patchCells + 1, d = c + 1;
+                for (int index : {a, b, d, a, d, c}) {
+                    *ptr++ = uint16_t(index);
+                }
+            }
+        }
+    }
+    indices.upload(gpu, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, order, sizeof order);
+    pipeline.graphics(gpu, "terrain.vert", nullptr, {},
+                      {texture(heights, gpu.linear), storage(instances, stride)}, sizeof(Params));
+}
+
+int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
+                 const Camera &camera, double density, bool reflection, double level) {
+    double aspect = double(depth.extent.width) / depth.extent.height;
+    double clearance = reflection ? (camera.eye.z - level) * (camera.eye.z - level)
+                                  : tiles.clearance2(field, camera.eye);
+    int offset = reflection ? maxPatches : 0;
+    auto data = static_cast<Patch *>(instances.ptr) + frame * 2 * maxPatches + offset;
+    int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches});
+    Params params{
+        camera.lens(aspect), relativeGrid(field, camera.eye), {float(clearance), float(level)}};
+    beginDrawing(cmd, nullptr, &depth, true);
+    pipeline.bind(cmd, frame, &params);
+    vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(cmd, indexCount, count, 0, 0, offset);
+    vkCmdEndRendering(cmd);
+    return count;
+}
+} // namespace fly

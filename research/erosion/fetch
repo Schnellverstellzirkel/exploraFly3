@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Bare-earth elevations from © Kartverket via Høydedata DTM, CC BY 4.0.
+set -euo pipefail
+cd "$(dirname "$0")"/../..
+mkdir -p .cache/erosion
+function fetchElevationWindow {
+    local path=.cache/erosion/$1.tif x=$2 y=$3 span=$4 digest=$5
+    local url="https://hoydedata.no/arcgis/rest/services/DTM/ImageServer/exportImage?bbox=$x,$y,$((x+span)),$((y+span))&bboxSR=25832&imageSR=25832&size=1024,1024&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image"
+    if [[ ! -s "$path" ]]; then
+        curl -fsSL --retry 2 --max-time 120 --max-filesize 5300000 "$url" -o "$path.part"
+        printf '%s  %s\n' "$digest" "$path.part" | sha256sum --check
+        mv "$path.part" "$path"
+    fi
+    printf '%s  %s\n' "$digest" "$path" | sha256sum --check
+}
+fetchElevationWindow fjShore   390500 6885700 1024 33f57d0462a3494542af405744f07d99d2fbf1a0103bf4efb193d8b28e0e645a
+fetchElevationWindow fjMid     394000 6879200 1024 07917444e4eac4d531f4358fc4453a3ec3c1ac427c915d0c70670e7d0a16372a
+fetchElevationWindow olHigh    377200 6847000 1024 77b163f1301b98fd80f60058b115d94b4a9b52af4f2d63a4facc3e2fac648802
+fetchElevationWindow olSlope   375200 6841000 1024 107bdef161bdccee2d05c135b623236525f7ad38db9aa447a4093fd7ea3caa3f
+fetchElevationWindow vatnHalf  389696 6874156  512 253cb8800a3e167a06c02796fba7be7ad1f94ef876016ee1e5e22050bd951b55
+fetchElevationWindow oldenHalf 384256 6847456  512 eefed48375ed657e39d16357120f9c6e18685efe8a7e1e8d70c3bbf9653074ba

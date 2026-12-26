@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "legacy.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,rgba16f) uniform writeonly image2D hdr;
+layout(push_constant) uniform Frame{ Lens lens; vec4 sun; };
+void main() {
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(hdr);
+    vec3 ray=viewRay(lens,2.*(vec2(at)+.5)/vec2(dims)-1.);
+    float pixel=lens.up.w/float(dims.y);
+#if MODE==0
+    float L=oldSolarDisc(ray,sun.xyz,pixel);
+#elif MODE==1
+    float q=dot(ray-sun.xyz,ray-sun.xyz);
+    float L=mix(radialDisc(q,pixel),angularHalo(q),.009);
+#else
+    float L=solarImage(ray,sun.xyz,lens,pixel,sun.w,.009);
+#endif
+    imageStore(hdr,at,vec4(L,L,L,1.));
+}

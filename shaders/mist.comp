@@ -1,0 +1,56 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "shadow.glsl"
+#define CLOUD_LIGHT_BINDING 6
+#include "cloudlight.glsl"
+#include "mist.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D transmittance;
+layout(binding=2) uniform sampler2D multi;
+layout(binding=3) uniform sampler2D occlusion;
+layout(binding=4,rgba16f) uniform writeonly image3D scatter;
+layout(binding=5,rgba16f) uniform writeonly image3D through;
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec3 size=imageSize(scatter);
+    if(any(greaterThanEqual(pixel,size.xy)))return;
+    vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)/vec2(size.xy)-1.);
+    float cosTheta=clamp(dot(ray,sun.xyz),-1.,1.);
+    vec2 phase=scatteringPhase(cosTheta);
+    float r=radius+sun.w;
+    vec3 radiance=vec3(0.),T=vec3(1.);
+    imageStore(scatter,ivec3(pixel,0),vec4(0));
+    imageStore(through,ivec3(pixel,0),vec4(1));
+    float start=0.;
+    for(int i=1;i<size.z;i++){
+        float f=float(i)/float(size.z-1);
+        float end=volumeRange*.001*f*f;
+        float d=.5*(end+start);
+        float dt=end-start;
+        start=end;
+        vec2 lateral=ray.xy*(d*1000.);
+        float h=clamp(sun.w+d*ray.z+dropAt(lateral)*.001,.0,airTop);
+        float sunCos=(r*sun.z+d*cosTheta)/(radius+h);
+        float visible=cloudLight(lateral,h*1000.)*airLight(occlusion,gridPoint(grid,lateral),h*1000.);
+        vec3 beam=sunlight(transmittance,h,sunCos);
+        vec3 bounce=indirect(multi,h,sunCos);
+        vec3 betaR=rayleigh*exp(-h/8.);
+        float m=exp(-h/1.2);
+        // Slight, low-lying coastal aerosol layer. It fades within a few hundred metres.
+        float mist=.011*exp(-h/.38);
+        float betaM=mie*m+mist*.95;
+        vec3 sigma=betaR+mieLoss*m+mist+ozone*max(0.,1.-abs(h-25.)/15.);
+        vec3 source=beam*(phase.x*betaR+phase.y*betaM)*visible+bounce*(betaR+betaM);
+        vec3 tau=dt*sigma;
+        vec3 tr=exp(-tau);
+        radiance+=T*source*pathWeight(tau,tr,sigma);
+        T*=tr;
+        imageStore(scatter,ivec3(pixel,i),vec4(radiance*solarColor,1));
+        imageStore(through,ivec3(pixel,i),vec4(T,1));
+    }
+}

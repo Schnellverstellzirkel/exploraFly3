@@ -1,0 +1,22 @@
+# Include after the main makefile for private experiments.
+-include $(wildcard $(BUILD)/research/plots/*.d)
+$(BUILD)/plots-registration: $(BUILD)/research/plots/registration.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -o $@
+$(BUILD)/plots-assess: $(BUILD)/research/plots/assess.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -o $@
+$(BUILD)/plots-build: $(BUILD)/research/plots/build.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -lzstd -o $@
+$(BUILD)/plots-facets: $(BUILD)/research/plots/facets.o $(BUILD)/engine/plots.o $(BUILD)/engine/gpu.o $(GROUND)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+$(BUILD)/plots-gpu: $(BUILD)/tests/plots_gpu.o $(BUILD)/engine/plots.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o | $(BUILD)/shaders/plotscheck.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+$(BUILD)/plots-sweep: $(BUILD)/research/plots/sweep.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -o $@
+PLOTS_CONTROL := $(addprefix $(BUILD)/shaders/plots-base-,land.comp.spv mirror.comp.spv panorama.comp.spv)
+$(BUILD)/shaders/plots-base-%.comp.spv: shaders/%.comp
+	@mkdir -p $(@D)
+	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DFLY_PLOTS_GLSL '-DfarmReflectance(r,p,f)=vec4(0.)' --depfile $@.d $< -o $@
+$(BUILD)/plots-bench: $(BUILD)/research/plots/bench.o $(RENDER) | $(SHADERS) $(PLOTS_CONTROL)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+$(BUILD)/plots-weather: $(BUILD)/research/plots/weather.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -o $@

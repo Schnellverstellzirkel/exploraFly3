@@ -1,0 +1,12 @@
+$(BUILD)/optics-quality: $(BUILD)/research/optics/quality.o $(RENDER) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/optics/quality.d
+$(BUILD)/shaders/radiance.comp.spv: research/optics/radiance.comp
+	@mkdir -p $(@D)
+	@$(GLSL) -V --target-env vulkan1.2 -Ishaders $< -o $@
+$(BUILD)/optics-meter: $(BUILD)/research/optics/meter.o $(RENDER) | $(SHADERS) $(BUILD)/shaders/radiance.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/optics/meter.d
+$(BUILD)/optics-photometry: $(BUILD)/research/optics/photometry.o $(RENDER) $(FLIGHT) | $(SHADERS) $(BUILD)/shaders/radiance.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/optics/photometry.d

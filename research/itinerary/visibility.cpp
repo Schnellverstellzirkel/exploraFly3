@@ -1,0 +1,132 @@
+// Geometric context in the fin camera. Offline diagnostics only.
+#include "trial.hpp"
+#include "mount.hpp"
+#include "optics.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace fly;
+using namespace fly::itinerary;
+
+namespace {
+// Terrain relative to the tangent plane at the eye (shaders/grid.glsl).
+// Over 15 km the quadratic approximation differs by under 0.03 mm.
+double distance(const Terrain &f, Point origin, V3 ray, double step) {
+    double curvature = (ray.x * ray.x + ray.y * ray.y) / (2. * 6371000.);
+    auto blocked = [&](double d) {
+        Point q = origin + ray * d;
+        return q.z + curvature * d * d <= f.ground(q);
+    };
+    for (double d = step; d <= 15000.; d += step) {
+        if (origin.z + ray.z * d > altitude(UINT16_MAX)) {
+            break;
+        }
+        if (!blocked(d)) {
+            continue;
+        }
+        double lo = d - step, hi = d;
+        for (int i = 0; i < 8; ++i) {
+            double mid = .5 * (lo + hi);
+            if (blocked(mid)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return hi;
+    }
+    return 0.;
+}
+
+struct Context {
+    std::vector<double> motion;
+    int near{}, land{}, water{}, lit{};
+
+    void view(const Terrain &field, const Airframe &a, V3 sun, double step, Mount id) {
+        AirView craft;
+        craft.centre = a.location;
+        craft.axes = a.pose.axes();
+        constexpr double aspect = 16. / 9;
+        auto camera = mount(id).camera(craft, actionFov(aspect));
+        auto lens = camera.lens(aspect);
+        // Keep the upper two thirds, largely free of the wings in fin view.
+        for (int j = 0; j < 12; ++j) {
+            for (int i = 0; i < 32; ++i) {
+                V3 ray = lens.ray((i + .5) / 16. - 1, (j + .5) / 9. - 1);
+                double d = distance(field, camera.eye, ray, step);
+                motion.push_back(d > 0 ? deg(length(cross(a.velocity, ray)) / d) : 0.);
+                if (d <= 0) {
+                    continue;
+                }
+                Point p = camera.eye + ray * d;
+                p.z = field.ground(p);
+                if (p.z <= 0.) {
+                    ++water;
+                } else {
+                    ++land;
+                }
+                near += d < 1000.;
+                lit += distance(field, p + zenith * .5, sun, step) == 0.;
+            }
+        }
+    }
+
+    void print() {
+        std::sort(motion.begin(), motion.end());
+        auto pct = [&](int n) { return 100. * n / motion.size(); };
+        std::printf(" land %.1f%% · sea %.1f%% · near %.1f%% · unshaded %.1f%% · %.2f°/s\n",
+                    pct(land), pct(water), pct(near), 100. * lit / std::max(1, land + water),
+                    motion[motion.size() * 9 / 10]);
+    }
+};
+} // namespace
+
+int main(int argc, char **argv) try {
+    double step = 10.;
+    Mount mountId = Mount::fin;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg = argv[i];
+        if (arg == "--fine") {
+            step = 2.5;
+        } else if (arg == "--port") {
+            mountId = Mount::port;
+        } else if (arg == "--starboard") {
+            mountId = Mount::starboard;
+        } else if (arg == "--cockpit") {
+            mountId = Mount::cockpit;
+        } else {
+            throw std::invalid_argument("Try --fine, --port, --starboard or --cockpit");
+        }
+    }
+    for (unsigned id = 0; id < filenames.size(); ++id) {
+        Region region = Region(id);
+        if (std::none_of(routes.begin(), routes.end(),
+                         [&](const Route &r) { return r.region == region; })) {
+            continue;
+        }
+        std::string path = "assets/" + std::string(filenames[id]);
+        const char *map = path.c_str();
+        Terrain field;
+        field.load({&map, 1}, 1, atlasCentre(region));
+        for (const Route &r : routes) {
+            if (r.region != region) {
+                continue;
+            }
+            Flight f(field, r);
+            Context c;
+            for (int i = 0; i <= 6; ++i) {
+                while (f.tick < i * 10 * Timeline::hz) {
+                    f.step();
+                }
+                c.view(field, f.a, r.sun(), step, mountId);
+            }
+            std::printf("%-20.*s", int(r.name.size()), r.name.data());
+            c.print();
+        }
+    }
+} catch (const std::exception &e) {
+
+    std::fprintf(stderr, "%s\n", e.what());
+    return 2;
+}

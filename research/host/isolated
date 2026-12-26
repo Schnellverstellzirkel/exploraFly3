@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Launch tests on a private software output using installed Linux test tools.
+set -euo pipefail
+
+if (( $# < 2 )) || [[ $1 != wayland && $1 != x11 ]]; then
+    echo "Usage: $0 wayland|x11 executable [args...]" >&2
+    exit 2
+fi
+width=${WSI_WIDTH:-1600}
+height=${WSI_HEIGHT:-900}
+scale=${WSI_SCALE:-1}
+for value in "$width" "$height" "$scale"; do
+    [[ $value =~ ^[1-9][0-9]*$ ]] || exit 2
+done
+
+unset WAYLAND_SOCKET WAYLAND_DISPLAY DISPLAY XAUTHORITY SESSION_MANAGER
+export XDG_SESSION_TYPE=$1 SDL_VIDEODRIVER=$1 SDL_AUDIODRIVER=dummy
+export FLY_ISOLATED_DISPLAY=1
+export SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0
+shift
+
+mkdir -p .cache/host
+runtime=$(mktemp -d "$PWD/.cache/host/wsi.XXXXXXXX")
+export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" HOME="$runtime"
+export XDG_CACHE_HOME="$runtime/cache" TMPDIR="$runtime"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+pid=
+cleanup() {
+    if [[ -n $pid ]]; then
+        kill "$pid" 2>/dev/null || true
+        for ignored in {1..20}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep .01
+        done
+        kill -KILL "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$runtime"
+}
+trap cleanup EXIT
+
+if [[ $SDL_VIDEODRIVER == x11 ]]; then
+    xvfb-run -a -s "-screen 0 ${width}x${height}x24 -noreset" bash -eu -c '
+        openbox --sm-disable >"$XDG_RUNTIME_DIR/openbox.log" 2>&1 &
+        manager=$!
+        trap "kill $manager 2>/dev/null || true" EXIT
+        for ignored in {1..150}; do
+            if xprop -root _NET_SUPPORTED | grep -q "_NET_WM_STATE"; then
+                timeout -k 2 "${WSI_TIMEOUT:-30}" "$@"
+                exit 0
+            fi
+            sleep .01
+        done
+        cat "$XDG_RUNTIME_DIR/openbox.log" >&2
+        exit 1
+    ' x11 "$@"
+    exit 0
+fi
+
+export WAYLAND_DISPLAY=fly-private
+config=(--no-config)
+if [[ -n ${WSI_REPAINT_WINDOW:-} ]]; then
+    [[ $WSI_REPAINT_WINDOW =~ ^[0-9]+$ ]] || exit 2
+    printf '[core]\nrepaint-window=%s\n' "$WSI_REPAINT_WINDOW" > "$runtime/weston.ini"
+    config=(--config="$runtime/weston.ini")
+fi
+server=()
+if [[ -n ${WSI_EGL_VENDOR:-} ]]; then
+    [[ -r $WSI_EGL_VENDOR ]] || exit 2
+    server=(__EGL_VENDOR_LIBRARY_FILENAMES="$WSI_EGL_VENDOR" EGL_PLATFORM=surfaceless)
+fi
+env "${server[@]}" weston -B headless --renderer=gl --shell="${WSI_SHELL:-kiosk}" "${config[@]}" \
+    --socket="$WAYLAND_DISPLAY" --idle-time=0 --width="$width" --height="$height" \
+    --scale="$scale" >"$runtime/weston.log" 2>&1 &
+pid=$!
+for ignored in {1..150}; do
+    if [[ -S $runtime/$WAYLAND_DISPLAY ]]; then
+        grep -E 'GL renderer:|presentation clock:' "$runtime/weston.log" >&2 || true
+        timeout -k 2 "${WSI_TIMEOUT:-30}" "$@"
+        exit 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep .01
+done
+cat "$runtime/weston.log" >&2
+exit 1

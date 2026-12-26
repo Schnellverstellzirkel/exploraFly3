@@ -1,0 +1,190 @@
+#include "patches.hpp"
+#include "resident_bounds.hpp"
+#include "resident_pages.hpp"
+#include <stdexcept>
+
+namespace fly {
+namespace {
+constexpr int offset(int level) {
+    return (((leaves * leaves) >> (2 * level)) - 1) / 3;
+}
+
+constexpr int indexOf(int level, int i, int j) {
+    return offset(level) + j * (leaves >> level) + i;
+}
+
+inline double sq(double x) {
+    return x * x;
+}
+
+inline double gap(double a, double lo, double hi) {
+    return std::max({lo - a, a - hi, 0.});
+}
+
+inline double horizontal2(V3 p, int i, int j, double s) {
+    return sq(gap(p.x, i * s, (i + 1) * s)) + sq(gap(p.y, j * s, (j + 1) * s));
+}
+
+// Branch and bound over the union of the conservative leaf boxes. Global
+// minimum is continuous as the eye moves, including across patch borders.
+double closest(const PatchTree &t, V3 p, int level, int i, int j, double best) {
+    double span = smallestSpan * (1 << level);
+    double d = horizontal2(p, i, j, span);
+    if (d >= best) {
+        return best;
+    }
+    auto bounds = t.at(level, i, j);
+    d += sq(gap(p.z, altitude(bounds.lo), altitude(bounds.hi)));
+    if (d >= best) {
+        return best;
+    }
+    if (level == 0 || (d == 0 && bounds.lo == bounds.hi)) {
+        return d;
+    }
+    int first = (p.x > (i + .5) * span) | (int(p.y > (j + .5) * span) << 1);
+    for (int k = 0; k < 4 && best > 0; k++) {
+        int quadrant = k ^ first;
+        best = closest(t, p, level - 1, 2 * i + (quadrant & 1), 2 * j + (quadrant >> 1), best);
+    }
+    return best;
+}
+
+struct Plane {
+    V3 n{};
+    double xy{}, z{};
+
+    void set(V3 v) {
+        n = v;
+        xy = .5 * (std::abs(v.x) + std::abs(v.y));
+        z = .5 * std::abs(v.z);
+    }
+};
+
+struct Selector {
+    Plane planes[5];
+    double density, clearance;
+    std::span<Patch> result;
+    bool cull;
+    int count{};
+
+    bool visible(V3 p, double x, double y, double span, Range h) const {
+        if (h.hi <= 2048) {
+            return false;
+        }
+        constexpr double radius = 6371000;
+        double far2 = sq(std::abs(x + .5 * span - p.x) + .5 * span) +
+                      sq(std::abs(y + .5 * span - p.y) + .5 * span);
+        if (far2 >= radius * radius &&
+            horizontal2(p, int(x / span), int(y / span), span) > sq(400000)) {
+            return false;
+        }
+        double drop = far2 / (radius + std::sqrt(std::max(0., radius * radius - far2)));
+        double low = altitude(h.lo) - drop, high = altitude(h.hi);
+        V3 centre = {x + span * .5 - p.x, y + span * .5 - p.y, (low + high) * .5 - p.z};
+        for (auto &plane : planes) {
+            if (dot(centre, plane.n) + span * plane.xy + (high - low) * plane.z < -1.) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void visit(const PatchTree &tree, V3 p, int level, int i, int j) {
+        int cells = patchSide << level;
+        double span = gridStep * cells;
+        if (cull && !visible(p, i * span, j * span, span, tree.at(level, i, j))) {
+            return;
+        }
+        double step = double(cells) / patchCells;
+        double end = step * gridStep * density;
+        if (level > 0 && std::max(clearance, horizontal2(p, i, j, span)) < sq(end * .5)) {
+            int first = (p.x > (i + .5) * span) | (int(p.y > (j + .5) * span) << 1);
+            for (int k = 0; k < 4; k++) {
+                int q = k ^ first;
+                visit(tree, p, level - 1, 2 * i + (q & 1), 2 * j + (q >> 1));
+            }
+        } else {
+            if (size_t(count) >= result.size()) {
+                throw std::runtime_error("Terrain patch buffer full");
+            }
+            result[count++] = {float(tree.x + i * cells), float(tree.y + j * cells), float(step),
+                               float(end)};
+        }
+    }
+};
+} // namespace
+
+const Range &PatchTree::at(int level, int i, int j) const {
+    return nodes[indexOf(level, i, j)];
+}
+
+void PatchTree::build(const Terrain &field, int left, int bottom) {
+    x = left;
+    y = bottom;
+    constexpr size_t count = offset(0) + leaves * leaves;
+    if (nodes.size() != count) {
+        nodes = resident::zeroGrid<Range>(count);
+    }
+    resident::bounds::buildLeaves(field, x, y, nodes.data() + offset(0));
+    for (int l = 1; l <= rootLevel; ++l) {
+        int n = leaves >> l;
+        const auto src = nodes.data() + offset(l - 1);
+        auto dst = nodes.data() + offset(l);
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                auto p = src + j * n * 4 + i * 2;
+                Range a = p[0];
+                a.add(p[1]);
+                a.add(p[n * 2]);
+                a.add(p[n * 2 + 1]);
+                dst[j * n + i] = a;
+            }
+        }
+    }
+}
+
+double PatchTree::closest2(V3 p, double best2) const {
+    return closest(*this, p, rootLevel, 0, 0, best2);
+}
+
+void Tiles::build(const Terrain &field) {
+    int cols = field.width / gridSide, rows = field.height / gridSide;
+    trees.resize(cols * rows);
+    for (int j = 0; j < rows; j++) {
+        for (int i = 0; i < cols; i++) {
+            trees[j * cols + i].build(field, i * gridSide, j * gridSide);
+        }
+    }
+}
+
+double Tiles::clearance2(const Terrain &field, Point eye) const {
+    double best = sq(std::max(0., eye.z));
+    for (auto &t : trees) {
+        best = t.closest2((eye - field.origin) - V3{t.x * gridStep, t.y * gridStep, 0}, best);
+    }
+    return best;
+}
+
+int Tiles::select(const Terrain &field, const Camera &camera, double aspect, double density,
+                  double distance2, std::span<Patch> result, bool cull) const {
+    if (!(density >= minDensity && density <= 320)) {
+        throw std::runtime_error("Terrain density outside supported range");
+    }
+    Selector s{{}, density, distance2, result, cull};
+    auto axes = camera.axes;
+    double y = std::tan(camera.verticalFov * .5);
+    // A subpixel sample at the screen boundary must survive frustum culling.
+    double x = y * aspect * (1 + std::abs(camera.offsetX));
+    y *= 1 + std::abs(camera.offsetY);
+    s.planes[0].set(axes.forward);
+    s.planes[1].set(axes.forward * x + axes.right);
+    s.planes[2].set(axes.forward * x - axes.right);
+    s.planes[3].set(axes.forward * y + axes.up);
+    s.planes[4].set(axes.forward * y - axes.up);
+    for (auto &t : trees) {
+        auto p = camera.eye - field.origin - V3{t.x * gridStep, t.y * gridStep, 0};
+        s.visit(t, p, rootLevel, 0, 0);
+    }
+    return s.count;
+}
+} // namespace fly

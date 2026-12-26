@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# 4096 m square at 1 m resolution, Kartverket DOM and DTM in UTM 32.
+set -euo pipefail
+cd "$(dirname "$0")"/..
+mkdir -p .cache/relief
+for x in 0 1; do
+    for y in 0 1; do
+        west=$((382000+2048*x))
+        south=$((6846000+2048*y))
+        for band in DTM DOM; do
+            path=".cache/relief/olden$x$y-$band.tif"
+            [[ -f $path ]] && continue
+            curl -fsSL --retry 3 --max-time 120 -G \
+                "https://hoydedata.no/arcgis/rest/services/$band/ImageServer/exportImage" \
+                --data-urlencode "bbox=$west,$south,$((west+2048)),$((south+2048))" \
+                --data-urlencode bboxSR=25832 --data-urlencode "size=2048,2048" \
+                --data-urlencode imageSR=25832 --data-urlencode 'renderingRule={"rasterFunction":"None"}' \
+                --data-urlencode interpolation=RSP_BilinearInterpolation --data-urlencode format=tiff \
+                --data-urlencode pixelType=F32 --data-urlencode compression=LZ77 --data-urlencode f=image -o "$path.tmp"
+            file "$path.tmp"|grep TIFF
+            mv "$path.tmp" "$path"
+        done
+    done
+done
+sha256sum --check tools/lidar.sha256

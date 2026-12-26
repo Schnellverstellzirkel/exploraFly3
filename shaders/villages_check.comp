@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+struct Probe {
+    vec4 point,dims,solar,stripe;
+};
+layout(std430,binding=0) readonly buffer Inputs { Probe inputs[]; };
+layout(std430,binding=1) writeonly buffer Outputs { vec4 outputs[]; };
+float sat(float v){return clamp(v,0.,1.);}
+#include "villages_filter.glsl"
+#include "villages_sun.glsl"
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    Probe a=inputs[i];
+    vec4 line=a.stripe;
+    outputs[i]=vec4(houseGap(a.point.xyz,a.dims,a.solar.xy),
+                    lineRepeat(line.x,line.y,line.z),rect(line.w,line.y,line.z),
+                    deckGap(a.point.xyz,a.dims,a.solar.xy));
+}

@@ -1,0 +1,54 @@
+#version 460
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,rgba8) uniform writeonly image3D eddies;
+
+// Three-dimensional PCG family, Jarzynski and Olano (JCGT 2020).
+vec3 randomCell(ivec3 cell,int cells) {
+    uvec3 x=uvec3(cell&(cells-1))*1664525u+1013904223u;
+    x.x+=x.y*x.z;x.y+=x.z*x.x;x.z+=x.x*x.y;
+    x^=x>>16u;
+    x.x+=x.y*x.z;x.y+=x.z*x.x;x.z+=x.x*x.y;
+    return vec3(x>>8u)*(1./16777216.);
+}
+
+// Blend the nearest feature distance with the width of its cell and a
+// random radius. Large lobes then separate into smaller clustered domes.
+float billows(vec3 uv,int cells) {
+    vec3 p=uv*float(cells);
+    ivec3 cell=ivec3(floor(p));
+    vec3 offset=fract(p);
+    vec2 nearest=vec2(4.);
+    for(int k=-1;k<=1;++k)
+    for(int j=-1;j<=1;++j)
+    for(int i=-1;i<=1;++i){
+        ivec3 c=ivec3(i,j,k);
+        vec3 r=randomCell(cell+c,cells);
+        vec3 v=vec3(c)+.04+.92*r-offset;
+        float d=dot(v,v)+.19*fract(dot(r,vec3(3.,7.,13.)));
+        nearest=vec2(min(nearest.x,d),min(nearest.y,max(nearest.x,d)));
+    }
+    vec2 d=sqrt(nearest);
+    return 1.-1.16*d.x+.5*(d.y-d.x);
+}
+
+vec3 blendCells(vec3 uv,int cells) {
+    vec3 p=uv*float(cells);
+    ivec3 cell=ivec3(floor(p));
+    vec3 f=smoothstep(vec3(0.),vec3(1.),fract(p));
+    vec3 v=vec3(0.);
+    for(int i=0;i<8;i++){
+        ivec3 k=(ivec3(i)>>ivec3(0,1,2))&1;
+        vec3 b=mix(1.-f,f,vec3(k));
+        v+=b.x*b.y*b.z*randomCell(cell+k,cells);
+    }
+    return v;
+}
+
+void main(){
+    ivec3 at=ivec3(gl_GlobalInvocationID);
+    vec3 uv=(vec3(at)+.5)/vec3(imageSize(eddies));
+    vec3 warp=blendCells(uv,8);
+    vec3 p=uv+.055*(warp-.5);
+    float billow=.67*billows(p,8)+.33*billows(p,16);
+    imageStore(eddies,at,vec4(billow,warp));
+}

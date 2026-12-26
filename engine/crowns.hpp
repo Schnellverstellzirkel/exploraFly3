@@ -1,0 +1,42 @@
+#pragma once
+#include "regions.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace fly {
+// Canopy envelopes detected in the surface survey. Offsets from UTM 32N
+// E382000 N6846000 (Olden local +2800,+1000) are (code + .5) / 16 m.
+// Height above ground is height / 6 m, plan radius is radius / 32 m.
+struct Crown {
+    uint16_t x, y;
+    uint8_t height, radius;
+};
+
+static_assert(sizeof(Crown) == 6);
+
+// Sorted in 128 m terrain pages, west to east, then south to north.
+std::vector<Crown> readCrowns();
+
+constexpr uint32_t crownPageId(Crown c) {
+    return ((c.x + 2800 * 16) >> 11) + 320 * ((c.y + 1000 * 16) >> 11);
+}
+
+// Binary search the sorted array returned by readCrowns(). An absent page
+// yields an empty span. The caller retains ownership of the backing array.
+std::span<const Crown> crownPage(std::span<const Crown> all, uint32_t page);
+
+struct Terrain;
+struct Survey;
+
+// Page coordinates start in the southwest corner of one 40960 m island.
+// The return value counts records written. Their x and y are local to the
+// page and use the same (code + .5)/16 metre quantization as the survey.
+// Pass validated lanes::read() and readCrowns() arrays to supply exclusions
+// and to keep the measured canopy in its footprint. Missing surveys yield 0.
+inline constexpr std::size_t crownCapacity = 4096;
+std::size_t fillCrowns(std::span<Crown> out, const Terrain &field, const Survey &survey,
+                       Region region, uint32_t page, std::span<const uint32_t> laneWords = {},
+                       std::span<const Crown> observed = {});
+} // namespace fly

@@ -1,0 +1,40 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define NAVAL_PROBE
+#include "lettering.glsl"
+#include "naval.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=0) writeonly buffer Probe {vec4 samples[];};
+void main(){
+    ivec3 id=ivec3(gl_GlobalInvocationID);
+    int h=id.z%6;
+    int a=(id.z/6)%3;
+    int label=id.z/18;
+    const float heights[]=float[](3.,5.,8.,12.,22.,44.);
+    const float stretch[]=float[](1.,1.8,3.8);
+    float pitch=label==0?7.05:7.6;
+    float inkMean=label==0?codeMean:label==1?navyMean:serialMean;
+    int count=label==0?3:label==1?10:5;
+    uvec3 text=label==0?code272:label==1?royalNavy:vz749;
+    vec2 uv=(vec2(id.xy)+vec2(.274,.857))/vec2(64.,32.)-.5;
+    vec2 q=uv*vec2(float(count)*pitch+3.,13.);
+    float t=.397+.421*float((id.x+id.y)%5);
+    float c=cos(t),s=sin(t),k=10./heights[h];
+    mat2 J=k*mat2(stretch[a],0.,.26,1.)*mat2(c,s,-s,c);
+    vec2 du=J[0],dv=J[1];
+    float filtered=navalFilter(text,count,q,pitch,inkMean,du,dv);
+    vec2 footprint=abs(du)+abs(dv);
+    float wide=max(footprint.x,footprint.y);
+    float legacy=paintSample(text,count,q,pitch,log2(max(1.,4.*wide)),wide);
+    // Compare the filters on the *same* shape. Supersample the finest
+    // distance field, independently of mip choice or footprint estimate.
+    float reference=0.;
+    const int n=16;
+    for(int i=0;i<n;++i){
+        for(int j=0;j<n;++j){
+            vec2 offset=(vec2(i,j)+.5)/float(n)-.5;
+            reference+=paintSample(text,count,q+J*offset,pitch,0.,.015);
+        }
+    }
+    samples[(id.z*32+id.y)*64+id.x]=vec4(filtered,legacy,reference/float(n*n),1.);
+}

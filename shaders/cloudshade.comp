@@ -1,0 +1,54 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "cloudconstants.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler3D body;
+layout(binding=1) uniform sampler2D slabs;
+layout(binding=2,rgba8) uniform writeonly image2D result;
+layout(binding=3,rgba8) uniform writeonly image2D patchFlux;
+layout(push_constant) uniform Source { vec4 direction; };
+shared vec3 beam[64];
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    vec2 origin=(vec2(at)+.5)/vec2(imageSize(result));
+    vec2 slope=cloudSlope(direction.xyz)*(cloudDepth/cloudPeriod);
+    int count=int(direction.w);
+    float mu=max(direction.z,.06);
+    float dt=1./float(count);
+    float depth=cloudDepth*dt*cloudExtinction;
+    float T=1.,tau=0.;
+    vec2 m=vec2(0.);
+    for(int i=0;i<count;i++){
+        float z=1.-(float(i)+.5)*dt;
+        float density=textureLod(body,vec3(origin+slope*z,z),0.).g;
+        tau+=density*depth;
+        float next=exp(-tau/mu);
+        m+=(T-next)*vec2(z,z*z);
+        T=next;
+    }
+    // Approximate the visibility curve within the cloud by fitting a
+    // smoothstep to the height moments of light removed by each slice.
+    float opacity=1.-T;
+    m/=max(.0001,opacity);
+    float halfWidth=sqrt(5.*max(.0001,m.y-m.x*m.x+dt*dt/12.));
+    vec2 bounds=clamp(m.x+vec2(-halfWidth,halfWidth),0.,1.);
+    float total=clamp(cloudFlux(slabs,tau,mu).x,T,1.);
+    imageStore(result,at,vec4(T,opacity*bounds,1.-total));
+
+    // Each column partitions sunlight into three nonnegative fractions.
+    // The diffuse sky is independent of the sun azimuth. Integrate its
+    // transmission in vertical columns at half resolution.
+    int n=int(gl_LocalInvocationIndex);
+    beam[n]=vec3(total-T,1.-total,T);
+    barrier();
+    if(((at.x|at.y)&1)!=0)return;
+    vec3 split=.25*(beam[n]+beam[n+1]+beam[n+8]+beam[n+9]);
+    vec2 centre=(vec2(at)+1.)/vec2(imageSize(result));
+    int slices=textureSize(body,0).z;
+    float column=0.;
+    for(int z=0;z<slices;z++)
+        column+=textureLod(body,vec3(centre,(float(z)+.5)/float(slices)),0.).g;
+    float skyT=cloudFlux(slabs,column*(cloudExtinction*cloudDepth/float(slices)),.5).y;
+    imageStore(patchFlux,at/2,vec4(split.x,skyT,split.yz));
+}

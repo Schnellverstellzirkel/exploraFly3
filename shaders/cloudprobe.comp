@@ -1,0 +1,35 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(push_constant) uniform Source { vec4 sun,weather,ambient,direct; };
+layout(binding=0) uniform sampler3D body;
+#define CLOUD_LIGHT_BINDING 1
+#include "cloudlight.glsl"
+layout(binding=2,rgba16f) uniform writeonly image2D result;
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    // Compare 16,384 points in the repeated volume to fine integration.
+    ivec2 size=imageSize(result);
+    vec2 seed=vec2(at)+.5;
+    float h=fract(dot(seed,vec2(.07196,.93589)));
+    float z=(at.x&1)==0?-h:h;
+    vec2 p=cloudPeriod*(fract(seed/vec2(size)+h*vec2(.1667,.819))-.5);
+    float height=weather.z+cloudDepth*z;
+    float predicted=cloudLight(p,height);
+    vec2 slope=cloudSlope(sun.xyz)*cloudDepth;
+    vec2 origin=(p+weather.xy-slope*z)/cloudPeriod;
+    float ground=cloudLight(p-slope*z,weather.z);
+    float approx=mix(ground,1.,max(0.,z));
+    const int count=512;
+    float total=0.;
+    float dz=(1.-max(0.,z))/float(count);
+    for(int i=0;i<count;i++){
+        float f=1.-(float(i)+.5)*dz;
+        total+=textureLod(body,vec3(origin+slope*(f/cloudPeriod),f),0.).g;
+    }
+    float T=exp(-total*dz*cloudDepth*cloudExtinction/max(sun.z,.06));
+    float along=cloudLight(p-slope, height-cloudDepth);
+    float error=max(max(along-predicted,0.),z<=0.?abs(along-predicted):0.);
+    imageStore(result,at,vec4(predicted,T,approx,error));
+}

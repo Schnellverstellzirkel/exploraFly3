@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Run from the repository root with the renderer and shaders in the same build.
+set -euo pipefail
+
+fly=${1:-build/fly}
+out=${2:-.cache/trace/film}
+mkdir -p "$out"
+args=(--single --route 1 --mount fin --size 640x360 --start 3 --fps 60 --seconds .4 --mute)
+.cache/reserved "$fly" "${args[@]}" --record "$out/clip.eft" --film "$out/live.mkv" >"$out/live.log" 2>&1
+.cache/reserved "$fly" "${args[@]}" --replay "$out/clip.eft" --film "$out/replay.mkv" >"$out/replay.log" 2>&1
+env FLY_JOB=cpu .cache/reserved ffmpeg -hide_banner -threads 1 -i "$out/live.mkv" \
+    -threads 1 -i "$out/replay.mkv" -lavfi "psnr=stats_file=$out/psnr.log" \
+    -an -f null - 2>"$out/ffmpeg.log"
+tail -1 "$out/ffmpeg.log"
+awk '/psnr_avg:inf / { n++ } END {
+    printf("Lossless replay matched %d of %d frames\n", n, NR)
+    exit !(NR == 24 && n == NR)
+}' "$out/psnr.log"

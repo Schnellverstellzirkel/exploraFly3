@@ -1,0 +1,165 @@
+#version 460
+#ifdef WAVE
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#endif
+#ifndef LANES
+#ifdef WAVE
+#define LANES 32
+#else
+#define LANES 128
+#endif
+#endif
+#ifndef K
+#define K 4
+#endif
+layout(local_size_x=LANES) in;
+layout(binding=0) uniform sampler2D heights;
+#if FORMAT >= 2
+layout(binding=1,r32f) uniform writeonly image2D skyline;
+#elif FORMAT == 1
+layout(binding=1,rgba8) uniform writeonly image2D skyline;
+#else
+layout(binding=1,rgba16f) uniform writeonly image2D skyline;
+#endif
+layout(push_constant) uniform Sweep { vec4 axis, slopes; };
+
+void writeShadow(ivec2 p, vec2 edge, float h) {
+#if FORMAT >= 2
+    float mid=.5*(edge.x+edge.y);
+#if FORMAT >= 4
+    float d=h-mid;
+#else
+    float d=h+1.-mid;
+#endif
+    // 15-bit centre. One extra coarse interval serves near-vertical rays
+    // whose horizons fall far below the lowest possible ground receiver.
+    float centreCode=mid< -64.?(mid+2112.)*.25:(mid+128.)*8.;
+    uint centre=uint(round(clamp(centreCode,0.,32767.)));
+#if FORMAT >= 4
+    // One encoded centre increment is the uncertainty floor when the
+    // geometric penumbra is thinner than a texel height increment.
+    float r=max(.125,.5*(edge.y-edge.x));
+    const uint stepCode=(15u*(1u<<23u)+63u)/127u;
+    uint radius=(floatBitsToUint(r)-floatBitsToUint(.125)+stepCode/2u)/stepCode;
+#else
+    float r=1.6+.5*max(0.,edge.y-edge.x);
+#if FORMAT == 3
+    const uint stepCode=(11u*(1u<<23u)+63u)/127u;
+    uint radius=(floatBitsToUint(r)-floatBitsToUint(1.6)+stepCode/2u)/stepCode;
+#else
+    uint radius=uint(round(log2(r*(1./1.6))*(127./11.)));
+#endif
+#endif
+    // 10-bit signed magnitude, 4-bit exponent, 5-bit fraction. Offset
+    // the encoding so every payload is a finite normal float. The sampler
+    // can then use the existing repeat addressing without a new binding.
+    uint mag=min((floatBitsToUint(abs(d)+.125)-(124u<<23u)+(1u<<17u))>>18u,505u);
+    uint q=(floatBitsToUint(d)&0x80000000u) | ((mag+2u)<<22u) | (radius<<15u) | centre;
+    imageStore(skyline,p,vec4(uintBitsToFloat(q)));
+#elif FORMAT == 1
+    float mid=.5*(edge.x+edge.y);
+    float r=1.6+.5*max(0.,edge.y-edge.x);
+    uint q=uint(round(clamp((mid+128.)*16.,0.,65535.)));
+    vec2 h16=vec2(q>>8u,q&255u)*(1./255.);
+    imageStore(skyline,p,vec4(h16,log2(r*(1./1.6))*(1./11.),.5+.125*(h+1.-mid)/r));
+#else
+    imageStore(skyline,p,vec4(edge,edge-h));
+#endif
+}
+
+shared vec2 prefix[2][LANES];
+
+// Half-open membership in an integer window guarantees exactly shape.y
+// writes per column. Float comparisons can disagree at the two ends of
+// the interval when row + shift rounds to shape.y - .5.
+int cellAt(int row, int i) {
+    return row+int(floor(axis.z*float(i)+.5));
+}
+
+void main(){
+    ivec2 size=imageSize(skyline);
+    bool swapped=axis.x>0.;
+    ivec2 shape=swapped?size.yx:size;
+    vec2 invSize=1./vec2(size);
+    const int lanes=LANES;
+    int lane=int(gl_LocalInvocationID.x);
+#ifdef WAVE
+    // Workgroup-uniform selection matters. All invocations in the group
+    // reconverge before each collective, even under SPIR-V 1.5 semantics.
+    bool oneWave=gl_NumSubgroups==1u;
+    uint lastLane=0u;
+    if(oneWave){
+        uvec4 activeLanes=subgroupBallot(true);
+        lane=int(subgroupBallotExclusiveBitCount(activeLanes));
+        lastLane=subgroupBallotFindMSB(activeLanes);
+    }
+#endif
+    {
+        int ray=int(gl_WorkGroupID.x);
+        int row=ray-int(slopes.z);
+        int y=(row+shape.y*shape.x)%shape.y;
+        vec2 carry=vec2(-4096.);
+        for(int base=0;base<shape.x;base+=K*lanes){
+            int b0=cellAt(row,base);
+            int b1=cellAt(row,base+K*lanes-1);
+            // The shear is monotone. All lanes on this ray skip the block.
+            if(max(b0,b1)<0 || min(b0,b1)>=shape.y) continue;
+            vec2 best=vec2(-4096.);
+            vec2 before[K];
+            float ground[K];
+            int start=K*lane;
+            for(int j=0;j<K;j++){
+                int i=base+start+j;
+                float a=axis.w+axis.y*float(i);
+                float b=float(row)+axis.z*float(i);
+                vec2 p=swapped?vec2(b,a):vec2(a,b);
+                bool valid=i<shape.x && uint(cellAt(row,i))<uint(shape.y);
+                float h=textureLod(heights,(p+.5)*invSize,0.).r*(65535./16.)-128.;
+                ground[j]=valid?max(0.,h):-1.;
+                before[j]=best;
+                vec2 rise=slopes.xy*float(start+j);
+#if FORMAT >= 5
+                // Keep the seafloor continuous with the land. Elevating
+                // every submerged sample to a caster at sea level clips
+                // the near limb of a penumbra arriving at the coast.
+                float obstacle=h;
+#else
+                float obstacle=ground[j];
+#endif
+                best=max(best,valid?obstacle+rise:vec2(-4096.));
+            }
+            vec2 prev;
+#ifdef WAVE
+            if(oneWave){
+                prev=max(carry,subgroupExclusiveMax(best));
+                carry=subgroupShuffle(max(prev,best),lastLane)-float(K*lanes)*slopes.xy;
+            }else
+#endif
+            {
+            int bank=0;
+            prefix[0][lane]=best;
+            barrier();
+            for(int s=1;s<LANES;s*=2){
+                if(lane>=s)best=max(best,prefix[bank][lane-s]);
+                bank^=1;
+                prefix[bank][lane]=best;
+                barrier();
+            }
+            prev=carry;
+            if(lane>0)prev=max(prev,prefix[bank][lane-1]);
+            carry=max(carry,prefix[bank][LANES-1])-float(K*lanes)*slopes.xy;
+            barrier();
+            }
+            for(int j=0;j<K;j++){
+                if(ground[j]<0.)continue;
+                int a=int(axis.w)+int(axis.y)*(base+start+j);
+                ivec2 pixel=swapped?ivec2(y,a):ivec2(a,y);
+                vec2 edge=max(vec2(-4096.),max(prev,before[j])-slopes.xy*float(start+j));
+                writeShadow(pixel,edge,ground[j]);
+            }
+        }
+    }
+}

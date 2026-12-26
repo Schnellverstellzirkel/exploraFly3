@@ -1,0 +1,23 @@
+[
+  ["Wooded headland","olden",330,374,284,174],
+  ["Shadowed crowns","olden",388,399,116,94],
+  ["Forest edge","olden",186,492,202,128],
+  ["Pasture and track","olden",168,583,300,188],
+  ["Water and silt","olden",511,448,307,216],
+  ["Far reflection","olden",500,289,233,113],
+  ["Northern snow face","olden",7,51,290,145],
+  ["Pyramid summit","olden",234,78,225,164],
+  ["Far glacier","olden",407,112,278,155],
+  ["Valley haze","olden",681,127,339,235],
+  ["Bare cliff","vatn",10,828,364,230],
+  ["Cove","vatn",162,426,275,165],
+  ["Exposed bedrock","vatn",4,651,336,213],
+  ["Alpine water","vatn",357,510,318,252],
+  ["Sunlit shoulder","vatn",373,73,321,183],
+  ["Snow patches","vatn",2,1070,328,202],
+  ["Banked ridge","tafjord",421,540,248,172],
+  ["Snow channels","tafjord",552,724,167,210],
+  ["Distant cirque","tafjord",82,581,221,117],
+  ["Cloud shelf","tafjord",137,230,314,220],
+  ["Mountain shadow","tafjord",445,697,132,147]
+]

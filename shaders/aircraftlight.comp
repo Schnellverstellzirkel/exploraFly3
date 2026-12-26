@@ -1,0 +1,94 @@
+#version 460
+layout(local_size_x=64) in;
+struct Vertex {vec4 point;vec4 normal;vec4 param;};
+layout(std430,binding=0) readonly buffer Mesh {Vertex vertices[];};
+layout(std430,binding=1) readonly buffer Hierarchy {vec4 records[];};
+layout(std430,binding=2) writeonly buffer Signals {vec4 samples[];};
+layout(push_constant) uniform Tracing {
+    uint nodes,firstFace,faces,nVertices,rays;
+    float probe,gain;
+    vec4 rotation[4];
+};
+
+bool occluded(vec3 p,vec3 d,uint pose) {
+    vec3 inv=1./d;
+    uint node=0;
+    while(node<nodes) {
+        vec4 a=records[node],b=records[node+1];
+        vec3 l=(a.xyz-p)*inv,h=(b.xyz-p)*inv;
+        vec3 near=min(l,h),far=max(l,h);
+        float lo=max(0.,max(near.x,max(near.y,near.z)));
+        float hi=min(far.x,min(far.y,far.z));
+        node=(lo<=hi)?node+2u:uint(b.w);
+        if(lo<=hi) {
+            uint entry=uint(a.w),count=entry&7u;
+            uint idx=firstFace+3u*(entry>>3u);
+            for(uint j=0u;j<count;j++,idx+=3u) {
+                vec3 r=p-records[idx].xyz;
+                vec3 e=records[idx+1u].xyz,f=records[idx+2u].xyz;
+                vec3 u=cross(d,f),v=cross(r,e);
+                float t=1./dot(e,u);
+                vec3 hit=vec3(dot(r,u),dot(d,v),dot(f,v))*t;
+                if(min(hit.x,hit.y)>=0. && hit.x+hit.y<=1. && hit.z>1e-6 &&
+                   records[idx+pose].w>0.) return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Duff et al. orthonormal frame. No cancellation near either pole.
+mat3 basis(vec3 n) {
+    float z=n.z<0.?-1.:1.;
+    float a=-1./(z+n.z),b=n.x*n.y*a;
+    return mat3(vec3(1.+z*n.x*n.x*a,z*b,-z*n.x),
+                vec3(b,z+n.y*n.y*a,-n.y),n);
+}
+
+vec4 measure(vec3 p,vec3 n,float phase,uint pose) {
+    mat3 frame=basis(n);
+    vec4 visible=vec4(0.);
+    vec3 mean=vec3(0.);
+    for(uint i=0;i<rays;i++) {
+        float t=(float(i)+.5)/float(rays),ang=float(i)*2.39996323+phase;
+        vec3 ray=vec3(vec2(cos(ang),sin(ang))*sqrt(t),sqrt(1.-t));
+        mean+=ray;
+        if(!occluded(p,frame*ray,pose)) visible+=vec4(ray,1.);
+    }
+    visible/=float(rays);
+    visible.xyz=frame*(visible.xyz-visible.w*mean/float(rays));
+    return visible;
+}
+
+void main() {
+    uint f=gl_GlobalInvocationID.x;
+    if(f>=faces)return;
+    uint k=firstFace+3u*f;
+    vec4 a=records[k],b=records[k+1],c=records[k+2];
+    uint i=uint(abs(a.w))-1u,j=uint(abs(b.w))-1u,l=uint(abs(c.w))-1u;
+    mat3 normals=mat3(vertices[i].normal.xyz,vertices[j].normal.xyz,vertices[l].normal.xyz);
+    uint pose=a.w>0.?0u:b.w>0.?1u:2u;
+    if(pose!=0u) {
+        vec4 q=rotation[int(vertices[i].param.z)-15];
+        if(pose==1u)q=normalize(q+vec4(0.,0.,0.,1.));
+        for(int t=0;t<3;t++)
+            normals[t]+=2.*cross(q.xyz,cross(q.xyz,normals[t])+q.w*normals[t]);
+    }
+    vec3 faceN=cross(b.xyz,c.xyz);
+    float area=length(faceN);
+    vec3 o=a.xyz+faceN*(.000004/area);
+    vec3 w=vec3(probe,vec2(.5*(1.-probe)));
+    vec4 x=measure(o+b.xyz*w.y+c.xyz*w.z,normalize(normals*w),0.,pose);
+    vec4 y=measure(o+b.xyz*w.x+c.xyz*w.y,normalize(normals*w.zxy),2.0943951,pose);
+    vec4 z=measure(o+b.xyz*w.y+c.xyz*w.x,normalize(normals*w.yzx),4.1887902,pose);
+    float seen=step(.5/float(rays),x.w)+step(.5/float(rays),y.w)+step(.5/float(rays),z.w);
+    vec4 centre=(x+y+z)/max(1.,seen);
+    x=x.w>0.?x:centre;
+    y=y.w>0.?y:centre;
+    z=z.w>0.?z:centre;
+    if(seen==0.)area=0.;
+    samples[4*f]=area*mix(centre,x,gain);
+    samples[4*f+1]=area*mix(centre,y,gain);
+    samples[4*f+2]=area*mix(centre,z,gain);
+    samples[4*f+3]=vec4(area,float(pose),0.,0.);
+}

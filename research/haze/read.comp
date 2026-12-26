@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "field.glsl"
+layout(local_size_x=64) in;
+layout(binding=1) uniform sampler3D field;
+layout(binding=2) uniform sampler2D beamLut;
+layout(binding=3) uniform sampler2D bounceLut;
+layout(std430,binding=4) readonly buffer Input { vec4 rays[]; };
+layout(std430,binding=5) writeonly buffer Data { vec4 values[]; };
+void main(){
+    int i=int(gl_GlobalInvocationID.x);
+    if(i>=rays.length())return;
+    vec4 p=rays[i];
+    vec2 cell=gridPoint(grid,p.xy);
+    vec3 L=fieldSource(field,bounceLut,cell,p.z,p.w);
+    vec2 uv=gridUv(grid,cell);
+    float layers=textureSize(field,0).z;
+    float w=(.5+(layers-1.)*sqrt(p.z/fieldHeight))/layers;
+    float cover=textureLod(field,vec3(uv,w),0.).a;
+    values[i]=vec4(L,cover);
+}

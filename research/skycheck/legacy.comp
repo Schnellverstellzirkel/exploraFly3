@@ -1,0 +1,59 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "air.glsl"
+const vec3 solarColor=vec3(1.,.982,.965);
+const float pi=3.14159265359;
+#include "legacy.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D transmittance;
+layout(binding=1) uniform sampler2D multi;
+layout(binding=2,rgba16f) uniform writeonly image2D sky;
+layout(push_constant) uniform Source { float height, sunZ, limb; int steps; };
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(pixel,imageSize(sky))))return;
+    vec2 uv=vec2(pixel)/vec2(imageSize(sky)-1);
+    float f=2.*uv.y-1.;
+    float latitude=limb+f*abs(f)*(.5*pi-sign(f)*limb);
+    float mu=sin(latitude);
+    float c=1.-2.*uv.x*uv.x;
+    float cosTheta=clamp(sqrt(max(0.,1.-sunZ*sunZ))*cos(latitude)*c+mu*sunZ,-1.,1.);
+    float r=radius+height;
+    float g=height*(2.*radius+height);
+    float x=r*mu;
+    bool ground=f<0.;
+    float distance=ground?g/max(-x+sqrt(max(0.,x*x-g)),1.e-8):toSpace(height,mu);
+
+    vec2 phase=scatteringPhase(cosTheta);
+    vec3 outLight=vec3(0),T=vec3(1);
+    float start=0.;
+    for(int i=1;i<=steps;i++){
+        float f=float(i)/float(steps);
+        float end=distance*f*f;
+        float d=.5*(end+start);
+        float dt=end-start;
+        start=end;
+        // A rationalized radial difference keeps precision at sea level.
+        float a=d*(d+2.*x);
+        float h=clamp(height+a/(r+sqrt(r*r+a)),0.,airTop);
+        float sunCos=(r*sunZ+d*cosTheta)/(radius+h);
+        vec3 betaR=rayleigh*exp(-h/8.);
+        float m=exp(-h/1.2);
+        float betaM=mie*m;
+        vec3 sigma=betaR+mieLoss*m+ozone*max(0.,1.-abs(h-25.)/15.);
+        vec3 single=sunlight(transmittance,h,sunCos)*(betaR*phase.x+betaM*phase.y);
+        vec3 source=single+indirect(multi,h,sunCos)*(betaR+betaM);
+        vec3 tau=dt*sigma;
+        vec3 tr=exp(-tau);
+        vec3 integrated=pathWeight(tau,tr,sigma);
+        outLight+=T*source*integrated;
+        T*=tr;
+    }
+    if(ground){
+        float sunCos=(r*sunZ+distance*cosTheta)/radius;
+        vec3 surface=sunlight(transmittance,0.,sunCos)*max(0.,sunCos)/pi+indirect(multi,0.,sunCos);
+        outLight+=T*vec3(.024,.061,.079)*surface;
+    }
+    imageStore(sky,pixel,vec4(outLight*solarColor,dot(T,vec3(1./3.))));
+}

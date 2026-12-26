@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Cache unmodified byte ranges of public Copernicus Sentinel-2 data.
+Only the header and selected contiguous rows of COG tiles are populated.
+See assets/SOURCES.md before distributing any derivatives.
+"""
+from pathlib import Path
+import math
+import os
+import subprocess
+import sys
+import tifffile
+
+root=Path(__file__).resolve().parents[1]
+folder=root/'.cache/sentinel'
+folder.mkdir(exist_ok=True,parents=True)
+base='https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs'
+
+def partial(asset,band,rect):
+    date=asset.split('_')[2]
+    grid=asset.split('_')[1]
+    url=f"{base}/{grid[:2]}/{grid[2]}/{grid[3:]}/{date[:4]}/{int(date[4:6])}/{asset}/{band}.tif"
+    target=folder/f'{asset}-{band}.tif'
+    if target.exists():
+        return
+    print('Acquiring',asset,band,flush=True)
+    total=0
+    def read(start,end):
+        nonlocal total
+        size=end-start
+        data=subprocess.check_output(['curl','-fsSL','--retry','3','--max-time','90',
+                       '--range',f'{start}-{end-1}',url])
+        if len(data)!=size:raise ValueError('Byte range unavailable')
+        total+=size
+        return data
+    temp=target.with_suffix('.partial')
+    temp.write_bytes(read(0,32768))
+    with tifffile.TiffFile(temp) as tif:
+        p=tif.pages[0]
+        res=5490 if band=='B11' else 10980
+        if p.shape!=(res,res) or p.tilewidth!=1024 or p.tilelength!=1024:
+            raise ValueError('Unsupported grid')
+        count=math.ceil(res/1024)
+        offsets,sizes=p.dataoffsets,p.databytecounts
+    x0,y0,x1,y1=rect
+    with temp.open('r+b') as out:
+        out.truncate(offsets[-1]+sizes[-1])
+        for y in range(y0,y1):
+            first=y*count+x0
+            last=y*count+x1-1
+            start=offsets[first]
+            end=offsets[last]+sizes[last]
+            out.seek(start)
+            out.write(read(start,end))
+    os.replace(temp,target)
+    print(f'{total/1e6:.2f} MB of source data',flush=True)
+
+if __name__=='__main__':
+    for band in sys.argv[1:] or ('B11','B03','B04','B08'):
+        rect=(2,0,6,4) if band=='B11' else (5,0,11,8)
+        partial('S2A_32VLP_20180726_1_L2A',band,rect)
+        east=(0,0,1,3) if band=='B11' else (0,0,2,5)
+        partial('S2A_32VMP_20180726_1_L2A',band,east)

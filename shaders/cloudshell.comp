@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "cloudshell.glsl"
+
+struct Ray { vec4 probe,stable,basic; };
+layout(local_size_x=128) in;
+layout(binding=0,std430) buffer Cases { Ray rays[]; };
+
+vec2 textbook(float h,float dz){
+    float p=(earthMeters+h)*dz;
+    float c=(earthMeters+h)*(earthMeters+h)-earthMeters*earthMeters;
+    float det=p*p-c;
+    if(det<=0.)return vec2(0.);
+    return -p+vec2(-1.,1.)*sqrt(det);
+}
+
+void main(){
+    int k=int(gl_GlobalInvocationID.x);
+    vec3 q=rays[k].probe.xyz;
+    rays[k].stable=cloudBand(q.x,q.y,q.z);
+    vec2 span=clamp(textbook(q.x-cloudDepth,q.y),0.,q.z);
+    vec2 cut=clamp(textbook(q.x,q.y),span.x,span.y);
+    rays[k].basic=vec4(span.x,cut,span.y);
+}

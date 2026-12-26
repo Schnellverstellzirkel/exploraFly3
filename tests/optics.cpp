@@ -1,0 +1,247 @@
+#include "optics.hpp"
+#include <cstdio>
+
+using namespace fly;
+
+namespace {
+V3 previousPixel(Reprojection m, double x, double y, double depth) {
+    auto h = [&](F4 v) {
+        return double(v.x * float(x) + v.y * float(y) + v.z + v.w * float(1. / depth));
+    };
+    return {h(m.x) / h(m.z), h(m.y) / h(m.z), depth * h(m.z)};
+}
+
+bool checkExposure() {
+    // At 100 klux the incident exposure at ISO 100 and f/2.8 is 196 μs.
+    SkyFrame day{};
+    day.sun.z = 1;
+    day.direct = pack(V3{1, .982, .965} * (100000. / 133100.));
+    day.ambient.w = 12;
+    LightMeter meter;
+    auto manual = meter.advance(day, {}, nullptr, -1);
+    auto dimmer = meter.advance(day, {.compensation = -1}, nullptr, -1);
+    if (manual.gain != 12 || dimmer.gain != 6 || dimmer.shutter != manual.shutter / 2) {
+        return false;
+    }
+    Sensor camera{.automatic = true};
+    auto base = meter.advance(day, camera, nullptr, -1);
+    if (std::abs(base.shutter - .000196) > 1e-10 || std::abs(base.iso - 100.) > 1e-8 ||
+        base.transmission != 1) {
+        return false;
+    }
+    Sensor video{.automatic = true, .shutter = 1. / 120};
+    auto nd = meter.advance(day, video, nullptr, -1);
+    if (std::abs(nd.gain - base.gain) > 1e-10 || nd.shutter != video.shutter ||
+        std::abs(nd.transmission * video.shutter - base.shutter) > 1e-10) {
+        return false;
+    }
+
+    // Reject isolated glints. The incident meter then covers shadows
+    // and snow without forcing either back to middle grey.
+    auto metered = [&](int bin, int outliers = 0) {
+        LightMeter::Histogram histogram{};
+        histogram[bin] = (2048 - outliers) * 1024;
+        histogram[63] += outliers * 1024;
+        return meter.advance(day, camera, &histogram, -1).gain;
+    };
+    double neutral = metered(36, 10), dark = metered(0), white = metered(46);
+    double bright = metered(36, 1024);
+    if (std::abs(neutral - base.gain) > 1e-8 || std::abs(dark / neutral - 8.) > 1e-8 ||
+        white >= neutral || white < .5 * neutral ||
+        std::abs(bright / neutral - 1. / (8000 * base.shutter)) > 1e-8) {
+        return false;
+    }
+
+    // The piecewise closed form should be independent of refresh rate.
+    auto response = [&](int hz) {
+        auto logGain = [&](int stops, double dt) {
+            SkyFrame sample = day;
+            sample.direct = pack(day.direct.xyz() * std::exp2(-stops));
+            return std::log2(meter.advance(sample, camera, nullptr, dt).gain / base.gain);
+        };
+        double previous = logGain(0, -1);
+        for (int i = 0; i < hz * 2; ++i) {
+            double current = logGain(4, 1. / hz);
+            if (current + 1e-8 < previous || current > 4.000001) {
+                return -100.;
+            }
+            previous = current;
+        }
+        return previous;
+    };
+    double expected = 4 - std::exp(-1.);
+    for (int hz : {24, 30, 60, 75, 120, 144, 240, 360, 500, 1000}) {
+        if (std::abs(response(hz) - expected) > 1e-10) {
+            return false;
+        }
+        SkyFrame shade = day;
+        shade.direct = pack(day.direct.xyz() * .5);
+        auto pilot = [&](const SkyFrame &from, const SkyFrame &to, double duration) {
+            double gain = meter.advance(from, camera, nullptr, -1, true).gain;
+            int n = int(std::ceil(duration * hz));
+            for (int i = 0; i < n; ++i) {
+                gain = meter.advance(to, camera, nullptr, duration / n, true).gain;
+            }
+            return std::log2(gain / base.gain);
+        };
+        if (std::abs(pilot(day, shade, .5) - (1 - std::exp(-1.75) / 3)) > 1.e-10 ||
+            std::abs(pilot(shade, day, .2) - std::exp(-2.)) > 1.e-10) {
+            return false;
+        }
+    }
+    auto night = meter.advance({}, camera, nullptr, -1);
+    if (night.shutter != 1. / 60 || std::abs(night.iso - 51200) > 1e-8 ||
+        !std::isfinite(night.gain)) {
+        return false;
+    }
+    auto adapt = meter.advance(day, camera, nullptr, .01);
+    if (!(adapt.gain < night.gain)) {
+        return false;
+    }
+    printf("At 100 klux, ISO %.0f, %.3f μs, gain %.3f. A four-stop step changed %.6f EV in "
+           "two seconds at 24–1000 Hz\n",
+           base.iso, base.shutter * 1e6, base.gain, expected);
+    return true;
+}
+} // namespace
+
+int main() {
+    if (!checkExposure()) {
+        return 10;
+    }
+    // A digitally rectified camera has the selected field between edge rays
+    // and maps all parallel horizontal edges to one vanishing point.
+    for (double aspect : {.75, 4. / 3., 16. / 9., 21. / 9.}) {
+        for (double horizontal : {rad(68), rad(73), rad(87), rad(92)}) {
+            Camera mount{
+                {}, orientation(rad(29), rad(-12), rad(14)), actionFov(aspect, horizontal)};
+            auto lens = mount.lens(aspect);
+            double measured = std::acos(dot(lens.ray(-1, 0), lens.ray(1, 0)));
+            if (std::abs(measured - horizontal) > 5e-7) {
+                return 8;
+            }
+            V3 line = mount.axes.world({-.3, 1, .25});
+            double y = lens.project(line).y;
+            if (std::abs(lens.project(line + mount.axes.right).y - y) > 5e-7) {
+                return 9;
+            }
+        }
+    }
+    Sampling samples;
+    VkExtent2D size{1920, 1080};
+    Camera a;
+    auto advance = [&](Camera c, double time = .02, AirView craft = {}) {
+        return samples.advance(size, c, craft, {}, time);
+    };
+    auto centred = [&](Camera c) {
+        return c.offsetX == 0 && c.offsetY == 0 && samples.data.filter.z == 1;
+    };
+    if (!centred(advance(a))) {
+        return 1;
+    }
+    double totalX = 0, totalY = 0;
+    int seenX = 0, seenY = 0;
+    for (int i = 0; i < 8; i++) {
+        Camera c = advance(a);
+        float x = samples.data.filter.x;
+        float y = samples.data.filter.y;
+        if (std::abs(x - c.offsetX * size.width * .5) > 1e-14 ||
+            std::abs(y - c.offsetY * size.height * .5) > 1e-14 || std::abs(x) >= .5 ||
+            std::abs(y) >= .5 || samples.data.filter.z != 1.f / std::min(8, i + 2)) {
+            return 2;
+        }
+        seenX |= 1 << int(8 * (x + .5));
+        seenY |= 1 << int(8 * (y + .5));
+        totalX += x;
+        totalY += y;
+        auto lens = c.lens(16. / 9);
+        V3 ray = lens.ray(.87, -.69);
+        V3 ndc = lens.project(ray);
+        if (std::abs(ndc.x - .87) > 1e-6 || std::abs(ndc.y + .69) > 1e-6) {
+            return 3;
+        }
+    }
+    if (seenX != 255 || seenY != 255 || totalX != 0 || totalY != 0) {
+        return 4;
+    }
+    Camera jump = a;
+    jump.eye.x += 115;
+    if (!centred(advance(jump)) || !centred(advance(jump, 1.)) || !centred(advance(jump, 0)) ||
+        !centred(advance(jump, .01, {.visible = true}))) {
+        return 5;
+    }
+    samples.reset();
+    if (!centred(advance(a))) {
+        return 6;
+    }
+
+    // Independent world-space reference, crossing the poles with an origin
+    // thousands of kilometres from zero. Exercise both chase and cockpit ranges.
+    double worst = 0, worstDepth = 0, nearby = 0, distant = 0, moderate = 0;
+    int cases = 0;
+    for (auto extent : {VkExtent2D{718, 1280}, VkExtent2D{1920, 1080}, VkExtent2D{3840, 2160}}) {
+        for (int i = 0; i < 91; i++) {
+            Camera old{{-6.37e6, 2.16e6, 103.},
+                       orientation(rad(17 * i), rad(2 * i - 90), rad(-13 * i)),
+                       rad(47 + (i % 43))};
+            Camera current{old.eye + V3{.31, .27, -.015},
+                           orientation(rad(17 * i + .19), rad(2 * i - 90.2), rad(-13 * i - .37)),
+                           old.verticalFov + .002};
+            AirView body{true, false, old.eye + old.axes.forward * 19,
+                         orientation(rad(14 * i), rad(i), rad(-8 * i))};
+            AirView moved{true, false, current.eye + current.axes.forward * 19,
+                          orientation(rad(14 * i + .18), rad(i - .2), rad(-8 * i - .32))};
+            double hx = extent.width * .5, hy = extent.height * .5;
+            samples.reset();
+            samples.advance(extent, old, body, {}, .12);
+            samples.advance(extent, current, moved, {}, .124);
+            for (double d : {.173, .735, 3.54, 10.321, 25.733, 79.70, 1405.52, 34171.}) {
+                for (double u : {.5, hx + .5, 2 * hx - .5}) {
+                    for (double v : {.5, hy + .5, 2 * hy - .5}) {
+                        double step = std::tan(current.verticalFov * .5) / hy;
+                        Point p = current.eye +
+                                  current.axes.world({(u - hx) * step * d, d, (hy - v) * step * d});
+                        for (int rig : {0, 1}) {
+                            Point previous =
+                                rig ? body.centre +
+                                          body.axes.world(moved.axes.local(p - moved.centre))
+                                    : p;
+                            V3 q = old.axes.local(previous - old.eye);
+                            if (q.y < .05) {
+                                continue;
+                            }
+                            double scale = hy / (q.y * std::tan(old.verticalFov * .5));
+                            double x = hx + q.x * scale, y = hy - q.z * scale;
+                            if (x < 0 || y < 0 || x >= 2 * hx || y >= 2 * hy) {
+                                continue;
+                            }
+                            V3 approx = previousPixel(rig ? samples.data.body : samples.data.world,
+                                                      u, v, d);
+                            worst = std::max(worst, std::hypot(approx.x - x, approx.y - y));
+                            worstDepth = std::max(worstDepth, std::abs(approx.z / q.y - 1));
+                            // One sign, five exponent and ten stored mantissa bits in HDR alpha.
+                            double quantum = std::ldexp(1., std::ilogb(d) - 10);
+                            double encoded = std::round(d / quantum) * quantum;
+                            V3 reduced = previousPixel(rig ? samples.data.body : samples.data.world,
+                                                       u, v, encoded);
+                            auto &bound = d < 10 ? nearby : distant;
+                            bound = std::max(bound, std::hypot(reduced.x - x, reduced.y - y));
+                            if (std::hypot(x - u, y - v) <= 96) {
+                                moderate =
+                                    std::max(moderate, std::hypot(reduced.x - x, reduced.y - y));
+                            }
+                            cases++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    printf("%d world and aircraft reprojections, max %.6f px, axial relative error %.3g\n", cases,
+           worst, worstDepth);
+    printf("After FP16 depth quantization, max %.6f px below 10 metres and %.6f px beyond\n",
+           nearby, distant);
+    printf("At most 96 px apparent motion, max %.6f px with FP16 axial depth\n", moderate);
+    return moderate < .1 && distant < .02 && cases > 10000 && worst < .004 && worstDepth < 1e-6 ? 0
+                                                                                                : 7;
+}

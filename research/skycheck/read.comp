@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "legacy.glsl"
+layout(local_size_x=64) in;
+layout(binding=0) uniform sampler2D cameraSky;
+layout(binding=1) uniform sampler2D waterSky;
+layout(binding=2) uniform sampler2D splitView;
+layout(binding=3,std430) readonly buffer Input { vec4 rays[]; };
+struct Results { vec4 camera,receiver,preciseSky; };
+layout(binding=4,std430) writeonly buffer Data { Results records[]; };
+layout(push_constant) uniform Observer { vec4 sun; float waterLimb,limb; uint start,count; };
+
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=count)return;
+    i+=start;
+    vec3 d=rays[i].xyz;
+    vec3 eye=oldSkyColor(cameraSky,d,sun.xyz,limb);
+    vec3 water=skyColor(waterSky,d,sun.xyz,waterLimb);
+    vec3 other=skyColor(splitView,d,sun.xyz,limb);
+    records[i]=Results(vec4(eye,1.),vec4(water,1.),vec4(other,1.));
+}

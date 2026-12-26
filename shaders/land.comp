@@ -1,0 +1,45 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "landscape.glsl"
+layout(binding=8) uniform sampler3D scatter;
+layout(binding=9) uniform sampler3D through;
+#include "water.glsl"
+layout(binding=12) uniform sampler2D crestZ;
+layout(binding=13) uniform sampler2D lakeMask;
+#define CLOUD_VIEW_BINDING 21
+#include "cloudview.glsl"
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    if(any(greaterThanEqual(pixel,dims)))return;
+    vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
+    float z=texelFetch(depthTex,pixel,0).x;
+    float landDistance=z>0.?lens.forward.w/(z*dot(lens.forward.xyz,ray)):1.e12;
+    float seaDistance=seaHit(grid.eye.z,ray);
+    if(grid.eye.z<128.){
+        float zw=texelFetch(crestZ,pixel,0).x;
+        if(zw>0.)seaDistance=lens.forward.w/(zw*dot(lens.forward.xyz,ray));
+    }
+    float d=min(seaDistance,landDistance);
+    bool isLake=landDistance<seaDistance && textureLod(lakeMask,gridUv(grid,gridPoint(grid,ray.xy*landDistance)),0.).r>.448;
+    if(options.y>.5){
+        vec3 label=d>1.e10 ? vec3(1,0,0) : (landDistance<seaDistance && !isLake?vec3(0,1,0):vec3(0,0,1));
+        imageStore(result,pixel,vec4(label,1));
+        return;
+    }
+    vec3 light;
+    if(d>1.e10){
+        light=skyAt(ray)+direct.rgb*solarDisc(ray,sun.xyz,lens,lens.up.w/float(dims.y),direct.w);
+    }else{
+        vec3 p=ray*d;
+        float h=grid.eye.z+p.z+dropAt(p.xy);
+        if(landDistance<seaDistance && !isLake)light=landscape(p,h,d*2.*lens.up.w/float(dims.y));
+        else light=water(p,ray,d*2.*lens.up.w/float(dims.y),isLake?h:0.);
+        light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);
+        light=mix(light,skyAt(ray),smoothstep(.72*volumeRange,1.3*volumeRange,d));
+    }
+    // Signed axial depth in HDR alpha. Opaque aircraft use negative metres.
+    cloudView((vec2(pixel)+.5)/vec2(dims),ray,light,d);
+    float axial=min(65000.,d*dot(lens.forward.xyz,ray));
+    imageStore(result,pixel,vec4(light,axial));
+}

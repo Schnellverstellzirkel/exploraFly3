@@ -1,0 +1,13 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "butterfly.glsl"
+layout(binding=0,std430) readonly buffer Rows { vec4 rows[]; };
+layout(binding=1,std430) writeonly buffer Surface { vec4 surface[]; };
+void main(){
+    int x=int(gl_WorkGroupID.x),band=int(gl_WorkGroupID.y),y=int(gl_LocalInvocationID.x);
+    int id=band*area+y*N+x;
+    vec4 lo,hi;
+    butterfly(y,rows[id],rows[id+area/2],lo,hi);
+    surface[id]=lo;
+    surface[id+area/2]=hi;
+}

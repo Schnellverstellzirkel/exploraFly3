@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run from the repository root, optionally via the shared CPU queue.
+set -euo pipefail
+out=.cache/cockpitmatch
+lab=research/cockpitmatch
+mkdir -p "$out"
+python3 -B "$lab/layout.py" --check-file shaders/cockpit_scales.inc | diff -u "$lab/layout.csv" -
+flags=(-std=c++20 -Wall -Wextra -Wpedantic -O2 -ffunction-sections -fdata-sections
+       -Wl,--gc-sections -Iengine -I.deps/usr/include)
+common=()
+for unit in loft wyvern column cockpitframe framing aviator; do
+    g++ "${flags[@]}" -c "engine/$unit.cpp" -o "$out/$unit.o"
+    common+=("$out/$unit.o")
+done
+g++ "${flags[@]}" '-DPANEL_SOURCE="cockpit.cpp"' "$lab/measure.cpp" "${common[@]}" engine/{seat,sights}.cpp -o "$out/measure"
+"$out/measure" > "$out/observed.csv"
+"$out/measure" --glasses > "$out/glasses.csv"
+python3 -B "$lab/project.py" "$out/observed.csv" > "$out/errors.csv"
+g++ "${flags[@]}" "$lab/clearance.cpp" "${common[@]}" -o "$out/clearance"
+"$out/clearance" | tee "$out/clearance.csv"
+awk -F, '
+    NR > 1 && ($4 || ($3 && $1 != "lining" && $1 != "coaming")) {
+        print "Unexpected contact in", $1 > "/dev/stderr"
+        failed = 1
+    }
+    END { exit failed || NR != 14 }
+' "$out/clearance.csv"

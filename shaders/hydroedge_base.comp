@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "grid.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D terrain;
+layout(binding=1) uniform sampler2D lake;
+layout(binding=2) uniform sampler2D crest;
+layout(binding=3,rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform View { Lens lens; GridFrame grid; };
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    if(any(greaterThanEqual(pixel,dims))) return;
+    vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
+    float z=texelFetch(terrain,pixel,0).x;
+    float landDistance=z>0.?lens.forward.w/(z*dot(lens.forward.xyz,ray)):1.e12;
+    float seaDistance=seaHit(grid.eye.z,ray);
+    if(grid.eye.z<128.) {
+        float zw=texelFetch(crest,pixel,0).x;
+        if(zw>0.) seaDistance=lens.forward.w/(zw*dot(lens.forward.xyz,ray));
+    }
+    bool inland=landDistance<seaDistance &&
+        textureLod(lake,gridUv(grid,gridPoint(grid,ray.xy*landDistance)),0.).r>.448;
+    bool sky=min(landDistance,seaDistance)>1.e10;
+    bool wet=!sky && (landDistance>=seaDistance || inland);
+    imageStore(result,pixel,vec4(wet?1.:0.,inland?1.:0.,sky?1.:0.,1.));
+}

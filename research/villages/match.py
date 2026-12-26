@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Numerical sampling of the unchanged Olden photo, scene and withheld draw."""
+import json
+from pathlib import Path
+import sys
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+name, region, x, y, width, height = json.loads(Path('research/matching/areas.json').read_text())[3]
+if region != 'olden':
+    raise ValueError('Photo fixture changed')
+root = Path(sys.argv[1])
+source = next(Path('.codex-attachments').glob('**/1000154371.jpg'))
+images = (source, root / 'empty.png', root / 'olden.png')
+
+
+def read(file):
+    image = np.asarray(Image.open(file))[:, :, :3]
+    if image.shape != (786, 1280, 3):
+        raise ValueError(f'Native registered resolution required, got {image.shape} in {file}')
+    return image[y:y+height, x:x+width].astype(float)
+
+
+def rms(z):
+    return np.sqrt(np.mean(z**2))
+
+
+def bands(z):
+    result = []
+    last = z
+    for sigma in (1, 2, 4, 8, 16, 32):
+        low = ndimage.gaussian_filter(z, sigma)
+        result.append(rms(last - low))
+        last = low
+    return np.array(result)
+
+
+photo, empty, full = map(read, images)
+print(name, f'({x},{y}), {width} x {height}')
+print('               mean RGB, luma sigma, RMS bands at 1 2 4 8 16 32 px')
+luma = np.array([.2126, .7152, .0722])
+for label, image in zip(('photograph', 'withheld', 'rendered'), (photo, empty, full)):
+    signal = image @ luma
+    print('%10s %s %.2f  %s' % (label, image.mean((0, 1)).round(1), signal.std(), bands(signal).round(2)))
+
+# Use a fixed change threshold to select the draw's visible footprint, independent of photo values.
+# Controls move that same mask and retain equal area by removing border pixels in every case.
+radius = 21
+mask = np.max(np.abs(full - empty), axis=2) > 16
+mask = ndimage.binary_dilation(mask, iterations=1)
+mask[:radius] = mask[-radius:] = False
+mask[:, :radius] = mask[:, -radius:] = False
+if not mask.any():
+    raise ValueError('No changed pixels selected')
+offsets = [(dx, dy) for dx in range(-radius, radius+1) for dy in range(-radius, radius+1)
+           if 11**2 <= dx*dx + dy*dy <= radius**2]
+print('Native mask', mask.sum(), 'pixels,', len(offsets), 'equal-area shifted comparisons')
+for label, image in zip(('photograph', 'withheld', 'rendered'), (photo, empty, full)):
+    signal = image @ luma
+    high = signal - ndimage.gaussian_filter(signal, 3.2)
+    values = np.array([rms(high[np.roll(mask, (dy, dx), axis=(0, 1))]) for dx, dy in offsets])
+    print('%10s local RMS %.2f, shifted p10/50/90 %s' %
+          (label, rms(high[mask]), np.percentile(values, [10, 50, 90]).round(2)))

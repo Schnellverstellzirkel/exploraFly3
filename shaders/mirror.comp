@@ -1,0 +1,59 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define MIRRORED 1
+#include "landscape.glsl"
+layout(binding=8,rgba16f) uniform writeonly image2D mirror1;
+layout(binding=9,rgba16f) uniform writeonly image2D mirror2;
+layout(binding=10,rgba16f) uniform writeonly image2D mirror3;
+shared vec4 tile[64];
+#define CLOUD_VIEW_BINDING 18
+#include "cloudview.glsl"
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    // This pass is rounded up to whole 8x8 groups so no lane leaves a barrier.
+    vec3 ray=viewRay(mirrorLens,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
+    float z=texelFetch(depthTex,pixel,0).x;
+    // A clipped shore can cut through a half-resolution filter footprint.
+    // Extend only from the shore side, leaving real sky silhouettes intact.
+    if(ray.z>-.04){
+        vec2 up=vec2(mirrorLens.right.z,-mirrorLens.up.z);
+        vec2 stepDir=up*inversesqrt(max(dot(up,up),1.e-6));
+        for(int k=1;k<=3;k++){
+            ivec2 samplePx=clamp(pixel+ivec2(round(stepDir*float(k))),ivec2(0),dims-1);
+            float neighbor=texelFetch(depthTex,samplePx,0).x;
+            if(neighbor<=z*1.14)continue;
+            vec3 q=viewRay(mirrorLens,2.*(vec2(samplePx)+.5)/vec2(dims)-1.);
+            float d=mirrorLens.forward.w/(neighbor*dot(mirrorLens.forward.xyz,q));
+            if(d*q.z+options.z-grid.eye.z+dropAt(d*q.xy)<12.+.062*d){z=neighbor;ray=q;}
+            break;
+        }
+    }
+    vec3 skyLight=skyAt(ray);
+    vec3 light=skyLight;
+    float lengthToHit=65000.;
+    if(z>0.){
+        float d=mirrorLens.forward.w/(z*dot(mirrorLens.forward.xyz,ray));
+        lengthToHit=min(65000.,d);
+        vec3 point=d*ray;
+        float h=point.z+2.*options.z-grid.eye.z+dropAt(point.xy);
+        light=landscape(point,h,d*2.*mirrorLens.up.w/float(dims.y));
+        float segment=max(0.,d-(grid.eye.z-options.z)/max(ray.z,.0001));
+        vec3 tr=exp(-(rayleigh+.008)*(.001*segment));
+        light=mix(skyLight,light,tr);
+    }
+    cloudView((vec2(pixel)+.5)/vec2(dims),ray,light,lengthToHit);
+    int i=int(gl_LocalInvocationIndex);
+    tile[i]=vec4(light,lengthToHit);
+    imageStore(result,pixel,tile[i]);
+    for(int s=1;s<=4;s*=2){
+        barrier();
+        if(((pixel.x|pixel.y)&(2*s-1))!=0)continue;
+        vec4 v=.25*(tile[i]+tile[i+s]+tile[i+8*s]+tile[i+9*s]);
+        tile[i]=v;
+        ivec2 q=pixel/(2*s);
+        if(s==1)imageStore(mirror1,q,v);
+        if(s==2)imageStore(mirror2,q,v);
+        if(s==4)imageStore(mirror3,q,v);
+    }
+}

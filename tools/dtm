@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Fetch the two specific Kartverket DTM 10 grids for the fjord island.
+set -euo pipefail
+cd "$(dirname "$0")"/..
+make -s build/import-dtm
+mkdir -p .cache/terrain assets
+base=https://nedlasting.geonorge.no/geonorge/Basisdata/DTM10UTM32/DEM
+fetch() {
+    local path=.cache/terrain/$1.zip
+    if ! [[ -e "$path" ]]; then
+        curl -fsSL --retry 2 -o "$path.part" "$base/Basisdata_${1}_Celle_25832_DTM10UTM32_DEM.zip"
+        echo "$2  $path.part" | sha256sum --check
+        mv "$path.part" "$path"
+    fi
+    echo "$2  $path" | sha256sum --check
+    unzip -p "$path" '*.tif' > ".cache/terrain/$1.tif"
+}
+fetch 6803-1 cac41206a8ca8a4f0d9ff02bf8465314beaa28a13827a8db8886a471b57c6789
+fetch 6804-4 c721184f0ef873b88ab18d8148feba4dbe90c3856025e2e1033b68ad1f23d03e
+build/import-dtm .cache/terrain/6803-1.tif .cache/terrain/6804-4.tif .cache/terrain/fjord.f32
+fetch 6803-2 1a7e0cbc45d37bd0be7583737daa83af250ae8f88c5e7663c6eed130d6007c2c
+build/import-dtm .cache/terrain/6803-1.tif .cache/terrain/6803-2.tif .cache/terrain/olden.f32 --oldedalen
+research/geology/rebuild assets

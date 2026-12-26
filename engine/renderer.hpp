@@ -1,0 +1,61 @@
+#pragma once
+#include "frames.hpp"
+#include "sky.hpp"
+#include "waves.hpp"
+#include "waterfield.hpp"
+#include "shadow.hpp"
+#include "relief.hpp"
+#include "lakes.hpp"
+#include "aircraft.hpp"
+#include "optics.hpp"
+#include "clouds.hpp"
+#include "villages.hpp"
+#include "shoreflora.hpp"
+
+namespace fly {
+struct Scene {
+    Camera camera{{7200., 9690., 680.}, orientation(rad(-66), rad(-12)), rad(53)};
+    Light light{orientation(rad(238), rad(25)).forward, 12};
+    double density = 168;
+    double time{};
+    bool surfaceMask{};
+    AirView aircraft;
+    Weather weather;
+    bool temporal = true;
+    // At 10 m above open water. Phase is an optional additional gust displacement.
+    water::Breeze wind{};
+    V3 gustOffset{};
+    Sensor sensor;
+};
+
+struct Renderer {
+    Sky sky;
+    Receiver waterSky;
+    Clouds clouds;
+    Villages villages;
+    ShoreFlora shore;
+    Aircraft aircraft;
+    Relief relief;
+    Shadow shadow;
+    water::Waves waves;
+    water::Filters filters;
+    water::Basins basins;
+    std::array<F4, water::bands> waveInfo{};
+    Image scatter, through, mirrorZ, mirror;
+    Mip mirrorMips[4];
+    Image panorama;
+    Mip probeMips[4];
+    Pass surround;
+    Image lakeMask;
+    std::vector<Lake> lakes;
+    Image crestZ, rock, climate, depth, hdr, final;
+    Image vegetation, regionalCover, grass, paint, plots;
+    Buffer laneTable;
+    Pass crests, mist, reflection, shade, display;
+    Buffer uniforms;
+    Optics optics;
+    void create(const Gpu &gpu, const Terrain &field, VkExtent2D size);
+    int record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Scene &state,
+               Frame *timer = nullptr);
+};
+} // namespace fly

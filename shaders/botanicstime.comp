@@ -1,0 +1,35 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "botanics.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) writeonly buffer Probe {uint values[];};
+layout(push_constant) uniform Illumination {vec4 light,beam,sky;};
+void main() {
+    uvec2 i=gl_GlobalInvocationID.xy;
+    vec2 p=(vec2(i)+.5)*(1./512.)-1.;
+    vec2 local=fract(p*9.)-vec2(.5);
+    vec3 n=normalize(vec3(local,.24));
+    vec3 v=normalize(vec3(p,.83));
+    vec3 l=light.xyz;
+    float sv=.5+.4*n.z;
+    float bv=clamp(sv+.5*dot(l,n),0.,1.);
+    uint sp=((i.x>>5u)+13u*(i.y>>5u))%3u;
+    vec2 weights=vec2(equal(uvec2(sp),uvec2(1u,2u)));
+#if BOTANICS_STAGE == 1
+    Botanical r=botanicsForest(n,v,l,weights);
+#elif BOTANICS_STAGE == 2
+    Botanical r=botanicsCrown(n,v,l,sp,sv,bv);
+#elif BOTANICS_STAGE == 3
+    Botanical shade=botanicsShade(l.z,3.*sv,weights);
+    vec3 soil=vec3(.032,.067,.027);
+    Botanical r=Botanical(soil*shade.beam*max(0.,dot(n,l)),soil*shade.sky);
+#elif BOTANICS_STAGE == 4
+    Botanical r=botanicsBranch(n,v,l,sp,sv,bv);
+#else
+    vec3 soil=vec3(.032,.067,.027);
+    Botanical r=Botanical(soil*max(0.,dot(n,l)),soil);
+#endif
+    vec3 radiance=r.beam*beam.rgb+r.sky*sky.rgb;
+    values[i.y*1024u+i.x]=packUnorm4x8(vec4(24.*radiance,1.));
+}

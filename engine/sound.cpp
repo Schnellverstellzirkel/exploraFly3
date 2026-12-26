@@ -1,0 +1,543 @@
+#include "sound.hpp"
+#include "camera.hpp"
+#include "flight.hpp"
+#include <cstdint>
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+
+namespace fly {
+SoundState soundOf(const Airframe &a, const Camera &listener, bool cockpit, double clearance,
+                   bool overWater) noexcept {
+    SoundState s;
+    s.rpm = float(a.rpm);
+    s.power = float(a.power);
+    s.speed = float(a.speed);
+    s.density = float(airDensity(a.location.z));
+    s.induced = float(Python(a.speed, s.density).induced(a.power));
+    double temperature = 288.15 - .0065 * std::clamp(a.location.z, -500., 11000.);
+    s.soundSpeed = float(std::sqrt(1.4 * 287.05 * temperature));
+    s.alpha = float(a.alpha);
+    s.slip = float(a.beta);
+    s.load = float(a.load);
+    s.roll = float(a.rates.y);
+    s.separation = float(a.separation);
+    s.brake = float(a.actuators.brake);
+    s.cockpit = cockpit ? 1.f : 0.f;
+    s.windEast = float(a.wind.x);
+    s.windNorth = float(a.wind.y);
+    s.windUp = float(a.wind.z);
+    const V3 nose = a.pose * north;
+    constexpr double hub = .5 * (wyvern::frontRotor + wyvern::rearRotor);
+    const V3 toEngine = a.location - listener.eye + nose * hub;
+    s.range = float(length(toEngine));
+    const V3 direction = toEngine / std::max(.5f, s.range);
+    s.pan = float(dot(direction, listener.axes.right));
+    s.axial = float(-dot(direction, nose));
+    s.wingPan = float(dot(a.pose * east, listener.axes.right));
+    const V3 bearing = a.pose.inverse() * (-direction);
+    s.azimuth = float(std::atan2(bearing.x, bearing.z) / (2 * pi));
+    s.phase = float(a.rotorPhase / (2 * pi));
+    V3 pipes = wyvern::pipeCenter;
+    pipes.x = 0;
+    const V3 toPipes = a.location - listener.eye + a.pose * pipes;
+    s.jetRange = float(length(toPipes));
+    const V3 jets = toPipes / std::max(.5f, s.jetRange);
+    s.jetPan = float(dot(jets, listener.axes.right));
+    s.jetRear = float(dot(jets, nose));
+    s.clearance = float(clearance);
+    s.water = overWater ? 1.f : 0.f;
+    return s;
+}
+
+namespace {
+// Eight stereo frames divide both the fixed 240 Hz tick and a 256-frame
+// device buffer. Keep the control clock across arbitrary render boundaries.
+constexpr int quantum = 8;
+constexpr float controlRate = Sound::rate / quantum;
+
+float limit(float x, float lo = 0, float hi = 1) {
+    return std::isfinite(x) ? std::clamp(x, lo, hi) : std::clamp(0.f, lo, hi);
+}
+
+float square(float x) {
+    return x * x;
+}
+
+float approach(float &value, float target, float seconds) {
+    float next = value + (target - value) * (1.f / (1 + seconds * controlRate));
+    // A sub-ulp update would strand a held rpm slightly off governor.
+    value = next == value ? target : next;
+    if (std::abs(value) < 1.e-18f) {
+        value = 0.f;
+    }
+    return value;
+}
+
+struct Pair {
+    float l, r;
+};
+
+// One SplitMix64 draw supplies a pair of white excitations.
+struct Noise {
+    uint64_t counter{};
+
+    Pair next() {
+        uint64_t n = counter += 0x9e3779b97f4a7c15ULL;
+        n = (n ^ (n >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        n = (n ^ (n >> 27)) * 0x94d049bb133111ebULL;
+        n ^= n >> 31;
+        return {int32_t(n) * 0x1p-31f, int32_t(n >> 32) * 0x1p-31f};
+    }
+};
+
+// Trapezoidal state variable bandpass. The two integrator states persist
+// when airspeed, the gust field or the listener moves the centre frequency.
+struct Band {
+    float g{}, k{}, scale{}, b{}, l{};
+
+    void tune(float hz, float inverseQ) {
+        float x = float(pi / Sound::rate) * hz;
+        float xx = x * x;
+        g = x * (1.f + xx * (1.f / 3 + xx * (2.f / 15 + xx * (17.f / 315))));
+        k = g + inverseQ;
+        scale = 1.f / (1.f + g * k);
+    }
+
+    float sample(float x) {
+        float high = (x - k * b - l) * scale;
+        float half = high * g;
+        float band = b + half;
+        b = band + half;
+        l += (2 * g) * band;
+        return band;
+    }
+};
+
+// Fixed-point turns wrap without a phase reset, even after an hour of
+// flight. Interpolate the top 32 bits of the running 64-bit accumulator.
+constexpr uint32_t phase(double turns) {
+    return uint32_t(int64_t(turns * 0x1p32));
+}
+
+struct Wave {
+    static constexpr int bits = 9;
+    static constexpr int size = 1 << bits;
+    float table[size + 1]{};
+
+    Wave(std::initializer_list<double> amplitudes) {
+        for (int i = 0; i < size; ++i) {
+            double theta = 2 * pi * i / size;
+            double sum = 0;
+            int order = 0;
+            for (double amplitude : amplitudes) {
+                sum += amplitude * std::sin(theta * ++order);
+            }
+            table[i] = float(sum);
+        }
+    }
+
+    float operator()(uint32_t angle) const {
+        constexpr int shift = 32 - bits;
+        unsigned i = angle >> shift;
+        float frac = float(angle & ((1u << shift) - 1)) * (1.f / (1u << shift));
+        return table[i] + frac * (table[i + 1] - table[i]);
+    }
+};
+
+// Loading spectra at two representative effective blade Mach numbers.
+// h * J_(4h)(4h M), normalized by the first order. The aft row sees a
+// more impulsive load in the wake of the front row.
+const Wave front{1, .403, .139, .045, .014, .004, .001};
+const Wave aft{1, .564, .271, .122, .053, .023, .010, .004, .002, .001};
+const Wave crossing{1, .33, .18, .091, .061, .041, .023, .014, .007};
+const Wave sine{1};
+
+// J4(4M) via its short alternating series over the subsonic range here.
+// The argument squared avoids both a square root and runtime Bessel calls.
+float radiation(float machSquared) {
+    float x = 4 * machSquared;
+    float a = 1 - x / 60;
+    a = 1 - x * a / 45;
+    a = 1 - x * a / 32;
+    a = 1 - x * a / 21;
+    a = 1 - x * a / 12;
+    a = 1 - x * a / 5;
+    return square(x) * a / (24.f * .05898842f);
+}
+
+struct PhaseOffset {
+    uint32_t angle{}, change{};
+
+    void target(float turns, bool cold) {
+        auto desired = phase(turns);
+        if (cold) {
+            angle = desired;
+        }
+        // Difference modulo one turn, always take the shortest arc.
+        change = uint32_t(int32_t(desired - angle) / quantum);
+    }
+
+    uint32_t next() {
+        auto result = angle;
+        angle += change;
+        return result;
+    }
+};
+
+struct Rotors {
+    uint64_t turns{}, delta{};
+    PhaseOffset frontPath, rearPath, wakeLag;
+    float a{}, b{}, interaction{}, power{}, slow{}, rough{};
+    float wash{}, tips{};
+    Band turbulence, vortex;
+    Noise loading{0x71d93f1ULL};
+    Noise edges{0xb43afa19ULL};
+
+    void update(const SoundState &s, bool cold) {
+        constexpr float gap = float(wyvern::frontRotor - wyvern::rearRotor);
+        constexpr float offset = float(4 * wyvern::rearOffset / (2 * pi));
+        if (cold) {
+            turns = uint64_t(phase(s.phase)) << 32;
+        }
+        delta = uint64_t(s.rpm * (0x1p64 / (60. * Sound::rate)));
+        float shaft = s.rpm * (1.f / 60);
+        float bpf = 4 * shaft;
+        float rate = shaft * .05f;
+        float axis = s.axial;
+        float parallel = square(axis);
+        float tangent = float(2 * pi * .8 * wyvern::propRadius) * shaft / s.soundSpeed;
+        float disc = radiation(square(tangent) * (1 - parallel));
+        float flow = std::max(28.f, s.speed + s.induced);
+        float path = axis * bpf * (.5f * gap) / s.soundSpeed - 4 * s.azimuth;
+        float travel = bpf * gap / flow;
+        Pair noise = loading.next();
+        float drift = limit(approach(slow, noise.l * 73, .29f), -1, 1);
+        float eddy = limit(approach(rough, noise.r * 18, .016f), -1, 1);
+        float jitter = .007f * drift + .002f * eddy;
+        frontPath.target(path + jitter, cold);
+        rearPath.target(offset + path - jitter, cold);
+        // F(t - gap/U) - R(t) is a sum tone at eight times shaft speed.
+        wakeLag.target(-offset - travel + 2 * jitter + .012f * eddy, cold);
+
+        // A broad installation component remains near the hub axis. The
+        // fourfold radiation mode peaks broadside, the interaction on axis.
+        float density = std::sqrt(s.density * (1.f / 1.225f));
+        power = rate * rate * density * (.30f + .70f * s.power);
+        float single = power * disc;
+        a = .038f * single * (1 + .11f * drift);
+        b = .019f * single * (1 - .09f * drift + .08f * eddy);
+        interaction = .072f * power * (.4f + .6f * parallel) * (1 + .09f * eddy);
+
+        // Broadband wake encounter and blade self-noise. Frequency scales
+        // with helical speed at the outer blade divided by local chord.
+        float velocity = std::sqrt(square(float(2 * pi * wyvern::propRadius) * shaft) +
+                                   square(s.speed + s.induced));
+        float sweep = velocity / .20f;
+        float mach = velocity / s.soundSpeed;
+        float compressibility = float(ramp(.73, 1, mach));
+        float incidence = limit(2 * std::abs(s.slip) + 1.5f * std::abs(s.alpha));
+        float broad = power * (1 + .14f * drift + .21f * incidence);
+        wash = .39f * broad;
+        tips = (.080f + .062f * compressibility) * broad;
+        turbulence.tune(45 + .18f * sweep, .96f);
+        vortex.tune(160 + .92f * sweep, .88f);
+    }
+
+    float sample() {
+        uint32_t rotor = uint32_t(turns >> 32);
+        turns += delta;
+        uint32_t blade = rotor * 4;
+        float f = front(blade + frontPath.next());
+        float r = aft(rearPath.next() - blade);
+        float both = crossing(blade * 2 + wakeLag.next());
+        // A slight once-per-revolution load asymmetry distinguishes blades.
+        float hub = .027f * power * sine(blade);
+        float tone = (hub + a * f + b * r) * (1 + .075f * sine(rotor)) + interaction * both;
+        Pair e = edges.next();
+        // Rotor-locked modulation keeps the broadband bursts tied to the
+        // blade passage even on acceleration and during throttle transients.
+        float rumble = wash * turbulence.sample(e.l) * (1 + .15f * f + .17f * r);
+        float sweep = tips * vortex.sample(e.r) * (1 + .28f * both + .14f * f);
+        return tone + rumble + sweep;
+    }
+};
+
+// The Python couples turbine, compressor and reduction gear. The 130 Hz
+// shaft stays mechanically locked to the prop even at flight idle.
+const Wave shaftWave{1, .42, .24, .085, .046, .022};
+const Wave carrierWave{1, .31, .14, .045};
+
+struct Machinery {
+    uint64_t spindle{}, delta{}, carrier{}, gearDelta{};
+    float casing{}, gearbox{}, whine{}, bearing{};
+    Noise intake{0x5f43c9eaULL};
+    Band compressor;
+
+    void update(const SoundState &s) {
+        double hz = s.rpm * (Python::reduction / 60.);
+        delta = uint64_t(hz * (0x1p64 / Sound::rate));
+        gearDelta = uint64_t(hz * ((2500. / 8000.) * 0x1p64 / Sound::rate));
+        float rate = float(hz) / 130;
+        float motion = rate * std::sqrt(s.density * (1.f / 1.225f));
+        float load = .50f + .50f * s.power;
+        float intakeGain = 1.f + .33f * s.axial;
+        casing = .014f * motion * load;
+        gearbox = .010f * motion * load;
+        // The compressor has groups of 36 and 70 blades on the earlier
+        // Python. Keep the high orders tucked into a wider intake band.
+        float runup = 4 * rate * (1 - std::min(rate, 1.f));
+        whine = motion * intakeGain * (.0011f + .0034f * runup);
+        bearing = motion * intakeGain * (.011f + .008f * load + .008f * runup);
+        compressor.tune(90 + 35 * float(hz), .42f);
+    }
+
+    float sample() {
+        auto rotor = uint32_t(spindle >> 32);
+        auto gear = uint32_t(carrier >> 32);
+        spindle += delta;
+        carrier += gearDelta;
+        float drive = casing * shaftWave(rotor) + gearbox * carrierWave(gear);
+        float high = sine(rotor * 36) + .28f * sine(rotor * 70);
+        Pair n = intake.next();
+        return drive + whine * high + bearing * compressor.sample(n.l);
+    }
+};
+
+// Combustion follows heat release. The propeller governor can hold rpm
+// while the energy in the residual jets changes considerably.
+struct Exhaust {
+    Noise fuel{0x3572e21aULL}, gas{0xef007127ULL};
+    Band combustion, plume, fineL, fineR;
+    float heat{}, flame{}, large{}, fine{}, pulse{};
+
+    void update(const SoundState &s, bool cold) {
+        float speed = s.rpm * float(Python::reduction / 8000.);
+        float ignition = float(ramp(1100, 1400, speed * 8000));
+        float pressure = std::sqrt(s.density * (1.f / 1.225f)) * ignition;
+        if (cold) {
+            heat = s.power;
+        }
+        approach(heat, s.power, .18f);
+        float surge = limit(s.power - heat, -.25f, .25f);
+        float flicker = limit(approach(pulse, fuel.next().l * 26, .029f), -1, 1);
+        // Static momentum estimate: residual thrust divided by the nominal
+        // mass flow in kg/s. The jets leave above the wing roots.
+        constexpr float deltaV = float(Python::jet / 23.8);
+        float velocity = speed * (.40f + .60f * std::sqrt(heat));
+        float flow = s.speed + deltaV * velocity;
+        float scale = flow / float(2 * wyvern::pipeRadius);
+        float aftGain = .72f + .28f * s.jetRear;
+        float burn = pressure * speed * (.46f + .54f * heat + .38f * surge);
+        float mix = pressure * square(square(velocity));
+        flame = .19f * burn * (1 + .21f * flicker);
+        large = .58f * mix * aftGain;
+        fine = .083f * mix * (.87f + .13f * s.jetRear);
+        combustion.tune(310 + 115 * heat, 1.2f);
+        plume.tune(25 + .24f * scale, .93f);
+        fineL.tune(370 + 1.42f * scale, 1.35f);
+        fineR.tune(370 + 1.42f * scale, 1.35f);
+    }
+
+    Pair sample() {
+        Pair a = fuel.next(), b = gas.next();
+        float core = flame * combustion.sample(a.l) + large * plume.sample(a.r);
+        return {core + fine * fineL.sample(b.l), core + fine * fineR.sample(b.r)};
+    }
+};
+
+struct Airflow {
+    Band body, sideL, sideR, hissL, hissR, edgeL, edgeR;
+    float low{}, mid{}, high{}, slow{}, fast{}, gust{}, shade{};
+    float balance{}, edge{};
+    Noise weather{0xcad4b15331ULL};
+    Noise excitation{0x4813b78162ULL};
+
+    void update(const SoundState &s, float windChange) {
+        float v = s.speed;
+        float q = s.density * square(v) * (1.f / (1.225f * 10000));
+        float pressure = std::sqrt(q);
+        float angle = limit(s.alpha * 4.f, -.6f, .8f);
+        Pair n = weather.next();
+        float drift = limit(approach(slow, n.l * 73, .22f), -1, 1);
+        float ripple = limit(approach(fast, n.r * 17, .013f), -1, 1);
+        approach(gust, limit(windChange / 1.2f), .095f);
+        float swell = 1 + .13f * drift + (.07f + .18f * gust) * ripple;
+        // A rolling wing sees a local incidence change proportional to p*y/V.
+        // Slip moves window turbulence to leeward. Project body left/right
+        // onto the listener's ears, including when looking back at the tail.
+        float roll = limit(s.roll * float(.4 * Wyvern::span) / std::max(v, 42.f), -.2f, .2f);
+        float load = limit((std::abs(s.load) - 1.1f) * .28f);
+        balance = limit(3.2f * roll - 2.3f * s.slip, -.46f, .46f) * s.wingPan;
+        swell *= 1 + .14f * load + .09f * std::abs(balance);
+        float scale = 1 + .10f * angle + .065f * drift;
+        body.tune(73 + .33f * v, .85f);
+        sideL.tune((205 + 2.45f * v) * scale, 1.08f);
+        sideR.tune((223 + 2.60f * v) * scale, 1.08f);
+        hissL.tune((660 + 13.5f * v) * scale, 1.15f);
+        hissR.tune((700 + 14.1f * v) * scale, 1.15f);
+        // Compress the extremes while retaining a strong dynamic pressure
+        // dependence in the upper band and a gentler bass response.
+        float rush = (1.9296f * q * q / ((.8f + q) * (.072f + q))) * swell;
+        low = .45f * (1.43f * q / ((.1f + pressure) * (1 + .3f * pressure))) * swell *
+              (1 + .38f * gust);
+        mid = .155f * rush;
+        high = .048f * rush * (1 + .24f * angle);
+        float speed = pressure * q;
+        float flap = speed / (1 + speed) * s.brake;
+        edge = (.30f * flap + rush * (.35f * std::abs(roll) + .022f * load));
+        if (edge > 0) {
+            edgeL.tune((194 + v * 3.8f) * (1 - .16f * balance), .62f);
+            edgeR.tune((201 + v * 3.8f) * (1 + .16f * balance), .62f);
+        }
+    }
+
+    Pair sample() {
+        Pair a = excitation.next();
+        Pair b = excitation.next();
+        float pressure = body.sample((a.l + a.r) * .707107f);
+        shade += .038f * (pressure - shade);
+        float rumble = low * shade;
+        float l = mid * sideL.sample(a.l) + high * hissL.sample(b.l);
+        float r = mid * sideR.sample(a.r) + high * hissR.sample(b.r);
+        if (edge > 0) {
+            l += edge * edgeL.sample(b.l);
+            r += edge * edgeR.sample(b.r);
+        }
+        return {rumble + l * (1 - balance), rumble + r * (1 + balance)};
+    }
+};
+
+// Incipient stall is a broad shiver. Once the flow detaches, much larger
+// vortices modulate the pressure on the airframe at a lower rate.
+struct Buffet {
+    Noise random{0xd6c93207ULL};
+    Band wake, panel, flutter;
+    float level{}, width{};
+
+    void update(const SoundState &s) {
+        float effective = s.alpha - float(Wyvern::zero);
+        float onset = float(effective >= 0 ? Wyvern::onset : Wyvern::inverted);
+        float margin = std::abs(effective) / onset;
+        float warning = float(ramp(.71, 1.03, margin));
+        float detached = s.separation;
+        float activity = .44f * warning + .56f * detached;
+        if (activity <= 0) {
+            level = 0;
+            return;
+        }
+        float q = s.density * square(s.speed) * (1.f / (1.225f * 65 * 65));
+        float projected = std::max(.18f, std::abs(std::sin(s.alpha)));
+        constexpr float chord = float(Wyvern::area / Wyvern::span);
+        float rate = limit(.17f * s.speed / (chord * projected), 4, 33);
+        wake.tune(rate * quantum, 1.05f - .62f * detached);
+        float pulse = wake.sample(random.next().l) * (38.f / std::sqrt(rate));
+        float tremor = limit(pulse, -1, 1);
+        level = activity * (1.4f * q / (.4f + q)) * (1 + .58f * tremor);
+        width = .24f - .12f * detached;
+        panel.tune(68.f - 18.f * detached, .62f);
+        flutter.tune(240.f - 94.f * detached + .34f * s.speed, .85f);
+    }
+
+    Pair sample() {
+        if (level == 0) {
+            return {};
+        }
+        Pair e = random.next();
+        float bass = .78f * panel.sample(e.l);
+        float shake = width * flutter.sample(e.r);
+        return {level * (bass + shake), level * (bass + .76f * shake)};
+    }
+};
+} // namespace
+
+struct Sound::Mix {
+    SoundState current{};
+    Airflow wind;
+    Buffet buffet;
+    Rotors rotors;
+    Machinery mechanics;
+    Exhaust exhaust;
+    int left{};
+    float volume{};
+    bool cold{true};
+
+    void controls(const SoundState &s) {
+        auto track = [&](float &value, float target, float lag) {
+            if (cold) {
+                value = target;
+            } else {
+                approach(value, target, lag);
+            }
+        };
+        track(current.rpm, limit(s.rpm, 0, 1500), .014f);
+        track(current.power, limit(s.power), .018f);
+        track(current.axial, limit(s.axial, -1, 1), .035f);
+        float bearing = limit(s.azimuth, -.5f, .5f) - current.azimuth;
+        bearing -= .25f * std::floor(4 * bearing + .5f);
+        track(current.azimuth, current.azimuth + bearing, .035f);
+        current.azimuth -= .25f * std::floor(current.azimuth * 4 + .5f);
+        track(current.jetRear, limit(s.jetRear, -1, 1), .035f);
+        track(current.induced, limit(s.induced, 0, 60), .028f);
+        track(current.soundSpeed, limit(s.soundSpeed, 290, 360), .09f);
+        if (cold) {
+            current.phase = limit(s.phase, -1, 1);
+        }
+        track(current.speed, limit(s.speed, 0, 340), .032f);
+        track(current.density, limit(s.density, 0, 1.5f), .04f);
+        track(current.alpha, limit(s.alpha, -1, 1), .024f);
+        track(current.separation, limit(s.separation), .018f);
+        track(current.load, limit(s.load, -8, 8), .025f);
+        track(current.slip, limit(s.slip, -.3f, .3f), .028f);
+        track(current.roll, limit(s.roll, -4, 4), .032f);
+        track(current.wingPan, limit(s.wingPan, -1, 1), .03f);
+        track(current.brake, limit(s.brake), .024f);
+        auto windDelta = [&](float &mean, float v) {
+            v = limit(v, -100, 100);
+            track(mean, v, .12f);
+            return square(v - mean);
+        };
+        float variance = windDelta(current.windEast, s.windEast) +
+                         windDelta(current.windNorth, s.windNorth) +
+                         windDelta(current.windUp, s.windUp);
+        wind.update(current, std::sqrt(variance));
+        buffet.update(current);
+        rotors.update(current, cold);
+        mechanics.update(current);
+        exhaust.update(current, cold);
+        current.volume = limit(s.volume);
+        cold = false;
+    }
+
+    void block(float *out, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            Pair stereo = wind.sample();
+            Pair shake = buffet.sample();
+            float prop = rotors.sample() + mechanics.sample();
+            Pair jet = exhaust.sample();
+            volume += std::clamp(current.volume - volume, -1.f / 512, 1.f / 1024);
+            out[i * 2] = volume * (stereo.l + shake.l + prop + jet.l);
+            out[i * 2 + 1] = volume * (stereo.r + shake.r + prop + jet.r);
+        }
+    }
+};
+
+Sound::Sound() : mix(std::make_unique<Mix>()) {
+}
+
+Sound::~Sound() = default;
+
+void Sound::render(const SoundState &s, float *out, int frames) noexcept {
+    while (frames > 0) {
+        if (!mix->left) {
+            mix->controls(s);
+            mix->left = quantum;
+        }
+        int count = std::min(frames, mix->left);
+        mix->block(out, count);
+        mix->left -= count;
+        out += 2 * count;
+        frames -= count;
+    }
+}
+} // namespace fly

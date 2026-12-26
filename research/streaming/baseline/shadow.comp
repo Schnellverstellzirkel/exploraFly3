@@ -1,0 +1,51 @@
+#version 460
+layout(local_size_x=256) in;
+layout(binding=0) uniform sampler2D heights;
+layout(binding=1,rgba16f) uniform writeonly image2D skyline;
+layout(push_constant) uniform Sweep { vec4 axis, slopes; };
+shared vec2 prefix[256];
+
+// A ray starts at the sunny edge. For texel i, the highest shadow cast by
+// previously visited cells is max(h[j]+j*rise, j<i) - i*rise. Compute two
+// exclusive scans for the upper and lower solar limb, in 256-cell segments.
+void main(){
+    ivec2 size=imageSize(skyline);
+    bool swapped=axis.x>0.;
+    ivec2 shape=swapped?size.yx:size;
+    int row=int(gl_WorkGroupID.x)-int(slopes.z);
+    int lane=int(gl_LocalInvocationID.x);
+    vec2 carry=vec2(-4096.);
+    for(int base=0;base<shape.x;base+=256) {
+        int i=base+lane;
+        float a=axis.w+axis.y*float(i);
+        float b=float(row)+axis.z*float(i);
+        vec2 p=swapped?vec2(b,a):vec2(a,b);
+        // Round the shift before adding the row. Float addition can round
+        // the two boundaries differently and leave a stale shadow sample.
+        int shifted=row+int(floor(axis.z*float(i)+.5));
+        bool inRange=i<shape.x && uint(shifted)<uint(shape.y);
+        float h=textureLod(heights,(p+.5)/vec2(size),0.).r*(65535./16.)-128.;
+        vec2 rise=slopes.xy*float(lane);
+        prefix[lane]=inRange?max(vec2(0),vec2(h))+rise:vec2(-4096.);
+        barrier();
+        for(int s=1;s<256;s*=2){
+            vec2 v=prefix[lane];
+            if(lane>=s)v=max(v,prefix[lane-s]);
+            barrier();
+            prefix[lane]=v;
+            barrier();
+        }
+        vec2 prev=carry;
+        if(lane>0)prev=max(prev,prefix[lane-1]);
+        vec2 envelope=max(vec2(-4096.),prev-rise);
+        if(inRange){
+            // Shear the texture axes, wrapping only the row index. Each
+            // vertical line has exactly shape.y in-range rows.
+            int y=(row+shape.y*32)%shape.y;
+            ivec2 dest=swapped?ivec2(y,int(a)):ivec2(int(a),y);
+            imageStore(skyline,dest,vec4(envelope,envelope-max(0.,h)));
+        }
+        carry=max(carry,prefix[255])-256.*slopes.xy;
+        barrier();
+    }
+}

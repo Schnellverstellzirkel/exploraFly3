@@ -1,0 +1,438 @@
+# Water study
+
+All measurements and images use the actual Vulkan renderer and local
+reference photographs. The game has no access to the photographs. Terrain
+in the validation frames is adapted from [© Kartverket](https://www.kartverket.no/),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Survey and transformation notes](../../assets/SOURCES.md).
+
+## 1. Oldevatnet, water leaving the surface
+
+I separated sky, reflected light, body light and air with half-float GPU
+readbacks in an isolated copy of the renderer. At row 640 of the registered
+Oldedalen frame, even a black lake under the existing air model gave display
+RGB about (36, 51, 74). At that location, the photograph is close to
+(2, 123, 129). Reducing a nonnegative red albedo to zero alone cannot
+account for this difference.
+
+[Silt measurements in a Norwegian lake](https://doi.org/10.1029/WR024i004p00561)
+explain why the visible peak shifts toward green. The
+[2026 western Norwegian fjord study](https://www.sciencedirect.com/science/article/pii/S0079661126000613)
+shows how strongly the distribution varies by site. The
+[GLAM BioLith-RT model](https://www.frontiersin.org/journals/earth-science/articles/10.3389/feart.2019.00267/full)
+separates deep backscatter and bottom influence, while the
+[2025 Kachemak Bay study](https://www.sciencedirect.com/science/article/pii/S2214581824004701)
+found a 13% green reflectance peak in a glacial endmember at that site.
+These measurements guide scale and spectral shape. There are no measured
+local optical coefficients for this scene.
+
+Using [Wyman et al.'s CIE fits](https://jcgt.org/published/0002/02/01/paper.pdf),
+`python3 research/lakewater/reflectance.py` projects a broad positive lobe
+centred on 510 nm to a signed linear sRGB triplet. A negative red primary
+is possible for genuine cyan light outside the display gamut. Keeping
+that sign until after reflection and air avoids discarding the chromatic
+difference. [Spectral rendering comparisons](https://www.momentsingraphics.de/SpectralRendering3Results.html)
+and [real-time spectral water research](https://doi.org/10.1111/cgf.15009)
+motivate this inexpensive offline approximation. Scaling a single response
+by RGB irradiance is an approximation under coloured light. The lobe and
+its amplitude were selected against the photograph.
+
+For a reproducible metric, render the native registered camera and its
+diagnostic classification. Compare the same pixels as in the
+[matched region measurements](../matching/README.md), excluding a margin
+of dry land and uncertain shoreline.
+
+```sh
+make build/reference
+build/reference olden .cache/old.png .cache/old-mask.png
+python3 research/lakewater/measure.py olden .cache/old.png .cache/old-mask.png
+python3 research/matching/texture.py 4 .cache/old.png
+python3 research/matching/texture.py 5 .cache/old.png
+```
+
+On the initial 1280 × 786 renderer, just changing the deep-water spectrum
+reduced the display RGB mean absolute error in 52,770 near-water samples
+from 28.21 to 12.64 and central basin error from 27.24 to 6.68. The
+first fit still had spurious sun glints and a faint far reflection. The
+remaining comparisons below use the same camera. Each step is measured
+before proceeding to the next issue. These figures describe an in-sample
+appearance fit, with sky, land and display held fixed, rather than a
+spectral validation.
+
+## 2. Reflected ridge and solar glints
+
+[Lagarde's Fresnel notes](https://seblagarde.wordpress.com/2013/04/29/memo-on-fresnel-equations/)
+and [PBRT](https://pbr-book.org/3ed-2018/Reflection_Models/Specular_Reflection_and_Transmission)
+describe the dielectric equations. With incidence cosine c and relative
+index n = 4/3, form u = c / sqrt(n² − 1 + c²). The two amplitudes up to
+sign are (1 − u)/(1 + u) and (1 − n²u)/(1 + n²u). Their mean square is
+the reflectance. This needs one inverse square root and two ratios. For
+10,001 evenly spaced cosines the old Schlick expression had peak absolute
+error 0.05909 and RMS 0.02455. A direct rational approximation with a
+cubic denominator reduced these errors to 0.0000372 and 0.0000149.
+It did not consistently outperform the exact equations in 1920 × 1080
+Vulkan tests on the RTX 4060 Laptop GPU. Median `land` pass time on a
+frame of calm water was 0.2693 ms exact versus 0.2703 ms approximate.
+A banked shoreline yielded 0.3359 versus 0.3400 ms and offshore at 500 m
+0.2662 versus 0.2580 ms. I kept the simpler exact version. These are
+per-pass timings over 320 moving wave frames after 120 warm-up frames,
+with background load and GPU clocks uncontrolled.
+
+[Bruneton et al.](https://evasion.inrialpes.fr/Membres/Fabrice.Neyret/images/fluids-nuages/waves/Jonathan/articlesCG/real-time-realistic-ocean-lighting-using-seamless-transitions-from-geometry-to-BRDF-10.pdf)
+motivate transferring unresolved slope variance to the lighting footprint.
+The large exposed-sea roughness was overwhelming the reflection at the
+sheltered lake. Lowering its wave scale consistently in vertex displacement
+and shading restored the pointed outline. A small angular floor covers
+a finite solar disc. The masked near-field MAE fell to 8.72 and the
+reflected ridge's luma standard deviation rose from 5.6 to 9.9 (photo
+32.1). At this stage the glacier reflection still lacks sky radiance and
+the near inlet needs shallower, more varied light. All comparison images
+are engine outputs. The original photograph was only used to measure
+the match.
+
+## 3. Spectral water-column transport
+
+The appearance fit in §1 fails to predict a new suspension, a different
+bottom depth or another light spectrum. It served as a diagnostic. I
+replaced it with a common forward model for all the regions. The model
+starts from inherent optical properties in inverse metres, computes the
+upwelling radiance, and projects the result into the renderer's working
+primaries.
+
+- [Pope and Fry](https://pubmed.ncbi.nlm.nih.gov/18264420/) measured
+  pure-water absorption. I interpolated 10 nm samples of published optical
+  constants from [Tables 3 and 4](https://seabass.gsfc.nasa.gov/archive/USM/lohrenz/documents/Cruise_report_Pelican_AprMay2006.pdf).
+  Molecular backscatter falls rapidly towards red.
+- [Alpine-lake measurements, Appendices 8.1.1 and 8.1.2](https://www.research-collection.ethz.ch/server/api/core/bitstreams/0eda8095-ec6d-47d2-9a57-b94f9b111f6b/content)
+  give the order of magnitude and spectral shape of rock-flour
+  absorption and backscatter. The kernel uses 0.026 and 0.0203 m²/g at
+  440 and 550 nm respectively, with exponential and power-law falloffs.
+  [Dissolved organic absorption](https://link.springer.com/article/10.1007/s10712-018-9476-0)
+  contributes a separate exponential. The clay family assumes stronger
+  [iron absorption](https://aslopubs.onlinelibrary.wiley.com/doi/10.4319/lo.2004.49.3.0756).
+  The concentration ranges and analogue selection in `suspension()`
+  are scenario assumptions. Seasonal, biological, particle size and
+  catchment differences can exceed the numerical errors below.
+- [Lee et al.](https://repository.library.noaa.gov/view/noaa/43211/noaa_43211_DS1.pdf)
+  relate absorption and backscatter, bottom return, water-column depth
+  and geometry. Using k = a + bᵦ and u = bᵦ/k, I approximate the deep
+  subsurface reflectance per steradian by u(0.089 + 0.125u). Separate
+  optical depths attenuate the substrate contribution and bring the
+  water-column term up from zero. The [QAA interface approximation](https://ioccg.org/wp-content/uploads/2020/11/qaa_v6_202011.pdf)
+  motivates the internal feedback denominator 1 − 1.7r. I split out
+  the two interface transmissions and n⁻² radiance conversion. At normal
+  incidence, the two Fresnel factors give 0.540 with n = 4/3. For the
+  sky the cosine-weighted mean transmission is 0.933542.
+- [Real-time spectral rendering](https://doi.org/10.1111/cgf.15009),
+  [2025 spectral water research](https://papiro.unizar.es/ojs/index.php/jji3a/es/article/download/11962/9854)
+  and [recent bidirectional studies](https://www.sciencedirect.com/science/article/abs/pii/S0022407326000129)
+  provide context for the compromises. The subsurface radiance is
+  diffuse apart from the two path lengths and interface terms. The model
+  lacks polarization, a full directional volume solution and measured
+  local water samples.
+
+### Integration and packing
+
+On startup, 77 wavelengths spanning 380–760 nm are projected with
+[Wyman et al.](https://jcgt.org/published/0002/02/01/paper.pdf) under a
+6500 K reference illuminant. A quadratic polynomial in wavelength times
+that illuminant spans three broad light spectra. Solving the resulting
+3 × 3 system once makes the filter exact in this subspace. This preserves
+the chromatic effect of terrain shadow and late sun better than scaling
+a white-light result by RGB component-wise. Narrow emission lines lie
+outside that assumption.
+
+The shader uses three bilinear samples. RGB contains the response to
+white, red and blue light. Their alpha channels carry the first derivative
+with respect to substrate albedo. A quadratic correction follows from
+expanding the internal feedback term at zero depth and mean bed albedo
+0.12. This packing reduced the initial four-page 64 KiB table to 48 KiB
+and removes the extra shallow-water lookup. There are 64 depths spaced
+uniformly in log₂(1 + 16h), with the last column representing infinite
+depth. Each of four suspension families has eight loading levels with
+geometric interpolation of the underlying concentrations at construction.
+The shader scales depth by the Snell-refracted sun and view secants.
+A single mean upwelling path coefficient 1.4 replaces a separate rescaling
+per wavelength and per bottom/column term. No spectral integration, heap
+allocation or table upload occurs per frame.
+
+```sh
+make build/wateroptics
+build/wateroptics .cache/optics.fp16
+OPENBLAS_NUM_THREADS=1 python3 research/lakewater/verify.py .cache/optics.fp16
+```
+
+The Python check uses 1 nm sampling over 360–830 nm. It independently
+evaluates both path lengths per wavelength, the bottom albedo and all
+continuous medium parameters for 16,384 random configurations and five
+illuminants. The oracle shares optical assumptions with the shader. It
+measures approximation error against this model. It cannot establish
+whether these optical properties match a particular lake.
+
+| Medium | Incident spectrum | RGB RMS | p99 absolute | Peak absolute | Component-wise RMS |
+|---|---:|---:|---:|---:|---:|
+| Mineral | 6500 K | .000481 | .001548 | .001970 | .000481 |
+| Mineral | 2200 K | .000754 | .002764 | .004651 | .005843 |
+| Mineral | Rayleigh sky | .000435 | .001309 | .002085 | .003215 |
+| Marine | 2200 K | .000655 | .003040 | .005027 | .003318 |
+| Humic | Rayleigh sky | .000273 | .001020 | .001848 | .000664 |
+| Clay | 3200 K | .000111 | .000466 | .000952 | .000522 |
+
+Absolute errors are in linear RGB with brightest incident channel
+normalized to one. In the first implementation, piecewise linear
+illuminant reconstruction gave mineral sky RMS 0.001109. A quadratic
+basis reduced it to 0.000519. The shallow-water correction then reduced
+it to 0.000435. The largest remaining numerical errors occur on bright
+beds under extremely warm sun, since the albedo derivative still uses a
+diagonal RGB filter.
+
+The initial implementation spent most of the table build evaluating
+an exponential twice per path. Restricting optical thickness to
+[0, 40] limits the discarded transmittance to 4.25 × 10⁻¹⁸.
+After a binary range reduction on [−ln(2)/2, ln(2)/2], a
+[degree 3/3 Padé approximation](https://mathworld.wolfram.com/PadeApproximant.html)
+uses a quadratic even part and a cubic odd part. All 24,576 half-float
+entries compared numerically equal to the original standard-library
+version. The only bit differences were signs of zero. Over 80 builds
+per implementation on a pinned Ryzen 7 7840HS, median construction
+time fell from 4.03 to 3.03 ms. The p95 times were 9.08 and 10.45 ms
+respectively, so this run gives no evidence of improved tail latency.
+
+A first deep-water test with the physical model raised the Olden near
+MAE to 22.89 from the diagnostic fit's 8.72. The green and blue means
+are close to the observed (132 and 144 versus 138 and 147), while red
+remains much higher (67 versus 17). Vatn centre MAE was 7.41. These
+observations isolate the disagreement before adding depth, changes in
+incident radiance or display transforms. No parameters are selected by
+camera, registration or screen location.
+
+The deep-water test took 0.312/0.643 ms p50/p95 in the main shading pass
+looking down on calm water at 42 m, 0.341/0.637 ms at a banked shoreline,
+and 0.251/0.302 ms offshore at 500 m. The former constant-colour path
+took 0.269/0.591, 0.336/0.716 and 0.266/0.642 ms in separate runs under
+the same measurement protocol. The timings include all land and water
+shading. Variations in background load exceed some differences.
+
+## 4. Inferring optical depth at an unsurveyed shore
+
+The height data used for flight provide a water surface on the high
+lakes and constant negative heights in much of the sea-level survey.
+For instance the Olden water samples are dominated by −0.5625 m.
+Treating these values as measured depth makes almost all the water a
+single shallow colour. [NVE's depth map metadata](https://gis3.nve.no/metadata/tema/Dybdekart.html)
+limits use of those maps. This implementation uses only the existing
+terrain survey and its lake mask.
+
+[HydroLAKES](https://www.nature.com/articles/ncomms13603) evaluates
+extrapolating land slopes underwater and notes the risk of overestimating
+depth. The [2026 terrain-feature study](https://www.nature.com/articles/s41598-026-43121-7)
+investigates the effect of slope sampling scales. A
+[2026 reconstruction paper](https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2025WR041924)
+uses virtual lakes cut from exposed terrain. I used this last idea as a
+validation exercise on the game's terrain. Recent
+[land and sea fusion research](https://www.mdpi.com/2220-9964/15/12/522)
+also motivates a signed field through the shore. In this application,
+the field is only used to infer light transport and wave conditions.
+The original terrain and lake mask continue to define the waterline.
+
+### Angular distance estimate
+
+A single GPU pass builds a 40 m field at load. Each work item tests
+twelve bearings at increasing radii, bisects any crossing four times
+and measures the gradient on the landward side over 25, 60 and 120 m.
+For a straight coast at perpendicular distance D, a ray at angle a to
+its normal has length d = D / cos(a). The measured directional slope
+for a constant gradient g is g cos(a). Thus their product estimates
+depth without a separate estimate of the shoreline normal. Weights of
+d⁻⁸ favor the near coast and suppress rays at grazing angles. The
+positive half of cos⁸ has angular mean 35/256. Twelve evenly spaced
+directions in opposite pairs integrate that quantity exactly for an
+untruncated straight boundary. Inverting the weighted moment gives a
+continuous distance estimate. For curved coves and multiple shores
+this is a local approximation. Near the outer search radius it blends
+to an optically deep-water prior.
+
+The atlas stores √(D + 64)/24, √slope, local wind fraction and the
+square root of the fetch fraction in RGBA8. Signed distance spans
+−64 to 512 m. Zero falls exactly on code 85. The map costs 4 MiB per
+4096² region, 24 MiB for six regions. It reads the already resident
+terrain and lake textures, writes the final texture directly and uses
+no intermediate full-size image or CPU readback during play. Measured
+startup for the initial 1,048,576-texel Olden compute pass on a laptop
+RTX 4060 over 40 repetitions was 1.926/3.023 ms p50/p95. CPU spectral
+table construction on this loaded machine took 9.32/14.78 ms once per
+renderer in the same test. GPU clocks and CPU contention varied.
+
+```sh
+make build/waterfield build/waterfieldaudit
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json FLY_GPU=llvmpipe \
+  LP_NUM_THREADS=1 tools/validate timeout --kill-after=1s 5s build/waterfield --probe
+tools/validate timeout --kill-after=1s 5s build/waterfield --probe
+tools/validate build/waterfield
+build/waterfieldaudit assets/olden.efh 0 40
+build/waterfieldaudit assets/olden.efh 300
+build/waterfieldaudit assets/fjord.efh 850
+```
+
+The tiny probe executes a single 8 × 8 workgroup over a 32 × 32 ramp
+with its bed clipped away. Both llvmpipe and RTX validation produced
+peak shoreline error 0.6594 m and peak relative depth error 2.34%.
+The larger test covers 16 orientations and four gradients, the sea
+and a high lake. Across 2,400 near-bank samples the absolute distance
+error at field texel centres was 0.85/2.97 m p50/p95. The relative
+depth error at 60–270 m from shore was 3.44/9.09% on 1,537 samples.
+
+The second check hides the original terrain below a horizontal flood.
+A representative bottom transmittance exp(−depth / 5 m) emphasizes
+the area where the bed is visible. This proxy tests bathymetry
+independently of the table and display. The original survey available
+for cross-checks itself contains flattened lakes.
+
+| Hidden terrain | Samples 0–50 m | MAE at 0–2 m | MAE at 2–5 m | MAE at 5–10 m | Transmittance MAE | Fixed slope 0.15 MAE |
+|---|---:|---:|---:|---:|---:|---:|
+| Olden, 300 m | 6,077 | 0.79 m | 2.37 m | 3.50 m | .0380 | .1360 |
+| Fjord, 850 m | 8,542 | 0.79 m | 1.90 m | 2.65 m | .0479 | .2273 |
+
+Steep slopes extrapolated under broad, flat basins can be very wrong.
+At 20–50 m the Olden flood depth bias reached +47.34 m and Fjord
++5.32 m, where the model's bottom contribution is already weak.
+These inferred values are unsuitable for navigation or claims about
+surveyed depth. They are never used as terrain collision geometry.
+
+### Oblique rays through the surface
+
+[Recent Newton-based refraction work](https://jcgt.org/published/0015/01/03/paper-lowres.pdf)
+formulates a ray hit by finding a zero of a surface function. Here the
+bed is available in water coordinates, so a single additional field
+lookup supplies an approximate directional derivative. For a refracted
+ray with horizontal travel **v** per metre of descent, a bed function
+h(**p**) and initial depth d = h(**p**), solve
+s = h(**p** + s**v**). A secant using s = 0 and s = d gives
+d² / (2d − h(**p** + d**v**)). This is exact on a plane, given an
+unclipped height field. Limit the step to 4d for grazing rays and fade
+this correction out between 48 and 96 m as the bed contribution
+becomes negligible. The refracted slope spreads the bottom footprint
+with depth and the RMS of unresolved surface normals.
+
+```sh
+build/waterfieldaudit assets/olden.efh 0 1 .cache/olden-field.bin
+python3 research/lakewater/refraction.py .cache/olden-field.bin
+```
+
+In 8,192 randomized incident rays on the Olden field the oracle tests
+256 steps then bisects the first sign change. It capped 18 rays at
+four times the initial depth. T denotes exp(−depth / scale).
+
+| Method | Depth p50 | Depth p95 | T at 5 m RMS | T at 20 m RMS |
+|---|---:|---:|---:|---:|
+| Vertical | 3.0319 m | 35.837 m | .02331 | .05119 |
+| Shift once | .3345 m | 14.459 m | .02009 | .02961 |
+| Bounded secant | .0569 m | 23.353 m | .00134 | .01227 |
+
+The secant reduces both transmittance errors. Deep, nonlinear beds
+still cause large depth errors, including a worse 95th percentile
+than the simple shift. Shading the 42 m lake and a banked shoreline
+took 0.376/0.690 and 0.420/0.809 ms p50/p95. These complete shading
+timings include the texture read for the substrate and the depth
+correction. The test used the same older renderer as §2.
+
+## 5. Fetch, exposure and cold-water dissipation
+
+The spatially uniform wave spectrum and the first sheltered-water scale
+in §2 could not predict the difference between adjacent shores of a
+single lake. The current model computes the energy available to each
+FFT band at the sampled location. No basin label enters this estimate.
+
+* The starting point is the [JONSWAP experiment](https://airsea.ucsd.edu/wp-content/uploads/sites/10/2019/10/Jonswap-Hasselmann1973.pdf)
+  and its [fetch-limited parameterization](https://www.usna.edu/NAOE/_files/documents/Courses/EN455/EN455_Chapter3.pdf).
+  The field in §4 integrates seven bearings across an 82.5° sector
+  centred upwind, weighted with the squared cosine of angle. Each
+  bearing runs to the next shore, up to 18 km. A fast search with
+  geometrically spaced probes can miss narrow islands.
+* The wind multiplier is the flight model's
+  [terrain shelter proxy](https://gmd.copernicus.org/articles/16/5049/2023/#section2).
+  Four upwind heights at 470, 780, 1280 and 1770 m sample the largest
+  obstruction angle above the local 10 m reference. The prevailing
+  open-water wind in this scenario is 4.8 m/s. A wind shift would
+  require rebuilding this immutable field and the FFT source.
+* [Lake Geneva observations](https://www.jlimnol.it/jlimnol/article/view/2048)
+  show distinct rough and smooth patches around 1.5 m/s under the
+  conditions studied. [Other lakes](https://www.mdpi.com/2073-4441/13/22/3270)
+  have different wave climates. A single cutoff produced implausible
+  edges. I model the competition between wind input and dissipation
+  for each wavenumber instead. The closure approximates a steady breeze.
+  It omits surface films, long-range swell transport and wave history.
+
+For wavenumber k the dispersion is ω² = gk + 0.000074k³. The
+[Plant wind growth rate](https://agupubs.onlinelibrary.wiley.com/doi/pdf/10.1029/JC087iC03p01961)
+also appears in [recent wave momentum work](https://journals.ametsoc.org/view/journals/phoc/aop/JPO-D-25-0198.1/JPO-D-25-0198.1.xml).
+I use β = 0.04 × 0.735 × (u₍*₎ k)² / ω with friction speed 0.0305U.
+The factor 0.735 is the along-wind slope fraction of our FFT spectrum.
+The model averages projected wind power before applying nonlinear
+growth, an approximation to direction-dependent forcing.
+[Kudryavtsev et al.](https://cdn.knmi.nl/system/data_center_publications/files/000/067/890/original/kmc_coupled_1999_part2.pdf)
+describe competition with viscous loss 4νk². I choose ν = 1.5 × 10⁻⁶
+m²/s for [cold water](https://iapws.org/public/documents/FPpx6/visc.pdf).
+This assumes a common viscosity across maps and seasons.
+
+Define f = max(0, 1 − 4νk²/β). A local quadratic energy sink would
+reduce equilibrium power by the net growth fraction f. Approximate
+relaxation toward equilibrium over one transit at group speed c𝗀 by a
+backward Euler step, with dimensionless duration a = βF/c𝗀.
+The damped response relative to the undamped one is then
+f × [fa/(1 + fa)] / [a/(1 + a)] = f²(1 + a)/(1 + fa). This ratio
+preserves the original fetch law as ν approaches zero. It is an
+engineering closure, without a coupled nonlinear wave solver.
+The [shallow-water height limit](https://pubs.usgs.gov/publication/70012260)
+here assumes a significant height of at most 0.55 times depth.
+
+### Keeping the calculation outside the per-pixel loop
+
+The peak frequency in the gravity spectrum depends on U × F. At fixed
+product the amplitude varies as U⁰·³³. One row of 64 lobe integrals
+can therefore supply all 24 wind speeds after applying the damping
+above. The startup code integrates 256 logarithmic wavenumbers, with
+the same 4-way smooth partition as the FFT. Each band has two gains
+computed from integrated power and slope power separately. A common
+gain cannot preserve both moments when the peak moves within a band.
+This approximation still uses the original FFT's wavelengths, phases
+and temporal frequencies inside each band.
+
+The additional 64 × 48 RGBA16F texels occupy 24 KiB appended to the
+48 KiB optical table, with a single image and upload. Vertex
+displacement looks up the height gains once. Shading looks up the
+slope gains, including one lookup for local gust response. The
+frequency response of a first-order relaxation β at angular rate Ω
+is β / √(β² + Ω²). Representative wavenumbers of 0.9, 6, 26 and
+125 rad/m approximate that response to a 150 m gust advected at
+1.16 times the wind speed. The speed perturbation has about 7.3%
+RMS. Its independent spatial phase and adjusted amplitudes capture
+some [gust dependence](https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2025GL116863).
+The smallest band can still move in sheltered water. Its pressure
+wrinkle scale follows [Perrard et al. Eq. 5.6](https://arxiv.org/pdf/1809.07387),
+using the laboratory boundary layer thickness as a scale estimate.
+
+```sh
+make build/wavebalance
+build/wavebalance
+make -f Makefile -f research/lakewater/lab.mk build/waterstartup
+build/waterstartup
+```
+
+In 800 speed and fetch combinations, a separate 2,048-point
+quadrature with quadratic spacing compared each of the two moments
+to bilinear interpolation of the half-float table and actual discrete
+FFT band moments. Relative errors use the **undamped** reference as
+denominator since the damped reference can vanish.
+
+| Observable | RMS | Peak | Relative RMS | Relative peak |
+|---|---:|---:|---:|---:|
+| Significant height | .000110 m | .000660 m | .162% | 1.067% |
+| RMS slope | .000159 | .001048 | .134% | 1.014% |
+
+These are interpolation and quadrature errors. They cannot establish
+optical roughness at a real site. For context,
+[Cox and Munk's ocean observations](https://repository.library.noaa.gov/view/noaa/18847/noaa_18847_DS1.pdf)
+predict mean square slope around 0.028 at 4.8 m/s. The undamped
+simulation with an 18 km fetch gives 0.029. The conditional angular
+spread of the FFT is narrower than in some of these observations.

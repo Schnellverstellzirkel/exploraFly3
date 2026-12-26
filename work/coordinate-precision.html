@@ -1,0 +1,118 @@
+<div id="explora-coordinate-gap">
+  <style>
+    #explora-coordinate-gap { display:grid; gap:1em; }
+    #explora-coordinate-gap .point-title { padding-inline-end:88px; }
+    #explora-coordinate-gap .point-view { width:100%; display:block; min-width:0; }
+    #explora-coordinate-gap .point-key { display:flex; flex-wrap:wrap; gap:.3em 1.4em; align-items:center; }
+    #explora-coordinate-gap .point-key span { display:inline-flex; align-items:center; gap:.45em }
+    #explora-coordinate-gap .point-key i { display:inline-block; width:.72em; height:.72em; border-radius:50%; background:var(--viz-series-1); }
+    #explora-coordinate-gap .point-key .second { background:var(--viz-series-2); border-radius:0; transform:rotate(45deg); }
+    #explora-coordinate-gap .point-key .step { height:1em; width:2px; border-radius:0; background:var(--muted-foreground); }
+  </style>
+  <div class="point-title">
+    <h3>A 1 mm gap along the X axis</h3>
+    <div class="text-small text-muted">Two points in the same 3D frame</div>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">Distance from origin
+      <select class="form-select" id="explora-world-x">
+        <option value="1">1 km</option>
+        <option value="10">10 km</option>
+        <option value="20">20 km</option>
+        <option value="100" selected>100 km</option>
+        <option value="500">500 km</option>
+      </select>
+    </label>
+    <label class="form-label">Shift both points <output class="tabular-nums" id="explora-world-shift">0 mm</output>
+      <input class="form-range" id="explora-world-phase" type="range" min="0" max="1000" value="0" step="1">
+    </label>
+  </div>
+  <div class="point-key text-small">
+    <span><i></i>Point A</span>
+    <span><i class="second"></i>Point B</span>
+    <span><i class="step"></i><span id="explora-world-ticks" class="tabular-nums"></span></span>
+  </div>
+  <svg class="point-view" role="img" aria-label="Two points measured before and after coordinate rounding"></svg>
+  <div class="sr-only" aria-live="polite" id="explora-world-result"></div>
+  <script>
+    (() => {
+      const root = document.getElementById('explora-coordinate-gap');
+      const km = root.querySelector('#explora-world-x');
+      const slider = root.querySelector('#explora-world-phase');
+      const shift = root.querySelector('#explora-world-shift');
+      const ticks = root.querySelector('#explora-world-ticks');
+      const result = root.querySelector('#explora-world-result');
+      const svg = root.querySelector('svg');
+      const ink = 'var(--foreground)', quiet = 'var(--muted-foreground)';
+      const first = 'var(--viz-series-1)', second = 'var(--viz-series-2)';
+      const fmt = (mm,places=7) => Number(mm.toFixed(places)).toString()+' mm';
+      function add(name,attrs,text) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg',name);
+        for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+        if(text!==undefined) node.textContent=text;
+        svg.appendChild(node);
+      }
+      function draw() {
+        const base=Number(km.value)*1000;
+        const spacing=2**(Math.floor(Math.log2(base))-23)*1000;
+        const travel=Number(slider.value)*spacing/1000;
+        const a=base+travel/1000,b=a+.001;
+        const qa=(Math.fround(a)-base)*1000, qb=(Math.fround(b)-base)*1000;
+        const d=Math.fround(b-a)*1000;
+        const width=Math.max(200,root.clientWidth);
+        const domain=Math.max(1+spacing, Math.ceil(1/spacing+.5)*spacing);
+        const x=v=>10+v*(width-20)/domain;
+        shift.textContent=fmt(travel,5);
+        slider.setAttribute('aria-valuetext',shift.textContent);
+        ticks.textContent='32-bit spacing  '+fmt(spacing,9);
+        const message='Rounding both positions gives '+fmt(qb-qa,9)+'. Subtracting first gives '+fmt(d,9)+'.';
+        if (result.textContent!==message) result.textContent=message;
+        svg.setAttribute('aria-label',message);
+        svg.setAttribute('viewBox','0 0 '+width+' 208');
+        svg.setAttribute('height',208);
+        svg.replaceChildren();
+        const rows=[
+          ['Original gap',travel,travel+1,'1 mm'],
+          ['Round points first',qa,qb,fmt(qb-qa,9)],
+          ['Subtract first',travel,travel+d,fmt(d,9)]
+        ];
+        rows.forEach(([name,left,right,label],i)=>{
+          const y=i*69+42;
+          add('text',{x:0,y:y-27,fill:ink,'font-size':width<400?12:14},name);
+          add('text',{x:width,y:y-27,fill:ink,'text-anchor':'end','font-size':width<400?12:14,'font-weight':500,'class':'tabular-nums'},label);
+          add('path',{d:'M10 '+y+' H'+(width-10),stroke:quiet,'stroke-opacity':.45});
+          for(let j=0;j<=Math.floor(domain/spacing+1e-8);j++){
+            const pos=x(spacing*j);
+            add('path',{d:'M'+pos+' '+(y-8)+'v16',stroke:quiet,'stroke-width':1.2,'stroke-opacity':i===1?.9:.34});
+          }
+          const l=x(left),r=x(right);
+          if (left!==right) add('line',{x1:l,y1:y,x2:r,y2:y,stroke:ink,'stroke-width':1.8});
+          const size=left===right?7:Math.max(3,Math.min(5,(r-l)*.38));
+          add('circle',{cx:l,cy:y,r:size,fill:first});
+          const h=left===right?3.7:size*1.1;
+          add('path',{d:'M'+r+' '+(y-h)+' l'+h+' '+h+' -'+h+' '+h+' -'+h+' -'+h+' Z',fill:second});
+        });
+        add('text',{x:4,y:205,fill:quiet,'font-size':11},'0 mm');
+        add('text',{x:width-4,y:205,fill:quiet,'font-size':11,'text-anchor':'end'},fmt(domain,5));
+      }
+      function restore(state) {
+        const values=state?.modelContent;
+        km.value=String([1,10,20,100,500].includes(values?.km)?values.km:100);
+        const phase=values?.phase;
+        slider.value=String(Number.isInteger(phase)&&phase>=0&&phase<=1000?phase:0);
+        draw();
+      }
+      function save(){
+        window.openai?.setWidgetState?.({modelContent:{km:Number(km.value),phase:Number(slider.value)},privateContent:null}).catch(()=>{});
+      }
+      slider.addEventListener('input',draw);
+      slider.addEventListener('change',save);
+      km.addEventListener('change',()=>{draw();save()});
+      window.addEventListener('openai:set_globals',({detail})=>{
+        if(detail?.globals && 'widgetState' in detail.globals) restore(detail.globals.widgetState);
+      });
+      restore(window.openai?.widgetState);
+      new ResizeObserver(draw).observe(root);
+    })();
+  </script>
+</div>

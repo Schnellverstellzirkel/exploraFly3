@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+
+const int BODY=0,HOOD=1,WING=2;
+struct Joint {float d;float run;float width;float pitch;};
+int material;
+vec4 details;
+#include "grime.glsl"
+
+struct Test {vec4 sampleAt;vec4 setup;vec4 result;};
+layout(std430,binding=0) buffer Samples {Test data[];};
+void main(){
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=uint(data.length()))return;
+    vec4 p=data[id].sampleAt, w=data[id].setup;
+    if(w.w< -1.){
+        data[id].result=vec4(grimeWall(p.x,p.y,p.z),0.,0.,0.);
+    }else if(w.w<0.){
+        vec2 q=p.xy,widths=p.zw;
+        float width=max(widths.x,widths.y);
+        data[id].result=vec4(grimeRing(q,w.x,w.y,widths),
+                             grimeRing(q,w.x,w.y,vec2(width)),
+                             grimeJoint(q.x,.015,widths.x),
+                             grimeRun(vec2(w.z,q.y),widths,.0042,4.4));
+    }else{
+        material=int(w.w);
+        details=vec4(p.w,w.z,0.,0.);
+        // A flat panel with no joint in reach isolates plume and liquid response.
+        vec3 base=vec3(.418,.429,.31);
+        float rough=.35;
+        airWear(base,rough,p.xyz,vec3(0.,0.,w.x),vec3(w.y),Joint(10.,0.,.004,.052),
+                vec2(1.),.004,vec2(w.y));
+        data[id].result=vec4(base,rough);
+    }
+}

@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(push_constant) uniform Source { vec4 sun,weather; };
+layout(binding=0) uniform sampler2D cloudShade;
+#include "cloudconstants.glsl"
+#include "cloudground.glsl"
+layout(binding=1,rgba16f) uniform writeonly image2D result;
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    vec2 p=(vec2(at)+.5)*cloudPeriod/vec2(imageSize(result));
+    vec3 terms=cloudFluxAt(p,weather.z);
+    vec2 up=cloudGround(terms);
+    imageStore(result,at,vec4(up,up*(1.-terms.y)));
+}

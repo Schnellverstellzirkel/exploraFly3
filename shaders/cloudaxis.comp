@@ -1,0 +1,44 @@
+#version 460
+layout(local_size_x=128) in;
+layout(binding=0,rgba8) uniform image3D field;
+layout(push_constant) uniform Source { int axis; };
+
+// Sweep full rows in shared memory. One invocation owns all writes to
+// its four voxels. Consecutive dispatches depend on each other's storage.
+shared float prior[640];
+
+float nearest(int i) {
+    // A nonzero voxel contributes to trilinear interpolation out to one
+    // texel away on each axis. Transform the support instead of centres.
+    float d2=prior[i];
+    for(int k=1;k<=64;++k) {
+        float delta=float(k-1);
+        if(delta*delta>=d2)break;
+        float side=min(prior[i+k],prior[i-k]);
+        d2=min(d2,side+delta*delta);
+    }
+    // Quarter-voxel precision, round toward the occupied set.
+    return floor(4.*sqrt(d2))*(1./255.);
+}
+
+void main(){
+    ivec3 front=ivec3(gl_WorkGroupID);
+    int lane=int(gl_LocalInvocationIndex);
+    ivec3 origin=axis==0?ivec3(0,front.x,front.y):ivec3(front.x,0,front.y);
+    ivec3 stride=axis==0?ivec3(1,0,0):ivec3(0,1,0);
+    vec4 values[4];
+    for(int k=0;k<4;k++){
+        int i=lane+128*k;
+        values[k]=imageLoad(field,origin+i*stride);
+        float d=values[k].b*(255./4.);
+        prior[64+i]=d*d;
+    }
+    float wrap=(lane<64?values[0].b:values[3].b)*(255./4.);
+    prior[(576+lane)%640]=wrap*wrap;
+    barrier();
+    for(int k=0;k<4;k++){
+        int i=lane+128*k;
+        values[k].b=nearest(64+i);
+        imageStore(field,origin+i*stride,values[k]);
+    }
+}

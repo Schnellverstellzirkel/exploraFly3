@@ -1,0 +1,230 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define MIRRORED 1
+#include "landscape_gas.glsl"
+#include "basins.glsl"
+#include "wateroptics.glsl"
+#include "botanics.glsl"
+
+layout(binding=25) uniform sampler2D lakeMask;
+layout(binding=26) uniform sampler2D beamLut;
+layout(binding=27) uniform sampler2D fluxLut;
+struct Site {
+    vec4 path;     // path length (km), sample altitude (km), local solar cosine, ray/Sun dot
+    vec4 terrain;  // incident terrain radiance integrated over d(sin elevation), horizon
+    vec4 water;    // incident water body and reflected sky or solar glint, water solid angle
+    vec4 specular; // separate specular subset of water, forest solid angle
+    vec4 foliage;  // alternate foliage radiance difference
+    vec4 blocked;  // ambient light obscured behind terrain, unsurveyed downward solid angle
+    vec4 feedback; // obscured multiple scattering feedback coefficient
+};
+layout(std430,binding=28) writeonly buffer Data { Site rows[]; };
+layout(std430,binding=29) readonly buffer Rays { vec4 paths[]; };
+layout(std430,binding=30) writeonly buffer Directions { float incident[]; };
+layout(push_constant) uniform Params {
+    int azimuths,points,probes,diffuseMode;
+    float horizontalStep,limit;
+    int steps,bins;
+};
+
+vec3 extinctionOver(float h0,float h1,float horizontal,float distance) {
+    // Exact exponential average on a straight altitude ramp. The first
+    // curvature term uses the mean height of a parabolic chord.
+    vec2 k=vec2(1./8.,1./1.2);
+    vec2 x=abs(h1-h0)*k;
+    float base=min(h0,h1)-horizontal*horizontal/(12.*radius);
+    vec2 e=distance*exp(-k*base)*
+        mix((1.-exp(-x))/max(x,vec2(1.e-6)),1.-x*(.5-x/6.),lessThan(x,vec2(.01)));
+    return exp(-(rayleigh*e.x+mieLoss*e.y));
+}
+
+float fresnel(float cosine) {
+    float c=clamp(cosine,0.,1.);
+    float x=c*inversesqrt(7./9.+c*c);
+    vec2 u=x*vec2(1.,16./9.);
+    vec2 r=(1.-u)/(1.+u);
+    return .5*dot(r,r);
+}
+
+// Isotropic single-scatter radiance and feedback of the portion hidden by the
+// local terrain, using the same incident sunlight convention as air::Scatter.
+void beyond(float h,float mu,float muSun,float c,out vec3 light,out vec3 gain) {
+    light=vec3(0);
+    gain=vec3(0);
+    float r=radius+h;
+    float x=r*mu;
+    float a=h*(2.*radius+h);
+    bool ground=mu<horizon(h);
+    float d=ground?a/max(1.e-7,-x+sqrt(max(0.,x*x-a))):toSpace(h,mu);
+    if(d<=1.e-6)return;
+    vec3 T=vec3(1);
+    float from=0.;
+    for(int i=1;i<=steps;i++){
+        float f=float(i)/float(steps);
+        float to=d*f*(ground?2.-f:f);
+        float ds=to-from;
+        float t=.5*(from+to);
+        from=to;
+        float q=t*(t+2.*x);
+        float z=clamp(h+q/(r+sqrt(r*r+q)),0.,airTop);
+        vec3 R=rayleigh*exp(-z/8.);
+        float M=exp(-z/1.2);
+        vec3 sigma=R+mieLoss*M+ozone*max(0.,1.-abs(z-25.)/15.);
+        vec3 beam=sunlight(beamLut,z,(r*muSun+t*c)/(radius+z));
+        vec3 tau=ds*sigma;
+        vec3 tr=exp(-tau);
+        vec3 w=T*pathWeight(tau,tr,sigma)*(R+mie*M);
+        gain+=w;
+        light+=w*beam;
+        T*=tr;
+    }
+    light*=.25/pi;
+}
+
+void main(){
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    if(id.x>=azimuths||id.y>=points*probes)return;
+    int sampleId=id.y/points;
+    int slot=(id.y*azimuths+id.x)*bins;
+    int nextBin=0;
+    ivec2 pixel=ivec2(paths[sampleId].xy);
+    vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)/vec2(textureSize(depthTex,0))-1.);
+    float z=texelFetch(depthTex,pixel,0).x;
+    float hit=z>0.?lens.forward.w/(z*dot(lens.forward.xyz,ray)):1.e12;
+    float d=min(hit,seaHit(grid.eye.z,ray));
+    float t=d*(float(id.y%points)+.5)/float(points);
+    vec3 origin=t*ray;
+    float h0=.001*(grid.eye.z+origin.z+dropAt(origin.xy));
+    float c=dot(ray,sun.xyz);
+    float muSun=((radius+sun.w)*sun.z+t*.001*c)/(radius+h0);
+    float angle=2.*pi*float(id.x)/float(azimuths);
+    vec2 axis=normalize(sun.xy);
+    vec2 dir=cos(angle)*axis+sin(angle)*vec2(-axis.y,axis.x);
+    vec2 baseCell=gridPoint(grid,origin.xy);
+    float prevHeight=max(0.,filteredElevation(heights,grid,baseCell));
+    float z0=prevHeight-grid.eye.z-origin.z-dropAt(origin.xy);
+    float maxMu=-1.,wetCover=0.,forestCover=0.;
+    vec3 land=vec3(0),fluid=land,specular=land,foliage=land,blocked=land,feedback=land;
+    float range=0.;
+    // Each rising section of the running skyline covers a new interval
+    // d(sin elevation). Rear slopes cannot be counted a second time.
+    while(range<limit) {
+        float stepSize=min(horizontalStep,max(.25,.125*range));
+        float r=range+stepSize;
+        vec2 rel=origin.xy+r*dir;
+        vec2 cell1=gridPoint(grid,rel);
+        vec2 uv=gridUv(grid,cell1);
+        if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))break;
+        float height=max(0.,filteredElevation(heights,grid,cell1));
+        float z1=height-grid.eye.z-origin.z-dropAt(rel);
+        float mu=z1*inversesqrt(r*r+z1*z1);
+        if(mu>maxMu){
+            float delta=mu-maxMu;
+            float mid=.5*(mu+maxMu);
+            float horizontal=sqrt(max(1.e-9,1.-mid*mid));
+            float slope=mid/horizontal;
+            float u=clamp((slope*range-z0)/max(1.e-7,z1-z0-slope*stepSize),0.,1.);
+            float a=range+stepSize*u;
+            vec3 direction=vec3(dir*horizontal,mid);
+            vec2 xy=origin.xy+a*dir;
+            vec2 cell=gridPoint(grid,xy);
+            float h=mix(prevHeight,height,u);
+            float path=a/horizontal;
+            vec3 q=origin+path*direction;
+            float solar=((radius+sun.w)*sun.z+.001*dot(q,sun.xyz))/(radius+.001*h);
+            vec3 T=extinctionOver(h0,.001*h,.001*a,.001*path);
+            bool diffuse=diffuseMode!=0;
+            vec3 energy=diffuse?indirect(fluxLut,.001*h,solar):sunlight(beamLut,.001*h,solar);
+            vec3 factor=energy*T*delta;
+            vec2 tex=gridUv(grid,cell);
+            bool wet=h<=.001||textureLod(lakeMask,tex,0.).x>.448;
+            vec3 localLight;
+            float sunVisibility;
+            if(wet){
+                wetCover+=delta;
+                float nv=clamp(-mid,0.,1.);
+                float f=fresnel(nv);
+                float illum=airLight(occlusion,cell,h);
+                float skyAccess=textureLod(climate,tex,0.).b;
+                float flux=diffuse?.933542*mix(.12,1.,skyAccess):
+                          illum*max(0.,sun.z)*(1.-fresnel(sun.z))/pi;
+                vec3 column=waterColumn(cell,h,basinAt(cell),nv,energy*flux,
+                                         direction,vec3(0,0,1),10.,.0025);
+                localLight=(1.-f)*column;
+                sunVisibility=illum;
+                fluid+=T*delta*localLight;
+                if(diffuse){
+                    // Bounds for the diffuse effect are reported with this term removed as well.
+                    vec3 reflection=f*skyAt(vec3(direction.xy,nv))/solarColor;
+                    specular+=delta*T*reflection;
+                    localLight+=reflection;
+                }else if(id.x==0 && maxMu< -sun.z && mu>= -sun.z){
+                    // A smooth plane maps the solar delta to one direction.
+                    specular+=T*energy*illum*fresnel(sun.z)*(float(azimuths)/(2.*pi));
+                }
+            }else{
+                vec3 surface=landscape(q,h,10.,-direction);
+                localLight=surface*energy;
+                sunVisibility=groundLight(occlusion,cell);
+                land+=factor*surface;
+                int region=regionAt(cell);
+                if(region<=OLDEN){
+                    vec4 survey=landSurvey(cell,region);
+                    float trees=survey.b*(1.-smoothstep(.13,.74,survey.g));
+                    vec4 shape=textureLod(climate,tex,0.);
+                    vec3 n=terrainNormal(shape.rg);
+                    Botanical b=botanicsForest(n,-direction,sun.xyz,vec2(0.));
+                    vec3 comparison=diffuse?b.sky*shape.b:b.beam*groundLight(occlusion,cell)/pi;
+                    foliage+=trees*factor*(comparison-surface);
+                    forestCover+=trees*delta;
+                }
+            }
+            if(!diffuse && h>.001){
+                vec3 remaining,transfer;
+                float radial=((radius+sun.w)*direction.z+.001*dot(q,direction))/(radius+.001*h);
+                beyond(.001*h,radial,solar,dot(direction,sun.xyz),remaining,transfer);
+                blocked+=delta*T*remaining;
+                feedback+=delta*T*transfer;
+            }
+            if(bins>0 && sampleId<3) {
+                int stop=clamp(int(ceil((mu+1.)*.5*float(bins)-.5)),0,bins);
+                for(;nextBin<stop;++nextBin){
+                    float v=2.*(float(nextBin)+.5)/float(bins)-1.;
+                    float lateral=sqrt(1.-v*v);
+                    float m=v/lateral;
+                    float frac=clamp((m*range-z0)/max(1.e-7,z1-z0-m*stepSize),0.,1.);
+                    float distance=(range+stepSize*frac)/lateral;
+                    int offset=5*(slot+nextBin);
+                    incident[offset]=.001*distance;
+                    incident[offset+1]=localLight.r;
+                    incident[offset+2]=localLight.g;
+                    incident[offset+3]=localLight.b;
+                    incident[offset+4]=sunVisibility;
+                }
+            }
+            maxMu=mu;
+        }
+        range=r;
+        prevHeight=height;
+        z0=z1;
+    }
+    if(sampleId<3){
+        for(;nextBin<bins;++nextBin){
+            int offset=5*(slot+nextBin);
+            incident[offset]=-1.;
+            incident[offset+1]=0.;
+            incident[offset+2]=0.;
+            incident[offset+3]=0.;
+            incident[offset+4]=1.;
+        }
+    }
+    Site outRow;
+    outRow.path=vec4(.001*d,h0,muSun,c);
+    outRow.terrain=vec4(land,maxMu);
+    outRow.water=vec4(fluid+specular,wetCover);
+    outRow.specular=vec4(specular,forestCover);
+    outRow.foliage=vec4(foliage,z0);
+    outRow.blocked=vec4(blocked,max(0.,horizon(h0)-maxMu));
+    outRow.feedback=vec4(feedback,0.);
+    rows[id.y*azimuths+id.x]=outRow;
+}

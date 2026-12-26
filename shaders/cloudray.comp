@@ -1,0 +1,26 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler3D field;
+#define CLOUD_SOURCE_BINDING 2
+#include "cloudtrace.glsl"
+layout(binding=3) uniform sampler3D eddies;
+layout(binding=4,rgba16f) uniform writeonly image2D visible;
+layout(binding=5,rgba16f) uniform writeonly image2D reflected;
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    bool bounce=gl_WorkGroupID.z!=0;
+    ivec2 dims=bounce?imageSize(reflected):imageSize(visible);
+    if(any(greaterThanEqual(at,dims)))return;
+    vec2 ndc=2.*(vec2(at)+.5)/vec2(dims)-1.;
+    vec3 ray=bounce?viewRay(mirrorLens,ndc):viewRay(lens,ndc);
+    float h=bounce?2.*options.z-grid.eye.z:grid.eye.z;
+    vec2 stride=bounce?vec2(48.,.16):vec2(24.,.06);
+    vec4 q=cloudTrace(field,ray,h,65000.,stride);
+    if(bounce)imageStore(reflected,at,q);
+    else imageStore(visible,at,q);
+}

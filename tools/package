@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Package the already compiled Linux build and runtime data in a clean directory.
+set -euo pipefail
+cd "$(dirname "$0")"/..
+build=${BUILD:-build}
+version=$("$build/fly" --version | awk '$1=="ExploraFly3"{print $2}')
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ $(uname -m) == x86_64 ]]
+name="ExploraFly3-$version-linux-x86_64"
+mkdir -p release
+temp=$(mktemp -d "$PWD/release/.pack-XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+root=$temp/$name
+mkdir -p "$root"/{assets,bin/shaders}
+install -m755 "$build/fly" "$root/bin/explorafly3"
+install -m644 "$build"/shaders/*.spv "$root/bin/shaders/"
+install -m644 assets/{SOURCES.md,aircraftlight.efa,enamel.mat.zst,rock.mat.zst,grass.mat.zst,aeolian.mat.zst,lanes.efl,olden.efb} "$root/assets/"
+install -m644 assets/*.plots*.zst assets/{fjord,olden}.veg "$root/assets/"
+for id in olden fjord skye dunes canyon tundra; do
+    if [[ -f assets/$id.efh ]]; then
+        install -m644 "assets/$id.efh" "$root/assets/"
+        if [[ $id != olden && $id != fjord ]]; then
+            install -m644 "assets/regional-$id.zst" "$root/assets/"
+        fi
+    fi
+done
+for id in regions geology plots crowns; do
+    install -Dm644 "research/$id/README.md" "$root/research/$id/README.md"
+done
+install -m644 RELEASE.md "$root/README.md"
+cat > "$root/fly" <<'RUN'
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")"
+exec ./bin/explorafly3 "$@"
+RUN
+chmod 755 "$root/fly"
+"$root/fly" --version
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" -C "$temp" -cf - "$name" | gzip -n -2 > "$temp/$name.tar.gz"
+mv "$temp/$name.tar.gz" "release/$name.tar.gz"
+cd release
+sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+sha256sum -c "$name.tar.gz.sha256"

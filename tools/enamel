@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Build the aircraft finish from two losslessly pinned snapshots of CC0 materials.
+set -euo pipefail
+cd "$(dirname "$0")"/..
+make -s build/enamel
+mkdir -p .cache/paint assets
+fetch() {
+    local file=.cache/paint/$1.zip
+    if ! [[ -e "$file" ]]; then
+        curl -fsSL --retry 2 -o "$file" "https://ambientcg.com/get?file=${1}_1K-JPG.zip"
+    fi
+    echo "$2  $file" | sha256sum --check
+    unzip -oq "$file" "${1}_1K-JPG_*.jpg" -d .cache/paint
+}
+fetch Metal027 12b2d9996d532cf8a31820d24f2ea83e3217b89da060c4fb29c3c5177535ac72
+fetch PaintedMetal002 9ab8bf4f8b9246e075804f582ad2da9d6a10188f78e749bd0d078e1c17e39154
+build/enamel .cache/paint/Metal027_1K-JPG_{NormalGL,Roughness,Color}.jpg \
+   .cache/paint/PaintedMetal002_1K-JPG_{Color,NormalGL,Roughness,Metalness}.jpg assets/enamel.mat.zst

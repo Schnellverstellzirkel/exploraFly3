@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Ubuntu 24.04 amd64 fallback for machines with runtime libraries only.
+# Extract local headers and tools. Never run package maintainer scripts.
+set -euo pipefail
+cd "$(dirname "$0")"/..
+root=$PWD/.deps
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+unpack() {
+    local package=$1
+    local metadata file hash
+    metadata=$(apt-cache show --no-all-versions "$package")
+    file=$(awk '/^Filename:/ {print $2; exit}' <<< "$metadata")
+    hash=$(awk '/^SHA256:/ {print $2; exit}' <<< "$metadata")
+    [[ "$file" = pool/* && $hash =~ ^[0-9a-f]{64}$ ]] || { echo "No apt metadata for $package" >&2; exit 1; }
+    echo "Local tools · $file"
+    curl -fsSL --retry 2 -o "$tmp/pkg.deb" "https://archive.ubuntu.com/ubuntu/$file"
+    echo "$hash  $tmp/pkg.deb" | sha256sum --check --quiet
+    dpkg-deb -x "$tmp/pkg.deb" "$root"
+}
+for p in "$@"; do
+    case "$p" in
+      cache) [[ -x $root/usr/bin/ccache ]] || { unpack libhiredis1.1.0; unpack ccache; } ;;
+      sdl) [[ -r /usr/include/SDL2/SDL.h || -r $root/usr/include/SDL2/SDL.h ]] || unpack libsdl2-dev ;;
+      vulkan) [[ -r /usr/include/vulkan/vulkan.h || -r $root/usr/include/vulkan/vulkan.h ]] || unpack libvulkan-dev ;;
+      validation) [[ -r /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ||
+                  -r $root/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ]] || unpack vulkan-validationlayers ;;
+      glsl) command -v glslangValidator >/dev/null || [[ -x $root/usr/bin/glslangValidator ]] || unpack glslang-tools ;;
+      *) echo "Unknown tool group $p" >&2; exit 1 ;;
+    esac
+done

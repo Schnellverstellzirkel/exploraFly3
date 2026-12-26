@@ -1,0 +1,49 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "cloudconstants.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,rgba8) uniform image3D field;
+layout(push_constant) uniform Source { vec4 direction; };
+
+// A digital beam advances one texel along its dominant axis. For a
+// horizontal dominant axis a full wrap advances H vertical grid steps.
+// Launch H rows so each voxel belongs to exactly one path. All samples
+// can therefore read and rewrite their own texels without an extra image.
+// Solve h <= floor(i*gradient/512 + 1/2) for the first integer i.
+int boundary(int h,int gradient){
+    int q=h*512-256;
+    return (q+(q>0?gradient-1:0))/gradient;
+}
+ivec3 location(ivec3 origin,ivec3 stride,int i){
+    ivec3 at=origin+((stride*i+256)>>9);
+    at.xy&=511;
+    return at;
+}
+
+void main(){
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    vec3 beam=vec3(direction.xy,max(.06,direction.z));
+    float peak=max(abs(beam.x),max(abs(beam.y),beam.z));
+    ivec3 stride=ivec3(floor((512./peak)*beam+.5));
+    if(id.y>=stride.z)return;
+    int first=0,last=32;
+    ivec3 origin=ivec3(id,0);
+    if(stride.z<512){
+        origin=abs(stride.x)==512?ivec3(0,id):ivec3(id.x,0,id.y);
+        first=boundary(-id.y,stride.z);
+        last=boundary(32-id.y,stride.z);
+    }
+    float stepDepth=64.*cloudExtinction/peak;
+    float sum=0.;
+    for(int k=first;k<last;++k)sum+=imageLoad(field,location(origin,stride,k)).g;
+    float below=0.;
+    for(int k=first;k<last;++k){
+        ivec3 at=location(origin,stride,k);
+        vec4 value=imageLoad(field,at);
+        float bottom=below+.5*value.g;
+        value.ra=cloudCoord(stepDepth*vec2(sum-bottom,bottom));
+        imageStore(field,at,value);
+        below+=value.g;
+    }
+}

@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "botanics.glsl"
+
+struct Case {
+    vec4 n, v, l, choice;
+    vec4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped, branchBeam;
+};
+layout(local_size_x=64) in;
+layout(binding=0,std430) buffer Cases {Case q[];};
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    vec3 n=q[i].n.xyz, v=q[i].v.xyz, l=q[i].l.xyz;
+    vec4 choice=q[i].choice;
+    Botanical a=botanicsForest(n,v,l,choice.xy);
+    Botanical b=botanicsCrown(n,v,l,i%3u,choice.z,choice.w);
+    Botanical c=botanicsShade(l.z,q[i].n.w,choice.xy);
+    Botanical d=botanicsForest(n,l,v,choice.xy);
+    Botanical e=botanicsBranch(n,v,l,i%3u,choice.z,choice.w);
+    q[i].standBeam=vec4(a.beam,0.);
+    q[i].standSky=vec4(a.sky,0.);
+    q[i].crownBeam=vec4(b.beam,0.);
+    q[i].crownSky=vec4(b.sky,0.);
+    q[i].shadeBeam=vec4(c.beam,0.);
+    q[i].shadeSky=vec4(c.sky,0.);
+    q[i].swapped=vec4(d.beam,0.);
+    q[i].branchBeam=vec4(e.beam,0.);
+}
