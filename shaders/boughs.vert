@@ -10,10 +10,12 @@ layout(location=0) out vec3 details;
 layout(location=1) out vec3 relative;
 layout(location=2) out vec3 sunlightTerm;
 layout(location=3) out vec3 domeTerm;
+layout(location=4) flat out float treeFade;
 
 void main() {
     uvec2 entry=groups[gl_InstanceIndex];
     Stem t=rootAt(entry.x&0x7fffffu,entry.y);
+    treeFade=forestFadeFactor(length(t.base),forestLimit(t.seed));
     uint dz=(entry.x>>23)|((entry.y>>22)<<9);
     t.base.z+=float(bitfieldExtract(int(dz),0,16))*(1./256.);
     BranchVertex v=unpackBranch(vertices[gl_VertexIndex]);

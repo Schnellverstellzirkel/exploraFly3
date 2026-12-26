@@ -24,22 +24,33 @@ struct Forest {
 
     struct Close {
         Group g;
-        int model;
+        float dist, normDist;
+        int baseModel, model;
+    };
+
+    struct VisiblePage {
+        uint32_t id;
+        float ax, ay, d2;
     };
 
     struct Packet {
         PageEye relative;
-        F4 pixel;
+        F4 pixel; // {1/width, 1/height, 1/focal, range}
+        F4 lod;   // {scale, fadeFraction, minFadeMeters, rangeFadeStart}
     };
 
     struct Stats {
         uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{};
+        float lodScale{1.f};
+        bool budgetClamped{};
         ForestPages::Update stream{};
     } stats;
 
     std::unique_ptr<ForestPages> woodland;
     std::array<branches::Draw, models> modelsByType{};
     std::vector<Close> close;
+    std::vector<VisiblePage> visiblePages;
+    std::vector<float> cutoffScratch;
     Buffer stems, groups, geometry;
     VkDeviceSize indexOffset{}, batchOffset{}, stride{};
     Image atlas;

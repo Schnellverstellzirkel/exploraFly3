@@ -12,12 +12,12 @@ constexpr uint32_t hash(uint32_t xy) {
     return z ^ (z >> 16);
 }
 
-constexpr int model(uint32_t seed, uint32_t features, int lod) {
+constexpr int modelBase(uint32_t seed, uint32_t features) {
     // Tall, narrow trees are predominantly conifers. In this initial mix
     // broader crowns favour birch. Both representations agree at every LOD.
     uint32_t h = (features >> 16) & 255u, r = features >> 24;
     auto type = (seed & 255u) < (r > h * 2 ? 170u : 65u) ? 2 : ((seed & 1024u) ? 1 : 0);
-    return (type * branches::variants + int((seed >> 12) & 3u)) * branches::levels + lod;
+    return (type * branches::variants + int((seed >> 12) & 3u)) * branches::levels;
 }
 
 constexpr uint32_t key(int x, int y) {
@@ -25,6 +25,16 @@ constexpr uint32_t key(int x, int y) {
 }
 
 constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr float refFocal = 800.f;
+constexpr float baseLimitMin = 120.f;
+constexpr float pageNearCutoff = 155.f;
+constexpr float lod0Base = 39.f;
+constexpr float lod1Base = 80.f;
+constexpr float fadeFraction = 0.22f;
+constexpr float minFadeMeters = 24.f;
+constexpr float rangeFadeRatio = 0.88f;
+constexpr float maxScaleRatio = 0.86f;
+constexpr size_t closeScratchCap = Forest::liveLimit + Forest::liveLimit / 4;
 } // namespace
 
 void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
@@ -34,7 +44,9 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
         return;
     }
     woodland = std::make_unique<ForestPages>(field, std::move(cover));
-    close.reserve(liveLimit);
+    close.reserve(closeScratchCap);
+    visiblePages.reserve(1024);
+    cutoffScratch.reserve(closeScratchCap);
     auto library = branches::build();
     int m = 0;
     for (auto &species : library.draw) {
@@ -162,7 +174,7 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     auto relative = pageEye(stream.origin, camera.eye);
     relative.dx -= .5f / 512.f;
     relative.dy -= .5f / 512.f;
-    Packet packet{relative, {}};
+    Packet packet{relative, {}, {1.f, fadeFraction, minFadeMeters, float(ForestPages::range)}};
     beginDrawing(cmd, nullptr, &grove, true);
     if (count) {
         projectShade.bind(cmd, frame, &packet);
@@ -187,14 +199,21 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
     const double aspect = double(size.width) / size.height;
     const float focal = float(.5 * size.height / std::tan(camera.verticalFov * .5));
     const float range = std::clamp(focal * 5.f, 1200.f, float(ForestPages::range));
+    // Scale 3D mesh range and LOD thresholds proportionally to focal length
+    // so projected screen size stays constant under zoom. Keep a floor of 1.0
+    // for wide FOVs (matching the 80..143 m ground stand fade) and leave room
+    // below the far impostor range fade-out band.
+    const float maxScale = std::max(1.f, (range * maxScaleRatio) / pageNearCutoff);
+    const float targetScale = std::clamp(focal / refFocal, 1.f, maxScale);
+    const float rangeFadeStart = range * rangeFadeRatio;
     auto relative = pageEye(stream.origin, camera.eye);
     // Generation quantizes roots at exact multiples of 1/512 m.
     relative.dx -= .5f / 512.f;
     relative.dy -= .5f / 512.f;
-    Packet packet{relative, {1.f / size.width, 1.f / size.height, 1.f / focal, range}};
     auto *visible = reinterpret_cast<Group *>(static_cast<char *>(groups.ptr) + stride * frame);
     std::array<uint32_t, models> count{}, start{};
     close.clear();
+    visiblePages.clear();
     PageGrid grid{stream.origin, stream.width, stream.height, stream.bounds, {-128.f, 4096.f}};
     // A visible 128 m page can wrap behind the pilot. Reject the
     // individual near meshes against their oriented camera planes before
@@ -223,6 +242,8 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         }
         return true;
     };
+    const float targetPageCutoff = pageNearCutoff * targetScale;
+    const float targetPageCutoff2 = targetPageCutoff * targetPageCutoff;
     forVisiblePages(grid, camera, aspect, range, ForestPages::padding, [&](uint32_t id) {
         const int x = id % stream.width, y = id / stream.width;
         const float ax = float(stream.origin.x + x * pageMetres - camera.eye.x);
@@ -231,7 +252,8 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         const float dy = std::max(0.f, std::abs(ay + 64.f) - 64.f);
         const auto b = stream.bounds[id];
         const float dz = float(camera.eye.z) - std::clamp(float(camera.eye.z), b.minZ, b.maxZ);
-        if (dx * dx + dy * dy + dz * dz > range * range) {
+        const float pageD2 = dx * dx + dy * dy + dz * dz;
+        if (pageD2 > range * range) {
             return;
         }
         ++stats.pages;
@@ -242,46 +264,108 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
                 uint32_t n = std::min<uint32_t>(p.count - first, batch);
                 visible[stats.groups++] = {p.first + first, page | (n << 22)};
             }
-            if (dx * dx + dy * dy + dz * dz > 155.f * 155.f) {
-                return;
+        });
+        if (pageD2 <= targetPageCutoff2) {
+            visiblePages.push_back({id, ax, ay, pageD2});
+        }
+    });
+    if (!stats.groups) {
+        return 0;
+    }
+    // Visit candidate pages front-to-back so budget clamping tightens the
+    // normalized LOD cutoff radially without dropping a directional sector.
+    std::sort(visiblePages.begin(), visiblePages.end(),
+              [](const VisiblePage &a, const VisiblePage &b) { return a.d2 < b.d2; });
+    float effectiveScale = targetScale;
+    bool budgetClamped = false;
+    auto clampBudget = [&]() {
+        if (close.size() <= liveLimit) {
+            return;
+        }
+        budgetClamped = true;
+        cutoffScratch.resize(close.size());
+        for (size_t i = 0; i < close.size(); ++i) {
+            cutoffScratch[i] = close[i].normDist;
+        }
+        std::nth_element(cutoffScratch.begin(), cutoffScratch.begin() + liveLimit,
+                         cutoffScratch.end());
+        effectiveScale = std::min(effectiveScale, cutoffScratch[liveLimit]);
+        size_t kept = 0;
+        for (size_t i = 0; i < close.size(); ++i) {
+            if (close[i].normDist < effectiveScale) {
+                close[kept++] = close[i];
             }
+        }
+        close.resize(kept);
+        // Guard against exact floating-point ties at the cutoff boundary.
+        if (close.size() > liveLimit) {
+            std::sort(close.begin(), close.end(),
+                      [](const Close &a, const Close &b) { return a.normDist < b.normDist; });
+            close.resize(liveLimit);
+        }
+    };
+    for (const auto &vp : visiblePages) {
+        const float activeCutoff = pageNearCutoff * effectiveScale;
+        if (vp.d2 > activeCutoff * activeCutoff) {
+            break;
+        }
+        const int x = vp.id % stream.width, y = vp.id / stream.width;
+        const uint32_t page = key(x, y);
+        stream.visit(x, y, [&](crown_stream::Run p) {
             for (uint32_t j = p.first; j < p.first + p.count; ++j) {
                 auto t = stream.trees[j];
                 auto seed = hash(t.xy);
-                float sx = ax + float(t.xy & 65535u) * (1.f / 512);
-                float sy = ay + float(t.xy >> 16) * (1.f / 512);
+                float sx = vp.ax + float(t.xy & 65535u) * (1.f / 512);
+                float sy = vp.ay + float(t.xy >> 16) * (1.f / 512);
                 float sz = float(t.size & 65535u) / 16.f - 128.f - float(camera.eye.z);
                 float d2 = sx * sx + sy * sy + sz * sz;
-                float limit = 120.f + float(seed >> 27);
+                float baseLimit = baseLimitMin + float(seed >> 27);
+                float limit = baseLimit * effectiveScale;
                 if (d2 >= limit * limit) {
                     continue;
                 }
+                float d = std::sqrt(d2);
                 // The distant model uses the survey height. Match it before
                 // the LOD switch to keep the root fixed through that switch.
                 int offset = stream.rootOffset(x, y, p.source + j - p.first, t, lakes);
-                float blend = std::clamp((limit - std::sqrt(d2)) * (1.f / 32.f), 0.f, 1.f);
+                float blendSpan = std::max(32.f, 0.25f * limit);
+                float blend = std::clamp((limit - d) / blendSpan, 0.f, 1.f);
                 offset = int(std::round(offset * blend * blend * (3.f - 2.f * blend)));
                 sz += float(offset) * (1.f / 256.f);
                 if (!intersects({sx, sy, sz}, t.size)) {
                     continue;
                 }
-                if (close.size() >= liveLimit) {
-                    throw std::runtime_error("Too many near trees");
-                }
-                int lod = d2 < 39.f * 39.f ? 0 : d2 < 80.f * 80.f ? 1 : 2;
-                auto idModel = model(seed, t.size, lod);
                 // 23 bits suffice for the pool address and 22 for the page.
                 // Keep the 16-bit height residual in the spare bits.
                 static_assert(ForestPages::capacity <= (1u << 23));
                 uint32_t bits = uint16_t(offset);
-                close.push_back({{j | (bits << 23), page | ((bits >> 9) << 22)}, idModel});
-                ++count[idModel];
+                close.push_back({{j | (bits << 23), page | ((bits >> 9) << 22)},
+                                 d,
+                                 d / baseLimit,
+                                 modelBase(seed, t.size),
+                                 0});
+                if (close.size() >= closeScratchCap) {
+                    clampBudget();
+                }
             }
         });
-    });
-    if (!stats.groups) {
-        return 0;
+        if (close.size() > liveLimit) {
+            clampBudget();
+        }
     }
+    clampBudget();
+    const float lod0 = lod0Base * effectiveScale;
+    const float lod1 = lod1Base * effectiveScale;
+    for (auto &c : close) {
+        int lod = c.dist < lod0 ? 0 : c.dist < lod1 ? 1 : 2;
+        c.model = c.baseModel + lod;
+        ++count[c.model];
+    }
+    stats.lodScale = effectiveScale;
+    stats.budgetClamped = budgetClamped;
+    Packet packet{relative,
+                  {1.f / size.width, 1.f / size.height, 1.f / focal, range},
+                  {effectiveScale, fadeFraction, minFadeMeters, rangeFadeStart}};
     auto offset = stats.groups;
     for (int m = 0; m < models; ++m) {
         start[m] = offset;

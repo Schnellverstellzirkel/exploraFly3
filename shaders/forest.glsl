@@ -1,6 +1,21 @@
 #include "scene.glsl"
 #include "pages.glsl"
-layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;};
+layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;vec4 lod;};
+
+// Shared zoom-aware LOD limit and transition band for 3D boughs and impostors.
+float forestLimit(uint seed) {
+    return (120.+float(seed>>27))*lod.x;
+}
+float forestFadeStart(float limit) {
+    return max(0.,limit-max(lod.z,limit*lod.y));
+}
+float forestFadeFactor(float d,float limit) {
+    return smoothstep(forestFadeStart(limit),limit,d);
+}
+// Interleaved gradient noise (Jimenez 2014) for clean screen-space cross-fading.
+float forestDither(vec2 coord) {
+    return fract(52.9829189*fract(dot(floor(coord),vec2(0.06711056,0.00583715))));
+}
 
 #ifdef FOREST_VERTEX
 layout(binding=1,std430) readonly buffer Trunks { uvec2 stems[]; };
