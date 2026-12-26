@@ -31,6 +31,21 @@ float segmentInk(vec2 p,vec2 a,vec2 b,float radius,float pixel) {
     return stripe(length(w),radius,pixel);
 }
 
+// Self-contained integer hash noise for dial-card pigment granulation and
+// subtle radium-lacquer aging (no fragment derivatives; compute-safe).
+float dialNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 w = f * f * (3. - 2. * f);
+    uvec2 c = uvec2(ivec2(i));
+    const uint a = 1597334677u, b = 3812015801u;
+    uvec4 h = c.x * a + c.y * b + uvec4(0u, a, b, a + b);
+    h ^= h >> 16u;
+    h *= 2246822519u;
+    h ^= h >> 13u;
+    vec4 v = vec4(h >> 8u) * (2. / 16777216.) - 1.;
+    return mix(mix(v.x, v.y, w.x), mix(v.z, v.w, w.x), w.y);
+}
+
 vec3 pivotCap(vec3 paint,float r,float radius,float pixel) {
     // Separate the centre pin, retaining washer and drawn collar from
     // the small rim shadow. Keep them integrated in the crystal draw.
@@ -38,8 +53,10 @@ vec3 pivotCap(vec3 paint,float r,float radius,float pixel) {
     float washer=stripe(p-.81,.061,stepSize);
     float pin=diskInk(p,.23,stepSize);
     float lip=stripe(p-.259,.026,stepSize);
-    vec3 hub=vec3(.026,.028,.029)+vec3(.071,.061,.041)*(washer+.70*lip);
-    hub=mix(hub,vec3(.111,.107,.099),pin);
+    float collarDust=stripe(p-.95,.05,stepSize);
+    vec3 hub=vec3(.026,.028,.029)+vec3(.082,.070,.048)*(washer+.74*lip);
+    hub=mix(hub,vec3(.138,.131,.118),pin);
+    hub+=vec3(.018,.017,.014)*collarDust;
     hub*=1.-.55*smoothstep(.842,1.,p);
     return mix(paint,hub,diskInk(r,radius,pixel));
 }
@@ -47,8 +64,9 @@ vec3 pivotCap(vec3 paint,float r,float radius,float pixel) {
 vec3 facePin(vec3 paint,vec2 q,float pixel) {
     float r=length(q);
     float slot=stripe(q.x-.53*q.y,.005,pixel)*stripe(q.y,.036,pixel);
+    float slotBurr=stripe(abs(q.x-.53*q.y)-.008,.0035,pixel)*stripe(q.y,.030,pixel);
     float outline=stripe(r-.033,.0032,pixel);
-    vec3 fastener=vec3(.035,.036,.034)*(1.-.82*slot)+vec3(.030,.029,.026)*outline;
+    vec3 fastener=vec3(.035,.036,.034)*(1.-.84*slot)+vec3(.048,.045,.038)*(outline+.85*slotBurr);
     return mix(paint,fastener,diskInk(r,.038,pixel));
 }
 
@@ -83,7 +101,10 @@ vec3 hand(vec3 base,vec2 point,float angle,float span,float halfWidth,mat2 footp
     base=mix(base,dark,tail);
     base=mix(base,vec3(.035,.037,.036)*(1.+stripe(r-.048,.003,pixel)),diskInk(r,.056,pixel));
     float bevel=stripe(q.x+.81*width,.12*width,pixel);
-    return mix(base,ivory*(.965+.135*bevel),shaft);
+    // Subtle hand-painted luminous paste grain along the pointer shaft.
+    float handGrain=dialNoise(q*44.)*(1.-smoothstep(.008,.032,pixel));
+    vec3 handIvory=ivory*(.955+.145*bevel+.055*handGrain);
+    return mix(base,handIvory,shaft);
 }
 
 vec3 indexedPointer(vec3 base,vec2 q,float pixel) {
@@ -183,7 +204,10 @@ vec3 e2aCompass(vec2 p,float pixel) {
             (degree>9?48u+uint(degree/10)+(uint(degree%10)+48u)*256u:48u+uint(degree));
         ink=max(ink,word(uvec3(c,0,0),n,vec2(x,p.y-.26),vec2(pixel*3.),.76,1.));
     }
-    vec3 base=mix(cardBlack,ivory,ink);
+    float cardGrain=dialNoise(vec2(position*4.3,p.y*28.))*(1.-smoothstep(.012,.048,pixel));
+    vec3 base=mix(cardBlack*(1.+.14*cardGrain),ivory*(.96+.06*cardGrain),ink);
+    float edgeLip=smoothstep(.65,.98,abs(p.y));
+    base=mix(base,vec3(.026,.025,.021),.35*edgeLip);
     return mix(base,vec3(.748,.404,.048),stripe(p.x,.012,pixel));
 }
 
@@ -219,8 +243,22 @@ vec3 facePaint(int id,vec2 p,vec2 dx,vec2 dy,vec2 depthOffset,vec3 projectionOff
     if(texels<.84)
         marks=mix(closeScale(id,bearing*p,max(pixel,.0017)),marks,smoothstep(.35,.84,texels));
     if(id==RADIO_HEIGHT)marks=vec2(-1.-craft.engine.w>121.92?marks.y:marks.x,0.);
-    vec3 paint=mix(cardBlack,ivory,marks.x);
-    paint=mix(paint,phosphor,marks.y);
+    // Subtle per-instrument radium/phosphor aging and silk-screen pigment
+    // granulation on the matte lacquered dial card.
+    float age=fract(float(id)*.381966+.17);
+    float keepGrain=1.-smoothstep(.009,.036,pixel);
+    float fine=dialNoise(p*38.+float(id)*3.7);
+    float coarse=dialNoise(p*9.5-float(id)*2.1);
+    float exposure=smoothstep(.92,.25,radius);
+    vec3 cardTint=cardBlack*(1.+.16*coarse+.14*fine*keepGrain)
+                 +vec3(.0045,.0042,.0034)*smoothstep(.62,.95,fine)*keepGrain;
+    // Slight warm yellowing of aged 1950s zinc-sulfide radium paint.
+    vec3 agedIvory=mix(ivory,ivory*vec3(1.03,.95,.77),.18+.36*age*exposure)
+                  *(1.+.07*fine*keepGrain+.04*coarse);
+    vec3 agedPhosphor=mix(phosphor,vec3(.31,.29,.12),.22+.38*age)
+                     *(1.+.11*fine*keepGrain+.05*coarse);
+    vec3 paint=mix(cardTint,agedIvory,marks.x);
+    paint=mix(paint,agedPhosphor,marks.y);
     if(id==AIRSPEED)paint=facePin(paint,vec2(abs(p.x)-.217,p.y),pixel);
     p+=depthOffset;
     projectionOffset.xy-=depthOffset;

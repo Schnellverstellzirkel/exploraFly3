@@ -110,13 +110,31 @@ void main() {
         float cd=clamp(.05*lux,.45,2100.);
         glow=base*(lit*cd/(solarLux*dot(base,photopic)));
         base*=mix(.31,.77,lit);
-        rough=.161;
+        // Subtle aged warning-lamp jewel dust rim & fine cleaning scuffs.
+        vec3 lampNoise = microNoiseGrad(localPos.xz * 260. + float(id) * 3.1);
+        float rimDust = smoothstep(.78, .35, ao) * (.5 + .5 * lampNoise.x);
+        base = mix(base, vec3(.075, .071, .062), rimDust * .22 * (1. - lit * .7));
+        rough=.161 + .09 * rimDust + .025 * lampNoise.x;
         metal=0.;
     } else if(material==SCREWS) {
         fastener(details.xy,px,base,rough,metal,n,ao);
     } else if(material==PLACARD) {
         float ink=letter(uint(id),(details.xy-.5)*vec2(8.9,14.),pixel*12.,.72);
-        base=mix(vec3(.014,.015,.017),ivory,ink);
+        // Aged 1950s stencilled/engraved cockpit placard: subtle warm patina,
+        // micro-chipped ink wear, and dusty matte backing plate.
+        float stepM = max(1.e-5, length(stepSize));
+        vec3 plateN = microNoiseGrad(localPos.xy * 185. + localPos.z * 97.);
+        vec3 inkWear = microNoiseGrad(localPos.xy * 680. - localPos.z * 313.);
+        float keepInk = exp2(-2.3732 * (680. * stepM) * (680. * stepM));
+        float age = fract(float(id) * .381966 + .29);
+        float chip = smoothstep(.52, .88, inkWear.x) * keepInk * .32;
+        float wornInk = ink * (1. - chip);
+        vec3 plateCol = vec3(.014,.015,.017) * (1. + .22 * plateN.x)
+                      + vec3(.008,.0075,.0065) * smoothstep(.82, .35, ao) * (.5 + .5 * plateN.x);
+        vec3 inkCol = mix(ivory, ivory * vec3(1.02, .94, .78), .15 + .35 * age)
+                    * (.92 + .12 * inkWear.x * keepInk);
+        base=mix(plateCol, inkCol, wornInk);
+        rough=mix(.46 + .08 * plateN.x, .64, wornInk);
     } else if(material==REFLECTOR) {
         base=vec3(.024,.048,.052);
         rough=.172;
@@ -139,19 +157,40 @@ void main() {
         if(material==ROCKER&&id==15) {
             float f=1.-smoothstep(.21,.89,px.x*36.);
             float flutes=sin(circle*36.*details.x);
-            base*=1.+.45*f*flutes;
-            rough+=.047*flutes*f;
+            float dust=max(0.,-flutes)*f;
+            float rub=max(0.,flutes)*f;
+            base=base*(1.+.45*f*flutes)+vec3(.009,.0085,.0075)*dust;
+            rough=clamp(rough+.065*dust-.045*rub,.20,.88);
         }
         if(material==ROCKER&&id==37) {
             float r=length(details.xy-.5);
             float lip=stripe(r-.374,.014,pixel);
             float ring=.5+.5*cos(r*circle*23.)*exp2(-2.37*23.*23.*pixel*pixel);
-            base=vec3(.019,.017,.016)*(1.-.52*lip+.13*ring);
-            rough=.484+.036*ring;
+            base=vec3(.019,.017,.016)*(1.-.52*lip+.13*ring)+vec3(.007,.0065,.0055)*lip;
+            rough=.484+.046*ring+.09*lip;
         }
         if(fabric&&!seatCloth(id)) {
             base=webbing(id,id==15?enamel(5,base):base,localPos,stepSize,transpose(bodyAxes())*n);
             metal=0.;
+        }
+        // Machined steel & brass switch nuts, toggle bats, and alloy hardware:
+        // fine brushed turning grain, oil-tarnish patina, and handling scratches.
+        if(material==STEEL||id==8||id==9) {
+            vec3 ln = transpose(bodyAxes()) * n;
+            vec3 an = abs(ln);
+            vec2 mUv = (an.x >= an.y && an.x >= an.z) ? localPos.yz
+                     : (an.y >= an.z) ? localPos.zx : localPos.xy;
+            float mStep = max(1.e-5, length(stepSize));
+            vec3 tarnish = microNoiseGrad(mUv * 38. + float(id) * 1.7);
+            float keepB = exp2(-2.3732 * (920. * mStep) * (920. * mStep));
+            vec3 brush = microNoiseGrad(vec2(mUv.x * 920., mUv.y * 85.));
+            float mSc = mStep < .0022 ? microScratchLayer(mat2(.82, -.57, .57, .82) * mUv,
+                                                          vec2(.006, .026), .00012, mStep, .32).x : 0.;
+            float crev = smoothstep(.85, .32, ao);
+            float oilPatina = clamp(.24 + .32 * tarnish.x + .45 * crev, 0., 1.);
+            vec3 tarnishTint = (id == 9) ? vec3(.58, .50, .36) : vec3(.68, .67, .63);
+            base *= mix(vec3(1.), tarnishTint, .42 * oilPatina) * (1. + .075 * brush.x * keepB + .14 * mSc);
+            rough = clamp(rough + .13 * oilPatina - .07 * mSc + .04 * brush.x * keepB, .15, .56);
         }
     }
     if(seatChart(id))seatFinish(id,base,rough,metal,n,ao,dx,dy,rx,ry);
@@ -179,12 +218,17 @@ void main() {
     vec3 skyIrradiance=mix(ground,dome,aircraftSky(n.z,details.z,skyShift));
     vec3 lobe,sheen;
     if(fabric) {
-        vec3 tint=.14*sqrt(base);
+        vec3 tint=clothFuzzTint(base,cockpitClothFuzz);
         diffuse=base*(1.-.75*tint);
         lobe=tint*fibreLobe(n,v,nv,nl);
         sheen=skyIrradiance*tint*fibreIntegral(nv);
     }else{
         lobe=unblocked>0.?specular(n,v,f0,rough):vec3(0.);
+        if(material==DIAL&&unblocked>0.) {
+            lobe+=crystalScratchGlint(n,v,sun.xyz);
+            // Delicate sunlit dust-film forward/diffuse scatter on the outer glass.
+            lobe+=vec3(.09,.085,.074)*dialDustHaze*(.25+.75*pow5(1.-nv));
+        }
         vec3 reflected=reflect(-v,n);
         vec3 fresnel=mix(f0,vec3(1.-rough),pow5(1.-nv));
         float opening=reflectionAccess(reflected,rough);

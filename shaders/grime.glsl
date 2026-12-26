@@ -89,7 +89,9 @@ void airWear(inout vec3 base,inout float rough,vec3 p,vec3 localN,vec3 pixel,Joi
     if(q.x<4.*radius+widths.x){
         float coarse=grimeWave(p,pixel,vec3(19.2,9.1,-15.7));
         float fine=grimeWave(p,pixel,vec3(-87.6,72.7,99.2));
-        float dirt=1.+.38*coarse+.29*fine;
+        // Millimetre-scale capillary dirt granulation along fastener rings and seams.
+        float speck=grimeWave(p,pixel,vec3(341.3,-289.7,417.1));
+        float dirt=1.+.38*coarse+.29*fine+.21*speck;
         float ring=grimeRing(q,radius,j.pitch,widths);
         float joint=grimeJoint(j.d,.013+.5*j.width,widths.x);
         deposit=dirt*(.11*joint+.12*ring);
@@ -101,7 +103,9 @@ void airWear(inout vec3 base,inout float rough,vec3 p,vec3 localN,vec3 pixel,Joi
                       (material==WING&&localN.z>0.&&abs(p.x)<1.9))){
         // Two passes through equivalent fresh soot. MAC 7.5 m^2/g at
         // 550 nm, inverse wavelength absorption at 610, 550 and 460 nm.
-        float mass=.064*grimeJet(p,pixel)*(1.+1.4*deposit);
+        float sootMottle=grimeWave(p,pixel,vec3(213.4,29.7,-461.8));
+        float sootSpeck=grimeWave(p,pixel,vec3(-527.1,91.3,683.2));
+        float mass=.064*grimeJet(p,pixel)*(1.+1.4*deposit)*(1.+.09*sootMottle+.06*sootSpeck);
         vec3 t=exp2((-2.*7.5*1.442695*mass)*vec3(.90164,1.,1.19565));
         base=mix(vec3(.016,.014,.013),base,t);
         rough=mix(.69,rough,t.g);
@@ -122,6 +126,10 @@ void airWear(inout vec3 base,inout float rough,vec3 p,vec3 localN,vec3 pixel,Joi
         float x=abs(p.x)-4.424-.012*s;
         oil=.34*grimeRun(vec2(s,x),pixel.yx,.010,6.);
     }else return;
-    base*=1.-vec3(.205,.276,.346)*oil;
-    rough=mix(rough,.215,oil);
+    // Viscous micro-filament breakup and matte dust adhesion along oil borders.
+    float bead=grimeWave(p,pixel,vec3(247.3,41.8,-319.6));
+    float oilFilm=clamp(oil*(1.+.14*bead),0.,1.);
+    float dustRim=oilFilm*(1.-oilFilm);
+    base*=1.-vec3(.205,.276,.346)*oilFilm-vec3(.11,.12,.10)*dustRim;
+    rough=mix(rough,.215,oilFilm)+.14*dustRim;
 }

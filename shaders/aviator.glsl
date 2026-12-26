@@ -1,3 +1,5 @@
+#include "cockpit_cloth.glsl"
+
 // Sweep v is the arc length in metres. Integrate the bellows' first
 // harmonic over the pixel, retaining unresolved slopes as roughness.
 void hoseSurface(inout vec3 n,inout vec3 base,inout float rough){
@@ -5,13 +7,19 @@ void hoseSurface(inout vec3 n,inout vec3 base,inout float rough){
     vec2 freq=vec2(dFdx(turns),dFdy(turns));
     float keep=exp2(-2.3732*dot(freq,freq));
     float angle=6.2831853*turns;
+    float c=cos(angle);
     vec3 dx=dFdx(relative),dy=dFdy(relative);
     vec3 a=cross(dy,n),b=cross(n,dx);
     vec3 slope=(freq.x*a+freq.y*b)*sign(dot(dx,a));
     vec3 tangent=slope*inversesqrt(max(1.e-24,dot(slope,slope)));
+    // Chalky talc/dust bloom in bellows valleys vs satin rub-polish on crests.
+    vec3 rub=microNoiseGrad(vec2(details.x*19.,details.y*68.));
+    float valley=max(0.,-c)*keep;
+    float crest=max(0.,c)*keep;
+    float bloom=(.35+.65*(.5+.5*rub.x))*valley;
     n=normalize(n+tangent*(.82*keep*sin(angle)));
-    base=vec3(.012,.014,.014)*(1.+.49*keep*cos(angle));
-    rough=.66-.23*keep*keep;
+    base=vec3(.012,.014,.014)*(1.+.49*keep*c)+vec3(.019,.020,.017)*bloom;
+    rough=clamp(.66-.23*keep*keep+.15*bloom-.08*crest*(.5+.5*rub.x),.28,.92);
 }
 
 // Fixed material coordinates survive both hinge rotation and the bend
@@ -138,10 +146,14 @@ void oxidisedSlide(vec2 p,inout vec3 base,inout float rough,inout float metal){
     float pixel=max(fwidth(chart.x),fwidth(chart.y));
     float wear=pilotNoise(chart*vec2(2083.,102.));
     float rub=pilotNoise(chart*vec2(6128.,1347.))*(1.-smoothstep(.00018,.00085,pixel));
-    float polish=clamp(.24+.54*wear+.33*rub,0.,1.);
-    base=mix(vec3(.076,.080,.075),vec3(.31,.296,.26),polish);
-    rough=.474-.251*polish;
-    metal=.89;
+    // Directional strap-sliding scratches and burnished steel rub edges.
+    float slideSc = pixel < .0016
+        ? microScratchLayer(chart.yx, vec2(.0038, .018), .00011, pixel, .46).x : 0.;
+    float edgeRub = smoothstep(.18, .48, abs(fract(p.x) - .5));
+    float polish=clamp(.24+.54*wear+.33*rub+.32*edgeRub+.48*slideSc,0.,1.);
+    base=mix(vec3(.068,.072,.068),vec3(.36,.345,.308),polish);
+    rough=clamp(.485-.265*polish-.05*slideSc,.17,.62);
+    metal=mix(.84,.94,polish);
 }
 
 #ifdef PILOT_YARN
@@ -193,18 +205,42 @@ void coverallFabric(int kind,float side,inout vec3 n,inout vec3 base,inout float
     fleck*=1.-smoothstep(.0012,.0038,footprint);
     base*=ply.b*(255./128.)*(1.+.192*nap+.144*fleck);
     float h=0.;
+    float edgeProx=0.;
+    float wearZone=.30+.25*max(0.,nap);
     if(kind==24||kind==25) {
         h=pocketFace(kind,p,pixel,base);
+        vec2 ph=kind==24?vec2(.059,.066):vec2(.018,.064);
+        vec2 pe=ph-abs(p);
+        float pd=min(pe.x,pe.y);
+        float mouth=p.y+ph.y;
+        edgeProx=max(exp2(-pd*pd*18000.),exp2(-mouth*mouth*7500.));
+        wearZone=clamp(.45+.55*edgeProx,0.,1.);
+        // Hand-entry oil darkening just inside the pocket mouth.
+        base*=1.-.18*exp2(-mouth*mouth*3800.)*(.5+.5*nap);
     } else if (kind==22||kind==23) {
         float d=(kind==23?.018:.030)-abs(p.x);
         base*=lockStitch(d-.0019,p.y,pixel.x,pixel.y);
+        edgeProx=exp2(-d*d*22000.);
         if(kind==22){
             float edge=.325-p.y;
             base*=lockStitch(edge-.0017,p.x,pixel.y,pixel.x);
             base*=1.-.091*pilotLine(edge-.006,.00032,pixel.y);
+            edgeProx=max(edgeProx,exp2(-edge*edge*18000.));
         }
+        wearZone=clamp(.40+.55*edgeProx,0.,1.);
     } else if(belt) {
         h=shoulderSeam(kind,p,pixel,side,nap,base);
+        float bw=kind==2?.0209:kind==16?.0234:kind==28?.0215:.0217;
+        float bd=bw-abs(p.x);
+        // Strong selvedge edge fray and sweat/oil/buckle-chafe wear along harness webbing.
+        edgeProx=exp2(-bd*bd*26000.);
+        vec3 strapSoil=microNoiseGrad(vec2(p.x*55.,p.y*12.+side*3.1));
+        vec3 chafe=microNoiseGrad(vec2(p.x*160.,p.y*34.-side*2.7));
+        float rubPatina=clamp(.30+.42*strapSoil.x+.24*chafe.x+.28*edgeProx,0.,1.);
+        wearZone=clamp(.42+.55*edgeProx+.25*rubPatina,0.,1.);
+        // Buckle/handling oil darkening and worn chalky selvedge edges.
+        base*=mix(vec3(1.),vec3(.74,.71,.64),.34*rubPatina);
+        base+=vec3(.028,.026,.022)*edgeProx*smoothstep(-.2,.6,chafe.x);
     }else{
         float d=width*(.25-abs(details.x-.5));
         float a=abs(d);
@@ -215,6 +251,7 @@ void coverallFabric(int kind,float side,inout vec3 n,inout vec3 base,inout float
         float fold=lockStitch(a-.0054,p.y,pixel.x,pixel.y);
         base*=tooth*fold*(1.-.22*contact-.41*pilotLine(d,.00072,pixel.x)
                        +fade*(.164+.097*tuck*(1.-smoothstep(.004,.008,pixel.y))));
+        edgeProx=exp2(-a*a*14000.);
         if(kind!=6){
             float along=kind==0?p.y-1.11:p.y;
             float dart=sin(6.2831853*details.x);
@@ -223,12 +260,43 @@ void coverallFabric(int kind,float side,inout vec3 n,inout vec3 base,inout float
             float gather=sin(143.*p.y-4.*dart+1.11*sin(127.*p.x));
             float compression=exp2(-32.*along*along)*(.32+.68*grip);
             h=.00099*(crease+.65*gather)*compression;
+            // Washed cotton crease-ridge fading & crease-trough soil darkening.
+            float crestFade=max(0.,crease+.4*gather)*compression;
+            float troughSoil=max(0.,-(crease+.4*gather))*compression;
+            wearZone=clamp(.32+.48*edgeProx+.55*compression,0.,1.);
+            base*=1.+.16*crestFade-.14*troughSoil;
+        } else {
+            // Mae West life-jacket duck canvas: salt-water/sweat mottling,
+            // dark harness-chafe rubbing, and scuffed pale fold creases.
+            vec3 mwSoil=microNoiseGrad(p*19.+vec2(3.1,-1.4));
+            vec3 mwFine=microNoiseGrad(p*78.+vec2(-6.2,4.8));
+            float chafeBand=smoothstep(-.15,.65,mwSoil.x+.45*mwFine.x);
+            float scuffCrease=smoothstep(.45,.88,abs(mwFine.x))*(1.-smoothstep(.0015,.006,footprint));
+            wearZone=clamp(.48+.42*chafeBand+.35*edgeProx,0.,1.);
+            base*=mix(vec3(1.),vec3(.70,.66,.54),.36*chafeBand);
+            base=mix(base,vec3(.56,.44,.22),.24*scuffCrease);
         }
         h+=.00062*fade*tuck-.00083*contact;
     }
+
+    // Millimetre-scale yarn slubbing, localized pilling, and footprint-filtered
+    // curly stray cotton hairs & frayed seam wisps with Charlie-Zeltner fuzz.
+    float pill=0.,fibSh=0.,fibFuzz=0.;
+    vec2 slSlope=vec2(0.),fibSlope=vec2(0.);
+    float slub=clothSlubAndPill(p,pixel,wearZone,pill,slSlope);
+    float fib=clothStrayFibers(p,footprint,edgeProx,fibSh,fibFuzz,fibSlope);
+    // Keep stray cotton fibres true to the dyed yarn colour (slightly paler
+    // and catching bright grazing rim light through pilotScatter's fuzz lobe).
+    vec3 paleLint=base*1.32+vec3(.018,.017,.016);
+    base*=1.+slub;
+    base*=1.-.26*fibSh;
+    base=mix(base,paleLint,clamp(.52*fib+.22*pill,0.,.62));
+    cockpitClothFuzz=clamp(fibFuzz+.55*pill+.28*wearZone,0.,1.35);
+
     h+=grain;
     vec2 dh=vec2(dFdx(h),dFdy(h))*(1.-smoothstep(.005,.016,footprint));
-    clothBump(n,dh+vec2(dot(g,dx),dot(g,dy)));
+    vec2 microG=slSlope+fibSlope;
+    clothBump(n,dh+vec2(dot(g+microG,dx),dot(g+microG,dy)));
 }
 
 // The y chart runs along the gauntlet and the digits. Use the same
@@ -245,7 +313,38 @@ void gloveLeather(int kind,inout vec3 n,inout vec3 base,inout float rough){
     float atten=1.-smoothstep(.0008,.0032,size);
     float wear=cuff?smoothstep(-.075,-.022,p.y):.88;
     float pad=.5-.5*cos(6.2831853*details.x);
-    float soil=wear*(.19+.44*pad+.19*dye);
+
+    // Soft 1951 lightweight cape-leather (cabretta) micro-surface:
+    // (1) ~0.35-0.65 mm domed fine leather grain & sparse follicle pores,
+    // (2) soft directional anatomical knuckle/palm flex wrinkles (never
+    //     closed topo-contour loops!),
+    // (3) stick/throttle oil-patina burnishing vs soft matte suede wear.
+    float keepPebble = exp2(-2.3732 * (1450. * size) * (1450. * size));
+    float keepMicro  = exp2(-2.3732 * (2800. * size) * (2800. * size));
+    float keepCrease = exp2(-2.3732 * (240. * size) * (240. * size));
+    vec3 wWarp = microNoiseGrad(p * 130. + vec2(2.7, -4.3));
+    vec2 wp = p + .00028 * wWarp.yz;
+    vec3 gA = microNoiseGrad(wp * 1450.);
+    vec3 gB = microNoiseGrad(mat2(.82, -.57, .57, .82) * wp * 2800. + vec2(11.4, -7.2));
+    // Soft domed cabretta pebble relief (gentle micro-dimples, no dark outlines).
+    float pebbleDome = (.55 * gA.x + .45 * gB.x) * keepPebble;
+    float pore = smoothstep(.72, .94, -gB.x) * keepMicro;
+
+    // Soft directional anatomical compression wrinkles across finger/wrist bends.
+    float flexZone = cuff ? smoothstep(-.11, -.008, p.y) : (.45 + .55 * sin(p.y * 85.));
+    float flexWave = sin(p.y * 520. + 1.5 * wWarp.x + .85 * sin(p.x * 165.));
+    float flexWave2 = sin(p.y * 860. - 1.2 * wWarp.y + .95 * cos(p.x * 240.));
+    float wrinkleVal = (.65 * flexWave + .35 * flexWave2) * keepCrease * (.24 + .76 * flexZone);
+    // Only the compressed crease troughs darken gently with trapped skin/control oil.
+    float creaseDark = smoothstep(.48, .98, -wrinkleVal) * (.30 + .70 * wear);
+
+    // Gentle matte suede scuffing on outer knuckle crowns vs oily palm grip patina.
+    float outerCrown = 1. - pad;
+    float scuffPatch = smoothstep(.10, .68, wWarp.x + .35 * dye) * outerCrown * (.42 + .58 * wear);
+    float scuffLine = size < .0014
+        ? microScratchIso(p, .016, .00009, size, .22).x : 0.;
+    float soil = clamp(wear * (.21 + .46 * pad + .22 * dye) + .06 * creaseDark, 0., 1.);
+
     float stitch=pilotStitch(d,p,pixel);
     if(cuff) {
         stitch*=pilotStitch(p.y+.159,p.yx,pixel.yx);
@@ -253,16 +352,30 @@ void gloveLeather(int kind,inout vec3 n,inout vec3 base,inout float rough){
         float elastic=pilotLine(draw,1.,pixel.y*149.);
         stitch*=1.-.092*elastic*(1.+pilotWave(p.x/.004,pixel.x/.004));
     }
-    float grainTone=1.+.204*grain*atten+.154*dye*(1.-smoothstep(.003,.012,size));
-    base=mix(vec3(.554,.498,.403),vec3(.255,.207,.140),soil)*stitch*grainTone;
-    rough=.59-.106*wear-.074*dye;
-    float h=.000168*grain+.000391*dye;
+    float grainTone = (1. + .11 * grain * atten + .13 * dye * (1. - smoothstep(.003, .012, size))
+                           + .052 * pebbleDome)
+                    * (1. - .10 * pore - .065 * creaseDark);
+    vec3 freshCape = vec3(.554, .498, .403);
+    vec3 oiledPatina = vec3(.225, .175, .112);
+    vec3 scuffedSuede = vec3(.595, .535, .430);
+    base = mix(freshCape, oiledPatina, soil) * stitch * grainTone;
+    base = mix(base, scuffedSuede, clamp(.26 * scuffPatch + .24 * scuffLine, 0., .44));
+
+    // Oiled grip pads polish to warm satin; scuffed knuckles & pores stay matte.
+    float baseRough = clamp(.57 - .14 * wear * (.4 + .6 * pad) - .07 * dye
+                            + .09 * pore + .17 * scuffPatch + .10 * scuffLine, .28, .85);
+    float residualVar = .0038 * (1. - keepPebble * keepPebble) + .0016 * (1. - keepCrease * keepCrease);
+    float r2 = baseRough * baseRough;
+    rough = sqrt(sqrt(clamp(r2 * r2 + residualVar, .015, 1.)));
+
+    float h = .00013 * grain + .00033 * dye
+            + .000075 * pebbleDome - .000055 * pore + .00012 * wrinkleVal;
     if(cuff) {
         float draw=(p.y+.069)*24.;
         float curl=sin(6.2831853*details.x);
         h+=.00085*exp2(-draw*draw)*sin(11.*6.2831853*details.x+p.y*156.+curl);
     }
-    pilotBump(n,h,atten);
+    pilotBump(n,h,max(atten,keepPebble));
 }
 
 // Antiderivative of a periodic wire. Integrating a footprint over a
@@ -278,10 +391,17 @@ void fittings(int kind,inout vec3 base,inout float rough,inout float metal){
         // Herringbone webbing. Opposing twill directions meet at the
         // centre of the tape and fade to their area average.
         vec2 pixel=fwidth(p);
+        float pmax=max(pixel.x,pixel.y);
         float pitch=.00132;
         float twill=pilotWave((p.y+.77*abs(p.x))/pitch,(pixel.y+.77*pixel.x)/pitch);
         float seam=pilotStitch(.009-abs(p.x),p,pixel);
-        base=vec3(.236,.176,.117)*(1.+.204*twill)*seam;
+        float edgeProx=exp2(-(.009-abs(p.x))*(.009-abs(p.x))*32000.);
+        float fSh=0.,fuzz=0.;
+        vec2 fSl=vec2(0.);
+        float fib=clothStrayFibers(p,pmax,edgeProx,fSh,fuzz,fSl);
+        cockpitClothFuzz=clamp(fuzz+.25*edgeProx,0.,1.2);
+        base=vec3(.236,.176,.117)*(1.+.204*twill)*seam*(1.-.36*fSh);
+        base=mix(base,vec3(.38,.31,.22),.52*fib);
         rough=0.;
     }else if(kind==17){
         vec2 s=mat2(.973,-.231,.231,.973)*p/.00117;
@@ -294,12 +414,14 @@ void fittings(int kind,inout vec3 base,inout float rough,inout float metal){
                  vec3(.261,.199,.114),lip);
         rough=.49-.19*lip;
     }else if(kind==18){
-        base=vec3(.261,.199,.114);
-        rough=.34;
+        vec3 tarn = microNoiseGrad(p * 190.);
+        base=vec3(.261,.199,.114) * (.86 + .22 * tarn.x);
+        rough=.34 + .09 * tarn.x;
         metal=.87;
     }else if(kind==19){
         float band=pilotLine(r-.0154,.0012,w);
-        base=mix(vec3(.003,.004,.003),vec3(.086,.082,.041),band);
+        vec3 dust = microNoiseGrad(p * 260.);
+        base=mix(vec3(.003,.004,.003)+vec3(.008,.009,.007)*max(0.,dust.x),vec3(.086,.082,.041),band);
         rough=.8;
     }else{
         float bead=pilotLine(r-.0173,.00051,w);
@@ -312,12 +434,20 @@ void fittings(int kind,inout vec3 base,inout float rough,inout float metal){
 // wyvern.glsl and the textile chart is Kit in engine/aviator.cpp.
 void pilotMaterial(int material, vec3 p, inout vec3 n, vec3 view, inout vec3 base,
                    inout float rough, inout float metal, inout float ao) {
+    cockpitClothFuzz = 0.;
     if (material == HELMET) {
-        base = vec3(.51,.535,.536);
-        rough = .285;
+        float stepM = max(1.e-5, length(fwidth(p)));
+        vec3 shellN = microNoiseGrad(p.xy * 180. + p.z * 95.);
+        float scuff = stepM < .003
+            ? microScratchLayer(mat2(.82, -.57, .57, .82) * p.xz, vec2(.012, .052), .00022, stepM, .24).x : 0.;
+        base = vec3(.51,.535,.536) * (1. + .035 * shellN.x - .14 * scuff);
+        rough = clamp(.285 + .04 * shellN.x + .20 * scuff, .20, .62);
     } else if (material == VISOR) {
-        base = vec3(.006,.009,.009);
-        rough = .109;
+        float stepM = max(1.e-5, length(fwidth(p)));
+        float vSc = stepM < .0025
+            ? microScratchLayer(mat2(.90, -.44, .44, .90) * p.xz, vec2(.009, .044), .00016, stepM, .28).x : 0.;
+        base = vec3(.006,.009,.009) + vec3(.032,.034,.032) * vSc;
+        rough = clamp(.109 + .18 * vSc, .09, .38);
     } else if (int(details.w+.5)==10) {
         hoseSurface(n,base,rough);
     } else if (int(details.w+.5)==27) {
@@ -326,11 +456,14 @@ void pilotMaterial(int material, vec3 p, inout vec3 n, vec3 view, inout vec3 bas
         vec2 p=details.xy*vec2(.031,1.);
         vec2 pixel=fwidth(p);
         float rib=pilotWave(p.y/.0019,pixel.y/.0019);
-        base=vec3(.064,.061,.042)*(1.+.163*rib);
+        float soil=microNoiseGrad(p*85.).x;
+        base=vec3(.064,.061,.042)*(1.+.163*rib+.12*soil);
         rough=0.;
+        cockpitClothFuzz=.22;
     } else if (int(details.w+.5)==26) {
         base=vec3(.033,.039,.047);
         rough=0.;
+        cockpitClothFuzz=.18;
     } else if (int(details.w+.5)>=17&&int(details.w+.5)<=21) {
         fittings(int(details.w+.5),base,rough,metal);
     } else {
@@ -345,16 +478,21 @@ void pilotMaterial(int material, vec3 p, inout vec3 n, vec3 view, inout vec3 bas
         if(kind==0||kind==2||kind==6||kind==11||kind==12||kind==16||kind>=22)
             coverallFabric(kind,p.x,n,base,rough);
         if(kind>=13&&kind<=15)gloveLeather(kind,n,base,rough);
+        // Subtle matte chalky bloom & scuff wear on mask rubber and flying boots.
+        if(kind==3||kind==4||kind==8) {
+            vec3 rm = microNoiseGrad(p.yz * 110. + p.x * 65.);
+            base *= 1. + .12 * rm.x;
+            rough = clamp(rough + .09 * rm.x, .35, .88);
+        }
     }
 }
 
-#include "cockpit_cloth.glsl"
 bool pilotCloth() {
     int k=int(details.w+.5);
     return k==0||k==2||k==6||k==11||k==12||k==16||(k>=21&&k!=27);
 }
 vec3 pilotScatter(vec3 n,vec3 v,vec3 base,float nv,float nl,float ao,float rough,float accessSky){
-    vec3 tint=.14*sqrt(max(base,vec3(0.)));
+    vec3 tint=clothFuzzTint(base,cockpitClothFuzz);
     vec3 diffuse=base*(1.-.75*tint);
     float z=grid.eye.z+relative.z;
     float gate=cloudLight(relative.xy,z)*airLight(occlusion,gridPoint(grid,relative.xy),z);
