@@ -1,0 +1,162 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TUFT_PLACEMENT 1
+#include "tufts.glsl"
+#include "erosion.glsl"
+#include "survey.glsl"
+#include "plots.glsl"
+#include "lanes.glsl"
+#include "villages_clearance.glsl"
+#include "stone.glsl"
+#include "grass.glsl"
+#include "shadow.glsl"
+#include "caster.glsl"
+#include "mist.glsl"
+#define CLOUD_LIGHT_BINDING 6
+#include "cloudlight.glsl"
+
+layout(local_size_x=128) in;
+layout(binding=2) uniform sampler2D heights;
+layout(binding=3) uniform sampler2D lakeMask;
+layout(binding=4) uniform sampler2D climate;
+layout(binding=5) uniform sampler2D occlusion;
+layout(binding=7) uniform sampler3D scatter;
+layout(binding=8) uniform sampler3D through;
+layout(binding=14) uniform sampler2D aircraftMap;
+layout(binding=23) uniform sampler2DArray regionalCover;
+
+uint tuftHash(uint key){
+    uint a=key*747796405u+2891336453u;
+    uint b=((a>>((a>>28u)+4u))^a)*277803737u;
+    return b^(b>>22u);
+}
+
+shared float boundary[4];
+
+void main(){
+    // Enumerate the uncollapsed 2.5 m triangles around the eye. All threads
+    // of a workgroup agree on all branches above the workgroup barrier.
+    vec2 eyeQ=grid.anchor.xy*4.+floor(grid.eye.xy*.4);
+    vec2 q=eyeQ+vec2(gl_WorkGroupID.xy)-limits.w;
+    vec2 a=q*.25;
+    if(any(lessThan(a,vec2(0)))||any(greaterThanEqual(a,vec2(textureSize(heights,0))-1.)))return;
+    int region=regionAt(a);
+    if(region>SKYE)return;
+    vec2 corner=relativeXY(grid,a);
+    vec2 nearXY=max(abs(corner+1.25)-1.25,vec2(0));
+    float reach2=limits.x*limits.x;
+    float horizontal=dot(nearXY,nearXY);
+    if(horizontal>=reach2)return;
+    uint lane=gl_LocalInvocationIndex;
+    if(lane<4u){
+        vec2 cell=a+vec2(lane&1u,lane>>1u)*.25;
+        boundary[lane]=erosionHeight(heights,grid,cell,lakeMask);
+    }
+    barrier();
+    vec4 z=vec4(boundary[0],boundary[1],boundary[2],boundary[3]);
+    vec2 extremes=vec2(min(min(z.x,z.y),min(z.z,z.w)),max(max(z.x,z.y),max(z.z,z.w)));
+    if(extremes.y<=.08)return;
+    float dz=max(0.,max(extremes.x-grid.eye.z,grid.eye.z-extremes.y));
+    float minD2=horizontal+dz*dz;
+    if(minD2>=reach2)return;
+    // Bounds enclose both 2.5 m triangles. Reject the patch before
+    // evaluating its individual tillers, including tall edge blades.
+    vec3 centre=vec3(corner+1.25,.5*(extremes.y+extremes.x)-grid.eye.z);
+    vec2 aperture=vec2(lens.right.w,lens.up.w)*(1.+abs(lens.offset.xy));
+    float span=2.3+.5*(extremes.y-extremes.x);
+    vec2 side=vec2(dot(lens.right.xyz,centre),dot(lens.up.xyz,centre));
+    if(any(greaterThan(abs(side),dot(lens.forward.xyz,centre)*aperture
+                                +span*sqrt(1.+aperture*aperture))))return;
+    // Progressive area samples in a stable island frame. A random
+    // position is independent from local leaf form and growth viability.
+    uvec2 local=uvec2(q)&16383u;
+    uint key=local.x*0xb5297a4du+local.y*0x68e31da5u;
+    float target=6.25*limits.y;
+    vec2 base=z.yz-z.x;
+    float delta=(z.w-z.z)-(z.y-z.x);
+    vec3 n0=normalize(vec3(-.4*(base+vec2(delta,0.)),1.));
+    vec3 n1=normalize(vec3(-.4*(base+vec2(0.,delta)),1.));
+    vec3 fromCorner=-vec3(corner,z.x-grid.eye.z);
+    // Signed eye distance to each supporting plane is constant over it.
+    float cosMax=max(dot(n0,fromCorner),dot(n1,fromCorner))+.001;
+    float invRadius=inversesqrt(max(.01,minD2));
+    float load=clamp(cosMax*invRadius,.13,1.);
+    uint count=uint(ceil(min(4096.,load*target/max(.01,minD2))));
+    for(uint i=lane;i<count;i+=128u){
+        uint A=tuftHash(key+i*0x9e3779b9u+0xc6bc2796u);
+        uint B=tuftHash(A);
+        vec2 candidate=unpackUnorm2x16(A);
+        vec2 f=unpackUnorm2x16(tuftHash(B));
+        // Piecewise-affine height and slopes on the exact SW-NE diagonal.
+        // Keep the subcell offset separate until after shifting to the eye.
+        vec2 xy=corner+2.5*f;
+        float h=z.x+dot(base,f)+delta*min(f.x,f.y);
+        vec3 n=f.x<f.y?n0:n1;
+        if(h<=.12||n.z<.7071)continue;
+        vec3 root=vec3(xy,h-grid.eye.z-dropAt(xy));
+        float d2=dot(root,root);
+        float rank=(float(i)+.5)*d2/target;
+        if(rank>=1.||d2>=reach2)continue;
+        vec4 clip=project(lens,root);
+        if(clip.w<-.45||any(greaterThan(abs(clip.xy),clip.ww+.55/aperture)))continue;
+        vec2 cell=a+.25*f;
+        vec2 uv=gridUv(grid,cell);
+        vec2 metres=vec2(local)*2.5+f*2.5;
+        float d=sqrt(max(d2,1.e-6));
+        vec3 V=-root/d;
+        rank/=clamp(dot(n,V),.13,1.)*mix(.72,1.,smoothstep(3.,8.,d));
+        if(rank>=1.)continue;
+        float probability=0.,growth=0.,brightness=1.;
+        float mpp=d*limits.z;
+        vec4 farm=vec4(0.);
+        if(region==SKYE){
+            vec2 cover=textureLod(regionalCover,vec3((metres+5.)/40960.,0.),0.).rg;
+            probability=smoothstep(.25,.68,cover.r)*smoothstep(.48,.89,n.z);
+            growth=smoothstep(.57,.93,cover.r);
+            brightness=cover.g*(255./128.);
+        }else{
+            vec4 cover=landSurvey(cell,region);
+            growth=smoothstep(.31,.88,cover.r);
+            float meadow=(1.-smoothstep(490.,960.,h))*growth*smoothstep(.48,.88,n.z);
+            farm=farmReflectance(region,metres,mpp);
+            probability=max(meadow,farm.w)*(1.-smoothstep(.05,.70,cover.b))
+                        *(1.-smoothstep(.06,.68,cover.g));
+            brightness=.48+cover.a;
+        }
+        if(candidate.y>=probability||textureLod(lakeMask,uv,0.).x>.16)continue;
+        float clear=min(laneClearance(region,metres),villageClearance(region,metres));
+        if(clear<.12)continue;
+        vec4 shape=textureLod(climate,uv,0.);
+        vec2 seed=unpackUnorm2x16(B);
+        float cover=1.-smoothstep(.70,1.,rank);
+        cover*=1.-smoothstep(.72,1.,d/limits.x);
+        float vigor=mix(growth,1.,farm.w);
+        vec2 bend=grassBend(metres-20480.,2.)*vigor;
+        float wet=1.-shape.a;
+        Pasture turf=pasture(vec3(metres,h),n,V,max(.025,mpp),vigor,wet);
+        vec3 baseAlbedo=turf.albedo*(brightness*(1.-farm.w))+turf.ratio*farm.rgb;
+        float directLight=cloudLight(xy,h)*groundLight(occlusion,cell)*planeShade(aircraftMap,root,n);
+        vec3 irradiance=cloudAmbient(xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
+        vec3 beam=direct.rgb*(directLight*.318309886*max(0.,dot(n,sun.xyz))*turf.direct);
+        vec3 light=irradiance*turf.sky+beam;
+        vec2 pixel=.5+.5*clip.xy/max(.01,clip.w);
+        vec3 color=travel(scatter,through,pixel,d,light*baseAlbedo);
+        float share=beam.g/max(.0001,light.g);
+        // Four emerging leaves with shared basal tilt and correlated bend.
+        float theta=6.28318530718*seed.x;
+        vec2 axis=vec2(cos(theta),sin(theta));
+        float open=smoothstep(.12,1.,clear);
+        float lengthScale=mix(.085,.155,vigor)*mix(.55,1.60,seed.y)*mix(.60,1.,open);
+        vec2 stage=unpackUnorm2x16(tuftHash(B^0xa3c59ac3u));
+        if(stage.x<.12*vigor*open)cover=-cover;
+        vec4 crown=vec4(axis,n.xy);
+        vec4 force=vec4(bend,cover,2.*candidate.x-1.);
+        Tiller plant;
+        plant.root=vec4(root,lengthScale);
+        plant.payload=uvec4(packSnorm4x8(crown),packSnorm4x8(force),
+                            packHalf2x16(color.rg),packHalf2x16(vec2(color.b,share)));
+        uint outIndex=atomicAdd(instanceCount,1u);
+        if(outIndex<heads.length())heads[outIndex]=plant;
+        else atomicExchange(instanceCount,heads.length());
+    }
+}

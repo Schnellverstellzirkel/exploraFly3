@@ -611,8 +611,8 @@ void Cabin::walls() {
     pin(crank.offset(0., .082, .051), 0, 0);
     casting(instrument, winding, .024, .018, .024);
 
-    // Recessed louvres and the two adjustable floodlamp housings visible
-    // on the walls of figs. 1 and 3. Their glass stays unlit in daylight.
+    // Recessed louvres and the mounting feet and leads for the two
+    // adjustable shelf floodlamps. The optics live with the instruments.
     for (double side : {-1., 1.}) {
         Mount vent{{side * .348, side > 0 ? -.011 : -.050, .978}, north * -side, zenith};
         Mount blade{vent.at(0., 0., .0035), vent.right, unit(zenith + vent.normal() * .31)};
@@ -624,15 +624,15 @@ void Cabin::walls() {
         pin(vent, 0, -.041);
         plate(dark, vent.offset(0, 0, .0005), .021, .034);
         casting(instrument, vent, .028, .048, .014);
-        Mount arm{{side * .358, side > 0 ? .034 : .192, 1.082}, north * -side, zenith};
-        V3 axis = unit(arm.normal() * .69 + north - zenith * .55);
-        V3 across = unit(cross(zenith, axis));
-        Mount lamp{arm.at(0., 0., .016), across, cross(axis, across)};
-        button(light, lamp.offset(0., 0., .033), .013, .002, 10, .94);
-        button(alloy, lamp.offset(0., 0., .030), .019, .003, 10);
-        button(instrument, lamp, .010, .030, 10, 1.8);
-        button(steel, arm, .009, .023);
-        casting(panel, arm, .014, .017, .021);
+        Mount foot{{side * .365, .050, 1.103}, north * -side, zenith};
+        pin(foot, -.010, 0.);
+        pin(foot, .010, 0.);
+        plate(panel, foot, .015, .010, .014);
+        cable(dark,
+              std::array{foot.at(0., -.006), V3{side * .359, .050, 1.091},
+                         V3{side * .357, .058, 1.076}, V3{side * .357, .072, 1.064},
+                         V3{side * .357, .078, 1.046}},
+              .0028, 5);
     }
 
     // External lights. Slots and selector tips are physically separated

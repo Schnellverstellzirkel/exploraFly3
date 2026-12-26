@@ -36,6 +36,8 @@ struct Pilot {
     double pitch{}, roll{}, yaw{}, boost{}, brake{};
     bool cruise = true; // powered trim, turn off for free gliding
     bool level = false;
+    bool surge = false; // hold for the fictional exploration drive
+    bool agile = false; // live exploration controls, preserved in replays
 };
 
 struct Controls {
@@ -54,7 +56,8 @@ struct Controls {
         if (!target.cruise && target.boost <= 0. && power.value <= .01) {
             power = {};
         }
-        return {v.x, v.y, v.z, power.value * (1. - b), b, target.cruise, target.level};
+        return {v.x,          v.y,          v.z,         power.value * (1. - b), b, target.cruise,
+                target.level, target.surge, target.agile};
     }
 };
 } // namespace fly

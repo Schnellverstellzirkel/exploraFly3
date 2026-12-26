@@ -4,8 +4,8 @@ import sys
 import numpy as np
 from PIL import Image
 from response import srgb
-from photometry import input_data, areas, resolve, weights
-from chroma import transform, toe
+from photometry import survey_size, input_data, areas, resolve, weights, names, compression
+from chroma import transform, toe, adaptive
 
 
 def percentiles(y):
@@ -14,7 +14,8 @@ def percentiles(y):
 
 def report(base):
     view = Path(base).name.split('-')[0]
-    filename = {'olden':'1000154371.jpg','vatn':'1000154367.jpg','bank':'1000154368.jpg'}.get(view)
+    filename = names.get(view)
+    strength = compression(base)
     raw, gain, incident = input_data(base)
     output = np.asarray(Image.open(base+'.png'))[:,:,:3]
     display = output@weights
@@ -22,7 +23,7 @@ def report(base):
     if not filename: return
     photo = np.asarray(Image.open(next(Path('.codex-attachments').glob('**/'+filename))))[:,:,:3]
     print('Reference Y′',percentiles(16+219/255*(photo@weights)))
-    print('id photo       old12       oldAE       new12       newAE       actual      luma std photo, oldAE, actual')
+    print('id photo       old12       oldAE       new12       newAE       adaptive    actual      luma std photo, oldAE, actual')
     errors = []
     for n,(_,tag,x,y,w,h) in enumerate(areas):
         if tag != view: continue
@@ -31,12 +32,13 @@ def report(base):
         actual = output[y:y+h,x:x+w]
         old = lambda gain: 255*srgb(resolve(rgb*gain,toe,'old'))
         new = lambda gain: 255*srgb(transform(rgb*gain,'top80'))
-        shots = [ref, old(12), old(gain), new(12), new(gain), actual]
+        digital = 255*srgb(adaptive(rgb*gain,strength))
+        shots = [ref, old(12), old(gain), new(12), new(gain), digital, actual]
         means = np.array([v.mean((0,1)) for v in shots])
         show = lambda v: ' '.join(f'{u:>3.0f}' for u in v)
         print(f'{n:2d}',*(show(v) for v in means),
-              *(f'{(shots[k]@weights).std():5.1f}' for k in [0,2,5]))
-        if 'Pasture' in areas[n][0]:
+              *(f'{(shots[k]@weights).std():5.1f}' for k in [0,2,-1]))
+        if n>=survey_size and tag=='olden':
             print('   mean raw * 1000', (rgb.mean((0,1))*1000).round(3))
         else:
             errors.append(np.abs(means[1:]-means[0]))

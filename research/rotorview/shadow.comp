@@ -12,13 +12,15 @@ void main() {
     vec2 uv=(vec2(pixel)+.5)/vec2(imageSize(target))-.5;
     vec3 q=lightSpace(craft.origin.xyz+craft.forward.xyz*craft.instruments.x);
     q+=vec3(craft.instruments.y*uv,-3.)*lightX.w;
+    float scale=craft.instruments.z>.5?focusScale:1.;
+    if(scale>1.)q.xy=uv+.5;
     float size=float(textureSize(atlas,0).x);
     vec2 at=q.xy*size-.5;
     vec2 f=fract(at);
     vec4 depth=textureGather(atlas,(floor(at)+1.)/size);
-    vec4 mask=step(1e-8,depth)*smoothstep(.16,.32,(depth-q.z)*size);
+    vec4 mask=step(1e-8,depth)*smoothstep(.16,.32,(depth-q.z)*(size*scale));
     vec2 row=mix(mask.wx,mask.zy,f.x);
     float baseline=mix(row.x,row.y,f.y);
-    float improved=movingOcclusion(atlas,q,size,1.,vec2(0.),depth,mask,f,baseline);
+    float improved=movingOcclusion(atlas,q,size,1.,vec2(0.),depth,mask,f,baseline,scale);
     imageStore(target,pixel,vec4(baseline,improved,0.,0.));
 }

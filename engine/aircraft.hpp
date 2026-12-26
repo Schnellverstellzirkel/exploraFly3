@@ -15,16 +15,32 @@ struct AirView {
     double slip{}, headingRate{};
     double clearance{-1.}; // height over ground or water in metres, negative if unavailable
     double lever{-1.};     // commanded fraction before engine lag, falls back to power
+    double boost{};        // 0..1 deployment of the fictional high-speed configuration
 };
 
 struct Airframe;
 AirView airView(const Airframe &a, bool cockpit = false);
 Camera cockpitCamera(const Airframe &a, double verticalFov = rad(65));
 
+// Only the upper-left extent is active, with no lens shift.
+inline constexpr VkExtent2D rearMaximum{1920, 1088};
+
+struct RearProjection {
+    Camera camera;
+    VkExtent2D extent{};
+
+    bool active() const { return extent.width != 0; }
+};
+
+RearProjection rearProjection(const Camera &eye, const AirView &craft, VkExtent2D window);
+
 struct Aircraft {
     RotorView rotorView;
-    Pass hull, panel, canopy, caster;
-    Image map, lettering, scales, stencils;
+    Pass hull, panel, canopy, caster, wires, rear;
+    Image map, cockpitMap, lettering, scales, stencils, hides, rearImage, rearDepth;
+    Buffer rearCamera, rearIndices;
+    uint32_t rearCount{};
+    VkDeviceSize rearStride{};
     void cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft);
     Buffer geometry;
     VkDeviceSize indexOffset{};
@@ -34,6 +50,6 @@ struct Aircraft {
     void create(const Gpu &gpu, Binding scene, const Image &sky, const Image &shadow,
                 const Image &cloudShade = {}, const Image &paint = {}, const Image &surround = {});
     void draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
-              Image &hdr, Image &depth);
+              Image &hdr, Image &depth, bool rearReady = false);
 };
 } // namespace fly

@@ -1,7 +1,11 @@
 #include "shoreflora.hpp"
 #include "shoreflora_mesh.hpp"
+#include "shoreflora_bush.hpp"
 #include "scene.hpp"
 #include "lanes.hpp"
+#include "erosion.hpp"
+#include "branches_private.hpp"
+#include <bitset>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -25,10 +29,11 @@ static_assert(sizeof(Instance) == 32);
 struct Header {
     VkDrawIndexedIndirectCommand rocks;
     VkDrawIndirectCommand shadows;
-    uint32_t reserved[3];
+    VkDrawIndexedIndirectCommand shrubs;
+    uint32_t flags, unused;
 };
 
-static_assert(sizeof(Header) == 48);
+static_assert(sizeof(Header) == shore::firstInstanceByte);
 
 void require(bool condition, const char *reason) {
     if (!condition) {
@@ -68,17 +73,21 @@ double rnd(int i, int j) {
 
 struct Fixture {
     const Gpu &gpu;
-    Terrain f;
+    Terrain f, reference;
+    std::vector<uint8_t> support;
     Tiles tiles;
-    Image hdr, depth, heights, survey, stone, shadow, climate, mask, scatter, through;
-    Buffer pixels, instances, uniforms, laneTable;
+    Image foliage, hdr, depth, heights, survey, stone, shadow, climate, mask, scatter, through;
+    Buffer masks, pixels, instances, uniforms, laneTable;
     ShoreFlora render;
+    bool enableShrubs;
     std::array<uint16_t, syntheticSide * syntheticSide> samples;
     static constexpr double centre = syntheticSide * 5.;
     static constexpr VkImageUsageFlags rw =
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
-    Fixture(const Gpu &device) : gpu(device) {
+    Fixture(const Gpu &device, bool enable = true) : gpu(device), enableShrubs(enable) {
+        reference.width = reference.height = syntheticSide;
+        support.resize(syntheticSide * syntheticSide);
         f.width = f.height = gridSide;
         f.origin = {-.125, 1.375, 0};
         tiles.trees.resize(1);
@@ -111,8 +120,17 @@ struct Fixture {
         }
         laneTable.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, laneRoots.data(),
                          laneRoots.size() * 4);
+        if (enable) {
+            branches::Library atlas;
+            branches::detail::makeAtlas(atlas);
+            foliage.upload(gpu, {atlas.width, atlas.width}, VK_FORMAT_R8G8B8A8_UNORM,
+                           atlas.atlas.data(), atlas.atlas.size(), atlas.mips);
+            masks.create(gpu,
+                         shore::maskColumns * shore::maskRows * shore::maskSide * shore::maskSide,
+                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+        }
         render.create(gpu, uniform(uniforms, stride), heights, mask, survey, stone, climate, shadow,
-                      shadow, scatter, through, depth, laneTable);
+                      shadow, scatter, through, depth, laneTable, enable ? &foliage : nullptr);
         auto cmd = gpu.begin();
         fill(cmd, stone, {.51f, .50f, .50f, .58f});
         fill(cmd, shadow, {0, 0, 0, 0});
@@ -133,6 +151,7 @@ struct Fixture {
                     uint16_t(std::clamp(std::round((h + 128.) * 16.), 0., 65535.));
             }
         }
+        reference.values.assign(samples.begin(), samples.end());
         Buffer stage;
         stage.create(gpu, sizeof samples, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
         memcpy(stage.ptr, samples.data(), sizeof samples);
@@ -149,35 +168,28 @@ struct Fixture {
     double surface(double x, double y) const {
         // Independent, triangle-by-triangle reference, evaluating the four
         // finest-grid corners and the triangle barycentrics separately.
-        auto bilinear = [&](double u, double v) {
-            u *= .1;
-            v *= .1;
-            int i = int(u), j = int(v);
-            require(i >= 0 && j >= 0 && i < syntheticSide - 1 && j < syntheticSide - 1,
-                    "probe moved outside");
-            auto z = samples.data() + j * syntheticSide + i;
-            auto row = [&](int k) { return std::lerp(altitude(z[k]), altitude(z[k + 1]), u - i); };
-            return std::lerp(row(0), row(syntheticSide), v - j);
-        };
+        auto vertex = [&](double u, double v) { return erosion::height(reference, u, v, support); };
         double u = std::floor(x / 2.5) * 2.5, v = std::floor(y / 2.5) * 2.5;
         double a = (x - u) / 2.5, b = (y - v) / 2.5;
-        double z =
-            bilinear(u, v) * (1. - std::max(a, b)) + bilinear(u + 2.5, v + 2.5) * std::min(a, b);
-        return z + (a > b ? bilinear(u + 2.5, v) : bilinear(u, v + 2.5)) * std::abs(a - b);
+        double z = vertex(u, v) * (1. - std::max(a, b)) + vertex(u + 2.5, v + 2.5) * std::min(a, b);
+        return z + (a > b ? vertex(u + 2.5, v) : vertex(u, v + 2.5)) * std::abs(a - b);
     }
 
     using Keys = std::map<std::pair<int, int>, uint32_t>;
 
     Keys run(const char *label, int frame, double h, F4 cover = {}, float lake = 0.,
-             double offset = 0., bool flat = false, bool roads = false) {
-        Camera camera{f.origin + V3{centre + offset, centre + offset * .43, h + 17.},
+             double offset = 0., bool flat = false, bool roads = false, bool bushes = false,
+             double sunAngle = 48., double above = 17.) {
+        Camera camera{f.origin + V3{centre + offset, centre + offset * .43, h + above},
                       orientation(.1, rad(-90)), rad(62)};
         Uniforms scene{};
         scene.sky = {camera.lens(double(dims.width) / dims.height),
-                     pack(unit({.21, .69, .79})),
+                     pack(orientation(.41, rad(sunAngle)).forward),
                      {1.8f, 1.75f, 1.6f, 0},
                      {.52f, .61f, .72f, 0}};
         scene.grid = relativeGrid(f, camera.eye);
+        std::fill(support.begin(), support.end(), uint8_t(std::round(lake * 255)));
+        scene.breeze = {8.f, 4.f, 216.f, 8.f};
         if (roads) {
             scene.regions.set(0, 0, Region::olden);
         }
@@ -190,26 +202,61 @@ struct Fixture {
         VkClearColorValue background{{.25f, .25f, .25f, 17.f}};
         vkCmdClearColorImage(cmd, hdr.handle, copyTo.layout, &background, 1, &hdr.range);
         depth.transition(cmd, copyTo);
-        VkClearDepthStencilValue z{.1f / 17.f, 0};
+        VkClearDepthStencilValue z{float(.1 / above), 0};
         vkCmdClearDepthStencilImage(cmd, depth.handle, copyTo.layout, &z, 1, &depth.range);
         depth.transition(cmd, sampled);
         uint32_t groups = render.prepare(cmd, frame, f, tiles, camera, dims, 128.);
         require(groups > 0 && groups <= shore::maxGroups, "workgroup count");
         render.draw(cmd, frame, hdr, depth);
+        if (bushes) {
+            auto &shadowMasks = render.canopy;
+            shadowMasks.transition(cmd, copyFrom);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {shadowMasks.extent.width, shadowMasks.extent.height, 1};
+            vkCmdCopyImageToBuffer(cmd, shadowMasks.handle, copyFrom.layout, masks.handle, 1,
+                                   &copy);
+            shadowMasks.transition(cmd, sampled);
+        }
         hdr.readback(cmd, pixels);
         snapshot(cmd, render.stream, instances, frame);
         gpu.finish(cmd);
         auto header = static_cast<const Header *>(instances.ptr);
-        uint32_t count = header->rocks.instanceCount;
+        uint32_t rocks = header->rocks.instanceCount;
+        uint32_t plants = header->shrubs.instanceCount;
+        uint32_t count = rocks + plants;
         require(header->rocks.indexCount == shore::shapeIndices &&
-                    count == header->shadows.instanceCount && header->shadows.vertexCount == 6 &&
-                    count <= groups * shore::candidates,
+                    header->shrubs.indexCount == (enableShrubs ? shore::bushIndices : 0u) &&
+                    (plants > 0) == bushes && count == header->shadows.instanceCount &&
+                    header->shadows.vertexCount == 6 && count <= groups * shore::candidates &&
+                    count <= shore::maxInstances,
                 "indirect payload");
+        std::bitset<shore::maskColumns * shore::maskRows> occupied;
+        unsigned companions = 0;
+        double area = 0.;
         Keys cells;
         double worst = 0.;
         auto item = reinterpret_cast<const Instance *>(header + 1);
         for (uint32_t i = 0; i < count; ++i) {
-            auto &a = item[i];
+            auto &a = item[i < rocks ? i : shore::maxInstances - 1 - (i - rocks)];
+            if (i >= rocks && (a.cover >> 24u) && (a.cover & 0xff00u)) {
+                unsigned slot = (a.seed >> 4) & 2047u;
+                require(!occupied.test(slot), "shadow map collision");
+                occupied.set(slot);
+                companions += slot >= 26 * 26;
+                auto alpha = static_cast<uint8_t *>(masks.ptr);
+                constexpr unsigned n = shore::maskSide;
+                unsigned sum = 0;
+                for (unsigned j = 0; j < n; ++j) {
+                    for (unsigned k = 0; k < n; ++k) {
+                        unsigned ix = (slot % shore::maskColumns) * n + k,
+                                 iy = (slot / shore::maskColumns) * n + j;
+                        sum += alpha[ix + shore::maskColumns * n * iy];
+                    }
+                }
+                require(sum > 0, "empty shadow");
+                area += sum * (shore::maskSpan * shore::maskSpan / (255. * n * n));
+            }
             auto p = a.root.xyz();
             double x = p.x + camera.eye.x - f.origin.x, y = p.y + camera.eye.y - f.origin.y;
             double zWorld = p.z + camera.eye.z + (p.x * p.x + p.y * p.y) / (2 * 6371000.);
@@ -224,6 +271,17 @@ struct Fixture {
                     "page position");
             cells.emplace(std::pair{ix, iy}, a.seed);
         }
+        if (bushes) {
+            require(occupied.count() > 3, "too few projected crowns");
+            auto mean = area / occupied.count();
+            require(mean > .145 && mean < .45, "implausible normalized crown area");
+            if (above < 6.) {
+                printf("%u nearby companion silhouettes\n", companions);
+                require(companions > 0, "empty secondary projection domain");
+            }
+            printf("%s %zu masks, sun %.1f degrees mean projected area %.4f\n", label,
+                   occupied.count(), sunAngle, area / occupied.count());
+        }
         require(worst < .00075, "anchor height");
         unsigned shaded = 0, contacts = 0;
         auto t = static_cast<const uint16_t *>(pixels.ptr);
@@ -237,8 +295,8 @@ struct Fixture {
                 ++contacts;
             }
         }
-        printf("%s %u groups %u instances %u axial changes %u contacts |dz|max %.6fm\n", label,
-               groups, count, shaded, contacts, worst);
+        printf("%s %u groups %u stones %u shrubs %u axial changes %u contacts |dz|max %.6fm\n",
+               label, groups, rocks, plants, shaded, contacts, worst);
         if (flat) {
             require(shaded > 0 && contacts > 0, "empty rock or contact draw");
         }
@@ -250,7 +308,7 @@ struct Fixture {
 };
 } // namespace
 
-int main() try {
+int main(int argc, char **) try {
     Gpu gpu;
     gpu.open();
     Fixture x(gpu);
@@ -268,9 +326,28 @@ int main() try {
     require(x.run("crown", 1, 1., {.52f, 0, 1, .5f}).empty(), "forest leak");
     require(x.run("snow", 0, 1., {.1f, 1, 0, .5f}).empty(), "snow leak");
     require(x.run("lake", 1, 1., bare, .85f).empty(), "lake leak");
+    constexpr F4 herbs{.73f, 0., 0., .39f};
+    x.terrain(3., 0.);
+    x.run("shore birch", 0, 3., herbs, 0., 0., true, false, true);
+    if (argc > 1) {
+        for (int angle = 15; angle <= 90; angle += 15) {
+            x.run("shore light", 1, 3., herbs, 0., 0., true, false, true, angle);
+        }
+    }
+    x.run("track birch", 1, 3., herbs, 0., 0., true, true, true);
+    x.run("near birch", 0, 3., herbs, 0., 0., true, false, true, 33., 4.8);
     x.terrain(200., 0.);
     require(x.run("level valley", 0, 200., bare).empty(), "valley leak");
     require(!x.run("lake shore", 1, 200., bare, .21f, 0., true).empty(), "no elevated shoreline");
+    require(x.run("meadow", 0, 200., herbs).empty(), "shrubs in open meadow");
+    x.run("lake birch", 1, 200., herbs, .10f, 0., true, false, true);
+    x.terrain(910., 0.);
+    x.run("dwarf birch", 0, 910., herbs, 0., 0., true, false, true);
+    if (argc > 1) {
+        for (int angle = 15; angle <= 90; angle += 15) {
+            x.run("dwarf light", 1, 910., herbs, 0., 0., true, false, true, angle);
+        }
+    }
     x.terrain(950., .68);
     auto talus = x.run("talus", 0, 950., bare);
     auto shifted = x.run("shifted", 1, 950., bare, 0., .713);
@@ -285,6 +362,9 @@ int main() try {
     }
     printf("%u clasts matched across a fractional camera move\n", stable);
     require(stable >= 20 && stable > .75 * talus.size(), "insufficient stable anchors");
+    Fixture fallback(gpu, false);
+    fallback.terrain(3., 0.);
+    fallback.run("no foliage atlas", 0, 3., herbs);
 } catch (const std::exception &e) {
 
     fprintf(stderr, "%s\n", e.what());

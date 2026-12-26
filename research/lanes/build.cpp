@@ -82,7 +82,7 @@ struct Index {
     unsigned region{};
     Terrain terrain;
 
-    void segment(Stroke s, double phase) {
+    void segment(Stroke s, double phase, unsigned style) {
         P v = s.b - s.a, mid = s.a + v * .5;
         if (terrain.elevation(mid.x, mid.y) < -2. && terrain.elevation(s.a.x, s.a.y) < -2. &&
             terrain.elevation(s.b.x, s.b.y) < -2.) {
@@ -97,6 +97,13 @@ struct Index {
         stats[s.kind].used++;
         stats[s.kind].length += length;
         auto width = uint32_t(std::clamp(std::lround(s.width * 20), 1l, 255l));
+        // Style is applied only after simplification. Ground clearance and
+        // ecological exclusions are therefore bit-identical to the dry pack.
+        unsigned paint = 0;
+        if (style) {
+            s.kind = 4 + ((style - 1) >> 2);
+            paint = (style - 1) & 3;
+        }
         double pad = width * .025 + 6.65;
         int x0 = int(std::floor((std::min(s.a.x, s.b.x) - pad) / pitch));
         int y0 = int(std::floor((std::min(s.a.y, s.b.y) - pad) / pitch));
@@ -119,7 +126,10 @@ struct Index {
                 if (p == q) {
                     continue;
                 }
-                auto offset = uint32_t(std::llround((phase + lo * length) * (512. / 12.))) & 511;
+                double period = s.kind == 5 ? 12. : 6.;
+                unsigned arc =
+                    uint32_t(std::llround((phase + lo * length) * (128. / period))) & 127;
+                auto offset = ((paint << 7) | arc);
                 unsigned root = (region * rootSide + y / 4) * rootSide + x / 4;
                 unsigned cell = (y & 3) * 4 + (x & 3);
                 copies.push_back({root * 16 + cell, p | (width << 22) | ((s.kind & 3) << 30),
@@ -130,7 +140,8 @@ struct Index {
 
     // Subdecimetre simplification on hard surfaces. Every source vertex is
     // tested against a finite segment. Width and class changes split chains.
-    void chain(const std::vector<P> &points, double width, unsigned kind, double &phase) {
+    void chain(const std::vector<P> &points, const std::vector<unsigned> &styles, double width,
+               unsigned kind, double &phase) {
         if (points.size() < 2) {
             return;
         }
@@ -159,23 +170,36 @@ struct Index {
             stat.maximum = std::max(stat.maximum, std::sqrt(maximum));
             stat.squareError += sum;
             stat.fitted++;
-            segment({a, b, width, kind}, phase);
+            // Assign the length-majority marking to a simplified piece.
+            std::array<double, 9> present{};
+            for (size_t j = first; j < last; ++j) {
+                present[styles.at(j)] += (points[j + 1] - points[j]).len();
+            }
+            unsigned style =
+                unsigned(std::max_element(present.begin(), present.end()) - present.begin());
+            segment({a, b, width, kind}, phase, style);
             phase = std::fmod(phase + v.len(), 12.);
         };
         fit(fit, 0, points.size() - 1);
     }
 
-    void ingest(const std::string &path) {
+    void ingest(const std::string &path, bool marked = true) {
         std::ifstream in(path);
         if (!in) {
             throw std::runtime_error("Missing " + path);
         }
         std::vector<P> points;
+        std::vector<unsigned> styles;
+        unsigned style;
         Stroke s{};
         double width = 0, phase = 0;
         unsigned kind = 0;
         std::string profile;
         while (in >> s.a.x >> s.a.y >> s.b.x >> s.b.y >> s.width >> profile) {
+            style = 0;
+            if (marked && (!(in >> style) || style > 8)) {
+                throw std::runtime_error("Missing or invalid marking profile");
+            }
             auto k = std::find(kinds.begin(), kinds.end(), profile);
             if (k == kinds.end() || s.width <= 0 || s.width > 18 || !std::isfinite(s.width) ||
                 std::max(s.a.norm2(), s.b.norm2()) > 2 * 20480. * 20480.) {
@@ -187,8 +211,9 @@ struct Index {
             stat.input += (s.b - s.a).len();
             bool gap = points.empty() || !(s.a == points.back()) || s.kind != kind;
             if (gap || s.width != width) {
-                chain(points, width, kind, phase);
+                chain(points, styles, width, kind, phase);
                 points.clear();
+                styles.clear();
                 if (gap) {
                     phase = 0.;
                 }
@@ -197,11 +222,12 @@ struct Index {
                 points.push_back(s.a);
             }
             points.push_back(s.b);
+            styles.push_back(style);
         }
         if (!in.eof()) {
             throw std::runtime_error("Malformed " + path);
         }
-        chain(points, width, kind, phase);
+        chain(points, styles, width, kind, phase);
     }
 
     std::vector<uint32_t> flatten() {
@@ -296,20 +322,24 @@ void save(const std::vector<uint32_t> &words, const char *path) {
 
 int main(int argc, char **argv) try {
     std::string_view flag = argc == 3 ? argv[2] : "";
-    if (argc < 2 || argc > 3 || (!flag.empty() && flag != "--runoff" && flag != "--untrimmed")) {
-        throw std::runtime_error("lanes-build OUTPUT [--runoff|--untrimmed]");
+    if (argc < 2 || argc > 3 || (!flag.empty() && flag != "--runoff" && flag != "--access" && flag != "--gates")) {
+        throw std::runtime_error("lanes-build OUTPUT [--access|--gates|--runoff]");
     }
     Index index;
     index.copies.reserve(600000);
     for (auto name : {"fjord", "olden"}) {
-        std::string base = std::string(".cache/lanes/") + name;
+        std::string base = std::string(".cache/lanes/v02/") + name;
         auto file = std::string("assets/") + name + ".efh";
         const char *map = file.c_str();
         index.terrain.load({&map, 1}, 1);
-        index.ingest(base +
-                     (index.region == 1 && flag != "--untrimmed" ? "-bridge.tsv" : "-metric.tsv"));
-        if (flag == "--runoff") {
-            index.ingest(base + "-runoff.tsv");
+        index.ingest(base + (index.region == 1 ? "-bridge.tsv" : "-metric.tsv"));
+        if ((flag == "--access" || flag == "--gates") && index.region == 1) {
+            index.ingest(".cache/lanes/driveways.tsv", false);
+            if (flag == "--gates") {
+                index.ingest(".cache/plots/gatepaths.tsv", false);
+            }
+        } else if (flag == "--runoff") {
+            index.ingest(std::string(".cache/lanes/") + name + "-runoff.tsv", false);
         }
         index.region++;
     }

@@ -1,5 +1,7 @@
 # Westland Wyvern S.4 wing fold
 
+The following measurements describe the locked S.4 fittings in v0.1.0. See [the fictional sweep drive](SWEEP.md) for the current extra hardware, motion checks and incremental cost. The inspection commands here use the current build.
+
 This detail is built once in [the wing fold generator](../../engine/fold.cpp) for the spread, locked aircraft in flight. [The aircraft builder](../../engine/wyvern.cpp) calls `fly::wyvern::fold(b)` while constructing the opaque exterior. The call appends both sides to an existing `Builder`, preserves its control fields, and uses the existing paint material. All dimensions below describe the game mesh. The fine hardware is an interpretation, unsuitable as mechanical or maintenance data.
 
 ## What should be visible?

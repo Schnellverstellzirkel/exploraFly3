@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from chroma import transform
-from photometry import input_data, weights, areas
+from photometry import survey_size, input_data, weights, areas
 from response import grey, srgb
 
 diffuse = np.pi*12.5/250
@@ -55,7 +55,7 @@ def compare(base):
     if filename:
         photo = np.array(Image.open(next(Path('.codex-attachments').glob('**/'+filename))))[:,:,:3]
         for n,(_,tag,a,b,w,h) in enumerate(areas):
-            if tag!=('bank' if view=='tafjord' else view) or tag=='olden' and n>=16:
+            if tag!=view or n>=survey_size and tag=='olden':
                 continue
             rgb = raw[b:b+h:4,a:a+w:4].astype(float)*gain
             ref = photo[b:b+h:4,a:a+w:4].mean(axis=(0,1))

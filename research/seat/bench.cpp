@@ -1,6 +1,8 @@
 #include "aircraftlight.hpp"
 #include "cockpit.hpp"
 #include "frames.hpp"
+#include "eyewear.hpp"
+#include "scene.hpp"
 #include "lettering.hpp"
 #include "material.hpp"
 #include "mount.hpp"
@@ -17,12 +19,7 @@ using namespace fly::wyvern;
 namespace {
 // Standalone material and fill-cost view. Same scene layout, shader
 // modules, HDR attachment format and letter atlas as the aircraft pass.
-struct Data {
-    SkyFrame sky;
-    F4 anchor, eye, options, sweep;
-    Lens mirror;
-    F4 bands[4], phase[4], centre, lightX, lightY, weather, regions, breeze;
-};
+using Data = Uniforms;
 
 struct State {
     F4 origin, x, y, z, controls, rotors, instruments, engine;
@@ -54,40 +51,64 @@ constexpr View mounted(const char *name, Mount id, double pan = 0, double tilt =
             rig.nearPlane};
 }
 
-constexpr View views[]{{"quarter", {0, -.309, 1.005}, -142, -10, 2.50, 32},
-                       {"rear", {0, -.340, 1.035}, 35, -13, 2.45, 32},
-                       {"head", {0, -.501, 1.490}, -112, -22, .70, 32},
-                       {"thigh", {.015, -.129, .803}, -134, -23, .87, 34},
-                       {"occupied", {0, -.344, 1.293}, 102, -14, 1.62, 31, Occupant::pilot},
-                       mounted("cockpit", Mount::cockpit),
-                       mounted("glance", Mount::cockpit, 66, -57),
-                       mounted("fin", Mount::fin),
-                       mounted("wing", Mount::port),
-                       {"external", {0, -.55, 0}, 128, -11, 22, 25, Occupant::pilot},
-                       // Same pixel coordinates as the unmodified page rendered
-                       // at 1440 px high. Diagnostic only, see fit.py.
-                       {"plate",
-                        {0, -.320, 1.},
-                        169.46960,
-                        2.97584,
-                        50.,
-                        1.933050,
-                        Occupant::none,
-                        -2.20350,
-                        452.75409,
-                        441.75666},
-                       // Ch. 3 Fig. 7 is in the lower half. Row 384 on the 1320 px
-                       // reference becomes row zero in this 960 px inspection view.
-                       {"barostat",
-                        {0, -.500, 1.490},
-                        -90.788,
-                        28.,
-                        50.,
-                        .904564,
-                        Occupant::none,
-                        5.26125,
-                        558.05994,
-                        475.65023}};
+View eyewearView(const char *name, double heading, double elevation) {
+    auto field = eyewear::field(1280. / 960.);
+    auto camera = eyewear::view(AirView{}, field, rad(heading), rad(elevation + 6.5));
+    return {name,
+            camera.eye - Point{},
+            heading,
+            elevation,
+            0.,
+            field * 180. / pi,
+            Occupant::seated,
+            0.,
+            640.,
+            480.,
+            camera.nearPlane};
+}
+
+const View views[]{{"quarter", {0, -.309, 1.005}, -142, -10, 2.50, 32},
+                   {"rear", {0, -.340, 1.035}, 35, -13, 2.45, 32},
+                   {"head", {0, -.501, 1.490}, -112, -22, .70, 32},
+                   {"thigh", {.015, -.129, .803}, -134, -23, .87, 34},
+                   {"occupied", {0, -.344, 1.293}, 102, -14, 1.62, 31, Occupant::pilot},
+                   mounted("cockpit", Mount::cockpit),
+                   mounted("glance", Mount::cockpit, 66, -57),
+                   mounted("seat", Mount::cockpit, 180, 6.5),
+                   mounted("seat-side", Mount::cockpit, 140, -1.5),
+                   {"lap", eye, -38, -62, 0, 52, Occupant::seated},
+                   eyewearView("specs-seat", 180, 0),
+                   eyewearView("specs-edge", -150, -12),
+                   eyewearView("specs-rim", -160, 17),
+                   eyewearView("specs-strap", -156, -42),
+                   eyewearView("specs-side", 147, -5),
+                   mounted("fin", Mount::fin),
+                   mounted("wing", Mount::port),
+                   {"external", {0, -.55, 0}, 128, -11, 22, 25, Occupant::pilot},
+                   // Same pixel coordinates as the unmodified page rendered
+                   // at 1440 px high. Diagnostic only, see fit.py.
+                   {"plate",
+                    {0, -.320, 1.},
+                    169.46960,
+                    2.97584,
+                    50.,
+                    1.933050,
+                    Occupant::none,
+                    -2.20350,
+                    452.75409,
+                    441.75666},
+                   // Ch. 3 Fig. 7 is in the lower half. Row 384 on the 1320 px
+                   // reference becomes row zero in this 960 px inspection view.
+                   {"barostat",
+                    {0, -.500, 1.490},
+                    -90.788,
+                    28.,
+                    50.,
+                    .904564,
+                    Occupant::none,
+                    5.26125,
+                    558.05994,
+                    475.65023}};
 
 constexpr VkExtent2D extent{1280, 960};
 constexpr VkDeviceSize stride = 1024;
@@ -138,7 +159,7 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
     depth.create(gpu, extent, VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
     final.create(gpu, extent, VK_FORMAT_R8G8B8A8_UNORM,
                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    map.create(gpu, {1024, 1024}, VK_FORMAT_D32_SFLOAT,
+    map.create(gpu, {1536, 1536}, VK_FORMAT_D16_UNORM,
                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     uint32_t clear = 0;
     empty.upload(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, &clear, 4);
@@ -162,11 +183,13 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
                      texture(neutral, gpu.linear),
                      slot(9, quiet),
                      slot(10, quiet),
-                     slot(11, quiet)};
+                     slot(11, quiet),
+                     slot(12, scene),
+                     slot(13, quiet), slot(14, texture(empty,gpu.nearest))};
     Pass seatPass, pilotPass, cast, print;
-    cast.graphics(gpu, "wyvern.vert", nullptr, {.cull = VK_CULL_MODE_NONE}, {scene, vertices},
-                  sizeof(State));
-    seatPass.graphics(gpu, "wyvern.vert", "cockpit.frag", {hdr.format}, bindings, sizeof(State));
+    cast.graphics(gpu, "wyvern.vert", nullptr, {.depth = map.format, .cull = VK_CULL_MODE_NONE},
+                  {scene, vertices}, sizeof(State));
+    seatPass.graphics(gpu, "panel.vert", "panel.frag", {hdr.format}, bindings, sizeof(State));
     pilotPass.graphics(gpu, "wyvern.vert", "wyvern.frag", {hdr.format}, bindings, sizeof(State));
     print.compute(gpu, "print.comp", {scene, texture(hdr, gpu.linear), output(final)});
     Frame frame;
@@ -191,9 +214,9 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
         V3 sun = orientation(rad(57), rad(42)).forward;
         Data data{};
         data.sky = sky.frame(camera, double(extent.width) / extent.height, {sun, 12.});
-        data.anchor = {0, 0, 1.f, 1.f};
-        data.eye = {0, 0, float(camera.eye.z), 10.f};
-        data.centre = pack(-eyeOffset, 1.);
+        data.grid.anchor = {0, 0, 1.f, 1.f};
+        data.grid.eye = {0, 0, float(camera.eye.z), 10.f};
+        data.wingCentre = pack(-eyeOffset, 1.);
         V3 r = unit(cross(zenith, sun));
         constexpr double inv = 1. / 15.75;
         data.lightX = pack(r * inv, inv);

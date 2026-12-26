@@ -1,0 +1,14 @@
+#version 450
+// Read 128 packed tree records per workgroup, coalesced in groups of 32.
+layout(local_size_x = 32) in;
+layout(set=0, binding=0, std430) readonly buffer Trees { uvec2 tree[]; };
+layout(set=0, binding=1, std430) writeonly buffer Probe { uint value[]; };
+layout(push_constant) uniform Start { uint first; };
+void main() {
+    uint chunk = (first + 257u * gl_WorkGroupID.x) & 32767u;
+    uint base = chunk * 128u + gl_LocalInvocationID.x;
+    uvec2 sum = uvec2(0);
+    for (uint i = 0u; i < 128u; i += 32u)
+        sum += tree[base + i];
+    value[gl_GlobalInvocationID.x] = sum.x ^ sum.y;
+}

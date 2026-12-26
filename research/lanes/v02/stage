@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Build the v0.2 experiment beside an already compiled private lane lab.
+# Use the lab's own renderer and shader binaries to keep all bindings equal.
+set -euo pipefail
+cd "$(dirname "$0")"/../../..
+bin=${1:-build-lanes}
+src=${2:-shaders}
+includes=${3:-shaders}
+top=.cache/lanes/v02
+mkdir -p "$top/shaders"
+cp -p "$bin"/lanes-{reference,look,bench} "$top/"
+cp -pL "$bin"/shaders/*.spv "$top/shaders/"
+cp "$src"/{land.comp,mirror.comp,panorama.comp,landscape.glsl} "$top/"
+cp research/lanes/v02/lanes_surface.glsl "$top/"
+for file in land mirror panorama; do
+    .deps/usr/bin/glslangValidator -V --target-env vulkan1.2 -I"$includes" "$top/$file.comp" -o "$top/shaders/$file.comp.spv"
+done

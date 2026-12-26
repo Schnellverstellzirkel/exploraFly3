@@ -52,6 +52,19 @@ template <class B, class F> struct Mode {
     F &compression;
 };
 
+// EFT3 stores cruise and level in separate words. Keep both low bits:
+// recordings predating these options decode with all additions disabled.
+template <class B> struct Handling {
+    B &cruise, &surge, &agile;
+};
+
+template <class B, class D> struct Fraction {
+    B &level;
+    D &value;
+};
+
+constexpr uint64_t signBit = 1ull << 63;
+
 template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     auto &p = input.pilot;
     auto &v = input.view;
@@ -61,15 +74,16 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     Mode meter{s.temporal, s.measuredCompression};
     auto &l = s.light;
     auto &w = s.weather;
+    Handling mode{p.cruise, p.surge, p.agile};
+    Fraction ice{p.level, w.ice};
     auto &b = s.wind;
     auto &g = s.gustOffset;
-    return visit(p.pitch, p.roll, p.yaw, p.boost, p.brake, p.cruise, p.level, wind.x, wind.y,
-                 wind.z, v.mount, v.pan, v.tilt, v.verticalFov, v.distance, id, l.sun.x, l.sun.y,
-                 l.sun.z, l.exposure, s.density, w.wind.x, w.wind.y, w.wind.z, w.offset.x,
-                 w.offset.y, w.offset.z, w.base, w.cover, b.speed, b.fetch, b.direction.x,
-                 b.direction.y, b.direction.z, g.x, g.y, g.z, s.timeOffset, s.strength,
-                 s.turbulence, sensor, s.sensor.compensation, s.sensor.shutter, meter,
-                 s.measuredGain, s.measuredShutter);
+    return visit(p.pitch, p.roll, p.yaw, p.boost, p.brake, mode, ice, wind.x, wind.y, wind.z,
+                 v.mount, v.pan, v.tilt, v.verticalFov, v.distance, id, l.sun.x, l.sun.y, l.sun.z,
+                 l.exposure, s.density, w.wind.x, w.wind.y, w.wind.z, w.offset.x, w.offset.y,
+                 w.offset.z, w.base, w.cover, b.speed, b.fetch, b.direction.x, b.direction.y,
+                 b.direction.z, g.x, g.y, g.z, s.timeOffset, s.strength, s.turbulence, sensor,
+                 s.sensor.compensation, s.sensor.shutter, meter, s.measuredGain, s.measuredShutter);
 }
 
 template <class A, class F> auto dynamics(A &a, auto &&rig, F visit) {
@@ -81,21 +95,19 @@ template <class A, class F> auto dynamics(A &a, auto &&rig, F visit) {
     auto &stick = c.stick.value;
     auto &rate = c.stick.rate;
     auto &p = a.actuators;
+    Handling mode{p.cruise, p.surge, p.agile};
+    Fraction boost{p.level, a.boost};
     // Wind is already stored alongside the Pilot in each input.
     return visit(x.x, x.y, x.z, v.x, v.y, v.z, q.w, q.v.x, q.v.y, q.v.z, r.x, r.y, r.z, stick.x,
                  stick.y, stick.z, rate.x, rate.y, rate.z, c.power.value, c.power.rate,
                  c.flaps.value, c.flaps.rate, a.separation, p.pitch, p.roll, p.yaw, p.boost,
-                 p.brake, p.cruise, p.level, a.load, a.thrust, a.speed, a.alpha, a.beta, a.power,
-                 a.rpm, a.rotorPhase, a.pathSlope, a.lever, rig.lag.x, rig.lag.y, rig.lag.z,
-                 rig.angle.x, rig.angle.y, rig.angle.z);
+                 p.brake, mode, boost, a.load, a.thrust, a.speed, a.alpha, a.beta, a.power, a.rpm,
+                 a.rotorPhase, a.pathSlope, a.lever, rig.lag.x, rig.lag.y, rig.lag.z, rig.angle.x,
+                 rig.angle.y, rig.angle.z);
 }
 
 uint64_t encode(double v) {
     return std::bit_cast<uint64_t>(v);
-}
-
-uint64_t encode(bool v) {
-    return v;
 }
 
 uint64_t encode(uint32_t v) {
@@ -108,6 +120,20 @@ template <class T> uint64_t encode(Place<T> v) {
 
 template <class B, class F> uint64_t encode(Mode<B, F> v) {
     return v.flag | uint64_t(std::bit_cast<uint32_t>(v.compression)) << 1;
+}
+
+template <class B> uint64_t encode(Handling<B> v) {
+    return v.cruise | (uint64_t(v.surge) << 1) | (uint64_t(v.agile) << 2);
+}
+
+template <class B, class D> uint64_t encode(Fraction<B, D> v) {
+    // [0,1] leaves bit 62 clear. Shift magnitude up one bit and preserve
+    // the sign of zero separately. This also keeps subnormals exact.
+    uint64_t bits = encode(v.value);
+    if (bits > encode(1.) && bits != signBit) {
+        throw std::invalid_argument("Invalid trace fraction");
+    }
+    return (bits & signBit) | (bits << 1) | v.level;
 }
 
 constexpr auto packWords = [](auto... values) { return std::array{encode(values)...}; };
@@ -126,6 +152,19 @@ template <bool check, size_t N> auto unpack(const std::array<uint64_t, N> &words
                 v.compression = std::bit_cast<float>(uint32_t(bits >> 1));
                 if (check && ((bits >> 33) || !(v.compression >= 0 && v.compression <= 1))) {
                     throw std::runtime_error("Invalid trace compression");
+                }
+            } else if constexpr (std::is_same_v<T, Handling<bool>>) {
+                if (check && bits > 7) {
+                    throw std::runtime_error("Invalid trace handling");
+                }
+                v.cruise = bool(bits & 1);
+                v.surge = bool(bits & 2);
+                v.agile = bool(bits & 4);
+            } else if constexpr (std::is_same_v<T, Fraction<bool, double>>) {
+                v.level = bool(bits & 1);
+                v.value = std::bit_cast<double>((bits & signBit) | ((bits & ~signBit) >> 1));
+                if (check && !(v.value >= 0. && v.value <= 1.)) {
+                    throw std::runtime_error("Invalid trace fraction");
                 }
             } else if constexpr (std::is_same_v<T, double>) {
                 v = std::bit_cast<double>(bits);
@@ -343,6 +382,7 @@ void present(TraceInput &from, const TraceInput &to, double f) {
     mix(a.weather.offset, b.weather.offset);
     blend(a.weather.base, b.weather.base);
     blend(a.weather.cover, b.weather.cover);
+    blend(a.weather.ice, b.weather.ice);
     blend(a.wind.speed, b.wind.speed);
     blend(a.wind.fetch, b.wind.fetch);
     direction(a.wind.direction, b.wind.direction);

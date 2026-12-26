@@ -6,6 +6,8 @@
 #include "shadow.glsl"
 #include "ecology.glsl"
 #include "lanes.glsl"
+#include "erosion.glsl"
+#include "plots.glsl"
 #define CLOUD_LIGHT_BINDING 7
 #include "cloudlight.glsl"
 
@@ -23,7 +25,7 @@ uint scramble(uint state) {
     return b^(b>>22u);
 }
 
-float groundPoint(ivec2 bin,out vec2 cell,out vec2 grade) {
+float depositSlope(ivec2 bin,out vec2 cell,out vec2 grade,out float variation) {
     // Decompose 1/512 m bins before floating conversion. Hardware rounds
     // subtexel positions, so gather the four source heights directly.
     ivec2 origin=bin/5120;
@@ -32,13 +34,10 @@ float groundPoint(ivec2 bin,out vec2 cell,out vec2 grade) {
     vec4 z=textureGather(heights,(vec2(origin)+1.)*grid.anchor.zw,0)*(65535./16.)-128.;
     vec2 edges=z.zx-z.w;
     float crossTerm=z.y-z.x-z.z+z.w;
-    vec2 uv=fract(f*4.);
-    vec2 corner=floor(f*4.)*.25;
-    // Each 2.5 m square uses the SW-NE diagonal. Replace the bilinear
-    // product uv by min(u,v), precisely the piecewise-linear surface.
-    float product=f.x*f.y+.0625*(min(uv.x,uv.y)-uv.x*uv.y);
-    grade=(edges+crossTerm*(corner.yx+(uv.x<uv.y?vec2(.25,0.):vec2(0.,.25))))*.1;
-    return z.w+dot(edges,f)+crossTerm*product;
+    grade=(edges+crossTerm*f.yx)*.1;
+    vec2 hi=max(z.xy,z.zw),lo=min(z.xy,z.zw);
+    variation=max(hi.x,hi.y)-min(lo.x,lo.y);
+    return z.w+dot(edges,f)+crossTerm*f.x*f.y;
 }
 
 bool outside(vec3 p,float radius) {
@@ -48,6 +47,29 @@ bool outside(vec3 p,float radius) {
     vec2 aperture=vec2(lens.right.w,lens.up.w);
     vec2 angle=aperture*(1.+abs(lens.offset.xy));
     return any(greaterThan(abs(lateral),z*angle+radius*sqrt(1.+angle*angle)));
+}
+
+float shrubCover(vec2 p,float lake,float h,float slope,float concave,vec4 survey,out float lee) {
+    float green=smoothstep(.31,.61,survey.r)*(1.-smoothstep(.76,.88,survey.r));
+    float open=1.-smoothstep(.05,.46,survey.b);
+    float shore=smoothstep(.74,2.4,h)*(1.-smoothstep(4.,10.,h));
+    shore=max(shore,smoothstep(.004,.072,lake)*(1.-smoothstep(.16,.33,lake)));
+    lee=smoothstep(645.,865.,h)*(1.-smoothstep(1010.,1240.,h))*(.15+.85*concave);
+    float habitat=green*open*max(shore,lee)*(1.-smoothstep(.3,.78,slope));
+    float clump=landNoise(p/16.+vec2(17.,29.));
+    return .77*habitat*smoothstep(.41,.69,clump);
+}
+
+uint shrubMotion(uint seed,vec2 p,float lee) {
+    // Phase follows the engine's wind displacement, periodic over 256 m.
+    // All connected shoots share a bend which grows with squared height.
+    vec2 wind=breeze.xy;
+    float pressure=dot(wind,wind);
+    float phase=dot(p-breeze.zw,vec2(4.,7.))*(6.28318530718/256.);
+    float gust=.78+.22*sin(phase);
+    vec2 bend=wind*inversesqrt(pressure+.04)*(pressure/(pressure+87.))*gust;
+    uint variant=(seed&7u)|(lee>.21?0u:8u);
+    return (packSnorm4x8(vec4(0.,0.,bend))&0xffff0000u)|variant;
 }
 
 void main() {
@@ -63,7 +85,7 @@ void main() {
     // Inverse CDF for the corresponding truncated D^-2 cumulative count.
     float ratio=.2*inversesqrt(1.-.75*(float(b>>16)+.5)*(1./65536.));
     float diameter=ratio*float(stride)*(1./512.);
-    float reach=min(limits.x,limits.y*diameter);
+    float reach=min(limits.x,min(110.,limits.y)*diameter);
     float margin=.41*ratio;
     vec2 jitter=margin+(1.-2.*margin)*unpackUnorm2x16(a);
     uvec2 bin=coarse+uvec2(float(stride)*jitter);
@@ -71,17 +93,31 @@ void main() {
     vec2 rel=pageRelative(ivec2(bin>>16u),xy,eye);
     if(dot(rel,rel)>reach*reach)return;
     vec2 cell,grade;
-    float h=groundPoint(ivec2(bin),cell,grade);
+    float variation;
+    float h=depositSlope(ivec2(bin),cell,grade,variation);
     float slope=length(grade);
     if(h<=.12 || slope>=1.15)return;
     vec3 root=vec3(rel,h-grid.eye.z-dropAt(rel));
     float d2=dot(root,root);
-    if(d2>=reach*reach || outside(root,diameter*2.15))return;
+    // Stratify the secondary 1 m candidates. One of each 2 x 2 group
+    // can grow, with four times its original chance. This preserves the
+    // mean (.29 x primary probability) and bounds local crowding.
+    bool canGrow=level==2u && bushIndices!=0u;
+    if(level==1u && bushIndices!=0u) {
+        uvec2 family=local/1024u;
+        uint choice=scramble(family.x*0xb5297a4du+family.y*0x68e31da5u+0x218319cbu);
+        uvec2 child=(local/512u)&1u;
+        canGrow=(choice&3u)==(child.x+2u*child.y);
+    }
+    // A subgrid height stays inside the source cell's height range.
+    // Evaluate the final triangle only after habitat and road rejection.
+    if(d2>=(reach+variation)*(reach+variation) ||
+       outside(root,diameter*(canGrow?4.3:2.15)+variation))return;
 
     int region=regionAt(cell);
     vec4 survey=landSurvey(cell,region);
     float lake=textureLod(lakeMask,gridUv(grid,cell),0.).x;
-    if(lake>.391 || survey.b>.82 || survey.g>.79 || survey.r>.83)return;
+    if(lake>.391 || survey.b>.82 || survey.g>.79 || survey.r>(canGrow?.88:.83))return;
     vec2 p=mod(cell,4096.)*grid.eye.w;
     float bare=(1.-smoothstep(.15,.83,survey.r))*(1.-smoothstep(.08,.72,survey.b));
     float snow=1.-smoothstep(.12,.79,survey.g);
@@ -108,9 +144,30 @@ void main() {
     float sorted=concave*supply*(1.-smoothstep(.18,.73,slope));
     float scale=1.-smoothstep(.9,5.1,diameter)*(.91-.57*sorted);
     float chance=habitat*bare*snow*scale;
-    if((float(b&65535u)+.5)*(1./65536.)>=chance)return;
+    bool plant=false;
+    float lee=0.;
+    if(canGrow && survey.r>.31 && survey.b<.46 && d2<4900.) {
+        float shrubs=shrubCover(p,lake,h,slope,concave,survey,lee)*snow;
+        if(level==1u)shrubs*=1.16;
+        uint draw=scramble(seed+0x872903ebu);
+        plant=(float(draw>>16u)+.5)*(1./65536.)<shrubs;
+        if(plant) {
+            diameter*=2.;
+            reach=min(70.,reach);
+        }
+    }
+    if(!plant && (float(b&65535u)+.5)*(1./65536.)>=chance)return;
 
     if(laneClearance(region,p)<diameter*.82+.22)return;
+    if(hasPlots!=0u && farmReflectance(region,p,diameter).a>.12)return;
+    // Keep the 1/512 m bins distinct, even at the far end of the survey.
+    vec3 surface=erosionGroundAt(heights,grid,vec2(bin/5120u),
+                                (vec2(bin%5120u)+.5)*(1./5120.),lakeMask,.25);
+    h=surface.x;
+    grade=surface.yz;
+    root.z=h-grid.eye.z-dropAt(rel);
+    d2=dot(root,root);
+    if(h<=.12 || dot(grade,grade)>1.3*1.3 || d2>=reach*reach || outside(root,diameter*2.15))return;
     uint key=scramble(seed+0x3c6ef372u);
     // Transport preferentially abrades the mobile size classes. Keep
     // angular blocks on coasts as well as in unworked glacial deposits.
@@ -129,9 +186,27 @@ void main() {
     float fade=1.-smoothstep(.64,1.,sqrt(d2)/reach);
     if(fade<.001)return;
     float wet=coast*(1.-smoothstep(.12,1.,h))+smoothstep(.26,.41,lake);
+    // Same linear host-rock response as the material of the underlying
+    // deposit. Calculate once per instance, shared by both draws.
+    float green=clamp((survey.r-.08)/.76,0.,1.);
+    float relative=clamp(.4*survey.a*survey.a/mix(.13,.056,green),.46,1.68);
+    float reflection=mix(1.,relative,.5)*mix(.917,1.148,smoothstep(.13,.79,shape.a));
     uvec4 data=uvec4(packSnorm4x8(vec4(x,sky)),packSnorm4x8(vec4(n,beam)),key,
-                     packUnorm4x8(vec4(survey.a,fraction,wet,survey.r)));
-    uint i=atomicAdd(count,1u);
+                     packUnorm4x8(vec4(reflection*.5,fraction,wet,survey.r)));
+    uint i;
+    if(plant) {
+        i=bushAddress(atomicAdd(bushCount,1u));
+        // Rolling grids pack both primary (26 x 26) and companion
+        // plants (13 x 13) into a 26 x 33 projection atlas. Matching
+        // slots require separation over 25 and 12 pitches respectively.
+        uint span=level==2u?26u:13u;
+        uvec2 cellID=(coarse/1024u)%span;
+        uint tileID=cellID.x+cellID.y*span+(level==2u?0u:676u);
+        float radius=level==2u?24.8:11.96;
+        float weight=1.-smoothstep(.72,1.,sqrt(d2)/radius);
+        data.z=shrubMotion(key,p,lee)|(tileID<<4u);
+        data.w=(data.w&0xffffffu)|(uint(weight*255.+.5)<<24u);
+    }else i=atomicAdd(count,1u);
     atomicAdd(contacts,1u);
     clasts[i]=Clast(vec4(root,diameter*fade),data);
 }

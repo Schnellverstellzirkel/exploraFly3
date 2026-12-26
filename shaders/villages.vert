@@ -13,7 +13,7 @@ void main(){
     info=house.info;
     uvec4 data=corners[gl_VertexIndex];
     rule=data.x;
-    if((rule&15u)==10u){
+    if((rule&15u)==STRUCTURE){
         vec3 p=vec3(unpackSnorm2x16(data.y)*64.,uintBitsToFloat(data.w));
         info=uvec4(0x7fffu,data.z,0u,0u);
         localPos=vec4(p,unpackUnorm4x8(data.z).w);
@@ -26,8 +26,10 @@ void main(){
     vec4 m=villageMeasures(info.y);
     uint part=(rule>>8)&15u;
     uint use=info.z&255u;
-    if((part==1u && !hasChimney(use,m)) || (part==2u && !hasPorch(use,m))){
+    if((part==1u && !hasChimney(use,m)) || (part==2u && !hasPorch(use,m)) ||
+        (part==3u && !hasLanding(use,m))){
         gl_Position=vec4(0.,0.,0.,-1.);
+        gl_ClipDistance[0]=-1.;
         return;
     }
     vec4 w=unpackSnorm4x8(data.y);
@@ -35,9 +37,10 @@ void main(){
     if((rule&4096u)!=0u){
         // Retract fine trim below its sampling limit before dropping the draw.
         float d=dot(lens.forward.xyz,house.origin.xyz)*pixelScale.z;
-        float fade=smoothstep(.095,.21,d);
-        if(part==2u)delta.y=mix(delta.y,.36,fade);
-        if(part==1u)delta.z-=fade*.3;
+        float scale=trimScale(d);
+        if(part==2u && delta.z>2.1)delta.z-=.18*(.32-delta.y);
+        if(part>=2u)delta.y=mix(.36,delta.y,scale);
+        if(part==1u)delta.z-=(1.-scale)*.3;
     }
     vec2 xy=w.xy*m.xy+delta.xy;
     float z=(w.z<0.?-house.origin.w:dot(m.zw,w.zw))+delta.z;

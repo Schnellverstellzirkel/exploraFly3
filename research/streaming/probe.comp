@@ -8,6 +8,8 @@ layout(push_constant) uniform Settings { GridFrame grid; vec4 sweep; vec4 mappin
 #include "baseline/shadow.glsl"
 #elif FORMAT==7
 #include "shadow.glsl"
+#elif FORMAT>=11
+#include "lean.glsl"
 #else
 #include "query.glsl"
 #endif
@@ -34,6 +36,8 @@ void main(){
 #if FORMAT == 0
     vec4 v=shadowEnvelope(occlusion,cell);
     vec2 e=vec2(.5*(v.y+v.x),1.6+.5*(v.y-v.x));
+#elif FORMAT >= 11
+    vec2 e=airEnvelopeAt(occlusion,cell);
 #else
     vec2 e=envelopeAt(occlusion,cell).yz;
 #endif

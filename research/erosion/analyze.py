@@ -253,12 +253,38 @@ def mesh(path, w):
         print(f"{step:6.3f} {stats[3]:6.3f} {stats[0]:6.3f}", p.round(3))
 
 
+def blocks(w):
+    """Compare local agreement, giving each adequately covered block one vote."""
+    def pool(a):
+        return a.reshape(16, 64, 16, 64).sum(axis=(1, 3))
+
+    n = pool(w.use)
+    keep = n >= 1024
+
+    def rms(a):
+        return np.sqrt(pool(w.use*a*a)[keep] / n[keep])
+
+    def angles(z):
+        y, x = np.gradient(z)
+        cosine = (1+w.s*(x*w.ux+y*w.uy)) / np.sqrt((1+w.s*w.s)*(1+x*x+y*y))
+        return rms(np.degrees(np.arccos(np.clip(cosine, -1., 1.))))
+
+    s = w.sample()
+    truth = angles(w.truth)
+    baseline = np.abs(angles(w.linear)-truth)
+    model = np.abs(angles(s)-truth)
+    print(w.name, keep.sum(), "blocks · absolute angle gap p50/p90 B, S",
+          np.percentile(baseline, [50, 90]).round(2), np.percentile(model, [50, 90]).round(2),
+          "· S smaller gap %", round(100*np.mean(model < baseline), 1),
+          "· S lower height RMSE %", round(100*np.mean(rms(s-w.truth) < rms(w.linear-w.truth)), 1))
+
+
 if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("--library", type=Path, default=Path("build-erosion/erosion-sample.so"))
     parser.add_argument("--quantize", action="store_true")
     modes = parser.add_mutually_exclusive_group()
-    for choice in ("train", "fit", "extra", "half", "mesh"):
+    for choice in ("train", "fit", "extra", "half", "mesh", "blocks"):
         modes.add_argument("--"+choice, action="store_true")
     args = parser.parse_args()
     function = library(args.library)
@@ -271,6 +297,9 @@ if __name__ == "__main__":
     elif args.mesh:
         for name in TEST:
             mesh(args.library, Window(name, function, args.quantize))
+    elif args.blocks:
+        for name in TEST + EXTRA:
+            blocks(Window(name, function, args.quantize))
     elif args.train:
         report([Window(n, function, args.quantize) for n in TRAIN])
     else:

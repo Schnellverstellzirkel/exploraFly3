@@ -124,3 +124,66 @@ The selected 1536² D16 map resolves 10.25 mm per texel and adds .50 MiB. A seco
 | Forward cockpit | .4903 / .4995 | .4978 / .5109 |
 | Port | .4657 / .4752 | .4753 / .4850 |
 | Tail | .2969 / .3010 | .3045 / .3091 |
+
+## Shadow edges under magnification
+
+The 1536² whole-aircraft projection resolves 10.25 mm per texel. At rail level several output pixels can fall between adjacent shadow texels. The four samples of a single bilinear comparison can reproduce a staircase. In close cockpit views several separate parts of an instrument can occupy one texel. A larger filter alone cannot recover their geometry.
+
+The direct-light pass uses two complementary measures.
+
+* The absolute determinant of the projected screen-to-shadow differential estimates shadow texels per output pixel. As the pixel area drops below .75 texel², the receiver moves from one gather toward a continuous six-by-six footprint. Each sample is compared against the local tangent before filtering. The separable weights interpolate the five coefficients `[1 2 2 2 1]` across each axis. A soft contrast curve restores edge width while preserving 50% coverage. Near-contact height and disagreement between the two coverage estimates keep small blockers on the original filter. Blades and wires already have analytic subpixel coverage and use the derivative-free receiver. The [SIGGRAPH 2025 HypeHype lighting notes](https://www.advances.realtimerendering.com/s2025/content/s2025_stb_lighting_v1.1_notes.pdf#page=38) provide a useful single-gather comparison.
+* A second 2048² D16 projection covers 2.25 m across the cockpit. This gives 1.10 mm per texel for 8 MiB of extra storage. [Zhang et al.](https://developer.nvidia.com/gpugems/gpugems3/part-ii-light-and-shadows/chapter-10-parallel-split-shadow-maps-programmable-gpus) explain how multiple projections improve sample allocation. The cockpit is rigidly located on this aircraft, so the smaller window follows the airframe in light-space XY. Its depth range stays at 15.75 m. Turning the camera or zooming never moves the grid. A transition band interpolates visibility near the window boundary. The additional pass runs only for a visible aircraft with an internal camera. It casts the entire opaque aircraft and the rotating blades with the same shutter interval. As in [Fernando's percentage-closer soft shadows](https://developer.download.nvidia.com/shaderlibrary/docs/shadow_PCSS.pdf), the estimated blocker distance controls the penumbra. Here the clipped height moment protects contacts and the full moment estimates the solar disc radius. The penumbra is bounded by the six-texel support. Widely separated layers can have different true penumbrae, so the single mean is an approximation.
+
+### Port rail measurement
+
+The native 260 × 84 inspection frame uses clear sky, a fixed exposure and one frame without temporal accumulation. The test linearly interpolates the 20%, 50% and 80% green-channel crossings between directly lit paint and its shadow across 109 columns. Jitter is the RMS difference of the midpoint from its 25-column moving average, excluding incomplete windows. The image measurement is confined to the lab.
+
+| Sun bearing relative to heading, elevation | Single gather jitter in px | Reconstructed jitter in px | Original / new 20–80% width in px |
+|---|---:|---:|---:|
+| −22°, 31° | .326 | .106 | 1.063 / 1.023 |
+| −25°, 38° | .340 | .143 | 1.088 / 1.068 |
+| −72°, 52° | .297 | .086 | 1.062 / 1.092 |
+| −114°, 48° | .307 | .095 | 1.094 / 1.143 |
+
+Average midpoint movement was below .020 px in each case. The baseline uses the release shaders before the wider comparison filter. The reconstructed column uses the later integrated renderer, including changes to unrelated passes.
+
+### Cockpit visibility reference
+
+The independent CPU test casts 2,048 primary rays per view, keeps opaque surfaces within 3 m, and evaluates eight sun directions. It omits the pilot and rotating blades and uses neutral static geometry. At each positive-cosine site it traces 19 directions across the solar disc. The following RMS errors measure visibility error multiplied by the positive normal cosine. The scalar CPU reconstruction uses D16 rounding and a tangent-plane approximation of a 1080p pixel footprint. The 1536 and 2048 columns for the smaller window use solar-angle adjustment unless specified.
+
+| View | Positive sites | Whole aircraft | 1536² cockpit | 2048² fixed width | 2048² solar |
+|---|---:|---:|---:|---:|---:|
+| Forward 65° | 4,230 | .12659 | .04733 | .04701 | .04621 |
+| Instruments 32° | 11,963 | .13039 | .05163 | .04561 | .04329 |
+| Airspeed 10° | 14,655 | .15159 | .05411 | .04577 | .04386 |
+| Airspeed 4° | 15,809 | .16206 | .06093 | .05909 | .05378 |
+| Starboard 42° | 9,435 | .12714 | .04854 | .04569 | .04385 |
+
+At 4° zoom, 1,334 whole-map samples were too dark by over .25 in these units and 179 too bright. The smaller projection with solar-angle adjustment reduced those counts to 134 and 60. Remaining errors include submillimetre edges, compound blockers and the difference between interpolated and geometric normals.
+
+### Paired GPU test
+
+The 1920 × 1080 Vulkan test renders each pair in randomized order on an RTX 4060 Laptop GPU. Both paths use the same wide-map filter, the normal shutter model and actual aircraft geometry. One frame slot omits the extra draw and uses a one-texel placeholder. Ten warm-up pairs precede the 41 measured pairs per view. Times include shadow casting and all aircraft drawing. Desktop contention affects the tails. The exterior control images were byte-identical.
+
+| View | Whole aircraft p50 / p95 ms | With cockpit projection p50 / p95 ms |
+|---|---:|---:|
+| Forward 65° | .9392 / 2.1216 | 1.1750 / 1.1822 |
+| Instruments 32° | 1.1117 / 2.3258 | 1.3243 / 1.3360 |
+| Airspeed 10° | .9581 / .9748 | 1.1809 / 1.1970 |
+| Airspeed 4° | .9773 / 1.0012 | 1.1649 / 1.1932 |
+| Facing the rotor | .7488 / .7583 | .9250 / 1.9680 |
+| Exterior port | .6318 / .6423 | .6331 / .6403 |
+
+To reproduce the captures and reference from the repository root, use a private build directory and the normal build dependencies.
+
+```sh
+mkdir -p .cache/aircraftlight
+make BUILD=build-aircraftlight -f Makefile -f research/aircraftlight/lab.mk \
+    build-aircraftlight/aircraftlight-edge build-aircraftlight/aircraftlight-cabin \
+    build-aircraftlight/aircraftlight-cabin-accuracy
+tools/validate build-aircraftlight/aircraftlight-edge .cache/aircraftlight/rail- 1
+tools/validate build-aircraftlight/aircraftlight-cabin .cache/aircraftlight/check- 1 1248
+build-aircraftlight/aircraftlight-cabin .cache/aircraftlight/camera- 41 1920
+build-aircraftlight/aircraftlight-cabin-accuracy 2048 2048
+build-aircraftlight/aircraftlight-cabin-accuracy 2048 1536
+```

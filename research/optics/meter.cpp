@@ -12,7 +12,7 @@ using namespace fly::research;
 
 namespace {
 // Continuous, unquantized reference. Integrate exact partial boundary bins.
-double desired(std::span<const F4> raw, double reference) {
+std::pair<double, double> desired(std::span<const F4> raw, double reference) {
     std::vector<float> stops;
     stops.reserve(raw.size());
     for (auto sample : raw) {
@@ -20,7 +20,7 @@ double desired(std::span<const F4> raw, double reference) {
         if (!std::isfinite(y)) {
             throw std::runtime_error("Invalid HDR");
         }
-        stops.push_back(float(std::log2(std::clamp(y * reference, 1. / 512., std::exp2(6.75)))));
+        stops.push_back(float(std::log2(std::clamp(y * reference, 1. / 2048., std::exp2(4.75)))));
     }
     std::sort(stops.begin(), stops.end());
     auto average = [&](double low, double high) {
@@ -45,7 +45,26 @@ double desired(std::span<const F4> raw, double reference) {
             hi = z;
         }
     }
-    return std::clamp(std::max(.5 * (lo + hi), bright - std::log2(.8 * 9.6)), -3., 2.);
+    double shift = std::clamp(std::max(.5 * (lo + hi), bright - std::log2(.8 * 9.6)), -3., 2.);
+    double dark = average(.005, .04);
+    // Find the least slope change that meets both broad tone constraints.
+    double pivot = .5 * std::log2(18. / pi);
+    lo = 0;
+    hi = 2. / 3.;
+    for (int i = 0; i < 48; ++i) {
+        double a = .5 * (lo + hi);
+        auto level = [&](double v) { return std::lerp(v - shift, pivot, a); };
+        if (level(dark) < std::log2(.4 / pi) || level(middle) < std::log2(2. / pi)) {
+            lo = a;
+        } else {
+            hi = a;
+        }
+    }
+    double extent = (bright - dark - std::log2(9.)) / std::log2(5.);
+    double weight = extent >= 1   ? 1
+                    : extent <= 0 ? 0
+                                  : 3 * extent * extent - 2 * extent * extent * extent;
+    return {shift, hi * weight};
 }
 
 Scene shot(int i, bool extra) {
@@ -128,7 +147,8 @@ int main(int argc, char **argv) try {
                   sizeof(float));
     Radiance readback;
     readback.create(gpu, renderer.hdr);
-    std::vector<double> errors;
+    std::vector<double> errors, tones;
+    double tone2 = 0, wobble = 0;
     double square = 0, bias = 0;
     std::array<double, 3> other{};
     constexpr int variants[3][2] = {{21, 39}, {29, 23}, {27, 25}};
@@ -155,7 +175,11 @@ int main(int argc, char **argv) try {
             throw std::runtime_error("Invalid sample weights");
         }
         auto camera = control.advance(sky, autoCamera, &samples, -1);
-        double exact = desired(readback.values(), k);
+        auto [exact, amount] = desired(readback.values(), k);
+        double toneError = camera.compression - amount;
+        tones.push_back(std::abs(toneError));
+        tone2 += toneError * toneError;
+        wobble += toneError;
         double measured = std::log2(base.gain / camera.gain);
         double error = measured - exact;
         for (size_t variant = 0; variant < other.size(); ++variant) {
@@ -166,8 +190,8 @@ int main(int argc, char **argv) try {
                 int u = int((x * 32 + ((p * y) & 31) + .5) * readback.dims.width / 2048);
                 int v = int((y * 64 + ((q * x) & 63) + .5) * readback.dims.height / 2048);
                 auto rgb = readback.values()[u + v * readback.dims.width].xyz();
-                double z = std::max(.001, k * dot(rgb, {.2126, .7152, .0722}));
-                double value = std::clamp(36 + 4 * std::log2(z), 0., 63.);
+                double z = std::max(.0001, k * dot(rgb, {.2126, .7152, .0722}));
+                double value = std::clamp(44 + 4 * std::log2(z), 0., 63.);
                 int left = int(value);
                 int t = int((value - left) * 1024 + .5);
                 h[left] += 1024 - t;
@@ -177,13 +201,16 @@ int main(int argc, char **argv) try {
             double diff = std::log2(base.gain / c.gain) - exact;
             other[variant] += diff * diff;
         }
-        printf("pose %d, sun %5.1f, correction %8.4f, exact %8.4f, error %8.4f EV\n", i / 8,
-               deg(std::asin(state.light.sun.z)), measured, exact, error);
+        printf("pose %d, sun %5.1f, correction %8.4f, exact %8.4f, error %8.4f EV, strength "
+               "%.5f/%.5f diff %.5f\n",
+               i / 8, deg(std::asin(state.light.sun.z)), measured, exact, error, camera.compression,
+               amount, toneError);
         errors.push_back(std::abs(error));
         square += error * error;
         bias += error;
     }
     std::sort(errors.begin(), errors.end());
+    std::sort(tones.begin(), tones.end());
     auto n = errors.size();
     for (size_t v = 0; v < other.size(); ++v) {
         printf("CPU Latin %d,%d RMS %.6f EV\n", variants[v][0], variants[v][1],
@@ -191,6 +218,8 @@ int main(int argc, char **argv) try {
     }
     printf("Error EV, bias %.6f RMS %.6f p50 %.6f p95 %.6f max %.6f\n", bias / n,
            std::sqrt(square / n), errors[n / 2], errors[size_t(.95 * n)], errors.back());
+    printf("Error compression, bias %.6f RMS %.6f p50 %.6f p95 %.6f max %.6f\n", wobble / n,
+           std::sqrt(tone2 / n), tones[n / 2], tones[size_t(.95 * n)], tones.back());
 } catch (const std::exception &error) {
 
     std::fprintf(stderr, "%s\n", error.what());

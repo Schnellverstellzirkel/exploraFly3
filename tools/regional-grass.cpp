@@ -250,9 +250,61 @@ std::vector<Sample> ripples(const char *file){
     std::printf("Great Sand Dunes · RMS residual slope %.4f\n",std::sqrt(slope2)/n);
     return samples;
 }
+
+std::vector<Sample> cliff(const char *path){
+    constexpr int n=512;
+    constexpr double dx=256./n,dy=80./n;
+    std::vector<float> z(n*n);
+    auto file=std::fopen(path,"rb");
+    if(!file || std::fread(z.data(),sizeof(float),z.size(),file)!=z.size()||std::fclose(file))
+        throw std::runtime_error("Missing vertical LiDAR patch");
+    struct Offset { int x,y;double scale; };
+    std::array<std::array<Offset,9>,12> steps{};
+    constexpr double radii[]{.5,1.,1.5,2.5,4.,6.,9.,13.,16.};
+    for(size_t a=0;a<steps.size();++a){
+        double rad=2.*std::numbers::pi*a/steps.size();
+        for(size_t b=0;b<steps[a].size();++b){
+            int x=int(std::lround(std::cos(rad)*radii[b]/dx));
+            int y=int(std::lround(std::sin(rad)*radii[b]/dy));
+            steps[a][b]={x,y,1./std::hypot(x*dx,y*dy)};
+        }
+    }
+    auto at=[&](int i,int j){return z[(j&(n-1))*n+(i&(n-1))];};
+    std::vector<Sample> samples(n*n);
+    double slope2=0.,sky=0.;
+    for(int j=0;j<n;++j)for(int i=0;i<n;++i){
+        double a=(at(i-1,j)-at(i+1,j))/(2.*dx);
+        double b=(at(i,j-1)-at(i,j+1))/(2.*dy);
+        double elevation=at(i,j),visibility=0.;
+        for(auto &ray:steps){
+            double horizon=0.;
+            for(auto q:ray)horizon=std::max(horizon,(at(i+q.x,j+q.y)-elevation)*q.scale);
+            visibility+=1./(1.+horizon*horizon);
+        }
+        visibility/=steps.size();
+        slope2+=a*a+b*b;
+        sky+=visibility;
+        samples[j*n+i]={a*visibility*.25,b*visibility*.25,visibility,elevation/36.};
+    }
+    std::printf("Vertical LiDAR · RMS slope %.4f · visibility %.5f\n",std::sqrt(slope2)/n,sky/(n*n));
+    return samples;
+}
 } // namespace
 
 int main(int argc,char **argv) try {
+    if(argc==5 && std::string_view(argv[1])=="cliff"){
+        Plane data;
+        pack(data,cliff(argv[2]),512);
+        // The global 80 m contact map occupies the spare alpha channel.
+        // It is independent of the periodic wall coordinates in RGB.
+        Plane heights(512*512);
+        auto file=std::fopen(argv[3],"rb");
+        if(!file || std::fread(heights.data(),1,heights.size(),file)!=heights.size()||std::fclose(file))
+            throw std::runtime_error("Missing sediment contacts");
+        for(size_t i=0;i<heights.size();++i)data[4*i+3]=heights[i];
+        write(argv[4],data);
+        return 0;
+    }
     bool desert=argc==7 && std::string_view(argv[1])=="ripples";
     if(argc!=7)return 2;
     TIFFSetWarningHandler(nullptr);

@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "metal.glsl"
+#include "rearview.glsl"
 #include "livery.glsl"
 #include "skin.glsl"
 #include "stencil.glsl"
@@ -8,7 +9,19 @@
 #include "rigging.glsl"
 layout(location=5) in float skyShift;
 void main(){
-    vec3 n=normalize(normal),v=normalize(-relative);
+    bool rearPass=craft.engine.w>1.5;
+    vec3 from=rearPass?craft.origin.xyz+bodyAxes()*rear.centre.xyz:vec3(0.);
+    vec3 n=normalize(normal),v=normalize(from-relative);
+    bool rearGlass=material==STEEL&&details.w<-.5&&!rearPass&&rear.centre.w>.5;
+    if(rearGlass) {
+        // Solve the optical surface on the eye ray. Interpolated
+        // normals otherwise trace the chords of the tessellated lens.
+        vec3 direction=transpose(bodyAxes())*(-v);
+        vec3 origin=rear.eye.xyz-rear.sphere.xyz;
+        vec3 h=origin-dot(origin,direction)*direction;
+        float s=sqrt(max(0.,rear.sphere.w*rear.sphere.w-dot(h,h)));
+        n=bodyAxes()*normalize(h-s*direction);
+    }
     vec3 p=localPos;
     float rough=.35,metal=0.;
     vec3 localN=transpose(bodyAxes())*n;
@@ -69,7 +82,13 @@ void main(){
     vec3 directSun=direct.rgb*visibility()*nl;
     vec3 beam=directSun*(diffuse/pi+specular(n,v,f0,rough));
     vec3 reflected=reflect(-v,n);
-    vec3 sheen=environment(reflected,rough)*mix(f0,vec3(1.-rough),pow5(1.-nv));
+    vec3 image=environment(reflected,rough);
+    if(rearGlass) {
+        image=mirrorLight(reflected,image);
+        ao=1.;
+    }
+    vec3 sheen=image*mix(f0,vec3(1.-rough),pow5(1.-nv));
     // Signed axial distance marks opaque aircraft pixels for temporal resolve.
     color=vec4(emitted+beam+(skyIrradiance*diffuse+sheen)*ao,material==PROP?-65504.:-1./gl_FragCoord.w);
+    if(rearPass)color.a=1.;
 }

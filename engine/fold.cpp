@@ -1,12 +1,22 @@
 #include "fold.hpp"
 #include "foil.hpp"
+#include "sweep.hpp"
 
 namespace fly::wyvern {
 namespace {
 // Position along the fold, measured in fractions of the local chord.
 constexpr double station = 2.65, front = .12, main = .35;
 
-enum Enamel { sky = 0, deck = 1, graphite = 2, steelOxide = 3, alloy = 4, red = 6, seal = 8 };
+enum Enamel {
+    sky = 0,
+    deck = 1,
+    graphite = 2,
+    steelOxide = 3,
+    alloy = 4,
+    red = 6,
+    ochre = 7,
+    seal = 8
+};
 
 double height(const Section &s, double t, double face) {
     double camber = 4 * s.camber * t * (1 - t) + (.3 - t) * std::tan(s.incidence);
@@ -96,9 +106,17 @@ struct Fittings {
     }
 
     template <int N = 8> static std::array<V3, N> circle(V3 n) {
-        static_assert(N == 6 || N == 8 || N == 12);
+        static_assert(N == 6 || N == 8 || N == 12 || N == 24);
         V3 x = unit(cross(n, east)), y = cross(n, x);
-        if constexpr (N == 8) {
+        if constexpr (N == 24) {
+            auto half = circle<12>(n);
+            std::array<V3, 24> out;
+            for (unsigned i = 0; i < 12; ++i) {
+                out[2 * i] = half[i];
+                out[2 * i + 1] = unit(half[i] + half[(i + 1) % 12]);
+            }
+            return out;
+        } else if constexpr (N == 8) {
             constexpr double u = .7071067811865475;
             return {x, u * (x + y), y, u * (y - x), -x, -u * (x + y), -y, u * (x - y)};
         } else {
@@ -266,6 +284,89 @@ struct Fittings {
         plate(alloy, x - .014, y, 1, .043, .008, .0084, .006, .001);
     }
 
+    // The fictional sweep bearing sits between the two historical fold pins.
+    // The boot follows the curved skin. Its seat and race are horizontal so
+    // the outer lip retains the rotating cap throughout its 15 degree travel.
+    void sweepDrive() {
+        static_assert(station == sweepPivotX);
+        constexpr double y = sweepPivotY;
+        V3 seat{station, y, surface(station, y, 1)};
+        auto rays = circle<24>(zenith);
+        uint32_t first = b.vertices.size();
+        for (V3 d : rays) {
+            V3 q = seat + .092 * d;
+            q.z = surface(q.x, q.y, 1);
+            seat.z = std::max(q.z, seat.z);
+            vertex(deck, q - .003 * zenith, d, .52f);
+        }
+        seat.z += .0045;
+        auto ring = [&](Enamel finish, double r, double h, double slope, float ao = 1) {
+            for (V3 d : rays) {
+                vertex(finish, seat + r * d + h * zenith, unit(zenith + slope * d), ao);
+            }
+        };
+        ring(deck, .085, 0, .32);
+        ring(deck, .067, 0, 0);
+        band(first, first + 24, 24);
+        band(first + 24, first + 48, 24);
+
+        // Dark double-lip seal. The cap overlaps the seal even halfway
+        // between two radial samples where polygonal support is lowest.
+        first = b.vertices.size();
+        ring(seal, .071, -.001, .8, .42f);
+        ring(seal, .068, .0017, .12, .8f);
+        ring(seal, .062, .0001, 0, .4f);
+        ring(seal, .046, .0017, -.12, .8f);
+        for (unsigned j = 0; j < 3; ++j) {
+            band(first + 24 * j, first + 24 * (j + 1), 24);
+        }
+
+        // Fixed stop shoulders sit just outside the path of the key.
+        for (double a : {rad(8.), rad(-23.)}) {
+            V3 d{std::cos(a), std::sin(a), 0};
+            button<6>(steelOxide, seat + .076 * d - .001 * zenith, zenith, .0047, .0085);
+        }
+        for (int i : {1, 8, 12, 15, 23}) {
+            V3 p = seat + .076 * rays[i];
+            uint32_t hub = vertex(steelOxide, p + .0013 * zenith, zenith);
+            for (V3 d : circle<6>(zenith)) {
+                vertex(steelOxide, p + .004 * d - .0004 * zenith, unit(zenith + .7 * d), .78f);
+            }
+            cap(hub, hub + 1, 6);
+        }
+
+        // A flush stationary access plug closes the opposite face.
+        V3 lower{station, y, surface(station, y, -1)};
+        button<12>(seal, lower + .004 * zenith, -zenith, .063, .009);
+        button<12>(sky, lower - .0043 * zenith, -zenith, .055, .0026);
+        button<6>(steelOxide, lower - .0062 * zenith, -zenith, .013, .0034);
+
+        // The cap, key and central fastener form one rigid unit (part 19).
+        first = b.vertices.size();
+        button<24>(steelOxide, seat - .0013 * zenith, zenith, .057, .006);
+        button<6>(alloy, seat + .0037 * zenith, zenith, .019, .0047);
+        constexpr V3 outline[] = {
+            {.012, -.004}, {.073, -.004}, {.079, 0}, {.073, .004}, {.012, .004}};
+        constexpr unsigned m = std::size(outline);
+        uint32_t key = b.vertices.size();
+        for (unsigned i = 0; i < m; ++i) {
+            V3 edge = outline[(i + 1) % m] - outline[(i + m - 1) % m];
+            vertex(ochre, seat + outline[i] + .0032 * zenith,
+                   unit(unit(cross(edge, zenith)) - .45 * zenith));
+        }
+        for (V3 q : outline) {
+            vertex(ochre, seat + q + .0064 * zenith, zenith);
+        }
+        band(key, key + m, m);
+        for (unsigned i = 1; i < m - 1; ++i) {
+            triangle(key + m, key + m + i, key + m + i + 1);
+            triangle(key, key + i + 1, key + i);
+        }
+        for (size_t i = first; i < b.vertices.size(); ++i) {
+            b.vertices[i].param.z = 19;
+        }
+    }
+
     void indicator(double y) {
         // The unlit lens retracts into the bezel. Its edge enters the
         // sloping throat below the lip so the aperture occludes it at grazing angles.
@@ -317,6 +418,7 @@ void fold(Builder &b) {
     f.lock(aft.y);
     f.jack(aft.y - .211);
     f.indicator(point(.212).y);
+    f.sweepDrive();
 
     // Share construction work. Reverse winding with the reflection.
     size_t count = b.vertices.size() - v0, stop = b.indices.size();

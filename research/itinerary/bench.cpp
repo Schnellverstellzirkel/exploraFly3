@@ -24,8 +24,9 @@ template <class F> void measure(std::string_view name, int n, int batch, F query
         }
     }
     std::sort(ns.begin(), ns.end());
+    auto q = [&](int p) { return ns[(n * p - 1) / 100]; };
     std::printf("%-26.*s %4d × %3d · %.2f / %.2f / %.2f ns · %.4f\n", int(name.size()), name.data(),
-                n, batch, ns[n / 2], ns[n * 95 / 100], ns[n * 99 / 100], sum);
+                n, batch, q(50), q(95), q(99), sum);
 }
 } // namespace
 
@@ -36,10 +37,8 @@ int main() try {
     atlas.width = 3 * gridSide;
     atlas.height = 2 * gridSide;
     atlas.origin = {-1.5 * regionWidth, -1.5 * regionWidth, 0};
-    constexpr Region order[]{Region::skye,   Region::olden, Region::canyon,
-                             Region::tundra, Region::fjord, Region::dunes};
-    for (unsigned i = 0; i < 6; ++i) {
-        atlas.regions.set(i % 3, i / 3, order[i]);
+    for (unsigned i = 0; i < layout.size(); ++i) {
+        atlas.regions.set(i % 3, i / 3, layout[i]);
     }
     measure("atlas lookup", 4096, 128, [&](unsigned i) {
         const auto &r = routes[i % routes.size()];

@@ -2,7 +2,7 @@
 # Unused build() and cockpit() sections are discarded by the test links.
 SEAT_COMMON := $(BUILD)/engine/seat.o $(BUILD)/engine/loft.o $(BUILD)/engine/aviator.o
 SEAT_CABIN := $(BUILD)/research/seat/hood.o $(BUILD)/engine/framing.o
-SEAT_SHADERS := $(addprefix $(BUILD)/shaders/,sky.comp.spv print.comp.spv wyvern.vert.spv wyvern.frag.spv cockpit.frag.spv)
+SEAT_SHADERS := $(addprefix $(BUILD)/shaders/,sky.comp.spv print.comp.spv wyvern.vert.spv wyvern.frag.spv panel.vert.spv panel.frag.spv)
 
 $(BUILD)/seat: $(BUILD)/tests/seat.o $(SEAT_COMMON) $(SEAT_CABIN)
 	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ -o $@

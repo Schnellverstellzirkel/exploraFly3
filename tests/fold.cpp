@@ -1,5 +1,6 @@
 #include "fold.hpp"
 #include "foil.hpp"
+#include "sweep.hpp"
 #include <chrono>
 #include <cstdio>
 #include <numeric>
@@ -25,8 +26,8 @@ struct Triangle {
 struct Skin {
     std::vector<Triangle> triangles;
 
-    explicit Skin(const Builder &b) {
-        for (size_t i = 0; i < b.indices.size(); i += 3) {
+    Skin(const Builder &b, size_t count) {
+        for (size_t i = 0; i < count; i += 3) {
             auto v = [&](int j) { return b.vertices[b.indices[i + j]].point.xyz(); };
             auto a = v(0), c = v(1), d = v(2);
             if (std::max({a.x, c.x, d.x}) < 2. || std::min({a.x, c.x, d.x}) > 3.) {
@@ -248,6 +249,136 @@ void checkLenses(const Builder &b, size_t start, const Skin &skin) {
     printf("minimum lens recess %.3f mm\n", smallest * 1000);
     require(smallest > .001 && smallest < .005, "fold warning lens not recessed");
 }
+
+// Recover both moving keys and their stop surfaces from uploaded-format
+// geometry. Work in a right-wing frame, mirroring the left installation.
+void checkSweep(Builder &b, size_t start, size_t ix, const Skin &skin) {
+    double minimum = 1, lipGap = 1, overlap = 1, crownClear = 1;
+    for (double side : {-1., 1.}) {
+        double keyLo = 1, keyHi = -1, keyBottom = 1, aperture = 0;
+        V3 origin{side * sweepPivotX, sweepPivotY, 0};
+        auto local = [&](V3 p) {
+            V3 d = p - origin;
+            d.x *= side;
+            return d;
+        };
+        std::vector<V3> crown;
+        for (size_t j = start; j < b.vertices.size(); ++j) {
+            auto &v = b.vertices[j];
+            V3 q = local(v.point.xyz());
+            double r = std::hypot(q.x, q.y);
+            if (v.param.z == 19) {
+                if (v.point.x * side < 0) {
+                    continue;
+                }
+                require(r < .080 && v.point.z > -.56, "sweep part outside bearing");
+                if (v.param.w == 7) {
+                    keyLo = std::min(q.y, keyLo);
+                    keyHi = std::max(q.y, keyHi);
+                    keyBottom = std::min(q.z, keyBottom);
+                }
+                if (v.param.w == 3 && v.normal.z > .99) {
+                    crown.push_back(q);
+                    for (int i = 0; i <= 60; ++i) {
+                        auto p = sweptPoint(v.point.xyz(), i / 60., 19);
+                        crownClear = std::min(crownClear, q.z - skin.height(p.x, p.y, 1));
+                    }
+                }
+            } else if (v.param.w == 8 && r < .050 && q.z > -.56) {
+                aperture = std::max(r, aperture);
+            }
+        }
+        require(crown.size() >= 16 && keyLo < 0 && keyHi > 0 && aperture > .040, "missing swivel");
+        // The circular opening fits inside every supporting line of the cap.
+        auto angle = [](V3 q) { return std::atan2(q.y, q.x); };
+        std::sort(crown.begin(), crown.end(), [&](V3 a, V3 d) { return angle(a) < angle(d); });
+        V3 u = crown.back();
+        for (V3 v : crown) {
+            double support = cross(u, v).z / std::hypot(u.x - v.x, u.y - v.y);
+            overlap = std::min(overlap, support - aperture);
+            u = v;
+        }
+        double fore = 1, aft = 1;
+        for (size_t i = ix; i < b.indices.size(); i += 3) {
+            if (b.vertices[b.indices[i]].param.z != 0) {
+                continue;
+            }
+            std::array<V3, 3> points;
+            double top = -1;
+            for (int j = 0; j < 3; ++j) {
+                points[j] = local(b.vertices[b.indices[i + j]].point.xyz());
+                top = std::max(top, points[j].z);
+            }
+            auto [p0, p1, p2] = points;
+            if (top < -.56 || std::min({p0.x, p1.x, p2.x}) > .080 ||
+                std::max({p0.x, p1.x, p2.x}) < -.080 || std::min({p0.y, p1.y, p2.y}) > .080 ||
+                std::max({p0.y, p1.y, p2.y}) < -.080) {
+                continue;
+            }
+            if (top < keyBottom) {
+                lipGap = std::min(lipGap, keyBottom - top);
+                continue;
+            }
+            // Projection of a stop onto the across-key axis at sweep a is
+            // x sin(a)+y cos(a). Its derivative is positive on [0,15 deg]
+            // at every corner, hence each whole triangle. The two limiting
+            // separating planes are therefore at opposite ends of travel.
+            for (V3 p : points) {
+                constexpr double a = rad(sweepDegrees);
+                require(p.x * std::cos(a) > std::abs(p.y) * std::sin(a), "obstructed sweep arc");
+                require(p.y * p0.y > 0, "stop crosses sweep path");
+                if (p.y > 0) {
+                    fore = std::min(fore, p.y - keyHi);
+                } else {
+                    aft = std::min(aft, keyLo - (p.x * std::sin(a) + p.y * std::cos(a)));
+                }
+            }
+        }
+        require(fore < .01 && aft < .01, "missing travel stop");
+        minimum = std::min({minimum, fore, aft});
+    }
+    printf("sweep 0..15 deg, stop clearance %.3f mm, lip clearance %.3f mm, seal overlap %.3f mm, "
+           "cap above wing %.3f mm\n",
+           1000 * minimum, 1000 * lipGap, 1000 * overlap, 1000 * crownClear);
+    require(minimum > .001 && lipGap > .001 && overlap > .001 && crownClear > .004,
+            "sweep drive fit");
+    // Check both half-pitch misalignment of the cap and maximum deflection.
+    // Deflect the actual raster mesh too. A triangle under the fixed skirt
+    // can have its outermost vertex in the transition region.
+    auto original = b.vertices;
+    for (double t : {.5, 1.}) {
+        for (size_t i = 0; i < original.size(); ++i) {
+            const auto &v = original[i];
+            auto p = v.point.xyz();
+            auto q = sweptPoint(p, t, int(v.param.z));
+            if (i >= start) {
+                V3 pivot{std::copysign(2.65, p.x), .56, 0};
+                double angle = v.param.z == 19 ? std::copysign(rad(15) * t, p.x) : 0.;
+                V3 expected = pivot + orientation(angle, 0).world(p - pivot);
+                require(norm2(q - expected) < 1e-20, "sweep rotation or fixed mounting drift");
+            }
+            b.vertices[i].point = pack(q, v.point.w);
+        }
+        Skin deflected(b, ix);
+        double shift = 0, embed = 1;
+        for (size_t i = start; i < b.vertices.size(); ++i) {
+            const auto &v = b.vertices[i];
+            const auto p = v.point.xyz();
+            if (v.normal.w == .52f &&
+                (v.param.w == 0 || (v.param.w == 1 && std::abs(p.x) > 2.55))) {
+                int face = p.z > -.56 ? 1 : -1;
+                double z = deflected.height(p.x, p.y, face);
+                shift = std::max(shift, std::abs(z - skin.height(p.x, p.y, face)));
+                embed = std::min(embed, face * (z - p.z));
+            }
+        }
+        printf("sweep %.1f deg, skirt skin shift %.3f mm, embed %.3f mm\n", t * sweepDegrees,
+               shift * 1000, embed * 1000);
+        require(embed > .0001 && embed < .01, "swept skin misses mounting skirt");
+        checkContact(b, start, ix);
+    }
+}
+
 } // namespace
 
 int main() try {
@@ -255,7 +386,7 @@ int main() try {
     b.vertices.reserve(16000);
     b.indices.reserve(90000);
     b.wings();
-    Skin skin(b);
+    Skin skin(b, b.indices.size());
     size_t start = b.vertices.size(), ix = b.indices.size();
     b.detail = 9;
     b.part = 4;
@@ -265,7 +396,7 @@ int main() try {
     size_t count = b.vertices.size() - start, end = b.indices.size(), nt = (end - ix) / 3;
     printf("%zu vertices, %zu triangles, %zu bytes\n", count, nt,
            count * sizeof(Vertex) + 3 * nt * sizeof(uint32_t));
-    require(count < 2200 && nt <= 3000, "immutable mesh budget");
+    require(count <= 2850 && nt <= 4000, "immutable mesh budget");
     size_t bad = 0, degen = 0;
     double walkGap = 1;
     for (size_t i = ix; i < end; i += 3) {
@@ -285,6 +416,7 @@ int main() try {
                        a.point.y, a.point.z, a.param.w);
             }
         }
+        require(a.param.z == c.param.z && c.param.z == d.param.z, "mixed motion");
         require(a.param.w == c.param.w && c.param.w == d.param.w, "mixed coating");
         if (a.point.z > -.56) {
             // The wing walk stripe and its service legend occupy
@@ -303,7 +435,8 @@ int main() try {
     for (size_t i = start; i < b.vertices.size(); ++i) {
         const auto &v = b.vertices[i];
         V3 p = v.point.xyz(), n = v.normal.xyz();
-        require(v.point.w == float(paint) && v.param.z == 0 && v.normal.w > 0 && v.normal.w <= 1,
+        require(v.point.w == float(paint) && (v.param.z == 0 || v.param.z == 19) &&
+                    v.normal.w > 0 && v.normal.w <= 1,
                 "material");
         require(std::abs(norm2(n) - 1) < 1e-6, "normal length");
         require(std::isfinite(norm2(p)) && std::abs(p.x) > 2.0 && std::abs(p.x) < 2.78,
@@ -319,7 +452,7 @@ int main() try {
         if (v.normal.w == .52f && (v.param.w == 0 || (v.param.w == 1 && std::abs(p.x) > 2.55))) {
             skirtClearance = std::max(skirtClearance, distance);
         }
-        if (p.z > -.56 && p.x > 0 && v.param.w == 4 && std::abs(n.y) > .99) {
+        if (p.z > -.56 && p.x > 0 && v.param.z == 0 && v.param.w == 4 && std::abs(n.y) > .99) {
             int k = 2 * (p.y < .7) + (n.y < 0);
             sum[k] += p;
             number[k]++;
@@ -361,6 +494,7 @@ int main() try {
             "spar pivot placement");
     require(gap > .003 && gap < .009, "axis clearance");
     checkContact(b, start, ix);
+    checkSweep(b, start, ix, skin);
     b.vertices.resize(start);
     b.indices.resize(ix);
     measure(b);

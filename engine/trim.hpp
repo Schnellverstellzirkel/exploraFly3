@@ -75,6 +75,11 @@ inline Trim trim(const Flow &f, const WindAxes &wind, V3 worldUp, const Pilot &i
     // At full deflection the pilot commands the same signed load
     // through knife-edge and inverted flight as when upright.
     t.normal = std::clamp(std::lerp(neutral, stick > 0. ? 5.5 : -3., std::abs(stick)), -3., 5.5);
+    if (input.agile && !input.level) {
+        // Keep the precision zone around centred controls. Give an intentional
+        // pull more authority, bounded by the same attached-flow limits.
+        t.normal += (stick > 0. ? .62 : -.36) * ramp(.18, 1., std::abs(stick));
+    }
     t.alpha = incidence(t, q, stick);
     if (!input.cruise && input.boost == 0) {
         return t;

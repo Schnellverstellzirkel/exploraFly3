@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Open NIBIO AR50 WFS extent for the 1 m agricultural survey.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+d=.cache/plots/nibio
+mkdir -p "$d"
+if [[ ! -s "$d/stryn.gml" ]]; then
+    curl -fsSL --retry 2 --max-filesize 12000000 --max-time 60 \
+        -o "$d/stryn.part" 'https://wfs.nibio.no/cgi-bin/ar50_2?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ms:AR50&SRSNAME=EPSG:25832&BBOX=382000,6846000,386096,6850096,EPSG:25832'
+    mv "$d/stryn.part" "$d/stryn.gml"
+fi

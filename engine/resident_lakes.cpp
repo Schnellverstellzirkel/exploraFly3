@@ -1,4 +1,5 @@
 #include "resident_lakes.hpp"
+#include "contact.lakes.hpp"
 #include <cstring>
 #include <memory>
 
@@ -98,9 +99,13 @@ void Blocks::upload(const Gpu &gpu, Image &image, VkExtent2D dims, std::span<con
 } // namespace fly::resident
 
 namespace fly {
-void uploadLakes(const Gpu &gpu, Image &image, std::vector<Lake> &lakes, const Terrain &field) {
+void uploadLakes(const Gpu &gpu, Image &image, std::vector<Lake> &lakes, const Terrain &field,
+                 ContactLakes *guard) {
     resident::Runs runs;
     runs.find(field, lakes);
+    if (guard) {
+        guard->assign(field, runs.spans);
+    }
     resident::Blocks blocks;
     blocks.plan(field.width, field.height, runs.spans, 64, 32);
     blocks.upload(gpu, image, {uint32_t(field.width), uint32_t(field.height)}, runs.spans);

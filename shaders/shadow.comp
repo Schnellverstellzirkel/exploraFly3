@@ -1,4 +1,5 @@
 #version 460
+#extension GL_EXT_control_flow_attributes : require
 layout(local_size_x=128) in;
 layout(binding=0) uniform sampler2D heights;
 layout(binding=1,r32f) uniform writeonly image2D skyline;
@@ -57,18 +58,23 @@ void main(){
         vec2 best=valid?h+rise:vec2(-4096.);
         prefix[0][lane]=best;
         barrier();
+        // After three radix-4 steps each lane has the maximum of the
+        // last 64 samples ending there, clipped at the start of the block.
         int bank=0;
-        for(int s=1;s<128;s*=2){
+        [[unroll]] for(int s=1;s<64;s*=4){
             if(lane>=s)best=max(best,prefix[bank][lane-s]);
+            if(lane>=2*s)best=max(best,prefix[bank][lane-2*s]);
+            if(lane>=3*s)best=max(best,prefix[bank][lane-3*s]);
             bank^=1;
             prefix[bank][lane]=best;
             barrier();
         }
-        // Seven stages finish on bank 1. The next block writes bank 0
-        // then synchronizes before bank 1 can be reused.
+        // Two windows cover the exclusive prefix. The next block writes
+        // bank 0 and synchronizes before bank 1 can be reused.
         vec2 prev=carry;
         if(lane>0)prev=max(prev,prefix[1][lane-1]);
-        carry=max(carry,prefix[1][127])-128.*slopes.xy;
+        if(lane>64)prev=max(prev,prefix[1][lane-65]);
+        carry=max(carry,max(prefix[1][127],prefix[1][63]))-128.*slopes.xy;
         if(valid){
             ivec2 dest=swapped?ivec2(wrapped,a):ivec2(a,wrapped);
             vec2 edge=max(vec2(-4096.),prev-rise);

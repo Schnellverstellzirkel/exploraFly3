@@ -7,120 +7,198 @@
 #include <vector>
 
 using namespace fly;
+
 namespace {
-void require(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
-struct alignas(16) Built { F4 offset; uint32_t axis,shape,finish,key; };
-static_assert(sizeof(Built)==32);
+void require(bool ok, const char *why) {
+    if (!ok) {
+        throw std::runtime_error(why);
+    }
+}
+
+struct alignas(16) Built {
+    F4 offset;
+    uint32_t axis, shape, finish, key;
+};
+
+static_assert(sizeof(Built) == 32);
 std::vector<Built> data;
 
-double rise(const Villages::Building& b){return double(b.dimension>>24)/16.;}
-double eave(const Villages::Building& b){return double((b.dimension>>16)&255u)/16.;}
+double rise(const Villages::Building &b) {
+    return double(b.dimension >> 24) / 16.;
+}
 
-void cameraCheck(Villages& town,Camera c,VkExtent2D extent,bool report){
-    auto lens=c.lens(double(extent.width)/extent.height);
-    unsigned n=town.packVisible(c,extent,data.data());
-    auto far=town.batches[0],near=town.batches[1];
-    require(far.offset==0 && far.count<=near.offset && near.offset+near.count==town.roofs.size() &&
-        n==far.count+near.count,"Overlapping LOD bins");
-    for(auto& roof:town.roofs){
-        auto rel=roof.anchor-c.eye;
-        auto proj=rel;
-        auto q=proj.x*proj.x+proj.y*proj.y;
-        proj.z+=(eave(roof)+rise(roof))-q/(6371000.+std::sqrt(6371000.*6371000.-q));
-        auto screen=lens.project(proj);
-        bool in=std::max(std::abs(screen.x),std::abs(screen.y))<=1 && screen.z>0 && screen.z<=1;
-        if(!in || q>64000.*64000.)continue;
-        bool found=false;
-        for(auto bin:town.batches)for(auto i=0u;i<bin.count;++i){
-            auto& g=data[bin.offset+i];
-            if(g.key!=roof.noise || g.axis!=roof.axis || g.shape!=roof.dimension)continue;
-            require(length(rel-g.offset.xyz())<.005,"Camera precision");
-            found=true;
-            break;
+double eave(const Villages::Building &b) {
+    return double((b.dimension >> 16) & 255u) / 16.;
+}
+
+void cameraCheck(Villages &town, Camera c, VkExtent2D extent, bool report) {
+    auto lens = c.lens(double(extent.width) / extent.height);
+    unsigned n = town.packVisible(c, extent, data.data());
+    auto far = town.batches[0], near = town.batches[1];
+    require(far.offset == 0 && far.count <= near.offset &&
+                near.offset + near.count == town.roofs.size() && n == far.count + near.count,
+            "Overlapping LOD bins");
+    for (auto &roof : town.roofs) {
+        auto rel = roof.anchor - c.eye;
+        auto proj = rel;
+        auto q = proj.x * proj.x + proj.y * proj.y;
+        proj.z += (eave(roof) + rise(roof)) - q / (6371000. + std::sqrt(6371000. * 6371000. - q));
+        auto screen = lens.project(proj);
+        bool in =
+            std::max(std::abs(screen.x), std::abs(screen.y)) <= 1 && screen.z > 0 && screen.z <= 1;
+        if (!in || q > 64000. * 64000.) {
+            continue;
         }
-        require(found,"Culled a visible roof");
-        if(report){
-            auto px=(screen.x+1)*extent.width*.5;
-            auto py=(screen.y+1)*extent.height*.5;
-            if(py>570 && py<780 && px<495)printf("roof %.1f %.1f, model %.2f %.2f %.2f, use %u, ridge %.2fm\n",
-                  px,py,roof.anchor.x,roof.anchor.y,roof.anchor.z,roof.finish&255u,eave(roof)+rise(roof));
+        bool found = false;
+        for (auto bin : town.batches) {
+            for (auto i = 0u; i < bin.count; ++i) {
+                auto &g = data[bin.offset + i];
+                if (g.key != roof.bounds || g.axis != roof.axis || g.shape != roof.dimension) {
+                    continue;
+                }
+                require(length(rel - g.offset.xyz()) < .005, "Camera precision");
+                found = true;
+                break;
+            }
+        }
+        require(found, "Culled a visible roof");
+        if (report) {
+            auto px = (screen.x + 1) * extent.width * .5;
+            auto py = (screen.y + 1) * extent.height * .5;
+            if (py > 570 && py < 780 && px < 495) {
+                printf("roof %.1f %.1f, model %.2f %.2f %.2f, use %u, ridge %.2fm\n", px, py,
+                       roof.anchor.x, roof.anchor.y, roof.anchor.z, roof.finish & 255u,
+                       eave(roof) + rise(roof));
+            }
         }
     }
 }
 
-void ready(const Terrain& field,Villages& town){
+void ready(const Terrain &field, Villages &town) {
     town.place(field);
-    require(!town.roofs.empty(),"Expected settlement");
-    double maximum=0,worstSkirt=0,worstFit=0,floor=1e10;
-    for(auto& roof:town.roofs){
-        auto delta=roof.anchor.z-field.ground(roof.anchor);
-        maximum=std::max(maximum,delta);
-        double ux=int16_t(roof.axis)/32767.,uy=int16_t(roof.axis>>16)/32767.;
-        V3 u{ux,uy,0},v=cross(zenith,u);
-        require(std::abs(length(u)-1)<.00003,"Axis encoding");
-        double a=double(roof.dimension&255u)*.125-.29,b=double((roof.dimension>>8)&255u)*.125-.29;
-        for(int x=-12;x<=12;++x)for(int y=-12;y<=12;++y){
-            auto h=field.ground(roof.anchor+u*(a*x/12.)+v*(b*y/12.))-roof.anchor.z;
-            worstSkirt=std::max(worstSkirt,-h-roof.skirt);
-            worstFit=std::max(worstFit,h+.89-eave(roof));
-            floor=std::min(floor,h+roof.skirt);
+    require(!town.roofs.empty(), "Expected settlement");
+    double maximum = 0, worstSkirt = 0, worstFit = 0, floor = 1e10;
+    for (auto &roof : town.roofs) {
+        auto delta = roof.anchor.z - field.ground(roof.anchor);
+        maximum = std::max(maximum, delta);
+        double ux = int16_t(roof.axis) / 32767., uy = int16_t(roof.axis >> 16) / 32767.;
+        V3 u{ux, uy, 0}, v = cross(zenith, u);
+        require(std::abs(length(u) - 1) < .00003, "Axis encoding");
+        double a = double(roof.dimension & 255u) * .125 - .29,
+               b = double((roof.dimension >> 8) & 255u) * .125 - .29;
+        for (int x = -12; x <= 12; ++x) {
+            for (int y = -12; y <= 12; ++y) {
+                auto h = field.ground(roof.anchor + u * (a * x / 12.) + v * (b * y / 12.)) -
+                         roof.anchor.z;
+                worstSkirt = std::max(worstSkirt, -h - roof.skirt);
+                worstFit = std::max(worstFit, h + .89 - eave(roof));
+                floor = std::min(floor, h + roof.skirt);
+            }
         }
     }
     printf("%zu roofs, terrain raise max %.3f m, min skirt %.3f m, worst top infringement %.3f m\n",
-        town.roofs.size(),maximum,floor,worstFit);
-    require(worstSkirt<1e-3,"Floating foundation");
-    require(worstFit<.25,"Terrain through upper wall");
+           town.roofs.size(), maximum, floor, worstFit);
+    require(worstSkirt < 1e-3, "Floating foundation");
+    require(worstFit < .25, "Terrain through upper wall");
 }
 
-void bench(Villages& town,const View& v) {
-    using Clock=std::chrono::steady_clock;
-    constexpr int batches=128,n=100;
-    std::array<double,batches> us{};
-    uint64_t count=0;
-    for(int j=0;j<batches;++j){
-        auto start=Clock::now();
-        for(int i=0;i<n;++i){
-            Camera c=v.scene.camera;
-            c.eye.x+=.125*i;
-            count+=town.packVisible(c,v.extent,data.data());
+void envelopes(const Terrain &field, const Villages &town) {
+    uint32_t seed = 13501;
+    auto random = [&]() {
+        seed = 1664525u * seed + 1013904223u;
+        return double(seed >> 8) / 16777216.;
+    };
+    double miss = -1e9;
+    unsigned tested = 0;
+    for (auto &roof : town.roofs) {
+        double ux = int16_t(roof.axis) / 32767., uy = int16_t(roof.axis >> 16) / 32767.;
+        V3 u{ux, uy, 0}, v = cross(zenith, u);
+        V3 g{int8_t(roof.finish >> 16) / 127., int8_t(roof.finish >> 24) / 127., 0};
+        double a = double(roof.dimension & 255u) * .125,
+               b = double((roof.dimension >> 8) & 255u) * .125;
+        constexpr double radii[]{10, 16, 24, 36, 52, 74};
+        double previous = 0;
+        for (unsigned i = 0; i < std::size(radii); ++i) {
+            double range = double((roof.bounds >> (5 * i)) & 31u) / 3.5;
+            require(range >= previous, "Unordered terrain envelope");
+            previous = range;
+            for (int j = 0; j < 160; ++j) {
+                double t = random() * 2 * pi, r = radii[i] * std::sqrt(random());
+                V3 delta = u * (a * (2 * random() - 1) + r * std::cos(t)) +
+                           v * (b * (2 * random() - 1) + r * std::sin(t));
+                Point p = roof.anchor + delta;
+                double z = field.elevation(p.x, p.y) - roof.anchor.z;
+                double residual = std::abs(z - dot(g, delta));
+                miss = std::max(miss, residual - range * range);
+                ++tested;
+            }
         }
-        us[j]=std::chrono::duration<double,std::micro>(Clock::now()-start).count()/n;
     }
-    std::sort(us.begin(),us.end());
-    printf("Cull and pack %.1f instances per frame. p50 %.4f, p95 %.4f, p99 %.4f us per call, batches %dx%d\n",
-        double(count)/(n*batches),us[64],us[120],us[126],batches,n);
+    printf("%u sloped receiver samples, max excursion outside bound %.6f m\n", tested,
+           std::max(0., miss));
+    require(miss < .002, "Shadow volume misses terrain");
+}
+
+void bench(Villages &town, const View &v) {
+    using Clock = std::chrono::steady_clock;
+    constexpr int batches = 128, n = 100;
+    std::array<double, batches> us{};
+    uint64_t count = 0;
+    for (int j = 0; j < batches; ++j) {
+        auto start = Clock::now();
+        for (int i = 0; i < n; ++i) {
+            Camera c = v.scene.camera;
+            c.eye.x += .125 * i;
+            count += town.packVisible(c, v.extent, data.data());
+        }
+        us[j] = std::chrono::duration<double, std::micro>(Clock::now() - start).count() / n;
+    }
+    std::sort(us.begin(), us.end());
+    printf("Cull and pack %.1f instances per frame. p50 %.4f, p95 %.4f, p99 %.4f us per call, "
+           "batches %dx%d\n",
+           double(count) / (n * batches), us[64], us[120], us[126], batches, n);
 }
 } // namespace
 
-int main(int argc,char**) try{
-    auto v=reference("olden");
+int main(int argc, char **) try {
+    auto v = reference("olden");
     Terrain field;
-    field.load({&v.map,1},1);
+    field.load({&v.map, 1}, 1);
     Villages town;
-    ready(field,town);
+    ready(field, town);
+    envelopes(field, town);
     data.resize(town.roofs.size());
-    cameraCheck(town,v.scene.camera,v.extent,argc>1);
-    for(int i=0;i<384;++i){
-        Camera c{{5360.+300.*std::cos(i),3960.+600.*std::sin(i),245.+200*std::cos(i*.1)},
-             orientation(rad(i*5.),rad((i%150)-95.),rad(i*17.)),rad((i%72)+31.)};
-        c.offsetX=.001;c.offsetY=-.002;
-        cameraCheck(town,c,{1920,1080},false);
+    cameraCheck(town, v.scene.camera, v.extent, argc > 1);
+    for (int i = 0; i < 384; ++i) {
+        Camera c{
+            {5360. + 300. * std::cos(i), 3960. + 600. * std::sin(i), 245. + 200 * std::cos(i * .1)},
+            orientation(rad(i * 5.), rad((i % 150) - 95.), rad(i * 17.)),
+            rad((i % 72) + 31.)};
+        c.offsetX = .001;
+        c.offsetY = -.002;
+        cameraCheck(town, c, {1920, 1080}, false);
     }
-    if(argc>1)bench(town,v);
+    if (argc > 1) {
+        bench(town, v);
+    }
     // Verify origin translation at atlas-sized coordinates without loading another terrain.
-    auto first=town.roofs.front();
-    V3 shift{87023.623,17395.875,0};
-    field.origin+=shift;
+    auto first = town.roofs.front();
+    V3 shift{87023.623, 17395.875, 0};
+    field.origin += shift;
     town.place(field);
-    require(length(town.roofs.front().anchor-(first.anchor+shift))<1e-7,"Atlas shift");
-    v.scene.camera.eye+=shift;
-    cameraCheck(town,v.scene.camera,v.extent,false);
-    field.surveyPath="isolated";
+    require(length(town.roofs.front().anchor - (first.anchor + shift)) < 1e-7, "Atlas shift");
+    v.scene.camera.eye += shift;
+    cameraCheck(town, v.scene.camera, v.extent, false);
+    field.surveyPath = "isolated";
     town.place(field);
-    require(town.roofs.empty(),"Leaked buildings into independent survey");
+    require(town.roofs.empty(), "Leaked buildings into independent survey");
     field.surveyPath.clear();
-    field.regions.set(0,0,Region::skye);
+    field.regions.set(0, 0, Region::skye);
     town.place(field);
-    require(town.roofs.empty(),"Leaked buildings into other region");
+    require(town.roofs.empty(), "Leaked buildings into other region");
     puts("Village reprojection and placement passed");
-}catch(const std::exception& e){fprintf(stderr,"%s\n",e.what());return 2;}
+} catch (const std::exception &e) {
+
+    fprintf(stderr, "%s\n", e.what());
+    return 2;
+}

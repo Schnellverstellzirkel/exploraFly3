@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Norwegian open road materials and longitudinal markings. Credit in ../README.md.
+set -euo pipefail
+cd "$(dirname "$0")"/../../..
+mkdir -p .cache/lanes/v02
+cd .cache/lanes/v02
+pages() {
+    local id="$1" name="$2" page url key start='' file
+    url="https://nvdbapiles.atlas.vegvesen.no/vegobjekter/api/v4/vegobjekter/$id?kommune=4651,1525&srid=5972&inkluder=egenskaper,geometri&antall=1000"
+    for ((page=0; page<16; page++)); do
+        file="$name$page.json"
+        if [[ ! -s "$file" ]]; then
+            curl --compressed -fsSL --retry 2 -H 'X-Client: ExploraFly3/scenery' \
+                --max-time 120 --max-filesize 30000000 "$url$start" -o "$file.part"
+            mv "$file.part" "$file"
+        fi
+        sha256sum "$file"
+        key=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["metadata"];print(d["neste"]["start"] if d["returnert"]==d["sidestørrelse"] else "")' "$file")
+        [[ -z "$key" ]] && return 0
+        [[ "$key" =~ ^[0-9]+:[0-9]+$ ]]
+        start="&start=$key"
+    done
+    echo "Unexpected NVDB page count for $name" >&2
+    return 1
+}
+pages 241 pavement
+pages 99 paint

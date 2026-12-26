@@ -7,6 +7,7 @@ src = Path('engine/renderer.cpp').read_text()
 declarations = '''#include "frames.hpp"
 #include "villages.hpp"
 namespace fly {
+extern Villages *candidate;
 void createVillageLab(const Gpu&,const Terrain&,Binding,const Image&,const Image&,const Image&,const Image&,const Image&);
 void drawVillageLab(VkCommandBuffer,uint32_t,const Camera&,Image&,Image&,Frame*);
 }
@@ -16,6 +17,7 @@ src, start = re.subn(r'villages\.create\([^;]+\);',
                      src)
 src, stop = re.subn(r'if \(!state\.surfaceMask && villages\.draw\([^;]+\)\) \{\s*measure\(timer, "villages"\);\s*\}',
                     'if (!state.surfaceMask) drawVillageLab(cmd,frame,camera,hdr,depth,timer);', src)
+src = src.replace('villages.cover', 'candidate->cover')
 if start != 1 or stop != 1:
     raise ValueError('Renderer has changed since the profiler was written. Review the call sites.')
 Path('.cache/villages').mkdir(exist_ok=True, parents=True)

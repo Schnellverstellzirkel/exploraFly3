@@ -47,5 +47,7 @@ void main() {
         && g.snow>=0. && g.snow<=1. && g.tundra>=0. && g.tundra<=1.
         && g.specular>=0. && !isinf(g.specular);
     uint index=(k*size.y+gl_GlobalInvocationID.y)*size.x+gl_GlobalInvocationID.x;
-    probes[index]=vec4(l,y,g.snow,valid?g.specular:-1.);
+    // A quarter-pixel translation samples the same stationary slope
+    // distribution. Return its local angular cosine for the RMS check.
+    probes[index]=vec4(l,y,k==1u?dot(n,g.normal):g.snow,valid?g.specular:-1.);
 }

@@ -43,6 +43,28 @@ struct GridPoint {
     double e, n;
 };
 
+// ISN93 / Lambert 1993, EPSG:3057 via EPSG:9802. The national survey uses
+// GRS80 with a null datum translation to WGS84 (EPSG:1952, 1 m accuracy).
+struct IsN93 {
+    static constexpr double f=1./298.257222101,e2=f*(2.-f);
+    static double m(double lat) {
+        double s=std::sin(lat/degrees);
+        return std::cos(lat/degrees)/std::sqrt(1.-e2*s*s);
+    }
+    static double logT(double lat) {
+        double e=std::sqrt(e2),s=std::sin(lat/degrees);
+        return e*std::atanh(e*s)-std::atanh(s);
+    }
+    double n=std::log(m(64.25)/m(65.75))/(logT(64.25)-logT(65.75));
+    double r1=Tangent::a*m(64.25)/n;
+    double radius(double lat) const {return r1*std::exp(n*(logT(lat)-logT(64.25)));}
+    double r0=radius(65.);
+    GridPoint operator()(Location p) const {
+        double theta=n*(p.lon+19.)/degrees, r=radius(p.lat);
+        return {500000.+r*std::sin(theta),500000.+r0-r*std::cos(theta)};
+    }
+};
+
 // EPSG 9807, fourth order in the third flattening. Easting and northing
 // refer to the UTM zone of the actual survey, even in the MGRS overlap.
 inline GridPoint utm(Location p, int zone) {

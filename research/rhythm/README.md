@@ -1,4 +1,11 @@
-# Motion of a camera mounted to the airframe
+# Airframe and pilot camera motion
+
+The [Grumman glasses measurements and pilot model](GLASSES.md) cover
+the current cockpit view. They include the evidence for editorial
+reframing, separate windshield and horizon tracks, physical head
+motion, a sensitivity test and the integrated replay results.
+
+## Aircraft-mounted reference cameras
 
 At 1024 × 576, typical high-frequency motion of fixed cockpit details in
 the two reference clips was a fraction of a pixel. The largest common
@@ -7,8 +14,9 @@ The median in the banking shot was **0.074 px**, dropping to 0.055 px from
 39 to 43.8 seconds. The horizon still banks with the aircraft.
 
 In [Journey](../../engine/journey.cpp) the actual body rates drive a
-small, bounded change in orientation for the cockpit, fin, port and
-starboard cameras. [RigStabilizer](../../engine/rhythm.hpp) acts before
+small, bounded change in orientation for the fin, port and starboard
+cameras. The pilot also moves about the head pivot.
+[RigStabilizer](../../engine/rhythm.hpp) acts before
 projection. It adds no perpetual shake, horizon lock, phase-locked
 propeller vibration, crop or image resampling. Chase and orbit retain
 their own camera paths.
@@ -250,7 +258,7 @@ lose the response to the next input.
 Clang 18.1, and with GCC address and undefined-behaviour sanitizers.
 The largest rotation error against a closed-form constant-acceleration
 ramp was 2.92 × 10⁻¹⁷ rad. Splitting every interval 27/73 changed the
-result by at most 2.32 × 10⁻¹⁷ rad. Tests cover a pause, constant rates,
+body-camera result by at most 2.32 × 10⁻¹⁷ rad. Tests cover a pause, constant rates,
 reset, extreme rates, nontrivial mount orientations, handedness and
 sine response. In the actual flight controller with a 60.46°/s peak
 body rate, the correction peaked at 0.409°. Steady trim began at zero.
@@ -284,7 +292,8 @@ Whole-frame GPU time was outside this CPU-only test.
 
 [routes.cpp](routes.cpp) also exercised six neutral 60-second routes
 at 240 Hz with the project's wind and flight model, sampling all four
-mount geometries at 60 Hz. The December 26 run at 12:35 UTC used
+original rigid mount geometries at 60 Hz. This test remains a baseline
+for the pilot model. The December 26 run at 12:35 UTC used
 Oldedalen, Geiranger bend, Storr coast, Oldevatnet, Vatnedalsvatnet
 and Quiraing. Route and wind revisions affect these numbers. A fixed
 airframe-relative ray through pixel (272, 486) was reprojected in the

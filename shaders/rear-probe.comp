@@ -1,0 +1,12 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define REFLECTED_PASS
+#include "rearview.glsl"
+layout(local_size_x=64) in;
+layout(std430,binding=0) buffer Probe {vec4 samples[];};
+void main(){
+    uint k=gl_GlobalInvocationID.x;
+    vec3 point=samples[k].xyz;
+    vec4 projected=rearProject(point);
+    samples[k]=vec4(projected.xyz/projected.w,projected.w);
+}

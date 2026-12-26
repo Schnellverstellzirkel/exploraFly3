@@ -4,7 +4,7 @@
 // Reference algorithm retained for byte-level and timings comparisons.
 // Flood by individual cell, then scatter a 5 × 5 kernel per accepted point.
 namespace resident_lab {
-inline void reference(fly::Lakes &out, const fly::Terrain &field) {
+inline void reference(fly::Lakes &out, const fly::Terrain &field, bool applySurvey = true) {
     using namespace fly;
     auto &water = out.water;
     auto &bodies = out.bodies;
@@ -12,6 +12,16 @@ inline void reference(fly::Lakes &out, const fly::Terrain &field) {
     const auto *v = field.values.data();
     water.assign(field.values.size(), 0);
     bodies.clear();
+    if (applySurvey) {
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; x += gridSide) {
+                Region r = field.regions.at(x / gridSide, y / gridSide);
+                if (r == Region::sea || r == Region::dunes || r == Region::canyon) {
+                    std::fill_n(water.data() + y * w + x, std::min(gridSide, w - x), 1);
+                }
+            }
+        }
+    }
     std::vector<int> queue, accepted;
     for (int y = 2; y < h - 2; y++) {
         for (int x = 2; x < w - 2; x++) {
@@ -54,6 +64,22 @@ inline void reference(fly::Lakes &out, const fly::Terrain &field) {
                 }
             }
             if (queue.size() < 256 || x1 - x0 < 5 || y1 - y0 < 5) {
+                continue;
+            }
+            auto levelCore = [&](int p) {
+                if (p % w < 1 || p % w >= w - 1 || p / w < 1 || p / w >= h - 1) {
+                    return false;
+                }
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (v[p + dx + dy * w] != v[p]) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
+            if (std::none_of(queue.begin(), queue.end(), levelCore)) {
                 continue;
             }
             accepted.insert(accepted.end(), queue.begin(), queue.end());

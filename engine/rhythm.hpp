@@ -12,7 +12,8 @@ struct RigMemory {
 
 // Causal stabilization for a body-mounted action camera. Filter the angular
 // rates reported by the simulation. Camera pan and the aircraft pose stay
-// independent. Constant body rates yield exactly zero correction at rest.
+// independent. Once rates settle, the rigid camera correction decays to
+// zero. The pilot may continue to hold a small offset in a sustained turn.
 struct RigStabilizer {
     explicit constexpr RigStabilizer(V3 initialRates = {}) : previous(initialRates) {}
 
@@ -49,7 +50,7 @@ struct RigStabilizer {
 
     static constexpr double headLimit = rad(1.5);
 
-    // The existing filter states give the aircraft rate smoothed by BOTH
+    // The existing filter states give the aircraft rate smoothed by both
     // poles, r / ((1 + s/slow)(1 + s/fast)), with no extra replay state.
     // A restrained counter-rotation damps quick changes without levelling
     // the horizon or delaying the pilot's deliberate look input.

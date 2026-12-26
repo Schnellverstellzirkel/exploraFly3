@@ -5,7 +5,19 @@ vec3 encodeSRGB(vec3 rgb) {
 float dither(vec2 p) {
     return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));
 }
-vec3 displayRGB(vec3 light,float exposure,vec2 pixel){
-    vec3 rgb=cameraResponse(light*exposure);
+vec3 displayRGB(vec3 light,float exposure,vec2 pixel,float compression){
+    vec3 x=light*exposure;
+    if(compression>0.){
+        const float card=3.14159265359*12.5/250.;
+        const float grey=.18/.82;
+        const float pivot2=grey*grey*(.90/card);
+        const float dark=grey/512.;
+        float y=max(0.,dot(x,vec3(.2126,.7152,.0722)));
+        x*=exp2(.5*compression*log2(1.+pivot2/(y*y+dark*dark)));
+    }
+    vec3 rgb=cameraResponse(x);
     return floor(255.*encodeSRGB(rgb)+dither(pixel))*(1./255.);
+}
+vec3 displayRGB(vec3 light,float exposure,vec2 pixel){
+    return displayRGB(light,exposure,pixel,0.);
 }

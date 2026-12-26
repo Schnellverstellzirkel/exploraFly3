@@ -1,4 +1,6 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
+#include "cloudconstants.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler3D body;
 layout(binding=1,rgba8) uniform writeonly image2D profile;
@@ -9,7 +11,7 @@ void main(){
     int low=slices,high=-1;
     float sum=0.;
     for(int z=0;z<slices;z++){
-        float f=texelFetch(body,ivec3(at,z),0).g;
+        float f=cloudDensity(texelFetch(body,ivec3(at,z),0).g);
         if(f>0.){low=min(low,z);high=max(high,z);}
         sum+=f;
     }

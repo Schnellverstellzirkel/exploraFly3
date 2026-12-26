@@ -40,41 +40,10 @@ vec3 terrainNormal(vec2 enc) {
 
 #include "botanics.glsl"
 #include "plots.glsl"
+#include "villages_apron.glsl"
 #include "lanes_surface.glsl"
-struct Geology {
-    vec3 albedo;
-    vec3 normal;
-    float snow,tundra,specular;
-};
+#include "geology.glsl"
 #include "regions.glsl"
-
-Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey){
-    vec3 bed=vec3(p.xy,.76*p.z+.135*p.x-.087*p.y);
-#ifdef MIRRORED
-    Rock primary=sampleRock(bed,macro,335.,footprint,false);
-#else
-    Rock primary=sampleRock(bed,macro,335.,footprint,true);
-    if(footprint<2.4){
-        Rock small=sampleRock(vec3(p.y,-p.x,p.z)+primary.relief*2.7,macro.yxz,41.,footprint,false);
-        float near=1.-smoothstep(.15,2.4,footprint);
-        primary.slope+=vec3(-small.slope.y,small.slope.x,small.slope.z)*(.56*near);
-        primary.ratio*=mix(1.,.32+.68*small.ratio,near);
-    }
-#endif
-    float exposed=1.-smoothstep(.72,.98,macro.z);
-    vec3 grad=primary.slope*(1.38*exposed+.44);
-    vec3 n=normalize(macro+grad-macro*dot(macro,grad));
-    vec3 rock=vec3(.16,.145,.134);
-    float growth=smoothstep(.18,.68,survey.r);
-    float snow=smoothstep(.13,.74,survey.g);
-    vec3 color=mix(rock,vec3(.065,.074,.035),growth);
-    n=normalize(mix(n,macro,snow*.62));
-    color=mix(color,vec3(.87,.914,.95),snow);
-    color*=mix(1.,clamp(primary.ratio,.27,2.),(.49+.51*exposed)*(1.-.85*snow));
-    color*=mix(mix(.48,1.27,smoothstep(.15,.80,shape.a)),.98,snow);
-    color*=mix(.48+survey.a,1.,snow);
-    return Geology(color,n,snow,growth,0.);
-}
 
 vec3 landscape(vec3 point,float h,float rawFootprint) {
     vec2 cell=gridPoint(grid,point.xy);
@@ -100,7 +69,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float growth=smoothstep(.31,.88,survey.r);
         float alpine=smoothstep(490.,960.,h);
         species=vec2(.24*(1.-alpine),.35+.65*alpine);
-        vec4 farm=farmReflectance(region,p.xy,footprint);
+        vec4 farm=farmReflectance(region,p.xy,footprint,cosine);
         float meadow=(1.-alpine)*openLand*growth*smoothstep(.48,.88,macro.z);
         if(meadow>0.||farm.w>0.){
             Pasture grass=pasture(p,macro,view,footprint,growth,1.-shape.a);
@@ -113,7 +82,9 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
             g.specular*=1.-weight;
         }
         // Forestry and mowing cannot occupy the road surface.
+        float apron=villageApron(region,p.xy,macro,footprint,g.snow,g.albedo,g.normal);
         float route=laneSurface(region,p.xy,point,macro,rawFootprint,g.snow,g.albedo,g.normal);
+        route+=apron*(1.-route);
         response=mix(response,vec2(1.),route);
         stand*=1.-route;
         g.specular*=1.-route;
@@ -121,8 +92,12 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         g=regionalGeology(region,p,macro,shape,view,footprint,response);
     }
     vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
+#ifdef MIRRORED
     float lit=cloudLight(point.xy,h)*groundLight(occlusion,cell);
-#ifndef MIRRORED
+#else
+    float axial=max(.1,-dot(view,lens.forward.xyz));
+    float lit=cloudLight(point.xy,h)
+        *receiverLight(occlusion,cell,macro,view,rawFootprint*axial*sqrt(axial));
     lit*=planeShade(aircraftMap,point,macro);
 #endif
     vec3 beam=direct.rgb*(lit/pi);

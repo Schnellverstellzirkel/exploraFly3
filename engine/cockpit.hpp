@@ -13,30 +13,79 @@ void sights(Builder &b);
 void sightsGlass(Builder &b);
 void cockpitInstrument(Builder &b, Face face, V3 centre, V3 right, V3 up, double radius);
 
-// A low domed slotted head. The rim starts at the support and the head
-// meets it at a different normal. No hidden end cap or duplicated seam.
-inline void cockpitBolt(Builder &b, V3 centre, V3 outward, double radius = .0035) {
-    constexpr int sides = 10;
+// Slotted heads have a continuous skirt and an open, cut recess. For
+// gauge fasteners the proportions follow a raised 4BA head (BS 57).
+// Low-profile fittings retain the same diameter and a shallower crown.
+inline void cockpitBolt(Builder &b, V3 centre, V3 outward, double radius = .0035,
+                        bool raised = false) {
+    constexpr double gap = .037 / .247, half = .098 / .247, floor = .042 / .098;
+    const int steps = raised ? 11 : 8;
+    double h = raised ? 2. * half : .34;
     V3 n = unit(outward);
-    V3 r = unit(cross(std::abs(n.z) < .99 ? zenith : north, n));
-    V3 t = cross(n, r);
-    // Keep the slot fixed when the camera or the part moves.
-    float turn = float(std::fmod(dot(centre, {159., 401., 283.}), pi));
-    uint32_t base = b.vertices.size();
-    auto vertex = [&](V3 p, V3 normal, double x, double y) {
-        b.vertices.push_back({pack(p, screws), pack(normal, b.occlusion),
-                              {float(.5 + .5 * x), float(.5 + .5 * y), b.part, turn}});
+    V3 r0 = unit(cross(std::abs(n.z) < .99 ? zenith : north, n)), t0 = cross(n, r0);
+    double angle = std::fmod(dot(centre, {159., 401., 283.}), pi);
+    V3 r = r0 * std::cos(angle) + t0 * std::sin(angle), t = cross(n, r);
+    double phase = angle / pi - std::floor(angle / pi);
+    auto point = [&](double x, double y, double z, V3 normal, int tag = 0) -> uint32_t {
+        uint32_t i = b.vertices.size();
+        V3 p = centre + (r * x + t * y + n * (h * z)) * radius;
+        b.vertices.push_back({pack(p, screws),
+                              pack(unit(normal), b.occlusion),
+                              {float(x), float(y), b.part, float(tag + .875 * phase)}});
+        return i;
     };
-    vertex(centre + n * (.34 * radius), n, 0, 0);
-    for (int i = 0; i < sides; ++i) {
-        double a = i * (2 * pi / sides), x = std::cos(a), y = std::sin(a);
-        V3 radial = r * x + t * y;
-        vertex(centre + (radial * .81 + n * .265) * radius, unit(n + radial * .29),
-               x * .81, y * .81);
-        vertex(centre + radial * radius, unit(radial + n * .33), x, y);
-        uint32_t u = base + 1 + 2 * i, v = base + 1 + 2 * ((i + 1) % sides);
-        b.indices.insert(b.indices.end(), {base, u, v, u, u + 1, v + 1, u, v + 1, v});
+    auto triangle = [&](uint32_t a, uint32_t c, uint32_t d) {
+        b.indices.insert(b.indices.end(), {a, c, d});
+    };
+    const double arc = std::acos(gap), end = std::sqrt(1 - gap * gap);
+    uint32_t base = b.vertices.size();
+    // The slot ends coincide with the two gaps in the rim at ±gap.
+    for (double side : {1., -1.}) {
+        for (int i = 0; i <= steps; ++i) {
+            double a = arc * (2. * i / steps - 1.);
+            double x = side * std::cos(a), y = side * std::sin(a);
+            V3 radial = r * x + t * y;
+            point(x, y, 0., radial);
+            point(x, y, floor, radial + n * .56);
+        }
     }
+    for (int i = 0; i < 2 * (steps + 1); ++i) {
+        uint32_t a = base + 2 * i, c = base + 2 * ((i + 1) % (2 * (steps + 1)));
+        triangle(a, c, c + 1);
+        triangle(a, c + 1, a + 1);
+    }
+    for (double side : {1., -1.}) {
+        double x = gap * side;
+        auto crown = [&](double u, double v, bool wall = false) {
+            double z = 1. - (1. - floor) * (u * u + v * v);
+            V3 normal = wall ? r * (-side) : n + (r * u + t * v) * (2 * h * (1. - floor));
+            return point(u, v, z, normal, wall ? 1 : 0);
+        };
+        auto hub = crown(.51 * side, 0.);
+        uint32_t first = base + 1, last = first + 2 * steps;
+        for (uint32_t i = first; i < last; i += 2) {
+            triangle(hub, i, i + 2);
+        }
+        for (double y : {.61, 0., -.61}) {
+            uint32_t a = crown(x, y * side);
+            triangle(hub, last, a);
+            last = a;
+        }
+        triangle(hub, last, first);
+        uint32_t low = crown(x, -end * side, true), prev = crown(x, -.61 * side, true);
+        for (double y : {0., .61, end}) {
+            uint32_t a = crown(x, y * side, true);
+            triangle(low, prev, a);
+            prev = a;
+        }
+        base += 2 * (steps + 1);
+    }
+    uint32_t f = point(-gap, -end, floor, n, 2);
+    point(gap, -end, floor, n, 2);
+    point(gap, end, floor, n, 2);
+    point(-gap, end, floor, n, 2);
+    triangle(f, f + 1, f + 2);
+    triangle(f, f + 2, f + 3);
 }
 
 // One tightly bounded quad per painted glyph. The same stroke atlas as
@@ -49,13 +98,16 @@ inline void cockpitLabel(Builder &b, V3 centre, V3 right, V3 up, double height,
     V3 x = unit(right) * (pitch * height / cap), y = unit(up) * (14 * height / cap);
     V3 origin = centre + n * .00012 - x * (.5 * text.size()) - y * .5;
     for (unsigned char c : text) {
-        if (c >= 'a' && c <= 'z') c -= 32;
+        if (c >= 'a' && c <= 'z') {
+            c -= 32;
+        }
         if (c > 32 && c <= 95) {
             uint32_t base = b.vertices.size();
             for (int j = 0; j < 2; ++j) {
                 for (int i = 0; i < 2; ++i) {
                     V3 p = origin + x * i + y * j;
-                    b.vertices.push_back({pack(p, placard), pack(n, b.occlusion),
+                    b.vertices.push_back({pack(p, placard),
+                                          pack(n, b.occlusion),
                                           {float(i), float(j), b.part, float(c)}});
                 }
             }

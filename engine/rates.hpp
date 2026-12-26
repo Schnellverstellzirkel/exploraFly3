@@ -59,6 +59,9 @@ inline V3 rateCommand(const Flow &f, const WindAxes &w, V3 up, const Pilot &pilo
     double h2 = norm2(horizon);
     double headingRate = dot(horizon, a) / (std::max(f.speed, 8.) * std::max(.03, h2));
     double response = rollAuthority(f.speed, separation);
+    if (pilot.agile && !pilot.level) {
+        response *= 1. + .115 * ramp(.12, .86, std::abs(pilot.roll));
+    }
     double rollRate = pilot.roll * response - vertical * headingRate * ramp(.03, .24, h2);
     V3 target = windTurn(f, w, a, rollRate, alphaRate, betaRate);
     // Diminished authority near a stall. Keep some ability to point

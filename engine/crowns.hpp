@@ -39,4 +39,27 @@ inline constexpr std::size_t crownCapacity = 4096;
 std::size_t fillCrowns(std::span<Crown> out, const Terrain &field, const Survey &survey,
                        Region region, uint32_t page, std::span<const uint32_t> laneWords = {},
                        std::span<const Crown> observed = {});
+// Decode the template library once during setup, before asking a worker
+// for pages. Later generation does not allocate and is safe on different
+// threads with independent output buffers and immutable input views.
+void warmCrowns();
+
+// std430 uvec2. xy contains two 1/512 m page offsets with the exact source
+// bin centre baked in. size contains the terrain code, height and radius.
+struct alignas(8) PackedCrown {
+    uint32_t xy, size;
+};
+
+static_assert(sizeof(PackedCrown) == 8);
+
+struct CrownRange {
+    uint32_t count{};
+    float minZ{}, maxZ{-1};
+};
+
+// Fused generation and packing for rendering. Omit roots at or below
+// 2 cm above the water plane. Bounds include crown motion and quantization.
+CrownRange fillCrownPage(std::span<PackedCrown> out, const Terrain &field, const Survey &survey,
+                         Region region, uint32_t page, std::span<const uint32_t> laneWords = {},
+                         std::span<const Crown> observed = {});
 } // namespace fly

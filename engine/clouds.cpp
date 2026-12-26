@@ -298,14 +298,14 @@ void Clouds::create(const Gpu &gpu) {
     flux.create(gpu, {384, 384}, bytes, usage);
     shadow.compute(gpu, "cloudshade.comp",
                    {texture(body, gpu.repeat), texture(slabs, gpu.linear),
-                    levels[0].target(shade, 0), output(flux)},
+                    levels[0].target(shade, 0), output(flux), texture(eddies, gpu.repeat)},
                    sizeof(F4));
     spread.compute(gpu, "cloudspread.comp",
                    {texture(flux, gpu.repeat), levels[1].target(shade, 1),
                     levels[2].target(shade, 2), levels[3].target(shade, 3),
                     levels[4].target(shade, 4), levels[5].target(shade, 5)});
     shape.compute(gpu, "cloudfield.comp", {texture(eddies, gpu.repeat), output(body)},
-                  sizeof(float));
+                  2 * sizeof(float));
     distance.compute(gpu, "cloudaxis.comp", {output(body)}, sizeof(int));
     paths.compute(gpu, "cloudpaths.comp", {output(body)}, sizeof(F4));
     Pass seed;
@@ -364,16 +364,27 @@ bool Clouds::draw(VkCommandBuffer cmd, uint32_t frame, double cover) {
     return true;
 }
 
+std::array<float, 2> Clouds::saturation(double cover) {
+    if (cover <= 0.) {
+        return {-1.f, 0.f};
+    }
+    // Fit the areal cover of the procedural layer in log odds.
+    double c = std::clamp(cover, .001, .999);
+    double x = std::log(c / (1. - c));
+    float offset = float(.7 * (x * (.109 - .0048 * x) - .051));
+    // Condensing after interpolation loses water in sparse columns.
+    // These UNORM increments preserve integrated mass versus direct
+    // evaluation of the unfiltered procedural profile.
+    double extra = x * (.082 * x - .591) + 1.863;
+    return {offset, float(extra / 255.)};
+}
+
 void Clouds::fill(VkCommandBuffer cmd, double cover, Frame *timer) {
     amount = cover;
     last = {};
-    // Quantile fit of this deterministic field. Convert requested areal
-    // cover to an offset of the condensation threshold once per change.
-    double c = std::clamp(cover, .001, .999);
-    double x = std::log(c / (1. - c));
-    float bias = cover > 0. ? float(.7 * (x * (.109 - .0048 * x) - .051)) : -1.f;
+    auto bias = saturation(cover);
     body.transition(cmd, storeOnly);
-    shape.bind(cmd, 0, &bias);
+    shape.bind(cmd, 0, bias.data());
     vkCmdDispatch(cmd, width / 8, width / 4, 1);
     measure(timer, "condensate");
     constexpr Use edit{storeOnly.layout, storeOnly.stage,

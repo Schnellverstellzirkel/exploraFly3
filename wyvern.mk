@@ -35,3 +35,17 @@ $(BUILD)/naval: $(BUILD)/tests/naval.o $(BUILD)/engine/lettering.o $$(GPU) | $(B
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(BUILD)/rearview: $(BUILD)/tests/rearview.o
 	$(CXX) $(LDFLAGS) $^ -o $@
+EXTRA_PLANE_SHADERS += $(addprefix $(BUILD)/shaders/,rearview.vert.spv rigging.frag.spv)
+check: $(BUILD)/rearview.ok $(BUILD)/fillet.ok
+$(BUILD)/fillet: $(BUILD)/tests/fillet.o $(BUILD)/engine/hinges.o $(BUILD)/engine/foil.o $(BUILD)/engine/tail.o $(BUILD)/engine/loft.o
+	$(CXX) $(LDFLAGS) $^ -o $@
+$(BUILD)/rear-probe: $(BUILD)/tests/rear-probe.o $$(GPU) | $(BUILD)/shaders/rear-probe.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+check: $(BUILD)/rearcrop.ok
+$(BUILD)/rearcrop: $(BUILD)/tests/rearcrop.o
+	$(CXX) $(LDFLAGS) $^ -o $@
+check: $(BUILD)/sweep.ok
+$(BUILD)/sweep: $(BUILD)/tests/sweep.o $$(PLANE)
+	$(CXX) $(LDFLAGS) $^ -o $@
+$(BUILD)/sweep-probe: $(BUILD)/tests/sweep-probe.o $$(PLANE) $$(GPU) | $(BUILD)/shaders/sweep-probe.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

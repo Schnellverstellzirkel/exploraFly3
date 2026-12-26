@@ -24,6 +24,7 @@ struct Weather {
     V3 offset{};              // initial horizontal displacement, m
     double base = 2280.;      // lower boundary above sea level, m
     double cover = .4;        // fraction of cloudy ground columns
+    double ice = 0.;          // upper ice-cloud area fraction
     F4 phase(Point eye, double seconds) const;
     void lighting(const Sky &sky, V3 towardSun, F4 &beam, F4 &diffuse) const;
 };
@@ -42,6 +43,7 @@ struct Clouds {
                               Image &mainView, Image &reflection);
     void createViews(const Gpu &gpu, Binding scene, VkExtent2D size, VkExtent2D reflected);
     bool draw(VkCommandBuffer cmd, uint32_t frame, double cover);
+    static std::array<float, 2> saturation(double cover);
     void fill(VkCommandBuffer cmd, double cover, Frame *timer = nullptr);
     bool update(VkCommandBuffer cmd, V3 towardSun, double cover);
 

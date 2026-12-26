@@ -314,13 +314,13 @@ inline Albedo guided(const Fields &field, std::span<const Albedo> model, const C
     return {parent.mass, prediction};
 }
 
-inline std::vector<Albedo> predict(const Fields &field) {
-    const auto model = fit(field);
+inline std::vector<Albedo> predict(const Fields &field, int held = -1, int block = 3) {
+    const auto model = fit(field, held, false, block);
     std::vector<Albedo> ground(field.cores.size());
     for (size_t i = 0; i < ground.size(); ++i) {
         const auto &c = field.cores[i];
         if (c.group >= 0 && model[c.group].mass >= 2.) {
-            ground[i] = guided(field, model, c);
+            ground[i] = guided(field, model, c, held, block);
         }
     }
     return ground;

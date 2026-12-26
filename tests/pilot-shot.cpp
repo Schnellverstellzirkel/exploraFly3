@@ -1,5 +1,6 @@
 #include "renderer.hpp"
 #include "flight.hpp"
+#include "eyewear.hpp"
 #include "png.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -12,39 +13,59 @@ struct View {
     const char *name;
     V3 origin, target;
     double fov;
-    bool cockpit{};
+    bool cockpit{}, rig{};
 };
 
-constexpr View views[]{{"front", {0, .227, 1.52}, {0, -.238, 1.502}, 47},
-                       {"side", {-.340, -.234, 1.52}, {0, -.234, 1.495}, 62},
-                       {"gear", {-.317, .141, 1.395}, {0, -.188, 1.337}, 80},
-                       {"profile", {-.676, .157, 1.496}, {0, -.190, 1.413}, 44},
-                       {"visor", {.223, .139, 1.543}, {0, -.189, 1.518}, 36},
-                       {"mask", {.213, .093, 1.454}, {0, -.143, 1.423}, 29},
-                       {"filter", {-.199, .067, 1.438}, {-.024, -.114, 1.438}, 34},
-                       {"strap", {-.048, .249, 1.18}, {-.075, -.130, 1.184}, 52},
-                       {"hands", wyvern::eye, {0, .142, 1.005}, 63, true},
-                       {"pouch", {-.048, -.101, 1.27}, {-.125, .088, .952}, 46, true},
-                       {"glasses", wyvern::eye+V3{-.069,.021,.019}, {-.292, .056,1.002},53,true},
-                       {"stick", wyvern::eye, {0, .145, 1.097}, 24, true},
-                       {"power", wyvern::eye, {-.292, .056, 1.002}, 25, true},
-                       {"lap", wyvern::eye, {0, -.004, .923}, 62, true},
-                       {"boots", {0, .186, .781}, {0, .513, .402}, 75, true},
-                       {"port", wyvern::portCamera, {0, -.238, 1.327}, 8},
-                       {"chase", {-.38, 1.86, 1.962}, {0, -.152, 1.354}, 28},
-                       {"rear", {-.68, -1.31, 1.854}, {0, -.152, 1.354}, 45}};
+constexpr View views[]{
+    {"front", {0, .227, 1.52}, {0, -.238, 1.502}, 47},
+    {"side", {-.340, -.234, 1.52}, {0, -.234, 1.495}, 62},
+    {"gear", {-.317, .141, 1.395}, {0, -.188, 1.337}, 80},
+    {"profile", {-.676, .157, 1.496}, {0, -.190, 1.413}, 44},
+    {"visor", {.223, .139, 1.543}, {0, -.189, 1.518}, 36},
+    {"mask", {.213, .093, 1.454}, {0, -.143, 1.423}, 29},
+    {"filter", {-.199, .067, 1.438}, {-.024, -.114, 1.438}, 34},
+    {"tub", {3, -49, 0}, {}, 48, true, true},
+    {"jeans", {-13, -63, 0}, {}, 21, true, true},
+    {"cloth", {-13, -63, 0}, {}, 7, true, true},
+    {"zoom", {-13, -63, 0}, {}, 4, true, true},
+    {"weave", {-13, -63, 0}, {}, .56251, true, true},
+    {"buckle", {-10, -68, 0}, {}, 12, true, true},
+    {"tape", {65, -62, 0}, {}, 8, true, true},
+    {"wide", {3, -49, 0}, {}, 93.38, true, true},
+    {"lip", {-10, -59, 0}, {}, 8, true, true},
+    {"thread", {-10, -60, 0}, {}, 4, true, true},
+    {"shin", {-13, -57, 0}, {}, 23, true, true},
+    {"fold", {-.147, -.104, 1.154}, {-.147, .098, .938}, 38, true},
+    {"lit", {-.122, .089, 1.21}, {-.145, .085, .94}, 37, true},
+    {"pencil", {.141, .105, 1.18}, {.180, .078, .93}, 46, true},
+    {"knee", {-11, -55, 0}, {}, 14, true, true},
+    {"sling", {66, -63.5, 0}, {}, 65, true, true},
+    {"optic", {-51, -59, 0}, {}, 45, true, true},
+    {"back", {-121, -47, 0}, {}, 49, true, true},
+    {"vest", {48, -74, 0}, {}, 25, true, true},
+    {"strap", {-.048, .249, 1.18}, {-.075, -.130, 1.184}, 52},
+    {"hands", wyvern::eye, {0, .142, 1.005}, 63, true},
+    {"pouch", {-.048, -.101, 1.27}, {-.125, .088, .952}, 46, true},
+    {"glasses", wyvern::eye + V3{-.069, .021, .019}, {-.292, .056, 1.002}, 53, true},
+    {"stick", wyvern::eye, {0, .145, 1.097}, 24, true},
+    {"power", wyvern::eye, {-.292, .056, 1.002}, 25, true},
+    {"lap", wyvern::eye, {0, -.004, .923}, 62, true},
+    {"boots", {0, .186, .781}, {0, .513, .402}, 75, true},
+    {"port", wyvern::portCamera, {0, -.238, 1.327}, 8},
+    {"chase", {-.38, 1.86, 1.962}, {0, -.152, 1.354}, 28},
+    {"rear", {-.68, -1.31, 1.854}, {0, -.152, 1.354}, 45}};
 } // namespace
 
 int main(int argc, char **argv) try {
     if (argc < 3) {
         throw std::runtime_error("pilot-shot OUTPUT_PREFIX VIEW... [options through "
-                                 "PILOT_{ROLL,PITCH,YAW,POWER,BANK,SUN}]");
+                                 "PILOT_{ROLL,PITCH,YAW,POWER,BANK,SUN,WIDTH,HEIGHT}]");
     }
     auto number = [](const char *name, double fallback = 0.) {
         auto *s = std::getenv(name);
         return s ? std::atof(s) : fallback;
     };
-    VkExtent2D size{768, 768};
+    VkExtent2D size{uint32_t(number("PILOT_WIDTH", 768)), uint32_t(number("PILOT_HEIGHT", 768))};
     Gpu gpu;
     gpu.open();
     Terrain field;
@@ -68,11 +89,15 @@ int main(int argc, char **argv) try {
         }
         Scene scene;
         scene.temporal = false;
-        scene.light.sun = orientation(rad(number("PILOT_SUN", -32)), rad(43)).forward;
+        scene.light.sun = orientation(rad(number("PILOT_SUN", -32)), rad(number("PILOT_ELEVATION",43))).forward;
         scene.aircraft = airView(a, view->cockpit);
         auto f = unit(view->target - view->origin);
         auto look = a.pose * attitude(std::atan2(f.x, f.y), std::asin(f.z));
         scene.camera = {a.location + a.pose * view->origin, look.axes(), rad(view->fov), .011};
+        if (view->rig) {
+            scene.camera = eyewear::view(scene.aircraft, rad(view->fov), rad(view->origin.x),
+                                         rad(view->origin.y + 6.5));
+        }
         auto cmd = gpu.begin();
         renderer.record(cmd, 0, field, scene);
         renderer.final.readback(cmd, copy);

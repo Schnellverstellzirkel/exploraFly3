@@ -2,6 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "metal.glsl"
 #include "rotorview.glsl"
+#ifdef ROTOR_MASK
+#include "../research/rotorview/response.glsl"
+#endif
 
 layout(depth_less) out float gl_FragDepth;
 
@@ -30,33 +33,85 @@ vec3 propNormal(vec3 p,vec3 ray,float hand,float time) {
     float dt=-residual*velocity/min(-.045,dot(n,ray));
     return surfaceNormal(p+ray*clamp(dt,-.09,.09),ray,hand,angle);
 }
-vec3 propRadiance(vec3 p,vec3 ray,float hand,float tip,float time) {
-    vec3 n=bodyAxes()*propNormal(p,ray,hand,time);
+// The shadow map samples a different shutter instant at every texel.
+// For a sun-facing surface of a convex foil, the instantaneous blade
+// cannot shadow itself. Test beyond its own swept sector along the same
+// light ray. The opposite row, adjacent blades and spinner still cast.
+float bladeExit(vec3 p,float hand) {
+    vec3 d=transpose(bodyAxes())*sun.xyz;
+    float halfSpan=(halfDepth-p.y*sign(d.y))/max(.000001,abs(d.y));
+    float a=dot(d.xz,d.xz);
+    float b=dot(p.xz,d.xz);
+    float c=dot(p.xz,p.xz);
+    float edge=(sqrt(max(0.,b*b+a*(propEdge*propEdge-c)))-b)/max(.0000001,a);
+    float crossShaft=abs(p.x*d.z-p.z*d.x);
+    float sector=c/max(.000001,crossShaft-b);
+    float limit=min(halfSpan,min(sector,a>.0000001?edge:halfSpan));
+    if(b<0.&&sqrt(c)-limit*sqrt(a)<.52)limit=beforeSpinner(p,d,hand,limit);
+    return max(0.,limit);
+}
+// A tile stores the near and far normal over a blade's projected chord.
+// Interpolate in radius and chord in hardware, then between two slopes.
+vec4 faceAt(float r,float b,float u){
+    vec2 dims=vec2(textureSize(sections,0));
+    vec2 pos=.5+vec2(clamp((dims.x-1.)*r/(2.*rotorTiles),0.,rotorFaceWidth-1.),
+                     rotorFaceStart+clamp(u*rotorFaceHeight-.5,0.,rotorFaceHeight-1.));
+    float j=clamp(.5+.25*b,0.,1.)*(rotorSlopes-1.);
+    int a=min(int(j),rotorSlopes-2),c=a+1;
+    vec2 tile=vec2(rotorFaceWidth,rotorFaceHeight);
+    vec2 ua=pos+vec2(a%rotorTiles,a/rotorTiles)*tile;
+    vec2 ub=pos+vec2(c%rotorTiles,c/rotorTiles)*tile;
+    return mix(textureLod(sections,ua/dims,0.),textureLod(sections,ub/dims,0.),j-float(a));
+}
+vec3 fieldNormal(vec3 p,vec3 ray,float hand,float time,float u) {
     float r=length(p.xz);
+    if(abs(ray.y)<.46||r<.505)return propNormal(p,ray,hand,time);
+    vec2 radial=p.xz/r;
+    vec2 tangent=vec2(radial.y,-radial.x)*hand;
+    float b=dot(tangent,ray.xz)/ray.y;
+    vec4 projected=faceAt(r,b,u);
+    vec2 n=ray.y>0.?projected.xy:projected.zw;
+    float axial=-sign(ray.y)*sqrt(max(0.,1.-dot(n,n)));
+    vec2 local=mat2(1.,-b,b,1.)*vec2(n.x,axial)*inversesqrt(1.+b*b);
+    vec2 sides=tangent*local.x+radial*n.y;
+    return vec3(sides.x,local.y,sides.y);
+}
+
+// Gauss-Legendre on the visible chord. Cloud and terrain irradiance, the
+// shadow receiver and paint coverage are shared by the two normal samples.
+vec3 enamelReflection(vec3 n,vec3 v,vec3 f0,float rough) {
+    float nv=clamp(dot(n,v),.001,1.);
+    return environment(reflect(-v,n),rough)*mix(f0,vec3(1.-rough),pow5(1.-nv));
+}
+vec3 propRadiance(vec3 p,vec3 ray,float hand,float tip,vec3 a,vec3 b) {
+    vec3 n=bodyAxes()*a,m=bodyAxes()*b;
     vec3 v=-bodyAxes()*ray;
     vec3 hit=bodyAxes()*(p+vec3(0.,hubY(hand),0.))+craft.origin.xyz;
     vec3 base=mix(vec3(.012,.014,.016),vec3(.84,.49,.032),tip);
     float rough=.43;
-    if(r<.487){base=vec3(.007,.009,.011);rough=.63;}
+    if(length(p.xz)<.487){base=vec3(.007,.009,.011);rough=.63;}
     vec3 f0=vec3(.042);
-    float nv=clamp(dot(n,v),.001,1.),nl=max(0.,dot(n,sun.xyz));
+    float ns=max(0.,dot(n,sun.xyz)),ms=max(0.,dot(m,sun.xyz));
     vec3 diffuse=base*.96;
     float altitude=grid.eye.z+hit.z;
     vec3 skyIrradiance=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,
-        cloudAmbient(hit.xy,altitude),.5+.5*n.z);
-    float vis=cloudLight(hit.xy,altitude)*airLight(occlusion,gridPoint(grid,hit.xy),altitude)*
-              planeShade(aircraftMap,hit,n);
-    vec3 beam=direct.rgb*(vis*nl)*(diffuse/pi+specular(n,v,f0,rough));
-    vec3 shine=environment(reflect(-v,n),rough)*mix(f0,vec3(1.-rough),pow5(1.-nv));
+        cloudAmbient(hit.xy,altitude),.5+.25*(n.z+m.z));
+    vec3 beam=vec3(0.);
+    if(ns+ms>0.) {
+        float vis=cloudLight(hit.xy,altitude)*airLight(occlusion,gridPoint(grid,hit.xy),altitude)*
+                  aircraftSunPoint(aircraftMap,hit+sun.xyz*bladeExit(p,hand),sun.xyz);
+        beam=direct.rgb*(.5*vis)*((ns+ms)*diffuse/pi+ns*specular(n,v,f0,rough)+ms*specular(m,v,f0,rough));
+    }
+    vec3 shine=.5*(enamelReflection(n,v,f0,rough)+enamelReflection(m,v,f0,rough));
     return beam+skyIrradiance*diffuse+shine;
 }
 
-// Rotated grid over a pixel. Only subpixel blades and thin grazing
-// projections need spatial samples in addition to the angular filter.
+// A rotated quartet samples the thin grazing projection. For small
+// distant blades use equal cells, each with a matching angular filter.
 vec2 subpixel(int i,int count) {
     if(count==1)return vec2(0.);
     if(count==4)return (vec2(i,(2*i+1-i/2)%4)+.5)*.25-.5;
-    return (vec2(i,(8+5*i)%16)+.5)*.0625-.5;
+    return (vec2(i&3,i>>2)+.5)*.25-.5;
 }
 
 // Accumulate the angle band visible up to a point on the chord. Measure
@@ -114,6 +169,7 @@ void main(){
     float travel=max(.00001,shutterAngle());
     float covered=0.,open=0.,depth=0.,tip=0.,time=0.;
     vec3 position=vec3(0.);
+    vec2 chordUv=vec2(0.),offset=vec2(0.);
     bool farRow=abs(material)==2;
     for(int i=0;i<count;i++){
         vec2 shift=subpixel(i,count);
@@ -124,22 +180,27 @@ void main(){
         float oblique=length(d.xz)/max(.25,abs(d.y));
         float slope=dot(p.xz,vec2(-d.z,d.x))/(r*max(.25,abs(d.y)));
         float footprint=max(.00001,stepSize*sqrt(1.+slope*slope)/r);
-        Trace h=sweepBlade(p,d,hand,travel+footprint,first);
+        Trace h=sweepBlade(p,d,hand,travel+footprint,first,count>=16);
         float alpha=exposed(h.angle,travel,footprint);
         float front=0.;
+        vec2 nearBand=vec2(0.);
         if(farRow&&(alpha>0.||count>1)){
             vec3 other=p+vec3(0.,hubY(hand)-hubY(-hand),0.);
-            Trace nearTrace=sweepBlade(other,d,-hand,travel+footprint,-range);
+            Trace nearTrace=sweepBlade(other,d,-hand,travel+footprint,-range,count>=16);
             front=exposed(nearTrace.angle,travel,footprint);
             if(front>0.){
                 float both=overlap(h.angle,nearTrace.angle,length(vec2(travel,footprint)));
                 alpha=clamp(alpha-both,0.,1.-front);
+                nearBand=nearTrace.angle;
             }
         }
         open+=1.-front;
         if(alpha<=.00001)continue;
-        vec2 mean=meanHit(h,travel);
+        vec2 sampleUv;
+        vec4 mean=meanHit(h,nearBand,travel,sampleUv);
+        offset+=mean.zw*alpha;
         float t=mean.x;
+        chordUv+=alpha*sampleUv;
         time+=alpha*mean.y;
         position+=alpha*(p+d*t);
         float spread=stepSize*sqrt(max(1.,1.+oblique*oblique-slope*slope));
@@ -151,14 +212,20 @@ void main(){
     depth/=covered;
     tip/=covered;
     time/=covered;
+    chordUv/=covered;
     float alpha=min(1.,covered/max(.00001,open));
     vec3 q=position/covered;
     float z=1./gl_FragCoord.w+depth*dot(bodyAxes()*v,lens.forward.xyz);
     gl_FragDepth=min(gl_FragCoord.z,lens.forward.w/max(.0001,z));
+    const float gauss=.57735026919;
+    vec2 spread=offset*(gauss/covered);
+    vec3 a=fieldNormal(q-v*spread.x,v,hand,time-spread.y,chordUv.x-gauss*chordUv.y);
+    vec3 b=fieldNormal(q+v*spread.x,v,hand,time+spread.y,chordUv.x+gauss*chordUv.y);
 #ifdef ROTOR_MASK
     color=vec4(hand>0.?1.:0.,hand<0.?1.:0.,tip,alpha);
-    if(craft.controls.w>0.)color.rgb=propNormal(q,v,hand,time)*.5+.5;
+    if(craft.controls.w>0.)color.rgb=.5+.25*(a+b);
+    if(craft.controls.w>1.5)color.rgb=.5*(bladeResponse(a,-v,sun.xyz)+bladeResponse(b,-v,sun.xyz));
 #else
-    color=vec4(propRadiance(q,v,hand,tip,time),alpha);
+    color=vec4(propRadiance(q,v,hand,tip,a,b),alpha);
 #endif
 }

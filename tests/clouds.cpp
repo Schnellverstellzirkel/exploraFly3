@@ -100,7 +100,8 @@ int main() try {
                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     Pass compare;
     compare.compute(gpu, "cloudprobe.comp",
-                    {texture(c.body, gpu.repeat), texture(c.shade, gpu.repeat), output(probe)},
+                    {texture(c.body, gpu.repeat), texture(c.shade, gpu.repeat), output(probe),
+                     texture(c.eddies, gpu.repeat)},
                     4 * sizeof(F4));
     Buffer raw;
     raw.create(gpu, resolution * resolution * 8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);

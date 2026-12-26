@@ -10,7 +10,7 @@ This study targets the later 813 Squadron appearance of 272, VZ749. The code cre
 * [A.P. 1275B Vol. 1 Section 10 Chapter 8](https://scottbouch.com/mcfs/lightningt5t55/docs/ap1275b-vol1-sect10-chap8-al6-apr57-magnetic-compasses-e2-types.pdf) describes the E2 family. [A surviving instrument](https://mullardantiques.co.uk/products/type-aircraft-e2a-air-ministry-raf-emergency-compass-6b-2754-in-its-transit-case) measures approximately 44 mm across × 50 mm high. The shelf meets the base of the cockpit module's instrument at (0.183, 0.319, 1.543) m. Cockpit wall controls belong to the cockpit module.
 * [Wyvern pilot Bob Edward's account in Fleet Air Arm Boys, vol. 2](https://dokumen.pub/fleet-air-arm-boys-volume-two-volume-two-strike-anti-submarine-early-warning-and-support-aircraft-since-1945-true-tales-from-royal-navy-men-and-women-air-and-ground-crew-2-9781911667179-1911667173.html) mentions a mirror. Its exact position and curvature are estimates. The convex face looks past the pilot's left side.
 
-* [The July 1953 photographs, A.P. 4272C-P.N. Part VI, figures 1 and 3](https://scottbouch.com/rtfm/uk/sequential/ap/4272/c/pn/ed1/ap4272c-pn-ed1-p6.pdf) guide the cable, rollers and warning plates inside the guide. The cockpit module owns the controls and legends. The canopy assembly supplies the supporting sheet, hinged clips, rollers, hand recess and external release.
+* [The July 1953 photographs, A.P. 4272C-P.N. Part VI, figures 1 and 3](https://scottbouch.com/rtfm/uk/sequential/ap/4272/c/pn/ed1/ap4272c-pn-ed1-p6.pdf) guide the cable, rollers and warning plates inside the guide. The cockpit module owns the controls and legends. The canopy assembly supplies the supporting sheet, paired-screw clips, rollers, hand recess and external release.
 
 ## How high is the sliding hood?
 
@@ -76,6 +76,32 @@ The convex mirror is a 310 mm radius spherical segment in a rounded housing. [Sp
 
 The byte counts include 48 bytes per vertex and three 32-bit indices per triangle. They represent logical buffer payload, independent of allocator padding, transient upload staging or cache behaviour. Glazing alone fell from 4,352 to 2,032 indexed triangles. The full assembly passed tests for unit normals, winding, finite extents, zero degenerate triangles, 40 coincident seal edges, 84 quarter-window boundary samples and 63 of 63 clear central rays through the new frame. All three standard camera mount checks also passed. The release and wiper remain static, and the hood is in its closed in-flight position.
 
+## Measured cost
+
+The offscreen Vulkan test ran on a GeForce RTX 4060 Laptop GPU. Each row represents 40 warm-up frames and 200 measured frames. The camera, airframe and light are held fixed while the propellers move. Both variants use the same shaders. The benchmark changes the geometry alone. Columns give the median, p95 and p99 in milliseconds. The last column sums the two timestamps on each frame before taking percentiles. It excludes unrelated renderer stages.
+
+| View and order | Hull shadow | Wyvern draw | Paired total |
+|---|---:|---:|---:|
+| Inside 1920 × 1080, initial | .0711 / .0885 / .1387 | .4372 / .5417 / .7188 | .5078 / .6241 / .8064 |
+| Inside, fitted | .0718 / .0888 / .0923 | .4495 / .5079 / .8018 | .5208 / .5863 / .8726 |
+| Inside, fitted | .0622 / .1871 / 1.8301 | .4280 / .4813 / 2.3337 | .4926 / .9511 / 2.3965 |
+| Inside, initial | .0620 / .0647 / .1096 | .4280 / .4618 / .4772 | .4909 / .5305 / .5686 |
+| Pilot 800 × 512, initial | .0578 / .0591 / .0604 | .1475 / .1495 / .1516 | .2053 / .2088 / .2107 |
+| Pilot, fitted | .0586 / .0598 / .0653 | .1485 / .1526 / .2775 | .2072 / .2292 / .3349 |
+| Pilot, fitted | .0589 / .0605 / .0642 | .1476 / .1516 / .3420 | .2069 / .2121 / .7107 |
+| Pilot, initial | .0580 / .0596 / .0600 | .1475 / .1526 / .3645 | .2054 / .2114 / .4234 |
+
+The change in the average of the two run medians was +7.35 µs inside and +1.70 µs in the pilot close-up. The 1080p median varied more than the estimated overhead between repeated runs. One fitted run reached 2.40 ms at p99. The shared workstation and variable tails limit attribution. This experiment provides no full-frame performance guarantee.
+
+On the Ryzen 7 7840HS, pinned to logical CPU 14, the trimmed hood took 114 / 125 / 146 µs at median / p95 / p99 to construct. The full 48 × 24 rectangular patch took 502 / 664 / 978 µs under the same conditions. The timers cover 128 batches of eight builds with output capacity already reserved. These are construction costs paid at load.
+
+## Follow-up experiments
+
+Two candidates were tested privately after the release freeze.
+
+1. The release geometry can admit a thin bright line just above the mirror. Translating the rubber seal parallel to the aircraft axis leaves it too low on a rising roof. The experiment evaluates the elliptical hood 32 mm farther aft at each station and increases the rubber half-section to 15 × 11 mm. The independent ray test samples 54 gaps between mesh stations, 15 points per chord and five eye positions. The release missed 48 of 4,050 rays. The curved seal missed zero with the same triangle count. The `framing-seal` diagnostic reports the two constructions and the installed geometry separately.
+2. The two sides of the metal skirt have the same section and the inner sheet is a constant lateral offset. Sharing the derivative across four faces and using the direct planar channel normal avoids redundant loft queries. A side-by-side build compared indices and all packed attributes. No element differed. Two runs of opaque construction gave medians 253.85 and 253.76 µs with the release implementation and 145.15 and 146.29 µs in the candidate. The corresponding p95s were 302.23 and 269.26 µs versus 154.29 and 157.85 µs. The corresponding p99s were 643.49 and 417.84 µs versus 491.36 and 198.15 µs.
+
 ## Reproduction
 
 From the repository root, build the additional test programs with the project toolchain. On a shared machine use the project's reserved CPU and GPU queues.
@@ -84,11 +110,12 @@ From the repository root, build the additional test programs with the project to
 lab=research/framing
 d=build-framing
 make -s -j2 -f Makefile -f "$lab/lab.mk" -f research/fuselagefit/lab.mk BUILD="$d" \
-    "$d/framing" "$d/framing-window" "$d/framing-register" "$d/mounts" "$d/wyvern" \
+    "$d/framing" "$d/framing-window" "$d/framing-register" "$d/framing-seal" "$d/mounts" "$d/wyvern" \
     "$d/framing-before" "$d/framing-after" "$d/fuselage-shot"
 "$d/framing" bench
 "$d/framing-window"
 "$d/framing-register" "$lab/cameras"
+"$d/framing-seal"
 "$d/mounts"
 "$d/wyvern"
 tools/validate "$d/fuselage-shot" "$lab/cameras/WN334-side.txt" "$d/wn334.png"
@@ -100,3 +127,5 @@ done
 ```
 
 The optional lab makefile generates the old window assembly and extra timestamp reporting under the chosen build directory, keeping the production files intact. The survey render uses the ordinary aircraft, lens and terrain. Lighting, markings, aircraft configuration, colour processing and the background are unconstrained in the photographic comparison. Terrain is adapted from [© Kartverket under CC BY 4.0](../../assets/SOURCES.md).
+
+The registered WN334, VZ749 and VZ796 captures passed Vulkan validation. The maximum difference between the game lens and the frozen camera equations was below 0.00006 pixel across projected mesh vertices. Use a consistent build for comparisons. During concurrent development an isolated preview combined stale object files with a changed terrain layout and crashed on load. Another preview used a shader with a newer binding layout. Rebuilding the dependent objects and freezing each executable with its matching shaders resolved both issues. Failed runs are excluded from the timing table.

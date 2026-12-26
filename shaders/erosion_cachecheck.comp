@@ -1,0 +1,27 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "erosion_cache.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2DArray sliding;
+layout(binding=1) uniform sampler2DArray rebuilt;
+layout(binding=2,std430) writeonly buffer Output { uvec4 results[]; };
+layout(push_constant) uniform Source { GridFrame grid; vec4 centre; };
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    int side=textureSize(sliding,0).x;
+    uint diff=0u;
+    for(int i=0;i<2;i++) {
+        ivec3 p=ivec3(pixel,i);
+        diff|=packUnorm4x8(texelFetch(sliding,p,0))^packUnorm4x8(texelFetch(rebuilt,p,0));
+    }
+    // Samples within 15 m of a persistent world point. The dyadic pitch
+    // deliberately covers both texel centres and interpolated positions.
+    vec2 local=(centre.xy-grid.anchor.xy)+(vec2(pixel)-.5*side)*(1./128.);
+    vec2 a=erosionRing(sliding,grid,local,0,float(side));
+    vec2 b=erosionRing(sliding,grid,local,1,float(side));
+    vec2 c=erosionRing(sliding,grid,local,2,float(side));
+    vec2 d=erosionRing(sliding,grid,local,3,float(side));
+    results[side*pixel.y+pixel.x]=uvec4(diff,packUnorm4x8(vec4(a,b)),packUnorm4x8(vec4(c,d)),
+                                       packUnorm4x8(texelFetch(sliding,ivec3(pixel,0),0)));
+}

@@ -43,17 +43,18 @@ void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame) {
     vkCmdPipelineBarrier2(cmd, &d);
     gpu.finish(cmd);
     auto words = static_cast<uint32_t *>(dst.ptr);
-    if (words[1] > shore::maxInstances || words[1] != words[6]) {
+    if (words[6] > shore::maxInstances || words[1] + words[10] != words[6]) {
         throw std::runtime_error("bad indirect");
     }
     unsigned sizes[5]{};
     for (unsigned i = 0; i < words[1]; ++i) {
         float width;
-        memcpy(&width, &words[15 + i * 8], 4);
+        memcpy(&width, &words[19 + i * 8], 4);
         ++sizes[width < .2f ? 0 : width < .4f ? 1 : width < .8f ? 2 : width < 1.6f ? 3 : 4];
     }
-    printf("%u groups %u instances. Final widths <.2 %u, <.4 %u, <.8 %u, <1.6 %u, larger %u\n",
-           groups, words[1], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);
+    printf(
+        "%u groups %u stones %u shrubs. Final widths <.2 %u, <.4 %u, <.8 %u, <1.6 %u, larger %u\n",
+        groups, words[1], words[10], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);
 }
 
 void save(const Gpu &gpu, Renderer &r, const char *prefix, const char *suffix) {
@@ -109,7 +110,8 @@ int main(int argc, char **argv) try {
     const auto &shore = renderer.shore;
     renderer.create(gpu, field, v.extent);
     printf("AGL %.3f m. Resident requested %lu bytes.\n", camera.eye.z - field.ground(camera.eye),
-           shore.stream.size + shore.groups.size + shore.geometry.size);
+           shore.stream.size + shore.groups.size + shore.geometry.size + shore.twigs.size +
+               shore.canopy.extent.width * shore.canopy.extent.height);
     Camera base = camera;
     for (int enabled : {0, 1}) {
         labEnabled = enabled;

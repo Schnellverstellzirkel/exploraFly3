@@ -8,9 +8,18 @@ from response import srgb, response, grey
 
 weights = np.array([.2126,.7152,.0722])
 areas = json.loads(Path('research/matching/areas.json').read_text())
+survey_size = len(areas)
 areas.extend([['Pasture A','olden',323,682,55,30], ['Pasture B','olden',296,624,34,15]])
 areas.extend([['Clear sky','bank',598,163,70,50], ['Overhead cloud','bank',17,280,109,144],
               ['Clouds and blue sky','bank',241,446,216,133]])
+names = {'olden':'1000154371.jpg','vatn':'1000154367.jpg',
+         'bank':'1000154368.jpg','tafjord':'1000154368.jpg'}
+
+
+def compression(base):
+    rows = Path(base+'.log').read_text().splitlines()
+    last = next(row for row in reversed(rows) if row.startswith('frame '))
+    return float(last.split()[-1]) if 'compression' in last else 0
 
 
 def input_data(base):
@@ -25,6 +34,8 @@ def input_data(base):
             meta[bits[0]] = np.array(bits[1:4],dtype=float)
         if bits[0] == 'frame':
             gain = float(bits[3])
+    if len(meta) != 3:
+        raise ValueError(f'Incomplete photometry output for {base}')
     raw = np.memmap(base+'.f32', np.float32, 'r', shape=(h,w,4))
     incident = np.pi*meta['ambient']+meta['direct']*max(0,meta['sun'][2])
     return raw[...,:3], gain, incident/(incident@weights)

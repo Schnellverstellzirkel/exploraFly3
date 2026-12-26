@@ -1,6 +1,8 @@
 #include "views.hpp"
 #include "scene.hpp"
 #include "png.hpp"
+#include "flight.hpp"
+#include "mount.hpp"
 #include <array>
 #include <charconv>
 #include <cstdio>
@@ -20,9 +22,10 @@ static_assert(sizeof(Sample) == 128);
 struct Probe : Renderer {
     Buffer report, histogram;
     Pass replay, metering;
+    uint32_t step{1};
 
     void attach(const Gpu &gpu, VkExtent2D size) {
-        size_t bytes = sizeof(Sample) * size.width * size.height;
+        size_t bytes = sizeof(Sample) * (size.width / step) * (size.height / step);
         if (bytes > 128ull << 20) {
             throw std::runtime_error("Use the original reference dimensions");
         }
@@ -40,8 +43,9 @@ struct Probe : Renderer {
         // Closer geometry can update depth after the terrain pass. The
         // difference against original HDR is retained to flag those pixels.
         depth.transition(cmd, sampled);
-        replay.bind(cmd, 0);
-        vkCmdDispatch(cmd, (hdr.extent.width + 7) / 8, (hdr.extent.height + 7) / 8, 1);
+        replay.bind(cmd, 0, &step);
+        vkCmdDispatch(cmd, (hdr.extent.width / step + 7) / 8, (hdr.extent.height / step + 7) / 8,
+                      1);
         metering.bind(cmd, 0, &reference);
         vkCmdDispatch(cmd, 1, 1, 1);
         VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -56,6 +60,46 @@ struct Probe : Renderer {
     }
 };
 
+Exposure endpoint(Probe &probe, LightMeter &meter, const SkyFrame &source) {
+    auto bins = static_cast<const LightMeter::Histogram *>(probe.histogram.ptr);
+    if (std::accumulate(bins->begin(), bins->end(), 0u) != 2048u * 1024u) {
+        throw std::runtime_error("Unexpected meter histogram mass");
+    }
+    return meter.advance(source, Sensor{true}, bins, -1.);
+}
+
+void series(const Gpu &gpu, Probe &probe, const Terrain &field, const View &view,
+            const std::string &name, const std::string &base) {
+    std::ifstream input(name);
+    std::ofstream out(base + ".f32", std::ios::binary);
+    auto size = view.extent;
+    std::printf("width %u height %u stride %u\n", size.width, size.height, probe.step);
+    double az, el, cover, offset;
+    size_t i = 0;
+    while (input >> az >> el >> cover >> offset) {
+        auto scene = view.scene;
+        scene.light.sun = orientation(rad(az), rad(el)).forward;
+        scene.weather.cover = cover;
+        scene.weather.offset += scene.weather.wind * offset;
+        auto source = probe.sky.frame(scene.camera, double(size.width) / size.height, scene.light);
+        LightMeter meter;
+        meter.advance(source, Sensor{true}, nullptr, -1.);
+        auto cmd = gpu.begin();
+        probe.record(cmd, 0, field, scene);
+        probe.replayFrame(cmd, float(meter.reference));
+        gpu.finish(cmd);
+        out.write(static_cast<const char *>(probe.report.ptr), std::streamsize(probe.report.size));
+        auto exposure = endpoint(probe, meter, source);
+        std::printf("sample %zu %.7f %.7f %.7f %.7f %.9f %.9f\n", i++, az, el, cover, offset,
+                    exposure.gain, exposure.compression);
+    }
+    out.close();
+    if (!input.eof() || !i || !out) {
+        throw std::runtime_error("Failed to read control table or write series");
+    }
+    std::printf("Terrain adapted from © Kartverket under CC BY 4.0\n");
+}
+
 double number(std::string_view input) {
     double value{};
     auto end = input.data() + input.size();
@@ -69,25 +113,54 @@ double number(std::string_view input) {
 void report(const char *label, F4 v) {
     std::printf("%s %.9g %.9g %.9g %.9g\n", label, v.x, v.y, v.z, v.w);
 }
+
+void seat(Scene &scene, double yaw, double pitch, double bank) {
+    // Keep the landscape comparison camera fixed. Match the body using
+    // the same trim inversion as research/bankview/view.cpp.
+    auto rig = mount(Mount::cockpit);
+    auto pose = attitude(rad(yaw), rad(pitch), rad(bank));
+    auto centre = scene.camera.eye - pose * rig.position;
+    double alpha = 0;
+    for (int i = 0; i < 12; ++i) {
+        Axes path = (pose * spin(east * -alpha)).axes();
+        auto f = path.forward;
+        auto state = launch(centre, std::atan2(f.x, f.y), std::asin(f.z),
+                            std::atan2(-path.right.z, path.up.z));
+        if (norm2((state.pose.inverse() * pose).vector()) < 1.e-20) {
+            scene.aircraft = airView(state, true);
+            scene.camera.nearPlane = rig.nearPlane;
+            return;
+        }
+        alpha = state.alpha;
+    }
+    throw std::runtime_error("Body trim failed");
+}
 } // namespace
 
 int main(int argc, char **argv) try {
     using namespace fly;
     if (argc < 3) {
         throw std::runtime_error("color-probe VIEW OUTBASE [--cover fraction] [--shift seconds] "
-                                 "[--sun azimuth elevation]");
+                                 "[--sun azimuth elevation] [--series camera-table] "
+                                 "[--cockpit heading pitch bank]");
     }
     auto view = reference(argv[1]);
     std::string base = argv[2];
     auto &scene = view.scene;
     scene.temporal = false;
     scene.sensor.automatic = false;
+    std::string table;
     for (int i = 3; i < argc; ++i) {
         std::string_view arg = argv[i];
         if (arg == "--cover" && i + 1 < argc) {
             scene.weather.cover = number(argv[++i]);
         } else if (arg == "--shift" && i + 1 < argc) {
             scene.weather.offset += scene.weather.wind * number(argv[++i]);
+        } else if (arg == "--series" && i + 1 < argc) {
+            table = argv[++i];
+        } else if (arg == "--cockpit" && i + 3 < argc) {
+            seat(scene, number(argv[i + 1]), number(argv[i + 2]), number(argv[i + 3]));
+            i += 3;
         } else if (arg == "--sun" && i + 2 < argc) {
             double az = number(argv[++i]);
             double el = number(argv[++i]);
@@ -100,11 +173,19 @@ int main(int argc, char **argv) try {
     auto size = view.extent;
     Terrain field;
     field.load({&view.map, 1}, 1);
+    if (scene.aircraft.visible) {
+        scene.aircraft.clearance = scene.aircraft.centre.z - field.ground(scene.aircraft.centre);
+    }
     Gpu gpu;
     gpu.open();
     Probe probe;
     probe.create(gpu, field, size);
+    probe.step = table.empty() ? 1 : 4;
     probe.attach(gpu, size);
+    if (!table.empty()) {
+        series(gpu, probe, field, view, table, base);
+        return 0;
+    }
     Buffer copy;
     copy.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     auto source = probe.sky.frame(scene.camera, double(size.width) / size.height, scene.light);
@@ -130,20 +211,30 @@ int main(int argc, char **argv) try {
     if (!out) {
         throw std::runtime_error("Failed to save colour diagnostics");
     }
-    auto bins = static_cast<const LightMeter::Histogram *>(probe.histogram.ptr);
-    if (std::accumulate(bins->begin(), bins->end(), 0u) != 2048u * 1024u) {
-        throw std::runtime_error("Unexpected meter histogram mass");
-    }
     // A held frame lets us evaluate the endpoint of the automatic controller
     // without advancing the cloud phase, lens jitter, sun, waves or pose.
-    auto endpoint = meter.advance(source, automatic, bins, -1.);
-    std::printf("gain %.10g steady %.10g\n", probe.optics.exposure.gain, endpoint.gain);
-    scene.light.exposure = endpoint.gain;
+    auto steady = endpoint(probe, meter, source);
+    std::printf("gain %.10g steady %.10g\n", probe.optics.exposure.gain, steady.gain);
+    std::printf("compression %.10g\n", steady.compression);
+    if (scene.aircraft.visible) {
+        // Keep rotor blur fixed when varying the gain and tone mapping.
+        scene.sensor.shutter = probe.optics.exposure.shutter;
+        std::printf("held-shutter %.10g\n", scene.sensor.shutter);
+    }
+    scene.light.exposure = steady.gain;
     cmd = gpu.begin();
     probe.record(cmd, 1, field, scene);
     probe.final.readback(cmd, copy);
     gpu.finish(cmd);
     savePng((base + "-steady.png").c_str(), size, copy);
+    if (steady.compression > 0) {
+        scene.sensor.compression = steady.compression;
+        cmd = gpu.begin();
+        probe.record(cmd, 0, field, scene);
+        probe.final.readback(cmd, copy);
+        gpu.finish(cmd);
+        savePng((base + "-adaptive.png").c_str(), size, copy);
+    }
     std::printf("Terrain adapted from © Kartverket under CC BY 4.0\n");
 } catch (const std::exception &error) {
 

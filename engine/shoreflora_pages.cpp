@@ -13,6 +13,7 @@ constexpr double maxRange = 550;
 static_assert(block == 160 && regionPages == 320 && pageMetres == 128);
 static_assert(2 * maxRange + 2 * pageMetres < cacheSide * pageMetres);
 static_assert(151 * levels <= maxGroups);
+static_assert(pi * 45.42 * 45.42 * levels < maxInstances);
 
 inline double squared(double x) {
     return x * x;
@@ -45,7 +46,11 @@ PageBounds page(const Terrain &field, const Tiles &tiles, int x, int y, double e
 } // namespace
 
 uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, VkExtent2D size,
-                double density, Parameters &params, std::span<Group, maxGroups> groups) {
+                double density, Parameters &params, std::span<Group, maxGroups> groups,
+                bool *nearby) {
+    if (nearby) {
+        *nearby = false;
+    }
     if (!size.width || !size.height || field.width < gridSide || field.height < gridSide) {
         return 0;
     }
@@ -96,6 +101,9 @@ uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, 
         double dx = std::max(0., std::abs((x + .5) * pageMetres - eye.x) - .5 * pageMetres);
         double dy = std::max(0., std::abs((y + .5) * pageMetres - eye.y) - .5 * pageMetres);
         double nearest = squared(dx) + squared(dy) + squared(dz);
+        if (nearby && nearest <= squared(70.01)) {
+            *nearby = true;
+        }
         for (int level = levels - 1; level >= 0; --level) {
             int span = 4 << level;
             double radius = std::min(reach, span * .05 * scale) + .001;

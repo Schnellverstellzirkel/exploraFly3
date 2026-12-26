@@ -1,0 +1,10 @@
+#version 450
+// Laboratory comparison with a batch of vkCmdCopyBuffer regions.
+layout(local_size_x = 128) in;
+layout(set=0, binding=0, std430) readonly buffer Stage { uvec2 incoming[]; };
+layout(set=0, binding=1, std430) writeonly buffer Trees { uvec2 tree[]; };
+layout(set=0, binding=2, std430) readonly buffer Slots { uint slot[]; };
+void main() {
+    uint dst = slot[gl_WorkGroupID.x] * 128u + gl_LocalInvocationID.x;
+    tree[dst] = incoming[gl_GlobalInvocationID.x];
+}

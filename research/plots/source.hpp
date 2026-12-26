@@ -2,7 +2,7 @@
 #include "../../tools/survey-input.hpp"
 #include <fstream>
 #include "villages_data.hpp"
-#include <map>
+#include <filesystem>
 #include <span>
 
 namespace farm {
@@ -27,9 +27,11 @@ struct Spectrum {
                                    "S2A_32VLP_20180726_1_L2A-"};
         const bool current = date == Date::july26;
         auto read = [&](std::string band, uint16_t Bands::*channel) {
-            std::string path =
-                std::string(current && band != "B02" ? ".cache/sentinel/" : ".cache/plots/") +
-                scene[int(date)] + band + ".tif";
+            std::string name = scene[int(date)] + band + ".tif";
+            std::string path = ".cache/plots/" + name;
+            if (!std::filesystem::exists(path)) {
+                path = ".cache/sentinel/" + name;
+            }
             int x0 = (source::lidarX - 300000) / 10;
             int y1 = (6900000 - source::lidarY) / 10;
             source::tile<uint16_t>(path, 10980, 1024, x0, y1 - side, x0 + side, y1,

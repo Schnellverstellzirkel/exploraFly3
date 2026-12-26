@@ -21,7 +21,32 @@ struct Strip {
     double x, side, hinge;
     bool upright;
 
-    V3 point(double y, double z) const { return upright ? V3{z, y, x} : V3{side * x, y, z}; }
+    double fillet{};
+
+    // Blend the root extension into both skins of the fixed panel.
+    // Keeping one surface avoids the intersecting cast-shadow layers
+    // of an overlaid fairing. Leave the leading 30% unchanged.
+    V3 point(double y, double z) const {
+        if (fillet > 0.) {
+            double q = std::max(0., ((section.leading - y) / section.chord() - .3) / .7);
+            double extension = fillet * q * q;
+            y -= extension;
+            z += .19 * extension;
+        }
+        return upright ? V3{z, y, x} : V3{side * x, y, z};
+    }
+
+    static double flare(double x) {
+        if (x >= 1.175) {
+            return 0.;
+        }
+        // Continue tangent to the root under the fuselage
+        // with zero span derivative at the centreline.
+        if (x < .375) {
+            x = .25 + x * x * x / (3. * .375 * .375);
+        }
+        return 1.4 * std::pow((1.175 - x) / .8, 2.4);
+    }
 
     // Sample at an exact material station. The sign spans the thickness.
     double height(double y, double sign) const {
@@ -74,16 +99,19 @@ struct Panel {
                 // Land on the centre-panel loft stations and place an
                 // exact row under the two hinge pins at the wing fold.
                 double index = v * spans;
-                if (index < 5.) {
+                if (index < 2.) {
                     return .17 * index;
                 }
-                if (index < 8.) {
-                    return .85 + .15 * (index - 5.);
+                if (index < 9.) {
+                    return std::lerp(.34, .85, (index - 2.) / 7.);
                 }
                 if (index < 15.) {
-                    return std::lerp(1.30, 2.65, (index - 8.) / 7.);
+                    return .85 + .075 * (index - 9.);
                 }
-                return std::lerp(2.65, z, index - 15.);
+                if (index < 22.) {
+                    return std::lerp(1.30, 2.65, (index - 15.) / 7.);
+                }
+                return std::lerp(2.65, z, index - 22.);
             }
             return std::lerp(a, z, tip ? v * (2. - v) : v);
         };
@@ -95,7 +123,7 @@ struct Panel {
             auto s = sample(skin, x);
             double hinge = line ? line->position(x) + (moving ? -.5 : .5) * gap
                                 : s.leading - s.chord() * std::lerp(f0, f1, v);
-            return Strip{s, x, side, hinge, skin == fin};
+            return Strip{s, x, side, hinge, skin == fin, skin == wing ? Strip::flare(x) : 0.};
         };
 
         // One differentiable patch around the nose. A quadratic
@@ -208,7 +236,7 @@ void mainPanel(Builder &b, double side) {
     double b1 = wingPanel.cut(brakeLower.end, brakeLower);
     double a0 = wingPanel.cut(aileron.start, aileron);
     double a1 = wingPanel.cut(aileron.end, aileron);
-    wingPanel.interval(0., brakeLower.start, 16, .8, b0);
+    wingPanel.interval(0., brakeLower.start, 23, .8, b0);
     wingPanel.interval(brakeLower.start, brakeLower.end, 7, 0., 0., &brakeLower, side < 0 ? 15 : 16,
                        true);
     wingPanel.interval(brakeLower.end, aileron.start, 1, b1, a0);

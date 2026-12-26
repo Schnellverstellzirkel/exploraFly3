@@ -109,10 +109,14 @@ if __name__ == '__main__':
     print('MSI B03, B04 estimates')
     print(bands(stands))
     print('Järvselja MSI B03, B04 estimates')
-    print(bands(observations()['nadir']))
+    observed = bands(observations()['nadir'])
+    print(observed)
+    # Landscape's low-elevation prior. The location check does not alter it.
+    print('Lowland mixture', [.41, .24, .35] @ observed.mean(axis=1))
     source = np.loadtxt(path / 'local.csv', delimiter=',', skiprows=1)
-    cover, h, _, nz, green, red, nir = source.T
+    cover, h, z, nz, _, red, nir = source.T
     dense = (cover >= .90) & (nir > 4.5 * red)
+    print('Near level below 490 m', np.sum(dense & (nz > .96) & (z < 490)))
     for name, mask in [('all', dense), ('near level', dense & (nz > .96)),
                        ('near level, tall', dense & (nz > .96) & (h >= 15))]:
         print('Olden', name, mask.sum(), 'MSI B03, B04')

@@ -12,10 +12,11 @@ struct Params {
     F4 limits;
 };
 
-static_assert(patchCells == 16 && morphStart == .75);
+// The subpixel shoreline reconstruction follows this exact patch lattice.
+static_assert(patchCells == 16 && patchSide == 4 && rootLevel == 10 && morphStart == .75);
 } // namespace
 
-void Relief::create(const Gpu &gpu, const Terrain &field) {
+void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask) {
     tiles.build(field);
     heights.upload(gpu, {uint32_t(field.width), uint32_t(field.height)}, VK_FORMAT_R16_UNORM,
                    field.values.data(), field.values.size() * sizeof(uint16_t));
@@ -34,20 +35,28 @@ void Relief::create(const Gpu &gpu, const Terrain &field) {
         }
     }
     indices.upload(gpu, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, order, sizeof order);
+    hasWater = lakeMask != nullptr;
     pipeline.graphics(gpu, "terrain.vert", nullptr, {},
-                      {texture(heights, gpu.linear), storage(instances, stride)}, sizeof(Params));
+                      {texture(heights, gpu.linear), storage(instances, stride),
+                       texture(hasWater ? *lakeMask : heights, gpu.linear)},
+                      sizeof(Params));
 }
 
 int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
-                 const Camera &camera, double density, bool reflection, double level) {
+                 const Camera &camera, double density, bool reflection, double level,
+                 float *clearanceSquared) {
     double aspect = double(depth.extent.width) / depth.extent.height;
     double clearance = reflection ? (camera.eye.z - level) * (camera.eye.z - level)
                                   : tiles.clearance2(field, camera.eye);
     int offset = reflection ? maxPatches : 0;
     auto data = static_cast<Patch *>(instances.ptr) + frame * 2 * maxPatches + offset;
     int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches});
-    Params params{
-        camera.lens(aspect), relativeGrid(field, camera.eye), {float(clearance), float(level)}};
+    Params params{camera.lens(aspect),
+                  relativeGrid(field, camera.eye),
+                  {float(clearance), float(level), hasWater ? 1.f : 0.f}};
+    if (clearanceSquared) {
+        *clearanceSquared = params.limits.x;
+    }
     beginDrawing(cmd, nullptr, &depth, true);
     pipeline.bind(cmd, frame, &params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);

@@ -20,7 +20,7 @@ def sample(y, points):
     return np.median(area,axis=(1,2))
 
 
-def track(begin, end, rect):
+def track(begin, end, rect, observe=None):
     valid = mask(1280,720)
     x0,y0,x1,y1 = rect
     acceptance = np.zeros_like(valid,dtype=np.uint8)
@@ -29,7 +29,7 @@ def track(begin, end, rect):
     samples, coords, clocks = [], [], []
     params = dict(winSize=(21,21),maxLevel=4,
                   criteria=(cv.TERM_CRITERIA_EPS|cv.TERM_CRITERIA_COUNT,15,.01))
-    for t,y,_,_ in frames(clip,begin,end,1):
+    for t,y,cb,cr in frames(clip,begin,end,1):
         if previous is None:
             pts = cv.goodFeaturesToTrack(y,600,.003,7,mask=acceptance,blockSize=9).reshape(-1,2)
             alive = np.ones(len(pts),bool)
@@ -46,7 +46,7 @@ def track(begin, end, rect):
             alive &= good
         alive &= valid[np.clip(pts[:,1].astype(int),0,719),np.clip(pts[:,0].astype(int),0,1279)]
         coords.append(pts.copy())
-        samples.append(sample(y,pts))
+        samples.append(sample(y,pts) if observe is None else observe(y,cb,cr,pts))
         clocks.append(t)
         previous = y
     # Reject moving objects, reflections and points far outside a common plane.

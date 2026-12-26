@@ -3,6 +3,11 @@
 #include "contact.hull.hpp"
 
 namespace fly::contact {
+struct Witness {
+    double time = 2.;
+    V3 point{}, normal = zenith;
+};
+
 struct Pose {
     V3 origin;
     Axes axes;
@@ -87,6 +92,15 @@ struct Motion {
     // For a tangent-free chord interpolation with |p''| <= M,
     // error at parameter u <= M duration² u (1-u) / 2.
     double pad(double duration) const { return curvature * duration * duration / 8 + cushion; }
+
+    // Rotation about a face normal does not change distance to its
+    // plane. Retain the component perpendicular to that normal.
+    double projectedCurvature(V3 n) const {
+        double turn = length(cross(n, body.a.pose * body.turn));
+        double hingeRate = std::abs(change);
+        return (piece.radius * body.angle + 2 * piece.reach * hingeRate) * turn +
+               piece.reach * hingeRate * hingeRate * length(n);
+    }
 
     Pose at(double t) const { return body.at(t).hinge(hinge, initial + change * t); }
 

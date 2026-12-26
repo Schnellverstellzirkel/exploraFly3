@@ -1,12 +1,12 @@
 # Metre-scale detail between surveyed terrain vertices
 
-The grounded constraint is the 10 m game lattice. A 1 m bare-earth survey of two Norwegian mountain sites shows about 14.5° of local RMS normal variation on 2 m chords. Bilinear interpolation of the 10 m elevations gives 4.4–4.7°. The continuous reconstruction here gives **14.18° at Vatn and 14.80° at Olden**. At the renderer's finest 2.5 m triangles the corresponding numbers are 10.83° and 11.05°.
+The game stores one terrain elevation every 10 m. A 1 m bare-earth survey of two Norwegian mountain sites shows about 14.5° of local RMS normal variation on 2 m chords. Bilinear interpolation of the 10 m elevations gives 4.4–4.7°. The continuous reconstruction here gives **14.18° at Vatn and 14.80° at Olden**. At the renderer's finest 2.5 m triangles the corresponding numbers are 10.83° and 11.05°.
 
 This is a calibrated statistical surface. The actual location of a particular unknown boulder or rock shelf remains uncertain. For minimum pointwise altitude error, the deterministic bounded interpolator alone won on both main sites. Adding the missing slope variation costs some positional fidelity. The files here are a standalone prototype and an isolated terrain vertex experiment. The ordinary build and flight model have no dependency on them.
 
 ## Using the surface
 
-Include [erosion.glsl](../../shaders/erosion.glsl) after [grid.glsl](../../shaders/grid.glsl). The proposed sampled resources are the existing R16_UNORM terrain and, for elevated lakes, the existing R8_UNORM lake mask. Both need the usual clamp-to-edge sampler. Use absolute atlas coordinates after the existing geomorph. Keep the existing path on coarser patches and apply the same rule to the reflection depth pass.
+Include [erosion.glsl](../../shaders/erosion.glsl) after [grid.glsl](../../shaders/grid.glsl). The proposed sampled resources are the existing R16_UNORM terrain and, for elevated lakes, the existing R8_UNORM lake mask. Both need the usual clamp-to-edge sampler. The laboratory binds the R8 sampler at terrain binding 2. A permanent integration would need to upload that image before configuring the terrain pass. Use absolute atlas coordinates after the existing geomorph. Keep the existing path on coarser patches and apply the same rule to the reflection depth pass.
 
 ```glsl
 float h = tile.z >= 1. ? elevation(heights, grid, cell)
@@ -15,7 +15,7 @@ vec3 sampleInfo = erosionSurface(heights, grid, cell, lakeMask);
 vec3 normal = normalize(vec3(-sampleInfo.yz, 1.));
 ```
 
-The two queries above illustrate separate uses. Only the first is needed for vertex displacement. The second returns height in metres and the partial derivatives east and north in m/m. Each function also accepts a **fixed** water height in metres in place of the mask. Passing 0. protects only the ocean. Never pass the reflection plane selected by the moving camera. There is no view, frame, FOV or time input to the surface. The variation is tied to positions in one fixed atlas layout. Repacking the atlas can change the realization.
+The two queries above illustrate separate uses. Only the first is needed for vertex displacement. The second returns height in metres and the partial derivatives east and north in m/m. Each function also accepts a **fixed** water height in metres in place of the mask. Passing `0.0` protects only the ocean. Never pass the reflection plane selected by the moving camera. There is no view, frame, FOV or time input to the surface. The variation is tied to positions in one fixed atlas layout. Repacking the atlas can change the realization.
 
 [erosion.hpp](../../engine/erosion.hpp) provides `fly::erosion::height(field,x,y,lakes.water)` and `fly::erosion::surface(field,x,y,lakes.water)` for absolute game metres, also with a single fixed level overload defaulting to zero. The mask must match the terrain dimensions. The CPU reference uses doubles and dual numbers. Its domain and outside height of −112 m follow `Terrain::elevation`. The rendering shader uses FP32 and an explicit chain rule. It assumes valid drawn atlas coordinates, with clamping at the texture boundary.
 
@@ -117,6 +117,8 @@ All angles are in degrees. B, C and S mean bilinear, bounded cubic only and fina
 | olHigh | 1,000,000 | 0.456 | 0.073 | 0.091 | 0.285 | 0.019 | 0.019 | 0.020 |
 | olSlope | 995,924 | 15.053 | 5.372 | 6.310 | 14.343 | 1.642 | 1.456 | 1.677 |
 
+To test whether aggregate agreement hides local mistakes, `--blocks` divides each window into 64 m squares and gives each square with at least 1,024 valid samples one vote. Across the 210 eligible Vatn squares, median absolute discrepancy in local angular RMS dropped from 9.99° with B to 1.65° with S. Across 211 Olden squares the same metric dropped from 8.99° to 2.04°. S had the smaller angular discrepancy in all 421 squares and in 98.7–100% of squares in the other four windows. The pointwise altitude objective behaves differently. S beat B on height RMSE in only 21.4% of Vatn and 31.8% of Olden squares. Nearby squares are spatially correlated.
+
 The strongest remaining terrain discrepancy is on the steepest cliffs. At grades over 3 in Olden the measured angular RMS is 20.20°, S gives 15.56°. Residual slope RMS along and across grade is 3.06/1.55 measured and 1.43/0.98 reconstructed. Preserving cell extrema limits relief on those faces. The more reliable way to recover their specific shelves is to supply finer measured geometry. Gentle terrain is also underpowered, with 5.15° against 10.32° in Olden's lowest grade bin. This Norwegian fit is unvalidated in dunes, grasslands or other surveys.
 
 | Site and metric | NDH | B | Plain warp | S |
@@ -146,3 +148,121 @@ The point derivative includes finer variation than finite chords. Over the whole
 | 2.5 m | 10.828° | 11.054° | 1.428 m | 2.293 m | 0.742 m | 1.142 m |
 | 1.25 m | 12.571° | 13.055° | 1.464 m | 2.329 m | 0.254 m | 0.400 m |
 | 0.625 m | 13.693° | 14.271° | 1.484 m | 2.352 m | 0.071 m | 0.112 m |
+
+## Verification and cost
+
+[CPU tests](../../tests/erosion.cpp) cover 160,000 synthetic probes on planes, near water and on uneven patches. Dry shared edges had a maximum height disagreement below 3×10⁻¹³ m and gradient disagreement below 7×10⁻¹⁴ m/m. Central differences agreed with the independently differentiated expression to 1.12×10⁻⁵ m/m. A further 80,000 probes spanning the positive R16 height range, including alternating high and low extremes, stayed inside the four-corner range. Their maximum edge discrepancies were 4.55×10⁻¹³ m and 9.96×10⁻¹² m/m. A complete scan of the Fjord atlas found 24,449 elevated lake contour cells and preserved all of them. A separate 50,000-point test shifts the CPU atlas origin by 480 km east and 405 km south while maintaining coordinates within it.
+
+[Vulkan compute tests](../../tests/erosion_gpu.cpp) compare FP32 against the FP64 CPU reference. Inputs include quarter-grid points, integer knots and fractional positions. The 12,288 × 128 case repeats a real strip three times to exercise large coordinates and an inexact reciprocal width. Error is measured at the same representable input coordinates. It excludes any upstream rounding of arbitrary absolute points to FP32.
+
+| Case | Queries | Protected | Height RMS | Height max | Gradient max |
+|---|---:|---:|---:|---:|---:|
+| Fjord, two fixed levels | 131,072 | 31,020 | 0.0182 mm | 0.0677 mm | 0.000885 m/m |
+| Fjord, lake mask | 131,072 | 38,589 | 0.0182 mm | 0.0954 mm | 0.000885 m/m |
+| Three-region strip, lake mask | 131,072 | 18,125 | 0.0215 mm | 0.1117 mm | 0.000324 m/m |
+
+Integer heights agreed with the ordinary shader. Full and height-only paths differed by at most 0.1221 mm. That scale also bounds the measured difference between the full path and original UNORM interpolation in protected cells. The height-only path uses the original interpolation directly on fully protected R8 footprints. Repeating all 393,216 full queries after a large camera and anchor change returned identical heights and both derivatives. The CPU mathematical tests passed with address and undefined-behavior sanitizers. The GPU comparisons passed under Vulkan validation.
+
+### CPU reference cost
+
+The CPU version packs the 4 × 4 water tests into bit masks, calculates only the required noise channels and uses a separate scalar instantiation for heights. A preliminary five-variant run gave 194 ns per height query and 377 ns with gradients using repeated neighborhood extrema and both noise components everywhere. The combined changes gave 154 ns and 278 ns respectively in that run. System load varied considerably. The following final run on a pinned Ryzen 7 7840HS thread reports per-query nanoseconds across 240 groups of 4,096 coherent queries after 30 warmup groups. Process CPU time uses `std::clock`. No heap allocation occurs inside a surface query.
+
+| Method | Wall time p50 / p95 / p99 | CPU time p50 / p95 / p99 |
+|---|---:|---:|
+| Current bilinear | 5.75 / 6.39 / 7.70 | 5.86 / 6.35 / 7.81 |
+| Reconstructed height | 108.93 / 146.05 / 176.58 | 108.64 / 128.66 / 163.33 |
+| Reconstructed height and gradient | 193.86 / 227.64 / 329.69 | 193.36 / 209.23 / 278.32 |
+
+### Isolated GPU cost
+
+NVIDIA GeForce RTX 4060 Laptop GPU, Vulkan 1.4 timestamps, Linux. Each mode processes 131,072 coherent 2.5 m samples. Warm up 92 iterations, rotate dispatch order and take 300 samples with a storage write barrier after each dispatch. This measures a batched compute workload including the input and result buffers. The buffers transfer 16 bytes each way per query, 4 MiB total per dispatch. Terrain reads per dry query are four gathers of four R16 codes, up to 32 logical bytes against 8 in the ordinary path. The mask adds one gather of four R8 codes. These figures describe logical demand. Physical DRAM traffic was not measured. Cache reuse and branching matter. No additional image allocation, CPU staging, prepass or per-frame atlas copy is required. The masked vertex path needs an additional sampled binding for the existing R8 image.
+
+| Kernel | Median µs | p95 µs | p99 µs |
+|---|---:|---:|---:|
+| Ordinary height | 6.912 | 8.288 | 8.448 |
+| Reconstructed height | 20.096 | 21.824 | 21.952 |
+| Reconstructed height with R8 | 21.056 | 22.688 | 23.008 |
+| Reconstructed height and gradient, fixed sea level | 25.568 | 27.008 | 27.136 |
+
+The depth test uses the real patch selector on a moving, banking 304 m radius path over Vatn with vertical FOV between 43° and 81°. Four depth variants rotate each frame for 60 warm and 240 measured iterations at 1920 × 1080. The comparison includes a branch for patches below 10 m, separate fine and coarse draws, and the branch with the R8 guard. The split timings omit the extra CPU partition. Values below are **median / p95 / p99 GPU microseconds** for each depth pass.
+
+| Density, clearance above local ground | Mean patches / subgrid | Ordinary | Branch | Split | Branch with R8 |
+|---|---:|---:|---:|---:|---:|
+| 160, 90 m | 153.1 / 83.3 | 33.79 / 63.49 / 66.66 | 33.79 / 63.49 / 65.41 | 33.79 / 63.42 / 65.54 | 33.79 / 63.49 / 65.54 |
+| 320, 90 m | 332.3 / 184.9 | 36.86 / 149.50 / 154.21 | 36.86 / 149.12 / 154.94 | 36.90 / 145.25 / 153.60 | 35.84 / 148.48 / 155.65 |
+| 160, 2600 m | 318.4 / 0.0 | 76.80 / 86.02 / 87.30 | 75.90 / 86.02 / 87.04 | 77.82 / 87.30 / 89.09 | 76.80 / 86.02 / 87.04 |
+
+The distributions overlap substantially and GPU clocks fluctuate on this shared machine. These data support using one branch and avoiding a second draw list. They establish neither a depth speedup nor whole-game FPS. This experiment measures the height stage only.
+
+A separate `spirv-opt -O` check on the probe modules reduced the height-only module to 12,988 bytes, the R8 height-only module to 13,452 bytes and the full fixed-level module to 17,552 bytes. The fixed-level height path contained 230 floating arithmetic, vector-times-scalar, dot and extended-instruction operations by the count below, versus 334 on the full path. This static count shows dead work is removable. It cannot predict device cycles or whether a particular driver emits the same operations. The timing runs used the project's standard compiler flags.
+
+```bash
+mkdir -p .cache/erosion
+for kernel in BASE VERTEX WATER FULL
+do
+  src=build-erosion/shaders/erosion-$kernel.comp.spv
+  dst=.cache/erosion/$kernel-opt.spv
+  spirv-opt -O "$src" -o "$dst"
+  spirv-val --target-env vulkan1.2 "$dst"
+  wc -c "$dst"
+  spirv-dis "$dst" | grep -Ec 'Op(F(Add|Sub|Mul|Div)|VectorTimesScalar|Dot|ExtInst )'
+done
+```
+
+## Registered photographs
+
+[view.cpp](view.cpp) renders fresh offscreen scenes twice with only the terrain vertex pass replaced. [view.py](view.py) reads unchanged engine frames and local photographs using [the predetermined areas](../matching/areas.json). The baseline and model share the same executable, scene data, exposure, seed and material shaders. Other rendering work in this repository can change absolute values between builds.
+
+An early sea-only experiment moved 104 lake classification pixels at Vatn. Protecting the surveyed lake height in a diagnostic run reduced that to one. The general R8 guard then gave **zero changed land, sky or water classifications** at both registered cameras, also after the final warp change. The 57 Vatn shoreline landmarks retained median / p90 / max errors of 3.35 / 8.49 / 21.71 px. The 60 Olden lake landmarks retained 1.12 / 3.92 / 8.14 px and the 42 skyline landmarks 1.12 / 2.06 / 4.03 px. This tests static registered views. Dry foreground occlusion and wave crests can still change which bank is visible in other conditions.
+
+The table reports display luma standard deviation followed by 1 px Gaussian residual RMS. The changed-pixel column compares the two engine frames within each crop.
+
+| Crop | Changed pixels | Photo | Engine | Engine with S |
+|---|---:|---:|---:|---:|
+| Vatn bare cliff | 67,153 | 34.62 / 5.34 | 48.74 / 3.74 | 48.54 / 3.78 |
+| Vatn exposed bedrock | 39,396 | 23.10 / 3.25 | 35.42 / 4.12 | 35.31 / 4.08 |
+| Vatn snow patches | 54,081 | 53.38 / 5.57 | 63.93 / 2.09 | 63.96 / 2.11 |
+| Vatn alpine water | 0 | 10.38 / 0.45 | 11.69 / 1.42 | 11.69 / 1.42 |
+| Olden pasture and track | 1,463 | 25.93 / 6.09 | 27.34 / 8.79 | 27.35 / 8.79 |
+| Olden pyramid summit | 0 | 65.76 / 6.00 | 70.25 / 10.30 | 70.25 / 10.30 |
+
+The geometric result is much stronger than the change in photographic contrast. Snow still lacks fine edge variation. The depth change alone cannot repair a low-frequency lighting normal or blurred coverage map. An evaluation of any material integration should separate existing normal-map energy from the measured terrain band, retain footprint filtering and repeat these crop and movement tests.
+
+## Reproduction
+
+Run from the project root with the engine's normal development headers, shader compiler and dependencies. These commands use the team's local CPU and GPU reservation helper. On a standalone machine omit the helper and choose an available core for timings. No laboratory target is required by the ordinary build.
+
+```bash
+.cache/reserved make -s -j2 -f Makefile -f research/erosion/lab.mk BUILD=build-erosion \
+  build-erosion/erosion build-erosion/erosion-gpu build-erosion/erosion-mesh \
+  build-erosion/erosion-sample.so
+env FLY_JOB=cpu .cache/reserved build-erosion/erosion
+.cache/reserved taskset -c 14 tools/validate build-erosion/erosion-gpu
+.cache/reserved taskset -c 14 build-erosion/erosion --cost
+.cache/reserved taskset -c 14 build-erosion/erosion-gpu --cost
+.cache/reserved taskset -c 14 build-erosion/erosion-mesh
+```
+
+[lab.mk](lab.mk) derives the three experimental shaders from the ordinary terrain vertex shader in the private build directory. The recipe checks the original elevation call first, so changes to that shader may require updating this experiment. [mesh.cpp](mesh.cpp) keeps the production patch selector, morph, indices and depth format. For reference frames use Pillow, the two original local images and [matching measurements](../matching/README.md).
+
+```bash
+.cache/reserved make -s -j2 -f Makefile -f research/erosion/lab.mk BUILD=build-erosion \
+  build-erosion/erosion-view
+mkdir -p .cache/erosion/ab
+for view in vatn olden
+do
+  .cache/reserved taskset -c 14 build-erosion/erosion-view "$view" ".cache/erosion/ab/$view"
+done
+env FLY_JOB=cpu .cache/reserved env PYTHONDONTWRITEBYTECODE=1 python3 research/erosion/view.py
+```
+
+For numerical survey checks, supply the existing raw caches. [Geology rebuild](../geology/rebuild) produces `.cache/geology/{fjord,olden}-h.f32` from the DTM inputs, and `python3 research/geology/verify.py --fetch` supplies the main `{vatn,olden}DTM.tif` windows. The DTM entries in [tools/lidar](../../tools/lidar) supply the four training tiles under `.cache/relief`. The [additional window script](fetch) fetches 24 MiB of elevation rasters and checks each SHA-256 digest. The following inspection scripts require NumPy, SciPy and tifffile. `--quantize` rounds candidate elevations at the control vertices to sixteenths of a metre and keeps the original unquantized reference mask. It excludes coastline construction. It changes each main angular RMS by about 0.001°.
+
+```bash
+research/erosion/fetch
+env FLY_JOB=cpu .cache/reserved python3 research/erosion/analyze.py
+for mode in train fit extra half quantize mesh blocks
+do
+  env FLY_JOB=cpu .cache/reserved python3 research/erosion/analyze.py --"$mode"
+done
+```

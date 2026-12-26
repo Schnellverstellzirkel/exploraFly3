@@ -104,7 +104,8 @@ int main(int argc, char **argv) try {
                    type,
                    texture(paint, gpu.repeat),
                    texture(surroundings, gpu.linear),
-                   slot(11, type)};
+                   slot(11, type),
+                   slot(14, texture(surroundings, gpu.nearest))};
     Raster mode{hdr.format};
     Pass hardware, glassPass, baseline, show;
     hardware.graphics(gpu, "wyvern.vert", "cockpit.frag", mode, inputs, sizeof(State));

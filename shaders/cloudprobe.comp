@@ -7,6 +7,8 @@ layout(binding=0) uniform sampler3D body;
 #include "cloudlight.glsl"
 layout(binding=2,rgba16f) uniform writeonly image2D result;
 
+layout(binding=3) uniform sampler3D eddies;
+#include "clouddetail.glsl"
 void main(){
     ivec2 at=ivec2(gl_GlobalInvocationID.xy);
     // Compare 16,384 points in the repeated volume to fine integration.
@@ -24,9 +26,12 @@ void main(){
     const int count=512;
     float total=0.;
     float dz=(1.-max(0.,z))/float(count);
+    float footprint=cloudPeriod/float(textureSize(cloudShade,0).x);
     for(int i=0;i<count;i++){
         float f=1.-(float(i)+.5)*dz;
-        total+=textureLod(body,vec3(origin+slope*(f/cloudPeriod),f),0.).g;
+        vec3 r=vec3(origin+slope*(f/cloudPeriod),f);
+        float density=cloudDensity(textureLod(body,r,0.).g);
+        if(density>0.)total+=cloudDetail(r,density,footprint);
     }
     float T=exp(-total*dz*cloudDepth*cloudExtinction/max(sun.z,.06));
     float along=cloudLight(p-slope, height-cloudDepth);

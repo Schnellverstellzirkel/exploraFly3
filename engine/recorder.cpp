@@ -17,6 +17,7 @@ void exportFlight(const Settings &settings) {
     Renderer renderer;
     const auto size = settings.size;
     renderer.create(gpu, field, size);
+    journey.surface.lakes = &renderer.contactLakes;
     const int ticksPerFrame = Timeline::hz / settings.rate;
     int64_t first = std::llround(settings.start * Timeline::hz);
     if (journey.player && first > journey.log->ticks()) {
@@ -72,6 +73,11 @@ void exportFlight(const Settings &settings) {
         Frame &f = queue.slots[i % framesInFlight];
         f.wait();
         journey.sample(0.);
+        // A still frame has no wall-clock interval for the light meter to settle.
+        // Consume its first completed measurement, unless the replay owns it.
+        if (i == framesInFlight && !journey.player) {
+            renderer.optics.prime();
+        }
         journey.render(f, renderer);
         f.submit();
     }

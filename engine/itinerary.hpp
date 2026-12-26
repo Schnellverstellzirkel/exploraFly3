@@ -28,6 +28,11 @@ struct Route {
     V3 sun() const { return orientation(azimuth, elevation).forward; }
 
     std::optional<Point> position(const Terrain &field) const {
+        // Independent surveys share the fjord climate ID and have their
+        // own terrain. Their launch clearances have not been tested.
+        if (!field.surveyPath.empty()) {
+            return std::nullopt;
+        }
         for (int j = 0; j < field.height / gridSide; ++j) {
             for (int i = 0; i < field.width / gridSide; ++i) {
                 if (field.regions.at(i, j) == region) {
@@ -57,6 +62,9 @@ inline constexpr std::array routes{
     Route{Region::dunes, "Namib dawn", {-9300, -5210, 348},
           rad(16.8), 0, rad(14.25), rad(83), rad(13.3), 2600, .06,
           {{{-8425, -3488, 350}, {-7090, -2078, 351}, {-5401, -1099, 352}, {-3504, -638, 352}}}},
+    Route{Region::canyon, "Green River", {-2300, 12900, 220},
+          rad(117.2), 0, rad(10.7), rad(87.9), rad(37.3), 2450, .15,
+          {{{-674, 11887, 221}, {688, 10555, 217}, {1716, 8973, 220}, {2363, 7226, 219}}}},
 
     // Alternate views in the same region order.
     Route{Region::olden, "Oldevatnet", {5130, -3170, 120},
@@ -71,6 +79,9 @@ inline constexpr std::array routes{
     Route{Region::dunes, "Sossusvlei", {1450, -1640, 530},
           rad(182), 0, rad(-13), rad(277), rad(13.3), 2650, .08,
           {{{1730, -3460, 528}, {2505, -5160, 539}, {3720, -6613, 540}, {5294, -7704, 548}}}},
+    Route{Region::canyon, "White Rim", {8400, 5800, 465},
+          rad(196), 0, rad(31), rad(280.6), rad(25.7), 2650, .07,
+          {{{7400, 4348, 471}, {5697, 3958, 473}, {4153, 4833, 477}, {3552, 6567, 484}}}},
 };
 // clang-format on
 } // namespace fly::itinerary

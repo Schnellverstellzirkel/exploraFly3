@@ -203,6 +203,9 @@ struct Shore {
             sample.push_back(prior[p]);
         }
         z = quantile(sample, .5f);
+        const auto level = std::count_if(sample.begin(), sample.end(),
+                                         [&](float h) { return std::abs(h - z) < .001f; });
+        const bool flattened = size_t(level) * 2 >= sample.size();
         sample.clear();
         for (int p : region) {
             if (std::abs(source[p] - z) > 5.f) {
@@ -216,6 +219,16 @@ struct Shore {
         }
         if (sample.size() < region.size() / 5) {
             return;
+        }
+        // A gentle slope can pass every local flatness test. Before replacing
+        // the region by a level surface, require either a repeated datum in
+        // DTM 10 or a common elevation band in the independent NDH samples.
+        // The first case also covers mosaics taken at different water levels.
+        if (!flattened) {
+            const float q1 = quantile(sample, .25f);
+            if (quantile(sample, .75f) - q1 > .16f) {
+                return;
+            }
         }
         float lo = quantile(sample, .015f) - .15f;
         float hi = quantile(sample, .985f) + .15f;

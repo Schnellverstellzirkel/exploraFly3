@@ -6,6 +6,12 @@ const float cloudDepth=2048.;
 // efficiency for 10 µm liquid droplets from MODIS Collection 6, band 1.
 const float cloudExtinction=(3.*2.1*.00011)/(4.*.000010*1000.);
 
+// Interpolate the signed saturation excess before condensing it.
+// 128 is the dry boundary. 248 is the fully condensed reference.
+float cloudDensity(float potential){
+    return smoothstep(128./255.,248./255.,potential);
+}
+
 vec2 cloudSlope(vec3 direction) {
     return direction.xy/max(direction.z,.06);
 }

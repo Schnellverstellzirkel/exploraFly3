@@ -1,16 +1,20 @@
-# ExploraFly3 v0.1.1
+# ExploraFly3 v0.2.0
 
-Fly the Westland Wyvern S.4 from a cockpit, fin, wing or external camera. Start airborne over Oldedalen, follow the Geiranger bend, pass the Storr on Skye, or head out over the Namib dunes. The first release includes eight air starts, six cameras, wind and engine audio, controller support, replay, screenshots and video export.
+**Hold Shift to explore at Mach 3.** The Wyvern sweeps its outer wings back as it accelerates. Release Shift to slow down or use the airbrake to cut boost. This is a fictional exploration mode. Normal flight also responds a little more quickly to large control inputs.
 
-This update lowers the aircraft in the two exterior follow views. Press W or Up to push the nose down, and S or Down to pull it up.
+- Crashes now restart the flight near the impact, usually 300–350 m above it. The game checks the terrain ahead and can choose a different heading or climb higher in a tight valley. Press **R** for the original air start.
+- The cockpit opens at its widest view. Right-click once to look around and again to face forward at the same zoom. The wheel changes horizontal field of view from 124° to 1°. Middle-click restores the default view.
+- Explore ten air starts across five regions, including Green River and White Rim. Oldedalen has individual trees in the surveyed forest, updated ground materials, shoreline coverage and new village detail.
+- The Wyvern has more detailed instruments, a dedicated close-range shadow map, and quieter wind and engine audio. **F3** shows Mach during boost.
+- Older EFT3 flight recordings remain readable. Use this build or later to replay recordings made with the new controls.
 
 ## Run on Linux x86-64
 
 Extract the archive into a writable folder and run `./fly`. This build targets Ubuntu 24.04 x86-64 with a Vulkan-capable GPU and current graphics driver. It needs the SDL2, libpng16, libzstd, libstdc++ and Vulkan runtime libraries. FFmpeg is optional for video export.
 
 ```sh
-tar -xzf ExploraFly3-0.1.1-linux-x86_64.tar.gz
-cd ExploraFly3-0.1.1-linux-x86_64
+tar -xzf ExploraFly3-0.2.0-linux-x86_64.tar.gz
+cd ExploraFly3-0.2.0-linux-x86_64
 ./fly
 ```
 
@@ -23,11 +27,13 @@ Press **F1** for controls, **1** for the cockpit, **2** for the fin, **Tab** for
 | Pitch down / up | W / S or Up / Down arrow |
 | Roll left / right | A / D |
 | Yaw left / right | Q / E |
-| Increase / decrease throttle | Shift / Ctrl |
+| Exploration boost | Hold either Shift |
+| Increase / decrease throttle | Page Up / Page Down |
 | Airbrake / hold level | Space / hold L |
 | Cruise or glide / keyboard assist | G / H |
 | Cockpit, fin, port, starboard, chase, orbit | 1–6, C to cycle |
-| Look / centre / zoom | Right drag / middle click / wheel |
+| Cockpit free look / exterior look | Right-click to toggle / right drag |
+| Reset view / zoom | Middle click / wheel |
 | Pause / advance a tick | P / period |
 | Timing / instruments | F2 / F3 |
 | Save screenshot / record / play | F5 / F6 / F7 |
@@ -37,6 +43,6 @@ Keys use physical QWERTY positions. On French AZERTY the three flight pairs are 
 
 ## Known limitations
 
-This is the first playable build. Terrain colour, snow, distant vegetation, cockpit exposure, reflections and small aircraft details are still in development. The scenery adapts real surveys into fictional islands. Terrain contact returns you to an air start. Flight behaviour and geometry are approximate. Performance varies with the driver, scene and display.
+The scenery adapts real surveys into fictional islands. Individual tree coverage is local to part of Oldedalen. Distant hills can still look smooth, and lake reflections can change as you approach the water. Zoom magnifies the limits of the terrain and mirror resolution. Cockpit exposure and materials are still in development. Flight behaviour and geometry are approximate. Performance varies with the driver, scene and display.
 
 Terrain adapted from © Kartverket under CC BY 4.0. Contains modified Copernicus Sentinel data 2018 and 2026. Other sources include Statens vegvesen, NASA JPL and USGS. Contains public sector information licensed under the Open Government Licence v3.0. See [data sources and licences](assets/SOURCES.md).

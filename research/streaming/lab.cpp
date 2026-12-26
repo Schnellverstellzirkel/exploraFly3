@@ -191,28 +191,14 @@ void readOnHost(VkCommandBuffer cmd, VkPipelineStageFlags2 stage, VkAccessFlags2
     vkCmdPipelineBarrier2(cmd, &d);
 }
 
-void copyAtlas(VkCommandBuffer cmd, Image &img, Buffer &copy) {
-    if (img.format != VK_FORMAT_R32_SFLOAT) {
-        img.readback(cmd, copy);
-        return;
-    }
-    require(copy.size >= 4ull * img.extent.width * img.extent.height,
-            "Insufficient readback storage");
-    img.transition(cmd, copyFrom);
-    VkBufferImageCopy area{};
-    area.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    area.imageExtent = {img.extent.width, img.extent.height, 1};
-    vkCmdCopyImageToBuffer(cmd, img.handle, copyFrom.layout, copy.handle, 1, &area);
-    readOnHost(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-}
-
 void verify(const Gpu &gpu, int width, int height, std::span<const Angle> sun,
-            std::span<const Mode> variants = modes) {
+            std::span<const Mode> variants = modes, bool identical = false) {
     auto f = sample(width, height);
     Image heights;
     upload(gpu, f, heights);
     Buffer copy;
     copy.create(gpu, 8 * f.heights.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    std::vector<uint32_t> reference;
     for (auto mode : variants) {
         if ((mode.wave && !waves(gpu)) || !supports(gpu, mode.pixels())) {
             continue;
@@ -220,6 +206,7 @@ void verify(const Gpu &gpu, int width, int height, std::span<const Angle> sun,
         Atlas atlas;
         atlas.create(gpu, heights, mode, true);
         Check check;
+        size_t offset = 0;
         for (auto angle : sun) {
             auto s = Sweep::forSun(f.dims, angle.sun());
             auto cmd = gpu.begin();
@@ -231,9 +218,21 @@ void verify(const Gpu &gpu, int width, int height, std::span<const Angle> sun,
             vkCmdClearColorImage(cmd, atlas.field.handle, copyTo.layout, &invalid, 1,
                                  &atlas.field.range);
             atlas.dispatch(cmd, s);
-            copyAtlas(cmd, atlas.field, copy);
+            atlas.field.readback(cmd, copy);
             gpu.finish(cmd);
             check.read(f, copy, mode.format, s);
+            if (identical) {
+                require(mode.pixels() == VK_FORMAT_R32_SFLOAT, "Expected packed scan");
+                auto data = static_cast<const uint32_t *>(copy.ptr);
+                auto end = data + f.heights.size();
+                if (offset == reference.size()) {
+                    reference.insert(reference.end(), data, end);
+                } else {
+                    require(std::equal(data, end, reference.begin() + offset),
+                            "Scan schedule changed a payload");
+                }
+                offset += f.heights.size();
+            }
         }
         printf("%dx%d %-9s · %d texels · midpoint max %.5f m · ground RMS %.6f peak %.5f · air RMS "
                "%.6f peak %.5f\n",
@@ -287,7 +286,14 @@ struct Rand {
 };
 
 constexpr int probes = 16384, offshore = 4096, inside = probes - offshore;
-#ifdef RECEIVER_CELLS
+#ifdef RECEIVER_COST
+constexpr Mode consumers[]{stock,
+                           proposed,
+                           {"lean", 11, false, "proposed.comp"},
+                           {"bound", 12, false, "proposed.comp"},
+                           {"segment", 13, false, "proposed.comp"},
+                           {"soft", 14, false, "proposed.comp"}};
+#elif defined(RECEIVER_CELLS)
 constexpr Mode consumers[]{stock,
                            proposed,
                            {"rows", 8, false, "proposed.comp"},
@@ -332,7 +338,30 @@ Data points(const Field &f) {
 using Records = std::array<Data, std::size(consumers)>;
 using Trials = std::array<Records, std::size(directions)>;
 
-Trials capture(const Gpu &gpu, const Field &f) {
+// Cross a projected cell boundary along a sweep line. Repeat exactly the
+// same random centres with smaller offsets to distinguish jumps from slopes.
+Data edgePairs(const Field &f, const Sweep &s, float halfWidth) {
+    Rand r;
+    Data inputs(probes);
+    auto axis = s.axis;
+    for (int k = 0; k < probes; k += 2) {
+        float x = float(2. + r.uniform() * (f.dims.width - 5));
+        float y = float(2. + r.uniform() * (f.dims.height - 5));
+        auto &major = axis.x ? y : x;
+        major = std::round(major);
+        for (int j = 0; j < 2; j++) {
+            float a = j ? halfWidth : -halfWidth;
+            float b = a * axis.z * axis.y;
+            auto &p = inputs[k + j];
+            p.x = x + (axis.x ? b : a);
+            p.y = y + (axis.x ? a : b);
+            p.w = p.z = float(f.at(p.x, p.y));
+        }
+    }
+    return inputs;
+}
+
+Trials capture(const Gpu &gpu, const Field &f, float halfWidth = 0) {
     Image heights;
     upload(gpu, f, heights);
     Buffer positions, observations;
@@ -355,6 +384,10 @@ Trials capture(const Gpu &gpu, const Field &f) {
                       sizeof(Params));
         for (size_t i = 0; i < std::size(directions); i++) {
             auto s = Sweep::forSun(f.dims, directions[i].sun());
+            if (halfWidth > 0) {
+                inputs = edgePairs(f, s, halfWidth);
+                memcpy(positions.ptr, inputs.data(), positions.size);
+            }
             auto cfg = params(f.dims, s);
             cfg.sun = pack(directions[i].sun());
             auto cmd = gpu.begin();
@@ -377,6 +410,111 @@ Trials capture(const Gpu &gpu, const Field &f) {
     return trials;
 }
 
+void continuity(const Gpu &gpu, const Field &f) {
+    for (float halfWidth : {1.f / 32, 1.f / 1024}) {
+        auto data = capture(gpu, f, halfWidth);
+        std::array<Error, std::size(consumers)> errors{};
+        for (size_t i = 0; i < std::size(directions); i++) {
+            auto s = Sweep::forSun(f.dims, directions[i].sun());
+            auto input = edgePairs(f, s, halfWidth);
+            for (int k = 0; k < probes; k += 2) {
+                if (std::min(input[k].w, input[k + 1].w) <= 0) {
+                    continue;
+                }
+                for (size_t j = 0; j < errors.size(); ++j) {
+                    const auto &result = data[i][j];
+                    errors[j].add(result[k + 1].x - result[k].x);
+                }
+            }
+        }
+        printf("Cell crossings with %.8f m major-axis separation\n", 2 * gridStep * halfWidth);
+        for (size_t j = 0; j < errors.size(); ++j) {
+            errors[j].show(consumers[j].name);
+        }
+    }
+}
+
+// A ridge with a known angular elevation, repeated along both scan axes
+// and in each direction. Changing the azimuth exercises fractional shears.
+void analytic(const Gpu &gpu) {
+    constexpr int size = 96, centre = size / 2;
+    constexpr double ridge = 96.;
+    Error ground, surface, beyond;
+    for (bool swap : {false, true}) {
+        Field f{{size, size}, Heights(size * size)};
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int across = std::abs((swap ? y : x) - centre);
+                int along = std::abs((swap ? x : y) - centre);
+                double h = across > 22                ? -32.
+                           : along == 0               ? ridge
+                           : std::abs(along - 18) < 3 ? 4.
+                                                      : -32.;
+                f.heights[x + y * size] = uint16_t((128. + h) * 16.);
+            }
+        }
+        f.measure();
+        Image heights;
+        upload(gpu, f, heights);
+        Atlas atlas;
+        atlas.create(gpu, heights, proposed);
+        Buffer input, output;
+        for (auto *buffer : {&input, &output}) {
+            buffer->create(gpu, 64 * sizeof(F4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        }
+        Pass query;
+        query.compute(gpu, proposed.consumer("probe").c_str(),
+                      {texture(atlas.field, gpu.repeat), storage(input), storage(output)},
+                      sizeof(Params));
+
+        struct Target {
+            double distance, height;
+        };
+
+        constexpr Target receivers[]{{18., 4.}, {34., 0.}, {71., 0.}, {63., 35.}};
+        for (auto receiver : receivers) {
+            for (double sign : {-1., 1.}) {
+                double a = centre - sign * receiver.distance, b = centre + .25;
+                V3 p{swap ? a : b, swap ? b : a, receiver.height};
+                auto q = static_cast<F4 *>(input.ptr);
+                std::fill_n(q, 64, pack(p));
+                q[1] = pack({swap ? centre + sign * 64 : b, swap ? b : centre + sign * 64, 0.});
+                for (double heading : {-11., 0., 11.}) {
+                    double azimuth = rad((swap ? 90. : 0.) + (sign < 0. ? 180. : 0.) + heading);
+                    double pitch = std::atan((ridge - p.z) * std::cos(rad(heading)) /
+                                             (gridStep * receiver.distance));
+                    for (double elevation : {pitch - .01, pitch, pitch + .01}) {
+                        V3 light = orientation(azimuth, elevation).forward;
+                        Sweep sweep = Sweep::forSun(f.dims, light);
+                        auto cfg = params(f.dims, sweep);
+                        cfg.sun = pack(light);
+                        auto cmd = gpu.begin();
+                        atlas.dispatch(cmd, sweep);
+                        query.bind(cmd, 0, &cfg);
+                        vkCmdDispatch(cmd, 1, 1, 1);
+                        readOnHost(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                        gpu.finish(cmd);
+                        auto result = static_cast<const F4 *>(output.ptr);
+                        double expected = Disc(azimuth, elevation, 39).visible(f, p);
+                        require(std::abs(result[1].y - 1.) < 1.e-6,
+                                "Offshore ray on the sunny side");
+                        if (receiver.distance == 18.) {
+                            ground.add(result->x - expected);
+                        }
+                        (receiver.distance > centre ? beyond : surface).add(result->y - expected);
+                    }
+                }
+            }
+        }
+    }
+    ground.show("ridgeLand");
+    surface.show("ridgeAir");
+    beyond.show("ridgeCoast");
+    require(ground.peak < .03 && surface.peak < .055 && beyond.peak < .055,
+            "Analytical receiver coverage error");
+}
+
 void compare(const Trials &t) {
     for (size_t j = 1; j < std::size(consumers); j++) {
         printf("%s vs RGBA16F baseline\n", consumers[j].name);
@@ -390,6 +528,24 @@ void compare(const Trials &t) {
         }
         ground.show("ground");
         air.show("air");
+#ifdef RECEIVER_COST
+        if (j >= 2) {
+            Error changed, sky;
+            for (const auto &trial : t) {
+                for (int k = 0; k < probes; k++) {
+                    auto a = trial[1][k], b = trial[j][k];
+                    changed.add(a.x - b.x);
+                    sky.add(a.y - b.y);
+                }
+            }
+            changed.show("dGround");
+            sky.show("dAir");
+            require(sky.peak < .0002, "Sky divergence");
+            if (consumers[j].format < 13) {
+                require(changed.peak < .0002, "Ground divergence");
+            }
+        }
+#endif
         if (consumers[j].format != 1 && consumers[j].format < 4) {
             require(ground.rms() < .008 && air.rms() < .015, "Excess interpolation error");
         }
@@ -412,6 +568,7 @@ Header signature(const Field &f) {
 void save(const Field &f, const Trials &t, const char *path) {
     std::ofstream out(path, std::ios::binary);
     auto info = signature(f);
+    printf("Height checksum %08x\n", info[3]);
     out.write(reinterpret_cast<const char *>(info.data()), sizeof info);
     for (auto &trial : t) {
         for (auto &records : trial) {
@@ -570,6 +727,70 @@ void cost(const Gpu &gpu, const Field &f, int n, bool smoke = false,
         }
     }
 }
+
+constexpr Mode scans[]{
+    {"binary", 7, false, "scanBinary.comp"}, {"hint", 7, false, "scanHint.comp"}, proposed};
+
+// Each schedule runs twice on the same height image, sun and destination.
+// Reverse the second half and rotate the starting schedule for each batch.
+void compareScans(const Gpu &gpu, const Field &f, int n) {
+    Image heights, target;
+    upload(gpu, f, heights);
+    target.create(gpu, f.dims, VK_FORMAT_R32_SFLOAT, use);
+    Frame frame;
+    frame.create(gpu, 0);
+    require(frame.queries != VK_NULL_HANDLE, "GPU timestamps unavailable");
+    constexpr int m = std::size(scans), warmup = std::size(directions);
+    static_assert(2 * m <= maxMarks);
+    Pass passes[m];
+    std::array<std::vector<double>, m> timings;
+    for (int k = 0; k < m; ++k) {
+        passes[k].compute(gpu, scans[k].file(), {texture(heights, gpu.linear), output(target)},
+                          sizeof(Sweep));
+        timings[k].reserve(n);
+    }
+    for (int j = 0; j < n + warmup; ++j) {
+        auto s = Sweep::forSun(f.dims, directions[j % warmup].sun());
+        auto cmd = frame.begin();
+        auto method = [&](int k) {
+            int i = k < m ? k : 2 * m - 1 - k;
+            return (j / warmup + j % warmup + ((j & 1) ? i : m - i)) % m;
+        };
+        for (int k = 0; k < 2 * m; ++k) {
+            target.transition(cmd, storeOnly);
+            passes[method(k)].bind(cmd, 0, &s);
+            vkCmdDispatch(cmd, s.lineCount(f.dims), 1, 1);
+            target.transition(cmd, sampled);
+            frame.mark("scan");
+        }
+        frame.submit();
+        frame.wait();
+        if (j >= warmup) {
+            for (int k = 0; k < m; ++k) {
+                auto &ms = frame.report.ms;
+                timings[method(k)].push_back(.5 * (ms[k] + ms[2 * m - 1 - k]));
+            }
+        }
+    }
+    const auto reference = timings.front();
+    for (int k = 0; k < m; ++k) {
+        auto &v = timings[k];
+        double mean = 0.;
+        std::vector<double> ratios;
+        for (int j = 0; j < n; ++j) {
+            require(reference[j] > 0., "Timestamp resolution too coarse");
+            mean += v[j];
+            ratios.push_back(v[j] / reference[j]);
+        }
+        std::sort(v.begin(), v.end());
+        std::sort(ratios.begin(), ratios.end());
+        auto q = [&](double p) { return v[int((n - 1) * p)]; };
+        auto faster = std::count_if(ratios.begin(), ratios.end(), [](double x) { return x < 1.; });
+        printf("%10s mean %.5f p10 %.5f p50 %.5f p95 %.5f p99 %.5f ratio p50 %.4f faster %d / %d\n",
+               scans[k].name, mean / n, q(.1), q(.5), q(.95), q(.99), ratios[n / 2], int(faster),
+               n);
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -590,18 +811,33 @@ int main(int argc, char **argv) try {
         auto f = sample(273, 139);
         auto t = capture(gpu, f);
         compare(t);
+        analytic(gpu);
+    } else if (argc == 2 && !strcmp(argv[1], "analytic")) {
+        analytic(gpu);
     } else if (argc == 2 && !strcmp(argv[1], "long")) {
         constexpr Mode selected[]{proposed};
         verify(gpu, 12288, 47, std::array<Angle, 2>{{{89.1, 2.4}, {-89.3, 17.}}}, selected);
         verify(gpu, 39, 8192, std::array<Angle, 2>{{{.9, 1.3}, {-179.3, 14.}}}, selected);
     } else if (argc == 2 && !strcmp(argv[1], "smoke")) {
-#ifdef RECEIVER_CELLS
+#if defined(RECEIVER_CELLS) || defined(RECEIVER_COST)
         cost(gpu, sample(273, 139), 1, true, consumers);
 #else
         cost(gpu, sample(273, 139), 1, true);
 #endif
     } else if (argc == 2 && !strcmp(argv[1], "memory")) {
         requirements(gpu);
+    } else if (argc == 2 && !strcmp(argv[1], "scans")) {
+        verify(gpu, 273, 139, stress, scans, true);
+        verify(gpu, 23, 4096, std::array<Angle, 1>{{{63.429, .8}}}, scans, true);
+        verify(gpu, 12288, 47, std::array<Angle, 2>{{{89.1, 2.4}, {-89.3, 17.}}}, scans, true);
+        verify(gpu, 39, 8192, std::array<Angle, 2>{{{.9, 1.3}, {-179.3, 14.}}}, scans, true);
+        compareScans(gpu, sample(273, 139), 9);
+    } else if (argc == 4 && !strcmp(argv[1], "scans")) {
+        int n = std::stoi(argv[3]);
+        require(n >= 9 && n <= 180, "Expected 9 to 180 batches");
+        compareScans(gpu, scene(argv[2]), n);
+    } else if (argc == 3 && !strcmp(argv[1], "continuity")) {
+        continuity(gpu, !strcmp(argv[2], "synthetic") ? sample(273, 139) : scene(argv[2]));
     } else if (argc == 4 && !strcmp(argv[1], "capture")) {
         auto f = scene(argv[2]);
         auto t = capture(gpu, f);
@@ -618,16 +854,17 @@ int main(int argc, char **argv) try {
         } else if (!strcmp(argv[1], "reverse")) {
             cost(gpu, scene(argv[2]), n, false, reverse);
         } else {
-#ifdef RECEIVER_CELLS
+#if defined(RECEIVER_CELLS) || defined(RECEIVER_COST)
             cost(gpu, scene(argv[2]), n, false, consumers);
 #else
             cost(gpu, scene(argv[2]), n);
 #endif
         }
     } else {
-        throw std::runtime_error(
-            "lab verify | long | smoke | memory | capture <terrain> <file> | physical/bilinear "
-            "<terrain> <file> <N> | cost/pair/reverse <terrain> <N>");
+        throw std::runtime_error("lab verify | analytic | long | smoke | memory | "
+                                 "scans [<terrain> <N>] | continuity <terrain|synthetic> | capture "
+                                 "<terrain> <file> | physical/bilinear "
+                                 "<terrain> <file> <N> | cost/pair/reverse <terrain> <N>");
     }
     return 0;
 } catch (const std::exception &e) {

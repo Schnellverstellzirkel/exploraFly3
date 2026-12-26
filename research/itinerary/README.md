@@ -4,7 +4,7 @@ These routes exist only on the game's fictional islands. They are unsuitable for
 
 ## Where to start
 
-Use `./fly --route 2 --mount fin` for a left turn through the low fjord. The same number works in `--single` mode. The game numbers routes from one. The research preview numbers them from zero.
+Use `./fly --route 2 --mount fin` for a left turn through the low fjord. Press **Tab** to change starts, **R** to try again, **1** for the cockpit and **2** for the fin. Add `--single` to alternate between the two views of one island. The game numbers routes from one. The research preview numbers them from zero.
 
 | Route | Local solar date and hour | Sun azimuth / elevation | Cloud base / cover | What to watch for |
 |---|---|---|---|---|
@@ -12,10 +12,12 @@ Use `./fly --route 2 --mount fin` for a left turn through the low fjord. The sam
 | Geiranger bend | Jul 15 08:00 | 108.2° / 33.0° | 2150 m / 18% | Follow the left curve into the glint on the channel. |
 | Storr coast | Aug 18 07:00 | 95.4° / 19.3° | 1440 m / 18% | Approach the Trotternish escarpment, then bank away over the coast. |
 | Namib dawn | Sep 22 07:00 | 83.0° / 13.3° | 2600 m / 6% | Turn east toward the rising sun and watch the light cross the right wing. |
+| Green River | Jun 21 08:00 | 87.9° / 37.3° | 2450 m / 15% | Cross the river, turning south between the low sandstone walls. |
 | Oldevatnet | Jul 15 11:00 | 160.7° / 48.6° | 2350 m / 18% | Look down the lake in a low right turn. |
 | Vatnedalsvatnet | Jun 21 15:00 | 241.0° / 41.0° | 2275 m / 40% | From the alpine photograph's position, bank 34° right above the lake toward snowfields. |
 | Quiraing | Aug 18 08:00 | 108.8° / 27.1° | 1800 m / 25% | Fly south past the cliffs, turning west across the ridge. |
 | Sossusvlei | Sep 22 17:00 | 277.0° / 13.3° | 2650 m / 8% | Follow a left arc past pale pans and sunlit dune crests. |
+| White Rim | Jun 21 17:00 | 280.6° / 25.7° | 2650 m / 7% | Bank 31° around the mesa and watch the river appear beneath the right wing. |
 
 The two photograph starts retain the fitted positions and initial horizontal direction. The aircraft flies a shallow approach. The selected mount, bank and airframe angle of attack set its actual view.
 
@@ -23,9 +25,23 @@ The Dunes island draws on the [Namib Sand Sea](https://whc.unesco.org/en/list/14
 
 The Canyon island adapts southern Utah's [Island in the Sky](https://www.nps.gov/cany/planyourvisit/islandinthesky.htm). The [Grand View Point geological account](https://www.nps.gov/places/grand-view-point-carving-the-canyons.htm) describes the sandstone benches above the [Green and Colorado rivers](https://www.nps.gov/cany/planyourvisit/rivers.htm). Water heights and coastlines follow the game terrain.
 
+The Tundra island uses southeastern Iceland around [Skaftafell](https://www.vatnajokulsthjodgardur.is/en/areas/skaftafell). Look for the contrast between [outlet glaciers](https://www.vatnajokulsthjodgardur.is/en/areas/skaftafell/m2-morsarjokull), the steep walls of [Morsárdalur](https://www.vatnajokulsthjodgardur.is/en/areas/skaftafell/destination-morsardalur) and the [Skeiðarársandur outwash plain](https://www.vatnajokulsthjodgardur.is/en/areas/skaftafell/skaftafellsheidi-s3).
+
+### Three turns to try
+
+The low passes follow one curve. The next bend is up to you. Try these with default cruise and keyboard assist on. Leave the exploration drive off. **F3** shows bank. Watch the shore and adjust as the turn develops.
+
+| Start | Near the end of the first minute | In-game cue |
+|---|---|---|
+| Geiranger bend | About 72 s | As the next reach opens to the right, reverse the left bank. Aim for about 30° right. |
+| Green River | About 60 s | Ease out of the right turn to follow the southbound channel. Aim for wings nearly level. |
+| Oldevatnet | About 63 s | Roll left to keep the narrow lake ahead. Aim for about 17° left. |
+
+These are steering examples for the game. With no input, some routes meet rising terrain shortly after the tested interval. **L** levels the aircraft without checking the terrain. See [controls](../devices/README.md) and [keyboard response](../handling/README.md).
+
 ## Integration
 
-[The header](../../engine/itinerary.hpp) contains the launch table. Each entry supplies a name, region ID, a local offset in metres, three air-relative launch angles in radians, a sun direction, cloud base and cover, and four local waypoints. The aircraft position resolves against the loaded atlas and uses game sea level as its vertical reference. Skip entries for missing regions. On a jump, set the light before sampling the wind.
+[The header](../../engine/itinerary.hpp) contains the launch table. Each entry supplies a name, region ID, a local offset in metres, three air-relative launch angles in radians, a sun direction, cloud base and cover, and four local waypoints. The aircraft position resolves against the loaded atlas and uses game sea level as its vertical reference. Skip entries for missing regions. An independent `loadSurvey` import can share the fjord climate while having completely different terrain, so it matches no route. On a jump, set the light before sampling the wind.
 
 ```cpp
 const auto &r = fly::itinerary::routes[index];
@@ -58,19 +74,55 @@ The [survey of camera and trajectory optimization](https://www.mdpi.com/2078-248
 
 [The visibility tool](visibility.cpp) samples a 32 × 12 grid over the top two thirds of the 16∶9 fin view at 0, 10, …, 60 seconds. It intersects the single survey tile and sea to 15 km, incorporating the renderer's Earth curvature. Near means within 1 km. For a unit ray **r**, ground velocity **v** and hit distance d, the angular speed from translation is |**v** × **r**| / d. The 90th percentile includes zero for rays with no hit. A second ray rises from half a metre above each hit toward the sun to test terrain shading.
 
-These are geometric diagnostics. Rotational motion, aircraft occlusion, atmospheric attenuation, cloud shadow, vegetation and adjacent tiles are omitted. Elevated lake surfaces count as terrain. Stepping at 10 m and bisecting the first bracket can miss narrow features. Repeat with `--fine` for 2.5 m steps. Inspect actual rendered frames to decide which paths have a useful foreground, clear landmarks and room for the player to steer.
+These are geometric diagnostics. Rotational motion, aircraft occlusion, atmospheric attenuation, cloud shadow, vegetation and adjacent tiles are omitted. Elevated lake surfaces count as terrain. Inspect actual rendered frames to decide which paths have a useful foreground, clear landmarks and room for the player to steer.
+
+### Measuring terrain visibility
+
+The [survey ray test](terrain-ray.hpp) uses a two-dimensional version of [Amanatides and Woo's traversal](https://www.cse.yorku.ca/~amana/research/grid.pdf). The four heights of a cell describe a [bilinear patch](https://www.pbr-book.org/4ed/Shapes/Bilinear_Patches). For a straight ray, both the local X and Y coordinates are linear functions of distance. The signed height above this patch is therefore quadratic. The quadratic curvature correction in [grid.glsl](../../shaders/grid.glsl) changes only the coefficients. Solve for the first contact in each crossed cell, expanding around its entry point. The highest corner bounds each patch, so most cells need no root calculation. The sea intersection limits traversal even beyond the survey edge.
+
+[The ray test cases](checkray.cpp) include a crossing inside a single saddle where both ends of a ray segment are clear, grid corners, axis-aligned rays and entry from outside the tile. On a deterministic rough grid, 10,000 synthetic rays gave 8,012 hits with a maximum height residual of 5.72 × 10⁻¹¹ m. A separate 0.1 m march over the first 120 m missed three of those contacts. Every detected bracket contained a contact or had a nearer one.
+
+For comparison, `--coarse` samples at 10 m and bisects the first bracket. `--fine` does the same at 2.5 m. Across the first ten starts, the 10 m march reported 84.6% unshaded hits on Green River, the 2.5 m march 83.1% and the cell test 82.9%. The 90th percentile angular speeds agreed to 0.01°/s. A single pinned run with five tile decodes and ten simulated approaches took 0.846 s, 1.618 s and 0.648 s respectively. The cell test is the default for this offline tool.
 
 ## Verification
 
 [The offline test](../../tests/itinerary.cpp) uses the engine's own launch and 240 Hz integrator. Each tick samples wind at the predicted midpoint in space and time, including turbulence and thermal lift. The stick stays neutral. The nominal atlas has Skye, Olden, Canyon in the south and Tundra, Fjord, Dunes in the north. Fjord is centred at the origin. A separate metadata test checks all atlas translations and absent regions. To bound memory during the physics runs, decode one 4096² tile at a time and place it at either its atlas location or the origin.
 
-For each group of sixteen ticks, retain the extrema of **every** simulated position, including the previous group's endpoint. Expand its XY bounding box by 50 m on each side. Enumerate all 10 m terrain cells touched by the box and take the largest of their corner heights and zero. Bilinear interpolation inside each cell is a convex combination of those four samples. Subtract the maximum from the minimum aircraft-centre altitude during that group. The result is a conservative lower bound over the piecewise-linear tick path, including intervening points. The all-tick centre clearance is also reported separately.
+For each group of sixteen ticks, retain the extrema of **every** simulated position, including the previous group's endpoint. Expand its XY bounding box by 50 m on each side. Enumerate all 10 m terrain cells touched by the box and take the largest of their corner heights and zero. Bilinear interpolation inside each cell is a convex combination of those four samples. The [detailed collision surface](../../engine/contact.detail.hpp) constrains its fine vertices to the same range. Subtract the maximum from the minimum aircraft-centre altitude during that group. The result is a conservative lower bound over the piecewise-linear tick path, including intervening points. The all-tick centre clearance uses bilinear terrain. The preview instruments use the game's detailed contact height including the lake mask.
 
 Each launch has four approximate waypoints spaced at 15-second intervals in the nominal atlas wind at time zero. Straight segments between them cut inside the turns. Test those chords independently using overlapping swept boxes with a maximum segment length of 10 m. Actual flight requires a continuous turn. The test also covers 15 seconds of neutral flight beyond the final marker, giving a total of 75 simulated seconds per trial.
 
 The 60 m minimum clearance requirement is a game design margin relative to the terrain grid or sea plane. It leaves space for the aircraft and ordinary scenery detail. The verifier does not bound individual trees, buildings, breaking waves, transient visual LOD changes, arbitrary pilot inputs or every possible wind. Time offsets in the extended test are 0, 5.75, 23, 91.4, 352.8, 1800 and 12998 seconds in both placements, plus a calm run. The bounds apply to those samples, with the current default strength and turbulence.
 
 The test checks the nominal marker error against 1 m and all sampled default-wind marker errors against 125 m, one second of cruise distance. Airspeed must stay between 110 and 140 m/s for the first minute. The aircraft centre must remain at least 150 m below cloud base. `--atlas` decodes the complete map and replays the seven wind epochs plus calm at the actual atlas positions. `--phases NUMBER` probes one route every 337.5 seconds over six game hours, with 64 launch times plus calm at the same atlas position on a single decoded tile. This sampling does not provide a probability of collision.
+
+[The integration check](compare.cpp) advances the actual game and the offline trial in parallel. On each jump it confirms the selected route, matched sun and clouds, pilot input and reset. It checks aircraft positions at every tick and compares all four physical camera mounts at 15-second intervals, including the pilot's glasses and head motion. At the end of each run, the test begins deploying the fictional exploration drive and checks that the next launch clears it. Single-island mode must cycle to the alternate and back. The test opens neither a window nor a sound device.
+
+The `--turns` test feeds a single simulated key press through [the actual keyboard assist](../../engine/handling.hpp) with the [live roll response](../../engine/rates.hpp) enabled. For each turn it varies the onset by −1, 0 and +1 second and the duration by −25, 0 and +25 ms, with the seven default wind epochs in the atlas. This gives 63 cases per turn. It measures the same swept terrain clearance from one second before the nominal press. Power stays at default cruise. In the actual game the player makes all control inputs.
+
+| Start | Test input | Tested through | Minimum swept clearance | Peak simulated load |
+|---|---|---|---|---|
+| Geiranger bend | Right for 157 ticks (654 ms) at 72 s | 95 s | 83.2 m | 1.32 g |
+| Green River | Left for 300 ms at 60 s | 88 s | 82.5 m | 1.22 g |
+| Oldevatnet | Left for 450 ms at 63 s | 88 s | 77.3 m | 1.18 g |
+
+The timing tolerance is narrow. Starting the nominal Geiranger right roll at 70 s reduced the swept bound to about 11 m over the seven wind epochs. Turning early cuts across the point of land on the inside of the bend. These examples apply to the stated wind model and control curve. Calm air, other control settings and earlier inputs change the approach.
+
+### Trees and buildings at Olden
+
+The [scenery check](obstacles.cpp) loads the same [forest pages](../../engine/forest.cpp), [building placements](../../engine/villages.cpp) and [bridges](../../engine/lanes_bridge.cpp) as the game. A separate 32 MiB grid records the top of each occupied 10 m cell, rounded upward to the next height code. It starts as a copy of the ground, leaving the actual wind and height queries unchanged. Every swept box enumerates all four corners of each crossed cell. Writing an obstacle height at the southwest corner is sufficient to include it and can also make adjacent cells more conservative.
+
+The [branch vertex decoder](../../shaders/branches.glsl) bounds local horizontal coordinates by 1.5 times the crown radius on each axis and vertical coordinates by 1.125 times tree height. A horizontal extent of 1.5 √2 times crown radius covers every yaw. Buildings use their enclosing culling spheres, bridges their full vertex bounds, each expanded by 10 cm on every axis. The development survey contained 552,391 trees, 120 roofs and three bridges.
+
+Over 71 launches per route at Olden's atlas coordinates, including calm, the 64 phase samples and six additional epochs, the 75 s swept bound on Oldedalen stayed at 412.1 m. On Oldevatnet, the minimum changed from **87.6 m over ground to 70.6 m over scenery**. For scale, the furthest vertex of the static Wyvern mesh was 7.276 m from its origin. Allowing a 10 m aircraft radius leaves 60.6 m at the lower pass. This is a geometric check of those assets and sampled neutral flights. It excludes shader animation, wave crests, grass, other islands and the separate manual inputs above.
+
+## Cost of changing locations
+
+[The CPU benchmark](bench.cpp) walks the resident atlas in route order. Lookup alone and lookup with sun direction use 4,096 timed batches of 128 queries each. A full launch constructs a fresh flight including wind sampling and aerodynamic trim on the corresponding decoded tile. Each route has 2,048 individually timed launches with successive start ticks. All three tests discard 256 warm-up batches and keep a checksum. The measurements include timer and loop overhead.
+
+[The renderer benchmark](transition.cpp) cycles through the same fin views three times, first with the Geiranger sky, then with the route-specific sun and finally with the complete weather settings. It resets the optics on every jump, keeps the atlas resident and uses Vulkan timestamps at 1280 × 720. Each case discards 12 frames and measures 120 jumps. CPU recording includes command buffer setup, the optics reset and renderer commands. It excludes waiting on fences, submission, loading, display and input. The GPU measurements include the entire rendered frame. The shadow and cloud lighting columns show two parts of that total. Their distributions include zero when the relevant work is skipped.
+
+The launch table sends no new per-frame GPU data. Changing the sun invalidates [the terrain shadow](../../engine/shadow.cpp). A [full sweep](../../shaders/shadow.comp) writes one R32F value per source sample, 64 MiB on one island or 384 MiB on the six-region atlas. The R16 terrain textures already occupy 32 or 192 MiB. Changing nonzero cloud cover can regenerate [the cloud volume](../../engine/clouds.cpp), a 512 × 512 × 32 RGBA8 field of 32 MiB plus supporting textures. These are logical image sizes. Hardware traffic also depends on filtering, separate passes, compression and cache behaviour.
 
 ## Reproduction
 
@@ -79,6 +131,7 @@ The test checks the nominal marker error against 1 m and all sampled default-win
     build-itinerary/itinerary build-itinerary/itinerary-search build-itinerary/itinerary-bench
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --extended
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --atlas
+env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --turns
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --phases 2
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --waypoints
 .cache/reserved taskset -c 14 build-itinerary/itinerary-bench
@@ -97,16 +150,27 @@ Consecutive seeds at the same altitude minus clearance reuse the previous distan
 ```sh
 .cache/reserved make -s -j2 -f Makefile -f research/itinerary/lab.mk BUILD=build-itinerary \
     build-itinerary/itinerary-preview build-itinerary/itinerary-transition \
-    build-itinerary/itinerary-visibility
+    build-itinerary/itinerary-visibility build-itinerary/itinerary-ray-check \
+    build-itinerary/itinerary-compare build-itinerary/itinerary-obstacles
+env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary-compare
+env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary-obstacles
+env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary-ray-check
+env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary-visibility
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary-visibility --fine
 mkdir -p .cache/itinerary
 .cache/reserved taskset -c 14 tools/validate build-itinerary/itinerary-preview \
     .cache/itinerary/flight 0 fin 960 0 15 45
+.cache/reserved taskset -c 14 tools/validate build-itinerary/itinerary-preview \
+    .cache/itinerary/crossing 1 fin 640 --history 0 15.004 30.008
 .cache/reserved taskset -c 14 build-itinerary/itinerary-transition
 .cache/reserved taskset -c 14 build-itinerary/itinerary-transition --atlas
 ```
 
-The preview accepts a file prefix, zero-based route number, mount, width and ascending times. Choose `fin`, `port`, `starboard`, `cockpit` or `all`. It samples the flight model and renders the aircraft, terrain and atmosphere directly in Vulkan at the tile's atlas coordinates. Surrounding islands are omitted from this inspection pass. The preview uses the action camera field of view, stabilization, automatic exposure and simulated propeller phase. Whole-second frames can coincide in propeller phase at 1200 rpm.
+The preview accepts a file prefix, zero-based route number, mount, width and ascending times. Choose `fin`, `port`, `starboard`, `cockpit` or `all`. It samples the flight model and renders the aircraft, terrain and atmosphere directly in Vulkan at the tile's atlas coordinates. Surrounding islands are omitted from this inspection pass. The preview uses the game's [stabilized mounts](rig.hpp), automatic exposure and simulated propeller phase. Whole-second frames can coincide in propeller phase at 1200 rpm.
+
+For comparison, supply several route indices from one island separated by commas. Each requested view resets temporal history while retaining the resident terrain, pipelines and aircraft. This keeps lighting comparisons on one build with one terrain decode.
+
+A freshly cut frame cannot show how [temporal antialiasing](https://www.leiy.cc/publications/TAA/TemporalAA.pdf) handles motion. The `--history` option adds a short [pre-roll](https://dev.epicgames.com/documentation/unreal-engine/setting-up-preroll) ending on the requested physics tick. It renders up to twelve earlier stabilized frames at 120 Hz, covering 100 ms of motion with the actual flight model and fewer frames near launch. The 25-tick ring retains the odd ticks between frames. A Geiranger frame at 15.004 s produced identical PNG bytes alone and in a sequence with overlapping windows. This tests a short history after a cut. Exposure in continuous play may adapt over a longer interval.
 
 ## Sources and limitations
 
@@ -116,4 +180,4 @@ Clouds drift toward about 68° at 7.2 m/s under the default wind. At 5 km horizo
 
 No separate fog is added on jumps. At the time of selection the [aerial perspective shader](../../shaders/mist.comp) included a coastal extinction term of 0.011 exp(−h / 0.38) per km at altitude h in km. Including [molecular and aerosol losses](../../engine/air.hpp), a horizontal 5 km path had estimated green transmission 0.877 at the low fjord start and 0.940 at the alpine start. This is a Beer–Lambert estimate for constant height. Weather is an artistic choice and does not recreate historical conditions.
 
-Norwegian terrain adapted from [© Kartverket](https://www.kartverket.no/), DTM 10, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [source data and modifications](../../assets/SOURCES.md). Skye and Dunes use [NASA JPL NASADEM](https://doi.org/10.5067/MEaSUREs/NASADEM/NASADEM_HGT.001). Regional terrain contains modified Copernicus Sentinel data 2026, U.S. Geological Survey elevation data and public sector information licensed under the Open Government Licence v3.0. See [regional credits, dates and modifications](../regions/README.md). These are stylized game islands. The data providers have not endorsed this project.
+Norwegian terrain adapted from [© Kartverket](https://www.kartverket.no/), DTM 10, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [source data and modifications](../../assets/SOURCES.md). Skye and Dunes use [NASA JPL NASADEM](https://doi.org/10.5067/MEaSUREs/NASADEM/NASADEM_HGT.001). Regional terrain contains modified Copernicus Sentinel data 2018 and 2026, U.S. Geological Survey elevation data and public sector information licensed under the Open Government Licence v3.0. See [regional credits, dates and modifications](../regions/README.md). These are stylized game islands. The data providers have not endorsed this project.

@@ -18,9 +18,11 @@ AZ = [0., 10.21, 30., 75., 90., 135., 180.]
 OLDEN = 3 + ELEV.index(10.28) * len(AZ) + AZ.index(10.21)
 N = 3 + len(AZ) * len(ELEV)
 
-def sample(exe, path, coeff, scale, ssa, g):
+def sample(exe, path, coeff, scale, ssa, g, axes=(HS, SUN, ELEV, AZ)):
     if not path.exists():
-        data = [coeff.shape[1], scale, ssa, g, *HS, *SUN, *ELEV, *AZ]
+        data = [coeff.shape[1], scale, ssa, g]
+        for axis in axes:
+            data.extend(axis)
         data.extend(coeff.reshape(3, -1, 3).transpose(1, 0, 2).ravel())
         binary = subprocess.check_output([exe], input=" ".join(map(str, data)).encode())
         path.write_bytes(binary)

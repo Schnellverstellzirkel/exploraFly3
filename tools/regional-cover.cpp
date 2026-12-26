@@ -231,6 +231,22 @@ void canyon(const std::string &path){
     std::vector<Sediment> sensor(points.size());
     constexpr double el=68.547273/degrees,az=129.820901/degrees;
     double sx=std::sin(az)*std::cos(el),sy=std::cos(az)*std::cos(el),sz=std::sin(el);
+    // Surface reflectance on a shadowed talus often resembles live foliage.
+    // Test the *acquisition* sun on the full-resolution survey, independently
+    // of the current render sun. The steps run across grid cells in metres.
+    double peak=*std::max_element(z.begin(),z.end());
+    auto shadowed=[&](int i,int j,double floor){
+        double x=i+.5,y=j+.5;
+        const double east=std::sin(az),north=std::cos(az),rise=10.*std::tan(el);
+        for(double ray=floor+rise;ray<peak;ray+=rise){
+            x+=east; y+=north;
+            if(x<0. || y<0. || x>=gridSide-1 || y>=gridSide-1)break;
+            int k=int(y)*gridSide+int(x);
+            auto row=[&](int q){return std::lerp(z[q],z[q+1],x-int(x));};
+            if(std::lerp(row(k),row(k+gridSide),y-int(y))>ray)return true;
+        }
+        return false;
+    };
     for(int j=1;j<side-1;++j)for(int i=1;i<side-1;++i){
         int k=j*side+i,l=2*(j*gridSide+i);
         auto &a=sensor[k];
@@ -240,7 +256,7 @@ void canyon(const std::string &path){
         a.b=float((-.04955*r[k]-.54577*g[k]+1.59533*b[k])*.0001);
         double dx=(z[l-2]-z[l+2])*.025,dy=(z[l-2*gridSide]-z[l+2*gridSide])*.025;
         double c=(sx*dx+sy*dy+sz)/std::sqrt(1.+dx*dx+dy*dy);
-        if(g[k]>=ir[k]||a.r<.025||a.r>.50||a.b>.27||a.z<0.)continue;
+        if(g[k]>=ir[k]||a.r<.025||a.r>.50||a.b>.27||a.z<0.||shadowed(i*2,j*2,a.z))continue;
         a.confidence=float(std::clamp((c-.15)/.45,0.,1.));
     }
     double error=0.;

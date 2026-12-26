@@ -12,3 +12,5 @@ $(BUILD)/shoreflora-lab: $(BUILD)/research/shoreflora/lab.o $(BUILD)/shoreflora-
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 $(BUILD)/shoreflora-places: $(BUILD)/research/shoreflora/places.o $(GROUND) $(BUILD)/engine/survey.o $(BUILD)/engine/gpu.o $(BUILD)/engine/lakes.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+$(BUILD)/shoreflora-bushes: $(BUILD)/research/shoreflora/bushes.o $(BUILD)/engine/shoreflora_bush.o $(BUILD)/engine/branches_atlas.o
+	$(CXX) $(LDFLAGS) $^ -o $@

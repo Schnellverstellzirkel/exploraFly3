@@ -25,19 +25,27 @@ float sq(float v){return v*v;}
 float pow5(float t){return sq(sq(t))*t;}
 
 #include "villages_filter.glsl"
+#include "villages_ggx.glsl"
 float random01(vec2 v){
     uvec2 q=uvec2(ivec2(floor(v)));
-    uint z=q.x*1664525u+q.y*1013904223u+info.w;
+    uint z=q.x*1664525u+q.y*1013904223u+(info.x^info.z);
     z^=z>>16;
     z*=0x7feb352du;
     z^=z>>15;
     return float(z>>8u)*(1./16777216.);
 }
+float mottling(vec2 tile){
+    vec2 t=floor(tile),f=fract(tile);
+    f=f*f*(3.-2.*f);
+    return mix(mix(random01(t),random01(t+vec2(1.,0.)),f.x),
+               mix(random01(t+vec2(0.,1.)),random01(t+1.),f.x),f.y)-.5;
+}
 vec3 wallPigment(uint use,uint variant){
-    vec3 red=vec3(.31,.039,.023),tar=vec3(.076,.043,.027);
+    vec3 red=vec3(.198,.036,.025)*(.85+.046*float((variant>>3)&7u));
+    vec3 tar=vec3(.076,.043,.027);
     if(use==HOME){
         uint v=variant&15u;
-        return v<10u?vec3(.64,.625,.577):v<12u?red:v<14u?vec3(.52,.322,.127):vec3(.236,.252,.252);
+        return v<10u?vec3(.56,.542,.484):v<12u?red:v<14u?vec3(.52,.322,.127):vec3(.236,.252,.252);
     }
     if(use==BARN)return (variant&7u)==0u?vec3(.232,.165,.118):red;
     if(use==CABIN)return (variant&3u)==0u?red:tar;
@@ -70,7 +78,7 @@ float stackVisibility(vec3 p,vec3 sunLocal,vec4 m,float width){
     return smoothstep(-width,width,d);
 }
 
-Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 beam,inout vec3 n) {
+Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 beam,inout vec3 n,out vec2 ripple) {
     // Corrugated sheet roofs on service buildings. Half-lapped slate or clay courses
     // on dwellings. Variance falls off independently in the two surface directions.
     bool sheet=use==BARN || use==BOAT || use==STORE;
@@ -80,6 +88,8 @@ Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 beam,inout vec
     if(sheet && (variant&3u)==1u)v*=.48;
     Material mat=Material(paint*v,sheet?.42:.625,1.,1.,0.);
     float d=max(pixel.x,pixel.y);
+    float roll=sheet?.23:clay?.26:.045;
+    float transfer=0.;
     if(hasChimney(use,m))mat.lit=stackVisibility(p,beam,m,.032+.48*d);
     if(min(pixel.x,pixel.y)<.49){
         vec2 st=vec2(p.x,abs(p.y)/n.z);
@@ -95,15 +105,29 @@ Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 beam,inout vec
         float seam=lineRepeat(st.x,sheet?.13:.038,footprint.x);
         if(!sheet && !clay)seam=mix(.038,seam,yDetail);
         float tile=random01(st)-.5;
-        float wear=(random01(st*vec2(.21,.17))-.5)*(1.-smoothstep(.95,4.,max(footprint.x,footprint.y)));
-        mat.albedo*=1.+tile*.20*xDetail*yDetail+.13*wear-.36*rows-.26*seam;
-        float roll=sheet?.23:clay?.26:.045;
-        float bump=sin(6.2831853*st.x)*roll*xDetail;
-        if(!sheet && !clay)bump*=yDetail;
-        float stepEdge=(smoothstep(.87,1.,fract(st.y))-.06)*(sheet?0.:.18)*yDetail;
+        float wear=(random01(vec2(floor(st.x),2.))-.5)*xDetail;
+        float age=.5+.5*abs(p.y)/m.y;
+        mat.albedo*=1.+tile*.22*xDetail*yDetail+.119*wear*age-.38*rows-.26*seam;
+        if(!sheet){
+            // Fine slate clefts and the dark lap just below each course.
+            float bleed=lineRepeat(st.y-.061,.097,footprint.y);
+            float joint=rect(m.x-abs(p.x)-.048,.052,pixel.x);
+            mat.albedo*=1.-.19*bleed-.29*joint;
+            mat.albedo+=vec3(.004,.003,.001)*age;
+        }
+        transfer=ridgeTransfer(footprint.x);
+        if(!sheet && !clay)transfer*=yDetail;
+        float bump=sin(6.2831853*st.x)*roll*transfer;
+        float stepEdge=(lineRepeat(st.y+.052,.103,footprint.y)-.103)*(sheet?0.:.115)*yDetail;
         n=normalize(n+vec3(bump,stepEdge*sign(p.y),-stepEdge*abs(n.y)/n.z));
         mat.rough+=.09*tile*xDetail*yDetail;
+    }else{
+        mat.albedo*=sheet?1.-.26*.13:(1.-.38*.052-.26*.038)*(1.-.19*.097);
+        if(!sheet)mat.albedo+=vec3(.004,.003,.001)*.75;
     }
+    // The shallow slate profile has <1% relative directional error at
+    // full minification, so use the cheaper single lobe there.
+    ripple=vec2((sheet||clay)?sq(roll)*(1.-sq(transfer)):0.,sheet?2.45:1.9);
     return mat;
 }
 
@@ -117,7 +141,8 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
     float upper=h-p.z;
     float facing=dot(n,beam);
     float canopy=.29*max(beam.z,0.)/max(facing,.035);
-    float light=smoothstep(canopy-.03-max(pixel.z,.018),canopy+.03+max(pixel.z,.018),upper);
+    float light=facing<=0.?0.:
+        smoothstep(canopy-.03-max(pixel.z,.018),canopy+.03+max(pixel.z,.018),upper);
     vec3 tint=wallPigment(use,variant);
     float ao=.55+.45*smoothstep(-.15,.85,upper);
     ao*=mix(.67,1.,smoothstep(-.25,.84,p.z));
@@ -135,6 +160,14 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
         vec3 slope=vertical?abs(n.yxz):vec3(0.,0.,1.);
         n=normalize(n+slope*((vertical?.147*sin(6.283185*t):.032-.18*line)*fine));
     }else mat.albedo*=.962;
+    if(max(w,pixel.z)<.89){
+        // Runoff marks are tied to the boards and elongated down the wall.
+        float rain=mottling(vec2(x*1.23,p.z*.26));
+        float width=1.-smoothstep(.19,.89,max(w,pixel.z));
+        mat.albedo*=1.+.117*rain*width;
+        mat.rough+=.047*rain*width;
+    }
+    vec3 face=end?vec3(sign(n.x),0.,0.):vec3(0.,sign(n.y),0.);
     float edge=rect(halfWidth-abs(x),.13,w);
     mat.albedo=mix(mat.albedo,trim,.91*edge);
     float plinth=.26;
@@ -146,40 +179,87 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
         float joint=max(lineRepeat(uv.x,.026,w/.58),lineRepeat(uv.y,.06,pixel.z/.24));
         vec3 rock=vec3(.177,.163,.136)*(1.+.44*roughness-.26*joint);
         mat.albedo=mix(mat.albedo,rock,stone);
+        n=normalize(mix(n,face,stone));
     }
 
-    // Centre each bay in the available wall. Evaluate frame and pane coverage
-    // analytically in the same coordinate system as the planking.
-    float bays=max(1.,floor(2.*halfWidth/(home?2.87:3.58)+.5));
+    // Keep an odd number of bays at the entrance. The centre bay holds
+    // the door downstairs and a normal light above. Higher gables can
+    // accommodate a reduced pair of loft windows between roof slopes.
+    bool entrance=home && !end && n.y<0.;
+    float pitchX=home?2.54+.12*float((variant>>3)&3u):3.58;
+    float bays=entrance?2.*floor(halfWidth/pitchX+.17)+1.:
+        max(1.,floor(2.*halfWidth/pitchX+.5));
     float spacing=2.*halfWidth/bays;
     float f=x/spacing+.5*bays;
-    float across=(fract(f)-.5)*spacing;
-    float levels=home && m.z>=4.65?2.:1.;
+    float levels=home && m.z>=4.37?2.:1.;
     float levelHeight=levels>1.?min(3.,m.z*.5):min(3.,m.z);
     float tier=levels>1.?clamp(floor(p.z/levelHeight),0.,1.):0.;
-    float sill=home?min(1.48,m.z*.55):min(m.z*.60,1.94);
+    float sill=home?min(1.49,levelHeight*.55):min(m.z*.60,1.94);
     float y=p.z-(tier*levelHeight+sill);
-    float paneH=min(home?.585:.355,levelHeight*.22);
-    float paneW=min(home?.588:.451,spacing*.306);
-    float openBay=(home||(!end && use==BARN && m.z>2.65))?1.:0.;
-    float surround=lineRepeat(f-.5,2.*(paneW+.091)/spacing,w/spacing)*
-        rect(y,paneH+.095,pixel.z)*openBay;
-    float glass=lineRepeat(f-.5,2.*paneW/spacing,w/spacing)*rect(y,paneH,pixel.z)*openBay;
-    float bars=max(lineRepeat(f-.5,.053/spacing,w/spacing),rect(y,.022,pixel.z));
-    float edgeShade=1.-smoothstep(0.,.11,paneH-abs(y));
-    float detail=1.-smoothstep(.13,.74,max(w,pixel.z));
-    float recess=1.-.49*detail*edgeShade;
-    float shade=random01(vec2(floor(f),tier));
-    vec3 sash=(use==HOME && (variant&3u)==0u)?vec3(.137,.063,.029):trim;
-    mat.albedo=mix(mat.albedo,sash,surround);
-    mat.glass=glass*(1.-mix(.065,bars,detail));
-    float curtain=abs(across+.18*(end?viewLocal.y:viewLocal.x)/max(.21,dot(viewLocal,n)));
-    vec3 interior=mix(vec3(.012,.017,.021),vec3(.103,.091,.068),
-                      detail*shade*smoothstep(.33,.51,curtain));
-    mat.albedo=mix(mat.albedo,interior*recess,mat.glass);
-    mat.rough=mix(mat.rough,.25,mat.glass);
-
-    bool entrance=home && !end && n.y<0.;
+    float paneH=min(home?.655:.355,levelHeight*.228);
+    float paneW=min(home?(use==CABIN?.644:.505):.451,spacing*.306);
+    bool opening=home||(!end && use==BARN && m.z>2.65);
+    bool loft=end && home && m.z+m.w>4.51 && m.w>1.17;
+    float target=max(m.z+.06*m.w,levels*levelHeight+1.05);
+    float spare=m.y*(1.-(target+.78-m.z)/m.w);
+    loft=loft && spare>1.29;
+    float openBay=opening?1.:0.;
+    if(entrance && tier==0.)openBay*=1.-rect(x,spacing*.5,w);
+    if(loft && p.z>target-.87){
+        // Use the finite loft width to prevent phantom repeats at either gable end.
+        spacing=spare>2.16?2.31:2.1;
+        f=x/spacing+(spare>2.16?1.:.5);
+        openBay=rect(x,spare>2.16?2.06:.92,w);
+        tier=2.;
+        paneW=.434;
+        paneH=.516;
+        y=p.z-target;
+    }
+    float detail=1.-smoothstep(.085,.56,max(w,pixel.z));
+    if(openBay>.0 && abs(y)<paneH+.21+pixel.z){
+        float across=(fract(f)-.5)*spacing;
+        float surround=lineRepeat(f-.5,2.*(paneW+.108)/spacing,w/spacing)*
+            rect(y,paneH+.101,pixel.z)*openBay;
+        float glass=lineRepeat(f-.5,2.*paneW/spacing,w/spacing)*rect(y,paneH,pixel.z)*openBay;
+        float shade=random01(vec2(floor(f),tier));
+        vec3 sash=(use==HOME && (variant&3u)==0u)?vec3(.143,.079,.047):trim;
+        float scl=home?.08:.042;
+        vec2 faceV=vec2(end?viewLocal.y:viewLocal.x,viewLocal.z)/
+            max(.21,abs(end?viewLocal.x:viewLocal.y));
+        vec2 faceL=vec2(end?beam.y:beam.x,beam.z)/max(.09,facing);
+        vec2 window=vec2(across,y)-scl*faceV*detail;
+        // Intersect the ray at a recessed glass plane, while the casing
+        // and overhanging drip sill remain at the outside wall.
+        vec2 clearance=vec2(paneW,paneH)-abs(window);
+        float reveal=1.-smoothstep(-.032,.02+.45*max(w,pixel.z),min(clearance.x,clearance.y));
+        vec2 ray=window+scl*faceL;
+        float jamb=rect(ray.x,paneW,w+.013)*rect(ray.y,paneH,pixel.z+.013);
+        float divider=home?.036:.024;
+        float verticalBar=rect(window.x,divider,w);
+        float section=home && (variant&8u)!=0u?.32*paneH:0.;
+        float horizontal=rect(window.y-section,.027,pixel.z);
+        if(home && (variant&32u)==0u)
+            horizontal=rect(abs(window.y)-.333*paneH,.019,pixel.z);
+        float bars=max(verticalBar,horizontal);
+        float sillFace=rect(across,paneW+.157,w)*rect(y+paneH+.092,.044,pixel.z);
+        float sillShadow=rect(across+.061*faceL.x,paneW+.144,w)*
+            rect(y+paneH+.135+.038*faceL.y,.038*max(.12,faceL.y),pixel.z);
+        float casing=rect(abs(across)-paneW-.071,.014,w)*rect(y,paneH+.096,pixel.z);
+        mat.albedo=mix(mat.albedo,sash*(1.-.24*casing),surround);
+        mat.albedo=mix(mat.albedo,sash*.88,sillFace*detail);
+        mat.lit*=1.-detail*.86*sillShadow;
+        mat.albedo=mix(mat.albedo,.52*sash,reveal*detail*glass);
+        mat.glass=glass*(1.-mix(.095,max(reveal,bars),detail));
+        mat.lit*=1.-detail*glass*(1.-jamb);
+        mat.ao*=1.-.24*glass*detail*reveal;
+        float curtain=abs(window.x-faceV.x*.195);
+        float fabric=.7+.21*sin(38.*curtain)*(1.-smoothstep(.029,.17,w));
+        vec3 interior=mix(vec3(.012,.017,.021),vec3(.137,.118,.098),
+                          detail*fabric*shade*smoothstep(.57*paneW,.75*paneW,curtain));
+        mat.albedo=mix(mat.albedo,interior,mat.glass);
+        mat.rough=mix(mat.rough,.25,mat.glass);
+        n=normalize(mix(n,face,surround));
+    }
     bool doubleDoor=barn && end && n.x>0.;
     if(entrance || doubleDoor){
         float doorX=entrance?.535:min(halfWidth*.78,2.1);
@@ -192,26 +272,38 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
         vec3 pigment=entrance?vec3(.133,.062,.032):mix(tint,iron,.42);
         float hinge=0.;
         if(entrance){
-            float pane=rect(x,.35,w)*rect(cy-.31,.38,pixel.z);
-            pigment=mix(pigment,vec3(.029,.044,.058),pane);
-            hinge=rect(x-.39,.052,w)*rect(cy,.06,pixel.z);
+            float pane=rect(x,.35,w)*rect(cy-.37,.38,pixel.z);
+            float joint=max(rect(x,.021,w),rect(cy-.37,.018,pixel.z));
+            float panel=rect(abs(x)-.205,.162,w)*rect(cy+.47,.322,pixel.z);
+            float recess=rect(abs(x)-.205,.134,w)*rect(cy+.47,.293,pixel.z);
+            pigment*=1.-.38*panel+.42*recess;
+            pigment=mix(pigment,vec3(.029,.044,.058),pane*(1.-joint));
+            hinge=max(rect(x-.37,.085,w)*rect(cy+.06,.02,pixel.z),
+                      rect(x-.435,.038,w)*rect(cy+.095,.065,pixel.z));
         }else{
             float brace=rect((abs(x)/doorX-.5)*2.-cy/dh,.081,w*2./doorX+pixel.z/dh);
-            pigment=mix(pigment,pigment*1.52,brace);
+            pigment*=1.+.69*brace-.32*lineRepeat(x/.157,.09,w/.157);
             float joint=rect(x,.027,w);
             hinge=max(joint,rect(abs(x)-doorX+.22,.22,w)*rect(abs(cy)-dh*.67,.049,pixel.z));
         }
         pigment=mix(pigment,iron,hinge);
         mat.albedo=mix(mix(mat.albedo,trim,frame),pigment,door);
         mat.glass*=1.-frame;
+        n=normalize(mix(n,face,frame));
         if(entrance && hasPorch(use,m)){
-            float t=(2.44-p.z)/max(.045,beam.z);
-            float covered=rect(p.x+t*beam.x,1.39,w+.08)*rect(t*beam.y+.64,.69,pixel.y+.08);
-            mat.lit*=1.-covered*step(0.,t);
+            float t=(2.48-p.z)/max(.045,beam.z-.18*beam.y);
+            float q=-t*beam.y;
+            float covered=rect(p.x+t*beam.x,1.39,w+.08)*rect(q-.64,.69,pixel.y+.08);
+            float pillar=1.16/max(.035,-beam.y);
+            covered=max(covered,rect(abs(p.x+pillar*beam.x)-1.14,.065,w+.06)*
+                                    rect(p.z+pillar*beam.z-1.11,1.12,pixel.z+.09));
+            float trim=trimScale(dot(lens.forward.xyz,relative)*pixelScale.z);
+            mat.lit*=1.-covered*step(0.,t)*trim;
+            mat.ao*=1.-.34*trim*rect(x,1.34,.42)*rect(p.z-1.27,1.14,.41);
         }
     }
     // A small loft vent on tall gables.
-    if(end && m.w>1.8){
+    if(end && !loft && m.w>1.8){
         float a=rect(x,home?.406:.48,w)*rect(p.z-m.z-.35*m.w,.406,pixel.z);
         float louvre=lineRepeat(p.z/.12,.37,pixel.z/.12);
         mat.albedo=mix(mat.albedo,iron*(.7+1.39*louvre),a);
@@ -232,7 +324,8 @@ void main(){
     vec3 v=-relative/max(.001,d);
     vec3 viewLocal=vec3(transpose(axes)*v.xy,v.z);
     Material mat=Material(trim,.57,.97,1.,0.);
-    if(material==10u){
+    vec2 ripple=vec2(0.);
+    if(material==STRUCTURE){
         n=normalize(unpackSnorm4x8(rule).yzw);
         vec3 dye=unpackUnorm4x8(info.y).rgb;
         mat.albedo=dye*dye;
@@ -242,12 +335,7 @@ void main(){
         vec2 q=abs(n.z)>.63?p.xy:abs(n.x)>.71?p.yz:p.xz;
         float w=max(pixel.x,max(pixel.y,pixel.z));
         if(w<.91){
-            float coarse=0.;
-            vec2 tile=q/1.53;
-            vec2 t=floor(tile),f=fract(tile);
-            f=f*f*(3.-2.*f);
-            coarse=mix(mix(random01(t),random01(t+vec2(1.,0.)),f.x),
-                       mix(random01(t+vec2(0.,1.)),random01(t+1.),f.x),f.y)-.5;
+            float coarse=mottling(q/1.53);
             float medium=random01(q*5.7)-.5;
             float grain=random01(q*31.7)-.5;
             float finish=face==2u?.31:face==1u?.58:1.;
@@ -257,33 +345,113 @@ void main(){
             mat.rough+=.09*coarse;
         }
     }else if(material<=GABLE)mat=facade(p,pixel,m,use,variant,viewLocal,beam,n);
-    else if(material==TILES)mat=roof(p,pixel,m,use,variant,beam,n);
+    else if(material==TILES)mat=roof(p,pixel,m,use,variant,beam,n,ripple);
     else if(material==SOFFIT){mat.albedo=vec3(.201,.159,.112);mat.ao=.51;}
     else if(material==FASCIA || material==TIMBER){
         mat.albedo=use==CABIN?vec3(.212,.153,.102):trim;
         if(material==FASCIA && face>=2u)mat.albedo*=.5;
+        if(material==TIMBER){
+            float along=abs(p.x)-1.14;
+            float upper=1.-smoothstep(.021,.19,2.18-p.z);
+            mat.ao*=.79-.22*upper;
+            // Direct sun blocked by the broad wall behind the rail.
+            vec2 wallHit=p.xz+beam.xz*((-m.y+.29-p.y)/max(.017,beam.y));
+            if(beam.y>.0 && abs(wallHit.x)<m.x && wallHit.y<m.z)mat.lit=0.;
+            if(hasPorch(use,m)&&p.z<2.17){
+                vec2 hit=p.xy+beam.xy*((2.31-p.z)/max(.04,beam.z));
+                mat.lit*=1.-rect(hit.x,1.41,.054+pixel.x)*rect(hit.y+m.y+.37,.73,.05+pixel.y);
+            }
+            mat.albedo*=1.-.18*rect(along,.016,pixel.x)*rect(p.z-.47,.052,pixel.z);
+        }
     }else if(material==BRICK){
-        float seam=lineRepeat(p.z/.083,.105,pixel.z/.083);
-        mat.albedo=mix(vec3(.119,.078,.055),vec3(.222,.198,.155),seam);
-    }else if(material==FOOTING)mat.albedo=vec3(.152,.136,.11);
-    else {mat.albedo=iron;mat.rough=.353;}
+        vec2 st=p.xy-stackAnchor*m.xy;
+        float bed=p.z/.083;
+        float along=abs(n.x)>.5?st.y:st.x;
+        float foot=abs(n.x)>.5?pixel.y:pixel.x;
+        float offset=mod(floor(bed),2.)*.5;
+        float seam=lineRepeat(bed,.105,pixel.z/.083);
+        float joint=lineRepeat(along/.23+offset,.045,foot/.23);
+        joint=mix(joint,.045,smoothstep(.04,.12,pixel.z));
+        float soot=smoothstep(.55,.93,p.z-m.z-m.w);
+        mat.albedo=mix(vec3(.119,.078,.055),vec3(.222,.198,.155),max(seam,joint))*(1.-.39*soot);
+        float roofLevel=m.z+m.w*(1.-abs(p.y)/m.y);
+        float flashing=smoothstep(-.09,.03,roofLevel+.13-p.z);
+        mat.albedo=mix(mat.albedo,iron*1.52,flashing);
+        mat.rough=mix(.69,.41,flashing);
+    }else if(material==FOOTING || material==BOARDS){
+        bool plank=material==BOARDS;
+        float opening=1.-smoothstep(.04,.24,max(pixel.x,pixel.y));
+        vec2 wallHit=p.xz+beam.xz*((-m.y+.29-p.y)/max(.017,beam.y));
+        if(beam.y>.0 && abs(wallHit.x)<m.x && wallHit.y<m.z)mat.lit=0.;
+        if(plank){
+            float line=lineRepeat(p.y/.136,.073,pixel.y/.136);
+            mat.albedo=vec3(.193,.126,.069)*(1.-.45*line+.21*(random01(vec2(floor(p.y/.136),1))-.5)*opening);
+            if(hasPorch(use,m)){
+                vec2 hit=p.xy+beam.xy*((2.31-p.z)/max(.04,beam.z));
+                mat.lit*=1.-rect(hit.x,1.41,.05+pixel.x)*rect(hit.y+m.y+.37,.73,.05+pixel.y);
+            }
+        }else{
+            float grain=(random01(p.xy*15.+p.z*4.)-.5)*opening;
+            mat.albedo=vec3(.141,.136,.121)*(1.+.22*grain);
+            if(abs(n.z)<.5){
+                float bead=lineRepeat((p.z+.05)/.18,.18,pixel.z/.18);
+                mat.albedo*=.78-.38*bead;
+            }
+        }
+        mat.ao=.7+.3*smoothstep(.13,.93,abs(p.y+m.y));
+    }else{
+        mat.albedo=iron;
+        mat.rough=.353;
+        uint part=(rule>>8)&15u;
+        if(material==CAP && part==2u && abs(n.z)>.5){
+            n=normalize(n+vec3(0.,-.18*sign(n.z),0.));
+            float seam=lineRepeat(p.x/.322,.051,pixel.x/.322);
+            mat.albedo*=1.-.43*seam;
+        }else if(material==CAP && part==0u){
+            float line=lineRepeat(p.x/.29,.048,pixel.x/.29);
+            mat.albedo*=1.-.38*line;
+        }else if(material==GUTTER){
+            mat.albedo*=1.+.47*lineRepeat(p.z/1.49,.029,pixel.z/1.49);
+        }
+    }
     n=vec3(axes*n.xy,n.z);
     float h=grid.eye.z+relative.z+dropAt(relative.xy);
     vec2 cell=gridPoint(grid,relative.xy);
     vec3 diffuse=cloudAmbient(relative.xy,h);
-    float lit=airLight(occlusion,cell,h)*cloudLight(relative.xy,h)*mat.lit;
+    float sunlight=airLight(occlusion,cell,h)*cloudLight(relative.xy,h);
+    float lit=sunlight*mat.lit;
     float nl=max(0.,dot(n,sun.xyz)),nv=max(.0001,dot(n,v));
-    vec3 halfVector=normalize(v+sun.xyz);
+    vec3 halfVector=v+sun.xyz;
+    halfVector*=inversesqrt(max(1.e-10,dot(halfVector,halfVector)));
     float nh=max(0.,dot(n,halfVector));
     // Height-correlated Smith / GGX. Add angular variance when pixel footprints
     // span several tiles to keep subpixel specular highlights stable in flight.
     float a=max(.069,sq(mat.rough));
     float a2=a*a;
-    float dist=a2*invPi/sq(1.+(a2-1.)*nh*nh);
-    float vis=.5/max(.0001,nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl));
+    float specular;
+    if(ripple.x>.00017 && nl>0.){
+        vec3 t=vec3(axes[0],0.);
+        t=normalize(t-n*dot(t,n));
+        vec3 projections=vec3(dot(t,v),dot(t,sun.xyz),dot(t,halfVector));
+        specular=ridgeReflection(vec3(nv,nl,nh),projections,a2,ripple.x,ripple.y);
+    }else{
+        float dist=a2*invPi/sq(1.+(a2-1.)*nh*nh);
+        float vis=.5/max(.0001,nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl));
+        specular=nl*dist*vis;
+    }
     float fresnel=.04+.96*pow5(1.-max(0.,dot(v,halfVector)));
-    vec3 directLight=direct.rgb*(lit*nl)*(mat.albedo*(.96*invPi)+dist*vis*fresnel);
-    vec3 bounce=vec3(.068,.073,.043)*(diffuse+direct.rgb*max(sun.z,0.)*invPi*lit);
+    vec3 directLight=direct.rgb*lit*(mat.albedo*(.96*invPi*nl)+specular*fresnel);
+    // Wall irradiance from a Lambertian ground plane whose sunny part
+    // starts at distance w is proportional to z / sqrt(z² + w²). The
+    // eave's direct visibility on a wall is independent of this integral.
+    float fieldSun=sunlight;
+    if(material<=GABLE){
+        vec2 grade=transpose(axes)*unpackSnorm4x8(info.z).zw;
+        float z=max(.08,p.z-dot(grade,p.xy));
+        float width=max(0.,.29-m.z*dot(beam,faceNormal(face,m))/max(.05,beam.z));
+        fieldSun*=z*inversesqrt(z*z+width*width);
+    }
+    vec3 bounce=vec3(.068,.073,.043)*(diffuse+direct.rgb*max(sun.z,0.)*invPi*fieldSun);
     vec3 sky=mix(bounce,diffuse,.5+.5*n.z);
     vec3 light=directLight+mat.albedo*sky*mat.ao;
     vec3 reflected=reflect(-v,n);

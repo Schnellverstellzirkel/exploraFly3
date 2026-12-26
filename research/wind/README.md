@@ -790,3 +790,342 @@ agreed to 3.25×10⁻¹¹ m. Full-circle bounds give R ≤ 7.276 m and
 r ≤ .868 m. At 4.4 rad/s reversing all sprung controls at 240 Hz,
 the peak padding was .305 mm on fixed pieces and 1.140 mm at the rudder.
 The extra bounds occupy 560 bytes, bringing the shared shell to 29,696.
+
+Building endpoint transforms and the aggregate box used median
+58.55 ns, p95 63.25 ns, p99 296.97 ns on CPU 14. Building all 27
+component transforms and boxes used median 1.271 µs, p95 1.587 µs,
+p99 2.259 µs. Each timing uses 512 blocks of 64 steps with changing
+orientation and brakes.
+
+## 16. A fast path for sea, open lakes and other uniform planes
+
+[Bullet continuous convex collision](https://github.com/bulletphysics/bullet3/blob/master/src/BulletCollision/NarrowPhaseCollision/btContinuousConvexCollision.cpp)
+combines projected linear and angular closing bounds for moving shapes.
+For a fixed horizontal plane the minimum height of each moving triangle
+occurs at a vertex. The [specialized test](../../engine/contact.plane.hpp)
+visits each shared vertex once and uses the vertical component of §15's
+curvature bound. Pure yaw about world vertical adds zero vertical curvature.
+
+With endpoint clearances a and b and k = M d² / 2, actual clearance
+is bounded below by the parabola
+
+    L(u) = a − (a − b + k) u + k u²     0 ≤ u ≤ 1.
+
+Its smaller root gives an earliest possible touch, evaluated with the
+conjugate form to limit cancellation. If the upper and lower bounds
+there differ by more than 20 nm, split in half. Search earlier times
+first and stop processing vertices that cannot improve the earliest
+hit. For translation the parabola reduces to a line. The final witness
+uses the actual moving vertex projected vertically onto the plane.
+
+[Plane study](plane.cpp), target `build-wind/contact-plane --bench`,
+uses an independent oracle for linear drift plus rotation about a
+horizontal axis. Solve stationary points analytically, then bisect
+monotone intervals, including exact tangencies and 3 µm near misses.
+On 100,000 trials the solver found all 42,069 contacts, rejected all
+57,931 clear cases, and never reported contact later than the oracle.
+Largest actual clearance at the reported hit was 19.89 nm. Maximum
+early time at 240 Hz was .00020 µs for crossings and 126.79 µs for
+tangencies. Timing of a grazing contact is ill-conditioned because
+vertical speed vanishes there. Reducing the plane-only roundoff margin
+from 10 nm to 4 pm and refinement threshold from 2 µm to 20 nm reduced
+the worst tangency error from 3,661 µs on this test.
+
+CPU 14 median/p95/p99 for full single-vertex test cases including
+body and hinge preparation were 249/317/2,078 ns in 512 batches of
+48 deliberately difficult arcs. Normal gameplay transforms are shared
+by a whole piece, and broad-phase culling can reject it entirely.
+
+## 17. Can two clear endpoints hide a ridge crossing?
+
+[Eberly, Method of Separating Axes, §§4–7](https://www.geometrictools.com/Documentation/MethodOfSeparatingAxes.pdf)
+derives moving convex intersection intervals. [Wang et al., Tight
+Inclusion](https://continuous-collision-detection.github.io/tight_inclusion/)
+show why testing degeneracies and measuring both types of error matters
+for continuous collision detection. Use the fixed orientation case as
+a primitive. Rotation follows separately.
+
+The [terrain cast](../../engine/contact.wedge.hpp) treats each terrain
+triangle as the top of a solid extending downward, so a buried wing
+already counts as contact. Swap X and Y on upper triangles. In local
+coordinates all horizontal footprints now satisfy 0 ≤ y ≤ x ≤ 2.5 m,
+with z ≤ gₓ x + gᵧ y. Along every upward axis the terrain support is
+the largest projection of its three vertices. A horizontal axis has
+both finite bounds. Downward support is infinite.
+
+Intersect time inequalities for the top, three sides, aircraft triangle
+normal and the cross products of its three edges with the four distinct
+terrain edge directions. No normalization is necessary. Recover a
+witness only after the interval survives by clipping the projected
+aircraft face to the horizontal footprint, then minimizing the linear
+clearance on that polygon. This handles a crossing edge even if all
+three aircraft vertices lie outside the footprint.
+
+[Independent oracle](wedge.cpp), target `build-wind/contact-wedge --bench`,
+forms a three-variable linear program from two aircraft barycentric
+coordinates and time. Enumerate intersections of triples of constraint
+planes using extended precision. Across 100,000 trials including vertical,
+coplanar, small, degenerate, grazing, high-speed and stationary triangles,
+both methods counted 44,816 contacts. Zero missed contacts, false alarms,
+late hits or absent witnesses. Largest early bias was 5.95×10⁻⁹ of an
+interval, largest witness clearance 5.0×10⁻¹⁰ m. CPU 14 median/p95/p99
+for the interval test were 96.04/112.24/128.91 ns over 512 blocks of
+128 trials. This is floating-point geometry with measured margins.
+It does not supply an exact arithmetic guarantee.
+
+## 18. Turning an aircraft triangle against a ridge
+
+[IPC Toolkit nonlinear CCD](https://ipctk.xyz/cpp-api/ccd.html)
+and [Ferguson et al.](https://ipc-sim.github.io/rigid-ipc/assets/rigid_ipc_paper.pdf#page=7)
+motivate bounding departures from linear motion, pruning and subdividing
+uncertain intervals. The [rotating cast](../../engine/contact.arc.hpp)
+adds a second bound to use the exact translating primitive of §17.
+
+For each coordinate let l and h be the minimum and maximum endpoint
+displacements of the triangle's three vertices. Translate a fixed
+triangle with displacement (l + h) / 2. Choose its constant offsets
+to match all three chord midpoints. Then every coordinate differs
+from its own chord by at most (h − l) / 4. Add the §15 rotation
+remainder to the largest such component bound to get e. Every point
+on the real triangle lies within the corresponding translated point
+plus the box [−e,e]³. Moving each terrain half-space outward by that
+box's support yields another triangular wedge, southwest corner
+(−3e,−e), side increased by 4e. Run the exact translation test on it.
+Only candidate time intervals need further refinement.
+
+On a surviving interval, clip earlier by the endpoint chord of each
+support minimum minus motion error. A minimum of linear functions
+is concave, so this is a lower bound. On a near miss, use curvature
+projected on the specific face normal. If the chord at entry already
+gives a witness inside the original footprint within tolerance, accept
+it directly. Otherwise refine until e (1 + |gₓ| + |gᵧ|) ≤ 25 µm,
+searching earliest intervals first. Camera location and timestep
+frequency do not set these spatial tolerances.
+
+[Rotating study](arc.cpp), target `build-wind/contact-arc --bench`,
+uses 12,000 triangles from the aircraft shell, including 5,999 with
+a guaranteed interior contact. Independent static geometry tests
+aircraft and terrain vertices and crossed projected edges. A 128-step
+scan with the known planted times found 8,806 hits. The rotating cast
+found 8,843, including 3,172 with both endpoints clear. Adaptive probes
+following the candidate entry verified all 37 additional brief hits.
+No sampled hits were missed or late. All candidate times passed an
+independent 60 µm overlap check, maximum early bias .000693 of a tick
+against verified brackets. A finite temporal oracle cannot rule out
+additional undetected intervals.
+
+A deliberate 40 µm parallel near miss in a 2.7 rad yaw exposed
+excessive conservative expansion. Isotropic padding took 3,628 µs for
+one triangle. The projected test reduced it to .140 µs. At .01 rad
+per tick this case dropped from 14.165 to .105 µs. Across the randomized
+study, median/p95/p99 per rotating triangle pair were 1.131/1.538/1.755 µs
+on CPU 14 in blocks of 24. These include constructing the test poses.
+
+## 19. Sweeping a complete aircraft through the atlas
+
+[Jolt's heightfield visitor](https://github.com/jrouwe/JoltPhysics/blob/master/Jolt/Physics/Collision/Shape/HeightFieldShape.cpp)
+uses a cast's bounds to visit ranges and discard work beyond a known
+impact. [PhysX heightfield utilities](https://github.com/NVIDIA-Omniverse/PhysX/blob/main/physx/source/geomutils/src/hf/GuHeightFieldUtil.cpp)
+also restrict tested triangles by local bounds. The [runtime query](../../engine/contact.cpp)
+has one aircraft, a regular grid, and typical horizontal displacements
+of half a metre. Process unusually long segments in chronological order
+with at most two source cells' displacement per axis. This bounds the
+search to a strip through the atlas. Skip long ocean intervals as a unit.
+Stop once the earliest contact lies before the next interval.
+
+For each surviving component, transform its vertices lazily, after
+finding a fine cell tall enough to reach it. Store both endpoints of each
+candidate vertex once. Each byte of rejection flags encodes the four
+square sides, both diagonal sides and both sloping top planes. A flag
+requires separation at both endpoints plus enough clearance for the
+rotation bound. Intersect the three vertices' flags to skip a face,
+then use §18 only on surviving triangle pairs. One component needs
+up to 9,216 bytes of endpoint scratch and 192 bytes of flags. All are
+on the call stack. There is no per-aircraft terrain acceleration structure.
+
+[Unit tests](../../tests/contact.cpp) exercise both wings, tail, fin,
+spinner, running propeller, initial overlap, endpoint contacts, a
+rolling tip between clear endpoints and a 200 m step across a single
+10 m source ridge. [Atlas study](trace.cpp), target
+`build-wind/contact-trace`, loads a translated 2×3 atlas with five
+populated regions and one open-sea region (201,326,592 bytes of codes).
+
+* All 6,528 wet seam and exterior crossings at 2.15 m remained clear,
+  and the 34 descents through sea level hit the water.
+* In 3,000 survey casts, 318 had a vertex at or below ground at one
+  of three sampled poses. All 318 were detected by that time. Largest
+  witness height error was 56.11 nm. All normals were upward and unit.
+* For 120 planted crossings of sloping planes across four-tile seams,
+  descent exceeded an upper bound on support changes from body and
+  control motion. The planted time was therefore the first contact.
+  Maximum timing error was .00003838 of a step, largest witness gap
+  92.3 nm and largest normal error zero. These planes were synthetic
+  edits to the test process's private atlas in memory.
+
+The first version on CPU 14 used the following elapsed times in µs
+for single queries, 512 randomized positions per height over Fjord
+and Olden. These include the clock overhead and cold survey data.
+
+| Height | Median | p95 | p99 | Hits |
+|---|---:|---:|---:|---:|
+| 100 m | .180 | .371 | .461 | 0 |
+| 25 m | .161 | .401 | 2.435 | 0 |
+| 15 m | .190 | 2.114 | 4.218 | 6 |
+| 5 m | 2.093 | 17.774 | 24.656 | 106 |
+| 3 m | 6.372 | 22.373 | 29.386 | 310 |
+| 3 m level over sea | .060 | .080 | .100 | 0 |
+
+Contact is with terrain and the mean water plane. Animated wave crests,
+trees, buildings and other scenery have no collision volume in this API.
+
+## 20. Recovering render shoreline guards without another atlas
+
+The displaced terrain shader tests whether the lake mask is positive
+at each of four source vertices. Its [5×5 filter](../../engine/lakes.cpp)
+contains strictly positive taps. Even the centre weight remains positive
+after subtracting one. Therefore the guard means a source run intersects
+the rectangular filter footprint. [Run-length binary morphology](https://docs.opencv.org/4.x/df/def/group__ximgproc__run__length__morphology.html)
+is a natural fit for these connected lake surfaces.
+
+[ContactLakes](../../engine/contact.lakes.hpp) sorts existing upload runs
+within each row and stores two 16-bit bounds per interval plus a 32-bit
+offset per row. A six-row search forms all four shifted rectangular
+tests. No flood fill, second texture or readback is needed for contacts.
+The no-mask fallback protects the ocean only.
+
+[Guard validation](guards.cpp), target `build-wind/contact-guards`,
+compared all 100,663,296 R8 values of a 3×2 atlas with five populated
+regions. All 721,634 positive and all remaining negative classifications
+matched. The 281 lakes used 21,738 runs. The compressed index used
+119,724 bytes versus 100,663,296 bytes for the dense reference. CPU 14
+preparation took median .079 ms, p95 .115, p99 .191 over 64 builds.
+Four-corner lookups including randomized index generation took median
+31.54 ns, p95 35.45, p99 71.16 in 512 batches of 128.
+
+## 21. Matching the newly displaced near mesh
+
+The renderer now evaluates [bounded sub-grid erosion](../erosion/README.md)
+at the quarter- and half-cell vertices. [Shape-preserving bicubic
+interpolation](https://epubs.siam.org/doi/10.1137/0726013) motivates
+respecting source ranges. This engine's bounded warp and inverse are
+specific to its [erosion implementation](../../engine/erosion.hpp).
+Keep §14's source extrema, since every displaced vertex remains within
+its original four corner extrema. Use [the same tangents, warp, guards
+and phase](../../engine/contact.detail.hpp) on candidate sub-grid
+vertices, then intersect the actual triangular faces. The runtime
+stores only 64 tagged fine samples and the latest prepared coarse cell
+per active near sweep. The tags use absolute fine coordinates.
+No state survives the tick. The reference level stays at 2.5 m,
+independent of camera position or later patch morphs.
+
+[Contact detail test](detail.cpp), target `build-wind/contact-detail`,
+compares 65,536 positions in each region against
+`erosion::ground(field,x,y,water,.25)` with a full mask.
+`contactHeight` agreed exactly. Cached vertices and barycentrics agreed
+within 3.25×10⁻¹¹ m. All 768 descents near lake shores hit, with
+largest surface gap 24.65 nm. These are CPU comparisons. See the
+[separate CPU/GPU parity tests](../erosion/README.md) for FP32 errors.
+
+| Region | Largest difference from earlier linear mesh | Largest error omitting lake guard |
+|---|---:|---:|
+| Fjord | 9.564 m | 2.186 m |
+| Olden | 9.477 m | 1.788 m |
+| Skye | 2.168 m | .462 m |
+| Dunes | .627 m | 0 |
+| Canyon | 11.072 m | 0 |
+
+Running §19 again with displaced vertices, 3,000 casts each at 125 and
+1,050 m/s detected all 323 and 357 sampled hits respectively. Largest
+witness gap was .246 µm. All wet margins and 120 planted seam crossings
+passed. At 1,050 m/s the displacement per physics tick is 4.375 m.
+Median/p95/p99 in µs on CPU 14 were .040/.160/.250 at 100 m AGL and
+7.494/113.895/189.758 at 5 m AGL. At 125 m/s they were .040/.060/.180
+and 5.200/26.520/37.911. The fixture samples displaced height immediately
+before each cast, warming more survey data than §19. The low-altitude
+test includes initial overlaps and full strikes. These remain the most
+expensive cases.
+
+## 22. Recovering a few hundred metres over a strike
+
+[ArduPlane's terrain following](https://docs.ardupilot.org/plane/docs/common-terrain-following.html)
+uses a terrain lookahead, and [PX4 fixed-wing return](https://docs.px4.io/main/en/flight_modes_fw/return)
+separates minimum altitude from horizontal navigation.
+[ETH Zürich's terrain-navigation project](https://github.com/ethz-asl/terrain-navigation)
+plans dynamically feasible routes in mountainous terrain. This game's
+restart has a different advantage. At the instant of recovery we can
+choose an initial heading and a modest flight path angle without having
+to fly a turn first.
+
+[Recovery](../../engine/contact.recovery.cpp) tries the strike's actual
+XY and incoming yaw first. The default elevation is 300 m over the
+struck terrain. It can rise to 350 m before requesting a climb of up to
+5°. The search tests progressively larger heading changes in 7.5°
+increments in both directions. Each candidate scans contiguous elevation
+spans in a widening fan extending 25 m behind the origin and 1,325 m
+ahead. Its half-width in metres is 36 + .13 times the forward distance.
+The scan uses the same source bounds as §14, requests 90 m clearance
+and credits only 75% of the climb after a 25 m lead-in. No scratch grid
+or heap allocations. If all directions fail, the fallback tries 64 m
+offsets away from or along the cliff. A closed bowl may require a higher
+launch to clear the least demanding rim.
+
+[Recovery study](recovery.cpp), target `build-wind/contact-recovery`,
+flies boosted 1,050 m/s impacts on five real regions and open sea,
+including uphill approaches. After each it launches wings level at
+125 m/s, followed by 2,400 neutral-control ticks under changing wind.
+All 192 cases stayed at the strike XY, 300–350 m above it. 166 retained
+their heading, 25 started in a shallow climb. No second strike occurred
+within the required eight seconds or over the full ten. Minimum measured
+clearance was 85.057 m. These are empirical margins for the default
+flight and atmospheric models. Pilot intervention, future obstacles and
+extreme wind can change them.
+
+In `--bench` on CPU 14, 1,024 sites again stayed at the exact XY and
+within the 300–350 m band. 896 retained yaw and 139 climbed.
+Recovery cost in µs was 21.260 median, 179.618 p95, 323.980 p99 and
+639.706 maximum. The isolated controller test also entered the sea at
+boost speed, restarted within two ticks at +300 m, retained mount 3,
+cleared boost, flew eight seconds, replayed 1,922 ticks with 0 m endpoint
+difference and retained the deliberate route reset.
+
+## 23. Clear sight from the external cameras
+
+[Unity Cinemachine](https://github.com/Unity-Technologies/com.unity.cinemachine/blob/main/com.unity.cinemachine/Documentation~/CinemachineDeoccluder.md)
+uses raycasts and a configurable response to occlusion.
+[Amanatides and Woo](https://www.eecs.yorku.ca/~amana/research/grid.pdf)
+advance a ray in grid order.
+[Recent work on heightfield traversal](https://www.dgp.toronto.edu/~hsuehtil/pdf/diff_hpt.pdf)
+also studies acceleration structures and differentiability. A short
+17.4 or 22 m chase boom through our fixed triangulation permits a direct
+solution without a hierarchy, iterative occlusion correction or a query
+budget tied to distance.
+
+[Camera lift](../../engine/contact.camera.cpp) rejects clear booms using
+the same coverage bounds as the aircraft. It merges the sorted ray
+crossings with x, y and x−y grid lines. The last family corresponds to
+the SW–NE split. On each face, clearance is affine in the ray parameter
+t. Lifting the camera by L adds tL. The required correction therefore has
+form c + k/t, monotone for t > 0. Take the greatest required lift at the
+crossings and at the eye. The same test applies to the sea plane by
+taking the larger of terrain and zero. The requested .60 m vertical
+margin tapers if the target has less clearance. A buried target cannot
+have an unobstructed ray. This is a centreline constraint, leaving
+frustum corners and scenery outside its scope.
+
+[Independent clipping test](camera.cpp), target `build-wind/contact-camera`,
+clips against all triangles in the ray's XY bounding rectangle and uses
+the dense erosion and lake reference. Over 40,960 paths starting 1–9 m
+above the five regions at translated ±2²⁸ m origins, 12,101 needed
+more than 1 mm of lift. The largest lift error was .754 µm. Former eight
+bilinear taps fell short by over 1 mm on 4,124 paths and lifted by
+over 1 mm too much on 3,266 paths. The most extreme insufficiency was
+47.61 m of camera-end displacement, amplified by a steep near-target
+obstruction. Random boom origins deliberately include locations too
+close to cliffs for the full aircraft.
+
+On CPU 14, `--bench` at 8,192 randomized Fjord positions measured
+median/p95/p99 in µs of .211/.391/.561 for the eight old taps,
+3.136/4.899/5.440 for full displaced traversal at 1–9 m and
+.170/.301/.411 for the new path at 101–109 m. The latter still finds
+some genuine obstructions, which a clearance-only threshold would skip.
+The external camera test runs once per displayed frame.

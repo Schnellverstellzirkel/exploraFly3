@@ -31,7 +31,7 @@ struct LightMeter {
                      bool pilot = false);
 
   private:
-    double ev{};
+    double ev{}, compression{};
 };
 
 // Three dot products on (pixel centre X,Y,1,1/axial distance) give a
@@ -43,6 +43,7 @@ struct Reprojection {
 struct ResolveFrame {
     Reprojection world, body;
     F4 filter; // XY sample offset in pixels, Z current weight, W exposure
+    F4 sensor; // X dynamic range compression
 };
 
 struct Sampling {
@@ -74,9 +75,13 @@ struct Optics {
 
     void reset() {
         sampling.reset();
-        metering = false;
+        metering = priming = false;
         write = 0;
     }
+
+    // Offline warm-up only. Initialize from the next completed automatic
+    // histogram while keeping the world clock and temporal history fixed.
+    void prime() { priming = true; }
 
     Exposure exposure;
     void expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot = false);
@@ -88,6 +93,6 @@ struct Optics {
     Pass histogram;
     LightMeter meter;
     double seconds{};
-    bool metering{}, ready[framesInFlight]{};
+    bool metering{}, priming{}, ready[framesInFlight]{};
 };
 } // namespace fly

@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler3D eddies;
+layout(binding=1,rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform Climate { float offset,compensation; };
+#include "cloudshape.glsl"
+#include "cloudconstants.glsl"
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    uint k=uint(at.y*imageSize(result).x+at.x)+1843721u;
+    vec3 uv=vec3(uvec3(3518622661u,2882510340u,2361364386u)*k)*(1./4294967296.);
+    const vec3 dims=vec3(512.,512.,32.);
+    uv.z=(uv.z*31.+.5)/32.;
+    float target=cloudDensity(cloudPotential(uv));
+    vec3 cell=floor(uv*dims-.5);
+    vec3 f=fract(uv*dims-.5);
+    vec2 sums=vec2(0.);
+    for(int i=0;i<8;i++){
+        vec3 corner=vec3((ivec3(i)>>ivec3(0,1,2))&1);
+        vec3 weights=mix(1.-f,f,corner);
+        float p=cloudPotential((cell+corner+.5)/dims);
+        vec2 wet=round(clamp(vec2(p+compensation,cloudDensity(p)),0.,1.)*255.)/255.;
+        sums+=(weights.x*weights.y*weights.z)*wet;
+    }
+    imageStore(result,at,vec4(target,sums.y,cloudDensity(sums.x),1.));
+}

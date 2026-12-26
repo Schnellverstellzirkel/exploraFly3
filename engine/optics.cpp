@@ -70,24 +70,33 @@ constexpr double meterGrey = reflected / (100. * saturation);
 constexpr double scale = (.18 / .82) / meterGrey;
 constexpr double atBaseISO = solar * scale / (saturation * aperture2);
 
-double correction(const LightMeter::Histogram &samples) {
+struct Correction {
+    double shift{}, compression{};
+};
+
+Correction correction(const LightMeter::Histogram &samples) {
     // The geometric mean over the central 80% estimates the reflected
     // meter shift from incident light. The broad highlight estimate
     // ignores the top 0.5%, including the solar disc and sparse glints.
     constexpr double mass = 2048 * 1024;
-    double area = 0, middle = 0, bright = 0;
-    for (int i = 0; i < 64; ++i) {
-        double start = area;
-        area += samples[i];
-        auto within = [&](double lo, double hi) {
-            return std::max(0., std::min(area, hi * mass) - std::max(start, lo * mass));
-        };
-        double value = .25 * (i - 36);
-        middle += within(.1, .9) * value;
-        bright += within(.96, .995) * value;
+    constexpr double cuts[] = {mass * .005, mass * .04, mass * .10,
+                               mass * .90,  mass * .96, mass * .995};
+    // Integrate the histogram once. Only six boundary samples need a
+    // floating-point fraction. Total mass times 63 fits in 27 bits.
+    double prefix[6]{};
+    unsigned seen = 0, total = 0, k = 0;
+    for (unsigned i = 0; i < samples.size() && k < 6; ++i) {
+        unsigned next = seen + samples[i];
+        while (k < 6 && next >= cuts[k]) {
+            prefix[k] = total + i * (cuts[k] - seen);
+            ++k;
+        }
+        seen = next;
+        total += samples[i] * i;
     }
-    middle /= mass * .8;
-    bright /= mass * .035;
+    double dark = (prefix[1] - prefix[0]) * (.25 / (mass * .035)) - 11;
+    double middle = (prefix[3] - prefix[2]) * (.25 / (mass * .8)) - 11;
+    double bright = (prefix[5] - prefix[4]) * (.25 / (mass * .035)) - 11;
     // Three estimates of the same illumination, in stops relative to the
     // incident meter. The brightest diffuse surfaces might be 90% white
     // under that light. Neither the sky nor the foreground must be neutral.
@@ -101,7 +110,20 @@ double correction(const LightMeter::Histogram &samples) {
     double shift = std::clamp((middle + white) / 3., lo, hi);
     shift = std::clamp(shift, std::min(0., middle), std::max(0., middle));
     double ceiling = bright - std::log2(.8 / meterGrey);
-    return std::clamp(std::max(shift, ceiling), -3., 2.);
+    shift = std::clamp(std::max(shift, ceiling), -3., 2.);
+    // Fit shadows after protecting the highlights. A diffuse 2% shade
+    // and 10% low-key scene set the target. A narrow, dark histogram
+    // needs ordinary exposure, with no compression.
+    constexpr double card = pi * reflected / incident;
+    const double pivot = .5 * std::log2(.90 / card);
+    auto amount = [&](double value, double reflectance) {
+        return (std::log2(reflectance / card) - value) / std::max(.01, pivot - value);
+    };
+    double strength = std::max(amount(dark - shift, .02), amount(middle - shift, .10));
+    double coverage =
+        std::clamp((bright - dark - std::log2(.90 / .10)) / std::log2(.10 / .02), 0., 1.);
+    return {shift,
+            std::clamp(strength, 0., 2. / 3.) * (coverage * coverage * (3. - 2. * coverage))};
 }
 
 double settle(double error, double dt, bool pilot) {
@@ -127,9 +149,8 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
         double lux = std::max(.01, (sky + beam) * solar);
         reference = solar * incident / (reflected * lux);
         double target = std::log2(100. * lux / incident);
-        if (samples) {
-            target += correction(*samples);
-        }
+        Correction tone = samples ? correction(*samples) : Correction{};
+        target += tone.shift;
         // Keep the controller inside attainable ISO and time limits. When
         // leaving darkness it can immediately start shortening the shutter.
         double limit = sensor.shutter > 0 ? std::clamp(sensor.shutter, shortest, longest) : longest;
@@ -139,9 +160,13 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
         }
         if (dt < 0) {
             ev = target;
+            compression = tone.compression;
         } else {
             ev += settle(target - ev, dt, pilot);
+            compression +=
+                (tone.compression - compression) * (1. - std::exp(-dt * (pilot ? 7.5 : 4.)));
         }
+        sensor.compression = float(compression);
         gain = solar * scale / saturation * std::exp2(-ev);
     }
     gain *= std::exp2(sensor.compensation);
@@ -171,10 +196,15 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
         auto src = static_cast<const char *>(readings.ptr) + frame * sizeof(data);
         std::memcpy(data.data(), src, sizeof(data));
     }
-    exposure =
-        meter.advance(source, sensor, ready[frame] ? &data : nullptr, reset ? -1 : dt, pilot);
+    bool primeNow = priming && ready[frame];
+    if (primeNow || !sensor.automatic) {
+        priming = false;
+    }
+    exposure = meter.advance(source, sensor, ready[frame] ? &data : nullptr,
+                             reset || primeNow ? -1 : dt, pilot);
     ready[frame] = false;
     source.lens.offset.z = float(exposure.shutter);
+    source.lens.offset.w = sampling.data.sensor.x = exposure.compression;
     source.ambient.w = sampling.data.filter.w = float(exposure.gain);
 }
 
@@ -199,7 +229,7 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
 }
 
 void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
-    static_assert(sizeof(ResolveFrame) == 112);
+    static_assert(sizeof(ResolveFrame) == 128);
     constexpr VkDeviceSize stride = sizeof(LightMeter::Histogram);
     readings.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     histogram.compute(gpu, "optics_meter.comp",

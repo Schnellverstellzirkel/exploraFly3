@@ -1,4 +1,5 @@
 #include "cockpit.hpp"
+#include "framing.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -18,7 +19,7 @@ double skin(V3 p) {
     return w::halfHull(p.y, p.z);
 }
 
-bool hits(const w::Model &b, V3 p, V3 d) {
+bool hits(const w::Model &b, V3 p, V3 d, double limit = 10.) {
     for (size_t i = 0; i < b.indices.size(); i += 3) {
         auto a = b.vertices[b.indices[i]].point.xyz();
         auto e = b.vertices[b.indices[i + 1]].point.xyz() - a;
@@ -34,11 +35,41 @@ bool hits(const w::Model &b, V3 p, V3 d) {
         }
         V3 q = cross(s, e);
         double v = dot(d, q);
-        if (v >= 0 && u + v <= det && dot(f, q) > 0) {
+        double along = dot(f, q);
+        if (v >= 0 && u + v <= det && along > 0 && along <= limit * det) {
             return true;
         }
     }
     return false;
+}
+
+// The canopy guide is part of the exterior draw. Verify that each
+// internal attachment reaches its physical support behind the lining.
+int checkMounts() {
+    w::Builder frame;
+    w::framing(frame);
+    int total = 0, failed = 0;
+    auto attached = [&](V3 p, double depth) {
+        ++total;
+        if (!hits(frame, p, east * std::copysign(1., p.x), depth)) {
+            std::printf("Unsupported bracket at %.4f, %.4f, %.4f m\n", p.x, p.y, p.z);
+            ++failed;
+        }
+    };
+    for (double side : {-1., 1.}) {
+        double station = side < 0 ? .153 : .116;
+        double half = side < 0 ? .030 : .042;
+        for (double y : {station - half, station + half}) {
+            for (double z : {-.009, .009}) {
+                attached({side * .365, y, w::hoodLip(y) - .042 + z}, .008);
+            }
+        }
+        attached({side * .365, .050, 1.103}, .014);
+    }
+    attached({-.345, .136, 1.096}, .034);
+    attached({-.347, -.088, 1.095}, .028);
+    std::printf("Hood hardware %d of %d mounts seated\n", total - failed, total);
+    return failed;
 }
 
 // Inflate each finite cylinder in both axial and radial directions. Cut
@@ -197,6 +228,6 @@ int main() {
     auto clearance = sweepClearance(b);
     std::printf("Cockpit enclosure %d misses of %d rays, throttle clearance %.3f mm\n", misses,
                 rays, clearance * 1000);
-    return bad || unused || misses || clearance < .0005 || maxEscape > .001 ||
+    return checkMounts() || bad || unused || misses || clearance < .0005 || maxEscape > .001 ||
            !counts[w::placard] || !counts[w::dial] || !counts[w::screws];
 }

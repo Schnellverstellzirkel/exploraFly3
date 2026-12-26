@@ -58,6 +58,20 @@ void skye(const char *file, const char *output) {
     writeSurface(output,z);
 }
 
+void tundra(const char *file,const char *output) {
+    constexpr int top=25600,left=32256;
+    auto dem=readSurvey<float>(file,52002,37001,left,top,4608,4608);
+    Tangent map({64.091,-17.205});
+    IsN93 local;
+    auto range=std::minmax_element(dem.z.begin(),dem.z.end());
+    std::printf("Iceland survey · height range %.4f, %.4f m\n",*range.first,*range.second);
+    auto z=project([&](double x,double y){
+        auto p=local(map(x,y));
+        return dem.at((p.e-239990.)*.1-left-.5,(680000.-p.n)*.1-top-.5);
+    });
+    writeSurface(output,z);
+}
+
 void canyon(const char *westFile,const char *eastFile,const char *green,const char *nir,const char *output){
     // Seamless 1/3 arcsecond USGS grid. Six *area* cells of overlap
     // surround each one-degree tile. Sample the pixel centres.
@@ -87,6 +101,8 @@ int main(int argc, char **argv) try {
     TIFFSetWarningHandler(nullptr);
     if (argc == 4 && std::string_view(argv[1]) == "skye") {
         skye(argv[2], argv[3]);
+    } else if (argc == 4 && std::string_view(argv[1]) == "tundra") {
+        tundra(argv[2],argv[3]);
     } else if (argc == 7 && std::string_view(argv[1]) == "canyon") {
         canyon(argv[2],argv[3],argv[4],argv[5],argv[6]);
     } else {

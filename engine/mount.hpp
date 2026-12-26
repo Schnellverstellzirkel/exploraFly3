@@ -1,6 +1,7 @@
 #pragma once
 #include "aircraft.hpp"
 #include "wyvern.hpp"
+#include "sweep.hpp"
 
 namespace fly {
 enum class Mount { cockpit, fin, port, starboard };
@@ -20,8 +21,11 @@ struct CameraRig {
 
     Camera camera(const AirView &craft, double verticalFov, double pan = 0, double tilt = 0) const {
         auto body = craft.axes;
-        auto lens = orientation(yaw + pan, pitch + tilt);
-        return {craft.centre + body.world(position),
+        // Sweep is right handed about the local vertical. Camera heading
+        // is clockwise, so both wing stations subtract this rotation.
+        double angle = wyvern::sweptAngle(position, craft.boost);
+        auto lens = orientation(yaw + pan - angle, pitch + tilt);
+        return {craft.centre + body.world(wyvern::rotatedWing(position, angle)),
                 {body.world(lens.right), body.world(lens.forward), body.world(lens.up)},
                 verticalFov,
                 nearPlane};

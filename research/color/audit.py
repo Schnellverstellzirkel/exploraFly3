@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from metrics import linear, srgb, lab, oklab, delta00, Y
+from metrics import linear, srgb, lab, oklab, delta00, Y, FILES
 
 # Use the independently implemented camera response and inverse from the
 # optics study. The forward transfer is checked against the actual frame.
@@ -17,7 +17,6 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "optics"))
 from invert import invert
 from chroma import transform
 
-FILES = {"olden": "1000154371.jpg", "vatn": "1000154367.jpg", "tafjord": "1000154368.jpg"}
 AREAS = json.loads(Path("research/matching/areas.json").read_text())
 SUPPLEMENT = [
     ["Managed field A", "olden", 323, 682, 55, 30],
@@ -45,6 +44,14 @@ def patch_list(view):
             yield i, name, SURFACE.get(i, 1), np.s_[y:y+h, x:x+w]
 
 
+def glider_panel(shape):
+    """Approximate opaque outline of the panel in the banked view."""
+    y, x = np.ogrid[:shape[0], :shape[1]]
+    panel = np.interp(x, [0, 130, 270, 350, 425, 480, 555, 719],
+                      [837, 761, 692, 692, 784, 851, 953, 1080])
+    return y >= panel
+
+
 def occlusion(view, shape):
     """Exclude the source aircraft and canopy reflections by outline only."""
     y, x = np.ogrid[:shape[0], :shape[1]]
@@ -53,9 +60,7 @@ def occlusion(view, shape):
     if view == "vatn":
         return ~(((x < 224) & (y >= 352) & (y < 482)) |
                  ((x >= 196) & (x < 246) & (y >= 540) & (y < 592)))
-    panel = np.interp(x, [0, 130, 270, 350, 425, 480, 555, 719],
-                      [837, 761, 692, 692, 784, 851, 953, 1080])
-    return ((y < panel) & ~((x > 639) & (y > 430) & (y < 586)) &
+    return (~glider_panel(shape) & ~((x > 639) & (y > 430) & (y < 586)) &
             ~((x > 267) & (x < 330) & (y > 585) & (y < 664)))
 
 
@@ -66,6 +71,7 @@ def equivalent(photo):
     colors = ((codes[:, None] >> np.array([16, 8, 0])) & 255) / 255.
     exposure, valid = invert(colors)
     # Reject clipped values. Do not recover any colour from clipped samples.
+    valid &= np.isfinite(exposure).all(-1) & (exposure >= 0.).all(-1)
     exposure[~valid] = np.nan
     return exposure[index].reshape(photo.shape)
 
@@ -75,15 +81,19 @@ class Frame:
         self.base = str(base)
         self.view = view or Path(self.base).name.split("-")[0]
         self.meta = {}
+        self.compression = None
         for line in Path(self.base+".log").read_text().splitlines():
             parts = line.split()
             if parts and parts[0] in ("ambient", "direct", "sun", "cloud"):
                 self.meta[parts[0]] = np.array(parts[1:], dtype=float)
             if parts and parts[0] == "gain":
                 self.gain, self.steady = float(parts[1]), float(parts[3])
+            if parts and parts[0] == "compression":
+                self.compression = float(parts[1])
         self.photo = read(next(Path(".codex-attachments").glob("**/" + FILES[self.view])))
         self.fixed = read(self.base+".png")
         self.auto = read(self.base+"-steady.png")
+        self.adaptive = read(self.base+"-adaptive.png") if self.compression else self.auto
         if self.photo.shape != self.fixed.shape or self.fixed.shape != self.auto.shape:
             raise ValueError("Camera and photograph dimensions disagree")
         shape = self.photo.shape[:2]
@@ -105,15 +115,26 @@ class Frame:
         # magnitude bounds this pixel's recorded maximum RGB residual.
         exponent = np.frexp(np.maximum(abs(self.hdr).max(-1), 2.**-14))[1]
         ulp = np.maximum(np.exp2(exponent - 11.), 2.**-24)
+        self.ulp = ulp
         self.reliable = self.trace[..., 6, 3] <= (1.05 * ulp)
-        self.simple = self.reliable & (self.cloud == 0) & (self.distance <= .72*64000.)
+        self.simple = (self.reliable & (self.kind != 0) & (self.cloud == 0)
+                       & (self.distance <= .72*64000.))
         margin = MARGIN[self.view]
+        opaque = self.trace[..., 0, 3] < 0
+        if opaque.any():
+            self.visible &= ~ndimage.maximum_filter(opaque, size=2 * margin + 1)
         self.inside = [ndimage.minimum_filter((self.kind == k).astype(np.uint8),
                                                2 * margin + 1).astype(bool) for k in range(3)]
         self.target = equivalent(self.photo) if inverse else None
 
+    def display(self, kind):
+        # Include the opaque geometry drawn after the landscape. Replaying
+        # the terrain fragment at an individual tree gives the wrong BRDF,
+        # while its original displayed RGB and depth are still valid.
+        return self.inside[kind] & self.visible
+
     def valid(self, kind, mask=None):
-        value = self.inside[kind] & self.visible & self.reliable
+        value = self.display(kind) & self.reliable
         if mask is not None:
             value &= mask
         return value
@@ -132,8 +153,11 @@ class Frame:
                 raise ValueError("Current camera transfer differs from the measured build")
         ok = self.simple & (self.kind != 0)
         err = np.abs((self.air + self.trans * self.surface - self.hdr)[ok])
+        if err.size and np.any(err.max(-1) > 1.1 * self.ulp[ok]):
+            raise ValueError("Air and endpoint terms do not reconstruct the matched ray")
+        closure = f"{np.percentile(err,99):.7f}" if err.size else "n/a"
         print(f"Replay within FP16 tolerance {100*self.reliable.mean():.3f}%  "
-              f"simple rays {ok.sum()}  closure p99 {np.percentile(err,99):.7f}")
+              f"simple rays {ok.sum()}  closure p99 {closure}")
 
 
 def tiles(sample, mask, step=16):
@@ -181,6 +205,21 @@ def diagnostics(f, ix, mask, gain):
                        else np.full(3, np.nan))):
         for k, v in zip("rgb", vec):
             res[name+"_"+k] = v
+    # Exact paired support for nonnegative camera-equivalent simple rays.
+    # For lake water, 'beam' contains reflected sky and direct solar glint.
+    # For land, it contains the diffuse and specular unscattered sunlight.
+    if simple.any():
+        pts = trace[simple].astype(float)
+        contributions = (pts[:, 0, :3], pts[:, 2, :3],
+                         pts[:, 3, :3] * pts[:, 4, :3],
+                         pts[:, 3, :3] * (pts[:, 1, :3] - pts[:, 4, :3]),
+                         target[simple] / gain)
+        pairs = np.array([v.mean(0) for v in contributions])
+    else:
+        pairs = np.full((5, 3), np.nan)
+    for name, vec in zip(("hdr", "air", "beam", "remaining", "equiv"), pairs):
+        for k, v in zip("rgb", vec):
+            res["paired_"+name+"_"+k] = v
     for k, channel in enumerate("rgb"):
         floor = trace[simple, 2, k] * gain
         value = target[simple, k]
@@ -189,32 +228,37 @@ def diagnostics(f, ix, mask, gain):
     return res
 
 
-def audit(f):
+def audit(f, replay_only=False):
     print(Path(f.base).name)
     f.check()
     print("id    tiles  DE12  DEae    p90    ΔL*   Δa*   Δb*   chrom    OK   EVeq  skyB   Bair  B<air")
     for ident, name, k, ix in patch_list(f.view):
-        mask = f.valid(k)[ix]
+        mask = (f.valid(k) if replay_only else f.display(k))[ix]
         if mask.sum() < 64:
             print(ident, "insufficient support")
             continue
-        images = [im[ix] for im in [f.photo, f.fixed, f.auto]]
+        images = [im[ix] for im in [f.photo, f.fixed, f.auto, f.adaptive]]
         step = 8 if isinstance(ident, str) else 16
-        ref, fixed, auto = tiles([linear(im / 255.) for im in images], mask, step)
+        ref, fixed, auto, adaptive = tiles([linear(im / 255.) for im in images], mask, step)
         if not len(ref):
             continue
         prev, delta = distance(ref, fixed), distance(ref, auto)
-        extra = diagnostics(f, ix, mask, f.steady)
+        final = distance(ref, adaptive) if f.compression else delta
+        replay = f.valid(k)[ix]
+        extra = diagnostics(f, ix, replay, f.steady) if replay.any() else {}
         row = dict(base=Path(f.base).name, view=f.view, area=ident, name=name, kind=k,
                    n=int(mask.sum()), coverage=mask.mean(), tiles=len(ref),
-                   gain=f.gain, steady=f.steady, fixed_de=prev['de'], **delta, **extra)
+                   replay_n=int(replay.sum()), replay_coverage=replay.sum()/mask.sum(),
+                   gain=f.gain, steady=f.steady, fixed_de=prev['de'], compression=f.compression,
+                   endpoint_de=final["de"], endpoint_dL=final["dL"], **delta, **extra)
         for tag, image in zip(("ref", "fixed", "ae"), images):
             for channel, value in zip("rgb", image[mask].mean(axis=0)):
                 row[tag+"_"+channel] = value
         print(f"{str(ident):>3} {len(ref):6d} {row['fixed_de']:5.1f} {row['de']:5.1f} "
               f"{row['tail']:6.1f} {row['dL']:6.1f} {row['da']:5.1f} {row['db']:5.1f} "
-              f"{row['chrom']:6.1f} {row['ok']:5.1f} {row['equiv_ev']:6.2f} "
-              f"{row['sky_b']*1000:5.1f} {row['blue_air']*100:5.1f} {row['below_b']*100:6.1f}")
+              f"{row['chrom']:6.1f} {row['ok']:5.1f} {row.get('equiv_ev', np.nan):6.2f} "
+              f"{row.get('sky_b', np.nan)*1000:5.1f} {row.get('blue_air', np.nan)*100:5.1f} "
+              f"{row.get('below_b', np.nan)*100:6.1f}")
         yield row
 
 
@@ -222,10 +266,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", nargs="+", help="One or more capture paths without extension")
     parser.add_argument("--csv", help="Optional numerical report")
+    parser.add_argument("--replay-only", action="store_true",
+                        help="Restrict display comparisons to successfully replayed rays")
     args = parser.parse_args()
-    rows = [row for base in args.base for row in audit(Frame(base))]
+    rows = [row for base in args.base for row in audit(Frame(base), args.replay_only)]
     if args.csv:
         with open(args.csv, "w", newline="") as stream:
-            out = csv.DictWriter(stream, fieldnames=rows[0].keys())
+            keys = dict.fromkeys(k for row in rows for k in row)
+            out = csv.DictWriter(stream, fieldnames=list(keys))
             out.writeheader()
             out.writerows(rows)

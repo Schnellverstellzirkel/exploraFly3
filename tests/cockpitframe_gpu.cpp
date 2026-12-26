@@ -130,7 +130,8 @@ int main(int argc, char **argv) try {
                     texture(shadow, gpu.linear), texture(map, gpu.nearest),
                     texture(shadow, gpu.linear), texture(letters, gpu.linear),
                     slot(7, texture(paint, gpu.repeat)), slot(8, texture(sky.view, gpu.linear)),
-                    slot(11, texture(scales, gpu.linear))},
+                    slot(11, texture(scales, gpu.linear)),
+                    slot(14, texture(shadow, gpu.nearest))},
                    sizeof(state));
     display.compute(gpu, "print.comp",
                     {uniform(scene, stride), texture(hdr, gpu.linear), output(final)});

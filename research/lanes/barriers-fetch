@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Stryn municipal road furniture with owner-recorded geometry, NLOD.
+# NVDB filters by ETRS89 zone 33 even when returning coordinates in zone 32.
+set -euo pipefail
+cd "$(dirname "$0")"/../..
+mkdir -p .cache/lanes/low
+cd .cache/lanes/low
+for id in 5 14; do
+    file="area$id.json"
+    if [[ ! -s "$file" ]]; then
+        url="https://nvdbapiles.atlas.vegvesen.no/vegobjekter/api/v4/vegobjekter/$id?kartutsnitt=65758,6871142,70226,6875609&srid=5972&inkluder=egenskaper,geometri,lokasjon&antall=800"
+        curl --compressed -fsSL --retry 2 -H 'X-Client: ExploraFly3/scenery' \
+             --max-time 60 --max-filesize 5000000 "$url" -o "$file.part"
+        mv "$file.part" "$file"
+    fi
+    sha256sum "$file"
+done

@@ -27,13 +27,13 @@ The clearest reference I found is the **July 1953 Pilot's Notes, Part VI, Fig. 2
 
 ## Measurements
 
-`landmarks.csv` records 45 manual centres and approximate outer half-extents in the 2130 × 1076 JPEG, origin top left, x right and y down. Key numbers vary between editions. Blank entries mean no numbered key. `layout.csv` expresses these as fractions of the photograph bounded by (70,105) and (1052,941). Only the centre panel gets approximate metric offsets from the horizon, using the Smiths references. The local scale is 0.984 mm/px across and 1.103 down. I independently read 43 points in the second print (`reprint.csv`). An affine alignment refitted with each test point omitted gave 2.76 px median, 5.39 px 90th percentile and 10.06 px maximum error on that print. This measures reading and printing consistency.
+`landmarks.csv` records 45 manual centres and approximate outer half-extents in the 2130 × 1076 JPEG, origin top left, x right and y down. Key numbers vary between editions. Blank entries mean no numbered key. The 1953 oxygen key, 49, comes from Fig. 3. Use the 1955 Fig. 2 key, 43, to locate it on the forward view. `layout.csv` expresses these as fractions of the photograph bounded by (70,105) and (1052,941). Only the centre panel gets approximate metric offsets from the horizon, using the Smiths references. The local scale is 0.984 mm/px across and 1.103 down. I independently read 43 points in the second print (`reprint.csv`). An affine alignment refitted with each test point omitted gave 2.76 px median, 5.39 px 90th percentile and 10.06 px maximum error on that print. This measures reading and printing consistency.
 
 `project.py` projects each circular bezel to the exact bounding rectangle of its perspective ellipse. The centre of that ellipse can differ from the projection of the 3D centre. See [Jiang et al.](https://arxiv.org/abs/2511.06611) and [Song et al., CVPR 2024](https://openaccess.thecvf.com/content/CVPR2024/papers/Song_Unbiased_Estimator_for_Distorted_Conics_in_Camera_Calibration_CVPR_2024_paper.pdf) on calibration bias. Here a pinhole approximation suffices. For each image axis with camera coordinate a, depth d, rim radius R and normal components n, the extreme slopes t satisfy
 
     (a − t d)² = R² [1 + t² − (nₐ − t n_d)²].
 
-The analytic result agreed with 4,096 samples per rim to 0.000008 px. This tests the math only. A robust fit using centres and radii of the six central gauges fixes the eye at (0, −0.170, 1.520) m and principal point at the photograph midpoint. It estimated heading −0.832°, pitch −36.367°, roll −0.036° and focal length 824 px. The median centre error was 4.66 px, or 7.48 px with each central gauge omitted in turn. Twelve side gauges were excluded from the camera fit and used for geometry assessment. The separate ledge, double trim aperture, tentative oil pressure and clipped outer fuel gauge are reported separately.
+The analytic result agreed with 4,096 samples per rim within 0.000009 px. This tests the math only. A robust fit using centres and radii of the six central gauges fixes the eye at (0, −0.170, 1.520) m and principal point at the photograph midpoint. It estimated heading −0.832°, pitch −36.367°, roll −0.036° and focal length 824 px. The median centre error was 4.66 px, or 7.48 px with each central gauge omitted in turn. Twelve side gauges were excluded from the camera fit and used for geometry assessment. The separate ledge, double trim aperture, tentative oil pressure and clipped outer fuel gauge are reported separately.
 
 | Quantity | Photo | Initial model | Revised model |
 |---|---:|---:|---:|
@@ -55,13 +55,13 @@ On the opposite shelf the original pneumatic and oxygen centres lay 107.56 and 1
 
 ## Reproducing the checks
 
-From the repository root with a C++20 compiler, Python, NumPy and SciPy installed, run the following. Omit the queue wrapper outside the shared workstation.
+Run from the repository root with a C++20 compiler, the engine headers and Vulkan SDK headers, Python, NumPy and SciPy. Omit the queue wrapper outside the shared workstation.
 
 ```sh
 env FLY_JOB=cpu .cache/reserved research/cockpitmatch/check
 ```
 
-The check regenerates and compares `layout.csv`, checks 36 angular anchors against `shaders/cockpit_scales.inc`, and writes `observed.csv`, `glasses.csv`, `errors.csv` and `clearance.csv` under `.cache/cockpitmatch/`. The optional read-only peak check needs Pillow and the linked source files locally. With the first edition saved as `early.pdf` and the ID-14 photo as `ID14.jpg` under that directory, use
+The check regenerates and compares `layout.csv`, checks 36 angular anchors against `shaders/cockpit_scales.inc`, and writes `observed.csv`, `glasses.csv`, `panned.csv`, `errors.csv` and `clearance.csv` under `.cache/cockpitmatch/`. The optional read-only peak check needs Pillow and the linked source files locally. With the first edition saved as `early.pdf` and the ID-14 photo as `ID14.jpg` under that directory, use
 
 ```sh
 out=.cache/cockpitmatch
@@ -69,6 +69,26 @@ pdfimages -j "$out/early.pdf" "$out/early"
 python3 -B research/cockpitmatch/readscale.py "$out/early-001.jpg" --radio "$out/ID14.jpg"
 ```
 
-`measure.cpp` uses production meshes for the instrument panel, framing, seat, controls, sights and seated body. Transparent glass and the pilot's head are omitted. Two-sided rays test the fixed central eye and the approved camera (−0.069, −0.149, 1.539) m. Each of the 23 dials gets a centre test plus 32 points at each of 50% and 79% glass radius. The E2a uses rectangular contours at the same fractions. Each forward-panel label character gets a 3 × 5 grid, including its transparent margins. These tests establish geometric sightlines at rest. Field of view, optical resolution, contrast, reflection and off-axis head movement require separate rendering checks.
+`measure.cpp` uses production meshes for the instrument panel, framing, seat, controls, sights and seated body. Transparent glass and the pilot's head are omitted. Two-sided rays test the fixed central eye and the glasses camera at (−0.069, −0.149, 1.539) m. A third pass iteratively aims the live `eyewear::view` at each dial or character, accounting for displacement of the lens when the head turns. Each of the 23 dials gets a centre test plus 32 points at each of 50% and 79% glass radius. The E2a uses rectangular contours at the same fractions. Each forward-panel label character gets a 3 × 5 grid, including its transparent margins. These tests establish geometric sightlines with neutral controls. Simultaneous visibility within the field of view, optical resolution, contrast and reflection require separate rendering checks.
 
 `clearance.cpp` checks the three banks including ledges against adjacent assemblies, excluding the nose cooling unit. `triangles.hpp` prunes candidate triangle pairs with a longest-axis bounding volume hierarchy and tests edge piercings, edge distances and projected vertex distances. Lining and coaming contacts on the backing sheets are expected. Contact counts refer to triangle pairs. Moving parts use a CPU reconstruction of the rig in `shaders/aviator_motion.glsl` and `shaders/cockpit_motion.glsl`. Recheck its constants if the bind pose changes. Tests sample 25 combinations of stick pitch and roll, five rudder settings and five throttle settings. They do not prove continuous clearance or measure collisions between other assemblies.
+
+### Measurements after integration
+
+Both static eyes and the panned test cleared all 1,472 dial contour points and 65 E2a samples per pass. Twenty-two of 23 round display centres are unobstructed. The undercarriage indicator has its selector knob at centre. None of the 1,935 forward legend probes per pass were blocked. No external fixtures intersected the tested panel banks. Lining and coaming joined the backing sheets at 104 and 41 triangle pairs respectively.
+
+| Nearest panel gap | mm |
+|---|---:|
+| Fuselage shell | 11.192 |
+| Glazing | 16.030 |
+| Hood framing | 5.955 |
+| Centre sheet to side bank | 0.649 |
+| Pilot legs | 101.444 |
+| Stick arm | 192.434 |
+| Throttle arm | 111.726 |
+| Stick | 200.017 |
+| Throttle | 131.825 |
+
+These distances describe the mesh at measurement time. The precision shown helps reproduce changes between builds. Historical evidence does not establish submillimetre tolerances.
+
+One complete offline run on the shared Ryzen 7 7840HS took 15.58 s wall time including compilation, 14.40 s user CPU, 1.17 s system CPU and 174,860 KiB peak resident memory, measured by `/usr/bin/time -v` inside the CPU queue. Build caching and machine load affect that time. The audit incurs zero frame work and uses no GPU resources.

@@ -31,11 +31,12 @@ Airframe launch(Point position, double bearing, double slope, double bank, doubl
     return a;
 }
 
-void integrate(Airframe &a, const Pilot &pilot, V3 wind, double dt) {
-    if (dt <= 0) {
-        return;
-    }
+namespace {
+void flightStep(Airframe &a, const Pilot &pilot, V3 wind, double dt, double drive) {
     double rho = airDensity(a.location.z + .5 * dt * a.velocity.z);
+    if (drive > 0.) {
+        rho = std::lerp(rho, 1.225, drive);
+    }
     V3 up = a.pose.inverse() * zenith;
     Flow f(a.pose.inverse() * (a.velocity - wind));
     WindAxes axes(f);
@@ -97,5 +98,53 @@ void integrate(Airframe &a, const Pilot &pilot, V3 wind, double dt) {
     a.speed = after.speed;
     a.thrust = t.thrust;
     a.wind = wind;
+}
+
+// The exploration drive transports the whole velocity frame. It scales
+// air-relative travel without feeding a fictitious dynamic pressure into
+// the propeller or the wing solver. The kinematics seen by the world,
+// contacts, instruments and camera stay in physical metres and seconds.
+double driveRatio(double deployment, double altitude) {
+    return std::lerp(1., 3. * speedOfSound(altitude) / Trim::cruiseSpeed, ramp(0., 1., deployment));
+}
+} // namespace
+
+void integrate(Airframe &a, const Pilot &pilot, V3 wind, double dt) {
+    if (dt <= 0.) {
+        return;
+    }
+    bool engage = pilot.surge && pilot.brake <= .01;
+    if (!engage && a.boost <= 0.) {
+        flightStep(a, pilot, wind, dt, 0.);
+        return;
+    }
+
+    double previous = a.boost;
+    double duration = engage ? 1.15 : (pilot.brake > .01 ? .32 : .72);
+    a.boost = saturate(previous + (engage ? dt : -dt) / duration);
+    double drive = ramp(0., 1., .5 * (previous + a.boost));
+    Point origin = a.location;
+    V3 initial = a.velocity;
+    a.velocity = wind + (initial - wind) / driveRatio(previous, origin.z);
+    Pilot demand = pilot;
+    if (engage) {
+        demand.cruise = true;
+        demand.boost = 1.;
+    }
+    flightStep(a, demand, wind, dt, drive);
+
+    // Regulate the manoeuvring speed as the drive deploys. The final
+    // five percent phase-locks to the local Mach target. Use an exponential
+    // endpoint so a fractional lookahead converges to the same velocity.
+    double retain = std::exp(-13. * drive * dt) * (1. - ramp(.95, 1., std::min(previous, a.boost)));
+    double speed = std::lerp(Trim::cruiseSpeed, a.speed, retain);
+    V3 direction = unit(a.velocity - wind, a.pose * north);
+    auto travel = [&](double altitude) {
+        a.speed = speed * driveRatio(a.boost, altitude);
+        a.velocity = wind + direction * a.speed;
+        a.location = origin + (initial + a.velocity) * (.5 * dt);
+    };
+    travel(origin.z);
+    travel(a.location.z);
 }
 } // namespace fly

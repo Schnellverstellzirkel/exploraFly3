@@ -1,5 +1,6 @@
 #include "renderer.hpp"
 #include "stamp.hpp"
+#include "cache.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -273,6 +274,8 @@ struct Trace {
                     r.lakes.capacity() * sizeof(Lake), sizeof(Renderer));
     }
 } trace;
+
+resident_lab::CacheProbe cacheProbe;
 } // namespace
 
 extern "C" VkResult __real_vkAllocateMemory(VkDevice, const VkMemoryAllocateInfo *,
@@ -312,15 +315,25 @@ extern "C" void __wrap_vkFreeMemory(VkDevice d, VkDeviceMemory m, const VkAlloca
 PROFILE_CALL(vkQueueSubmit2, queue, (VkQueue q, uint32_t n, const VkSubmitInfo2 *info, VkFence f),
              (q, n, info, f))
 PROFILE_CALL(vkQueueWaitIdle, wait, (VkQueue q), (q))
-PROFILE_CALL(vkCreateComputePipelines, compute,
-             (VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *info,
-              const VkAllocationCallbacks *a, VkPipeline *out),
-             (d, c, n, info, a, out))
-PROFILE_CALL(vkCreateGraphicsPipelines, graphics,
-             (VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *info,
-              const VkAllocationCallbacks *a, VkPipeline *out),
-             (d, c, n, info, a, out))
+#define PROFILE_PIPELINE(name, field, decl)                                                        \
+    extern "C" VkResult __real_##name decl;                                                        \
+    extern "C" VkResult __wrap_##name decl {                                                       \
+        auto t = Clock::now();                                                                     \
+        auto result = cacheProbe.run(__real_##name, d, c, n, info, a, out);                        \
+        if (trace.active)                                                                          \
+            trace.field.add(t);                                                                    \
+        return result;                                                                             \
+    }
+PROFILE_PIPELINE(vkCreateComputePipelines, compute,
+                 (VkDevice d, VkPipelineCache c, uint32_t n,
+                  const VkComputePipelineCreateInfo *info, const VkAllocationCallbacks *a,
+                  VkPipeline *out))
+PROFILE_PIPELINE(vkCreateGraphicsPipelines, graphics,
+                 (VkDevice d, VkPipelineCache c, uint32_t n,
+                  const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a,
+                  VkPipeline *out))
 #undef PROFILE_CALL
+#undef PROFILE_PIPELINE
 
 int main(int argc, char **argv) try {
     if (argc < 5) {
@@ -349,6 +362,7 @@ int main(int argc, char **argv) try {
         phase.elapsed("renderer");
         trace.status(gpu, "create");
         trace.report(renderer, field);
+        cacheProbe.report();
         auto count = trace.all.calls;
         Scene scene;
         scene.sensor.automatic = true;

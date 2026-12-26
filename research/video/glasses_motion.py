@@ -29,9 +29,15 @@ def forward(xy, d):
     return 2 / (1 + root), root
 
 
-def fov(f, d):
-    extent = np.array([640., 360., np.hypot(640, 360)])
-    return np.degrees(2 * np.arctan(extent / (f * (1 + d * (extent / 640) ** 2))))
+def fov(f, d, center=CENTRE):
+    """Angle at the principal row, principal column and top-left diagonal."""
+    x, y = center
+    bounds = np.array([[[0., y], [1280., y]],
+                       [[x, 0.], [x, 720.]],
+                       [[0., 0.], [1280., 720.]]])
+    rays = perspective(bounds - center, f, d)
+    unit = rays / np.linalg.norm(rays, axis=-1, keepdims=True)
+    return np.degrees(np.arccos(np.clip(np.sum(unit[:, 0] * unit[:, 1], axis=1), -1, 1)))
 
 
 def pairs_for(start):
@@ -161,7 +167,7 @@ def describe(pairs, label, mode="plane", d=0., center=CENTRE, offset=0., free=Fa
     errors, zoom = model.residual(f, **arguments)
     q50, q90 = np.percentile(errors[model.test > 0], (50, 90))
     print(f"{label} {mode} n={model.n}/{int(model.train.sum())} f={f:.2f} d={d:.5f} "
-          f"centre={np.round(center, 1)} FoV={np.round(fov(f, d), 2)} "
+          f"centre={np.round(center, 1)} FoV={np.round(fov(f, d, center), 2)} "
           f"cost={model.loss(f, **arguments):.6f} q50/90={q50:.3f}/{q90:.3f} "
           f"zoom10/90={np.round(np.percentile(zoom, (10, 90)), 4)}", flush=True)
 
@@ -209,6 +215,9 @@ def verify():
     # Project synthetic 3D plane points by a separate scalar quadratic root.
     rng = np.random.default_rng(42)
     f = 926.
+    expected = 2 * np.arctan(np.array([640., 360., np.hypot(640., 360.)]) / f)
+    np.testing.assert_allclose(fov(f, 0.), np.degrees(expected), rtol=1.e-12)
+    print("Recommendation f=1050 H/V/D", fov(1050., 0.))
     for d in (-.025, 0., .030):
         pairs = []
         for i in range(5):

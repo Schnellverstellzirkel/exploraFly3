@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "grid.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(push_constant) uniform Source { vec4 sun,weather,probe; Lens lens; };
+layout(binding=0) uniform sampler3D field;
+#define CLOUD_SOURCE_BINDING 1
+layout(binding=2,rgba16f) uniform writeonly image2D result;
+layout(binding=3) uniform sampler3D eddies;
+#include "clouddetail.glsl"
+#include "cloudtrace.glsl"
+
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv=(vec2(at)+.5)/vec2(imageSize(result));
+    vec3 ray=viewRay(lens,uv*2.-1.);
+    float angle=2.*lens.up.w*dot(ray,lens.forward.xyz)/float(imageSize(result).y);
+    imageStore(result,at,cloudTrace(field,ray,probe.x,65000.,probe.yz,vec2(0.),angle));
+}

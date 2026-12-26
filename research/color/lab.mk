@@ -1,5 +1,5 @@
 # Explicit research-only targets. No change to the game's renderer.
-$(BUILD)/color-probe: $(BUILD)/research/color/probe.o $(RENDER) $(BUILD)/engine/survey.o | $(SHADERS) $(BUILD)/shaders/color.comp.spv
+$(BUILD)/color-probe: $(BUILD)/research/color/probe.o $(RENDER) $(FLIGHT) | $(SHADERS) $(BUILD)/shaders/color.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 
 $(BUILD)/research/color/probe.o: research/color/probe.cpp research/color/capture.py engine/renderer.cpp

@@ -17,7 +17,7 @@ void main() {
     point=rock.root.xyz+local.xyz;
     radial=axes*unpackSnorm4x8(vertex.z).xyz;
     vec4 s=unpackUnorm4x8(rock.data.w);
-    light=vec4(unpackSnorm4x8(rock.data.x).w,unpackSnorm4x8(rock.data.y).w,hostReflectance(s),s.z);
+    light=vec4(unpackSnorm4x8(rock.data.x).w,unpackSnorm4x8(rock.data.y).w,2.*s.x,s.z);
     phase=vec4(unpackUnorm4x8(id).yzw,unpackSnorm4x8(vertex.z).w);
     gl_ClipDistance[0]=point.z+grid.eye.z;
     gl_Position=project(lens,point);

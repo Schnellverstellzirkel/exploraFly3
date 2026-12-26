@@ -139,3 +139,76 @@ The [Vulkan sampling model](https://docs.vulkan.org/spec/latest/chapters/texture
 
 `make BUILD=build-plane build-plane/naval && tools/validate build-plane/naval` measures 110,592 sample locations at 3, 5, 8, 12, 22 and 44 pixels per character height, with three stretch ratios, five orientations and all three texts. The reference averages a 16 × 16 grid of finest-level outline samples per pixel. It measures filter error on the encoded shape, excluding inaccuracies in the drawing and distance field. The first anisotropic two-probe version improved RMS coverage error from 0.14263 to 0.05279 on the RTX 4060. Allowing four probes on elongated pixels reduced this to 0.03895. Recovering adjacent letters lowered the 3-pixel case’s mean bias from −0.01315 to −0.00113. With neighbouring ink included in both methods, final RMS fell from 0.14092 for maximum-coordinate-width filtering to 0.03734 for the covariance method. These are local comparisons against the project’s earlier filter.
 
+
+The corresponding final Radeon 780M run reduced 0.14100 to 0.03727. Refitting the fuselage roundel on additional scans put its vertical centre at 0.425 m. The [registration notebook](../fuselagefit/) reports 6.19 to 3.99 px RMS across ten comparison frames. VZ749 shows a pale cover next to that roundel. A dark open photographic port visible on other aircraft would be the wrong variant here.
+
+## 15. What caused the black triangles beside the wing number?
+
+The [service marking study](../stencil/) exposed the fault in a nose-on view of the root. The old fairing and the main panel each had complete upper and lower skins. Different tessellations crossed at nearly coincident points. Some visible samples therefore received shadow and occlusion from the wrong sheet. A normal or depth bias could not fix both the open seams and the overlaps.
+
+[NASA’s OpenVSP guidance on wing profiles](https://www.nasa.gov/reference/openvsp-curve-editor/) describes the use of custom cross sections for a fuselage blend. [NACA work on wing fillets](https://ntrs.nasa.gov/api/citations/19930094653/downloads/19930094653.pdf) illustrates the physical role of the root extension. The four-view drawing linked in §1 determines the approximate plan shape. The new loft adds an extension directly to each surface past 30% chord. Its chordwise growth is quadratic. Outboard it approaches zero with a continuous first derivative at 1.175 m. Inboard it turns towards the keel and merges into the body. Seven additional span rows per side preserve curvature where the extension changes fastest. The 0.19 upward rise per metre of extension is an estimate. The aerodynamic reference planform is unchanged.
+
+[The independent geometry test](../../tests/fillet.cpp) shoots 41,811 vertical probes through the root over the base section. A proper wing returns one upper and one lower crossing. Duplicate crossings fell from 25,206 to zero. Missing crossings stayed at zero. Four rough plan measurements give 26.8 mm RMS discrepancy compared with 28.3 mm before. At roughly 67 pixels per metre the difference between those two fit errors is too small to infer an improvement in outline accuracy. Both wings together dropped from 10,912 vertices and 18,572 triangles to 10,536 and 17,948. Verify the grazing view with `build-plane/wyvern-shot joint.png joint`.
+
+The [framing checks](../framing/) isolated daylight through the top bow. Its seal now follows the curved hood at the actual seal station. All 4,050 sampled lines through that joint across five origins were blocked. The [rigging study](../rigging/) supplied a separate 36-index analytic-coverage draw for the thin dorsal aerial. The [shutter model](../rotorview/) inserts both spinning propellers on the correct side of the glass, in camera order, while keeping the physical stationary blades.
+
+## 16. How does a real convex mirror see the aircraft?
+
+A convex reflector lacks a unique viewpoint. [The spherical reflection problem](https://link.springer.com/article/10.1007/s40315-018-0257-z) and [recent spherical-mirror calibration work](https://arxiv.org/abs/2409.16386) describe the geometric constraint. [Szabó’s curved-reflection study](https://old.cescg.org/CESCG-2014/papers/Szabo-Adaptive_Tessellation_in_Screen_Space_Curved_Reflections.pdf) covers the risk of projecting only the original vertices. We use a noncentral projection for this lens. The scene and aircraft share the same eye, lighting, airframe transforms and current pilot pose. The small forward camera renders the local aircraft separately from the distant landscape.
+
+1. For each of 49 points on the mirror, reflect the ray from the current observer. Fit a centre C by minimizing squared distance to all rays. A unit ray direction d contributes the projector I − ddᵀ. The fitted view supplies a stable raster chart, the interpolation depth and the initial specular point.
+2. For each potential visible vertex X, intersect CX with the mirror sphere. Project that initial normal into the plane of the observer, X and the sphere centre. In this plane let n be the current normal, t its tangent, v and d the unit directions from the point to the observer and X. The angular derivative of optical length vanishes at (v + d)·t = 0. Its local curvature divided by radius is (v + d)·n + R((1 − (v·t)²)/distanceToEye + (1 − (d·t)²)/distanceToX). Two Newton updates suffice in the tested region.
+3. Render the corrected angular image with an oblique near plane that clips the physical mirror. Opaque samples carry unit alpha. The ordinary cockpit pass reads it using the actual per-pixel reflected direction. Uncovered area transmits the landscape panorama. The reflection never recursively samples its own target.
+
+These checks compare rays, not artistic judgement. The 762,156 samples in [the GPU test](../../tests/rear-probe.cpp) include 27 displacements of the eye and distances of 0.30, 0.65, 2.4 and 6.6 m. All errors are in pixels of a nominal 288 × 112 directional chart. A single fitted centre produced 0.95542 RMS and 7.10617 maximum. One Newton correction gave 0.00196 and 0.06525 on the RTX 4060 Laptop. Two gave 0.00002 and 0.00014 on both that GPU and the Radeon 780M. The independent [CPU test](../../tests/rearview.cpp) covers a narrower set of offsets and the complete mirror border. These numbers exclude triangle interpolation error, the finite pixel grid, residual error in the actual glass shape, pilot animation and the terrain panorama. The in-game reflection omits the opaque instrument cluster behind the pilot, glass interreflections and the thin, separately drawn wire. The hardware dimensions are estimates from the [framing study](../framing/).
+
+## 17. Bounded cost of the mirror
+
+The aperture is first rejected against the active camera frustum. For the remaining views we derive an additional conservative hull test. A 0.120 m sphere about the head pivot contains the eyewear camera. At each point of the mirror, the reflected eye sphere describes a cone. We cover the lens rectangle with a 32 × 12 grid. If the nearest sample is at most Δ metres from the surface point, expand the eye radius by Δ and widen the directional cone by 4 asin(Δ/(2R)). The first term covers incidence and the second covers the rotation of the sphere normal and its doubled effect on the reflected ray. Eight half-spaces bound the union. One of those planes must reject all three vertices before we remove a triangle. Any point outside the observer sphere uses the entire opaque hull.
+
+The test covers 176,955 additional rays from a golden-angle distribution on the sphere and a separate superellipse boundary grid. None escaped the bounds. Their greatest normalized image coordinate was 0.977516. On the measured build the additional 16-bit list retains 28,683 of 74,401 triangles ahead of the blade and pilot ranges, costing 172,100 bytes with padding. The pilot keeps its original index range. Articulated parts are never rejected by the rigid test. If the hull exceeds the 16-bit address range, drawing falls back to the original indices. The measured CPU fit used 0.94–0.98 µs per visible frame under low contention.
+
+[Dynamic-resolution rendering](https://www.intel.com/content/dam/develop/external/us/en/documents/dynamicresolutionrendering-183334.pdf) informs the use of a subrectangle in a fixed 640 × 256 HDR target. Focal length and nominal aperture determine its active extent in 40 × 16 steps. Attaching both targets for the whole session takes 1,966,080 bytes before alignment. Only the active render area is cleared. Texture coordinates are bounded to valid texel centres. The viewport stays stable through small movements of the observer.
+
+Run these from the project directory with the usual Vulkan prerequisites.
+
+```sh
+make -s BUILD=build-plane build-plane/fillet build-plane/rearview build-plane/rear-probe build-plane/wyvern-shot
+build-plane/fillet
+build-plane/rearview
+tools/validate build-plane/rear-probe
+FLY_GPU=780M tools/validate build-plane/rear-probe
+WYVERN_AUTO=1 build-plane/wyvern-shot portrait.png portrait
+build-plane/wyvern-shot detail.png specs-mirror
+make -s -f Makefile -f research/wyvern/measure.mk BUILD=build-plane build-plane/rear-pair
+build-plane/rear-pair 78
+build-plane/rear-pair 78 inside
+```
+
+The timing harness builds a private variant and interleaves all six orderings of three treatments with identical attitudes, controls and blade angles. One 1920 × 1080 eyewear run of 78 triplets before the cockpit vertex-stage change measured +34.82 µs median for the full mirror and +29.70 µs median with the compact index list. The corresponding 95th percentiles of paired differences were +86.02 and +57.34 µs. Those numbers include draw scheduling noise. The GPU and CPU were shared with parallel development work. Camera mode, projected coverage and weather change the total. Full and compact comparison frames matched byte for byte at the forward eye and close mirror in the tested poses.
+
+`WYVERN_AUTO=1` advances the live camera by 180 frames at 60 Hz before taking a still. This lets sensor metering and tone response settle. The default still is a fixed-exposure, single-frame diagnostic useful for seeing individual seams and discontinuities. The portrait uses an actual S.4 aperture at the 719 × 1280 reference framing and bank, so the glider’s unobstructed view, instruments and cockpit layout differ.
+
+
+## 18. Why did the mirror still lose detail at high magnification?
+
+The ray solver in §16 survived magnification. Its image grid did not. The 640 × 256 target in §17 covered the **entire** aperture after zooming into a tiny part of the glass. It could assign fewer than 100 samples across a 1280-pixel view. Magnifying the framebuffer amplified both this limit and the faceted approximation of the reflecting surface.
+
+[Ray differentials](https://www.pbr-book.org/4ed/Geometry_and_Transformations/Rays#RayDifferentials) motivate tracing the footprint as well as the ray. [The crop calculation](../../engine/rearcrop.hpp) bounds the lens by its tangent plane and the parallel plane through its deepest corner. Project the four screen-corner rays onto both planes. Their union bounds the visible patch. Intersect with the lens rectangle, tighten both depths from the spherical sag and repeat twice. The construction includes a 1.5-pixel border for sampling and the subpixel jitter of the camera.
+
+Aim the rear camera at the central **reflected** ray of that patch. For a convex sphere seen at incidence angle i from distance d, neighbouring rays are spread by at least 1 + 2 d cos(i) / R in local angular coordinates. The two principal amplification factors come from changing the normal perpendicular to the incidence plane and in it. The latter is 1 + 2 d / (R cos(i)). A perspective camera expands off-axis screen coordinates by at most sec² of the local field angle. Estimate the resulting rear projection extents and sampling rates on a 5 × 5 grid with guard margins. Round to multiples of 16, preserving square pixels, up to 1920 × 1088. This cap limits memory to 25,067,520 bytes for the RGBA16F and D32 attachments before alignment. At the calibrated 1280 × 720 eyewear camera the active rectangle was 432 × 160. In the 2° tip study it was 1648 × 704 and subtended 7.133° vertically in the reflected scene. Outside the mirror frustum there is no secondary draw.
+
+An exact sphere intersection along the pixel ray now gives the reflected direction, including the magnified edges. The interior still uses the fitted centre and two Newton iterations from §16. The landscape renderer can provide a projection from [`rearProjection`](../../engine/aircraft.hpp) sharing the active rectangle and angular chart. When that background is supplied the aircraft draw loads its colour first. Otherwise clear and composite over the ordinary surroundings. This distinction matters for detail at distance. A low-resolution panorama cannot recover terrain frequencies lost before sampling.
+
+[The aperture test](../../tests/rearcrop.cpp) sampled 1,085,474 visible rays across 1,800 different observers, view directions, rolls, focal lengths and aspect ratios. No ray escaped and the largest absolute normalized projection was 0.964163. The absolute aspect ratio discrepancy stayed below 4.5 × 10⁻¹⁶. These are sampled checks. The bounds on the final 5 × 5 grid are empirical. The images can still be undersampled at larger outputs and oblique angles. The nominal projection test in §16 remained below 0.00015 px on the NVIDIA and AMD devices.
+
+The 1920 × 1080 eyewear benchmark from §17, with 60 interleaved triplets on the RTX 4060 Laptop, measured +64.51 µs paired median and +71.68 µs paired p95 for rendering the complete hull. The compact cone list took +59.39 and +64.51 µs. This includes the higher density, the displaced eyewear camera and the cockpit shader changes. It excludes any extra landscape renderer. The absolute medians of this aircraft draw were 821.25, 885.76 and 880.64 µs for disabled, complete and compact treatments.
+
+```sh
+make -s BUILD=build-plane build-plane/rearcrop build-plane/rear-probe build-plane/wyvern-shot
+build-plane/rearcrop
+tools/validate build-plane/wyvern-shot mirror-tail.png mirror-tail
+tools/validate build-plane/wyvern-shot mirror-close.png mirror-close
+FLY_GPU=780M tools/validate build-plane/wyvern-shot mirror-tail-amd.png mirror-tail
+```
+

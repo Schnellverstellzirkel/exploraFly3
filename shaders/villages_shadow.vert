@@ -31,16 +31,20 @@ void main(){
     // Back faces are sufficient even for a camera inside the volume.
     float h=m.z+m.w;
     vec2 grade=transpose(axes)*unpackSnorm4x8(info.z).zw;
-    float gradeMax=dot(abs(grade),m.xy);
+    vec2 rise=abs(grade)*m.xy;
+    float gradeMax=rise.x+rise.y;
+    float upper=m.z+rise.x+max(m.w,rise.y);
     float along=max(.001,1.+dot(grade,slope));
     float pixel=pixelScale.z*max(0.,dot(lens.forward.xyz,base));
-    float margin=.26+min(3.,pixel);
-    float pad=margin+float((info.w>>16)&255u)*.125;
-    float shiftLength=(h+gradeMax+pad)/along;
+    float margin=.22+min(3.,pixel);
     float extent=max(.001,length(slope));
-    if(shiftLength*extent>16.){
-        pad=margin+float(info.w>>24)*.5;
-        shiftLength=(h+gradeMax+pad)/along;
+    float pad=margin,shiftLength=0.;
+    const float bands[6]=float[6](10.,16.,24.,36.,52.,74.);
+    for(int k=0;k<6;++k){
+        float band=float((info.w>>(k*5))&31u)*(1./3.5);
+        pad=margin+band*band;
+        shiftLength=(upper+pad)/along;
+        if(shiftLength*extent<bands[k]-1.)break;
     }
     vec2 shift=slope*(.5*min(shiftLength,72./extent));
     vec2 radii=m.xy+abs(shift)+vec2(2.6);

@@ -1,0 +1,27 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler3D field;
+layout(binding=1) uniform sampler3D eddies;
+layout(binding=2) uniform sampler2D shade;
+layout(binding=3,rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform Source { vec4 sun; };
+#include "cloudconstants.glsl"
+#include "clouddetail.glsl"
+void main(){
+    ivec2 at=ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv=fract((vec2(at)+.5)/vec2(imageSize(result))+.31385422*vec2(at.y+at.x,at.x-at.y));
+    vec2 slope=cloudSlope(sun.xyz)*(cloudDepth/cloudPeriod);
+    vec2 sum=vec2(0.);
+    int n=int(ceil(256./sun.z));
+    for(int k=0;k<n;++k){
+        float z=(float(k)+.5)/float(n);
+        vec3 p=vec3(uv+z*slope,z);
+        float density=cloudDensity(textureLod(field,p,0.).g);
+        if(density>0.)sum+=vec2(density,cloudDetail(p,density,8.));
+    }
+    vec2 optical=sum*((cloudDepth*cloudExtinction)/(sun.z*float(n)));
+    float light=textureLod(shade,uv,0.).r;
+    float seam=abs(cloudDetail(vec3(uv,.533),.5,8.)-cloudDetail(vec3(uv+vec2(1.,-1.),.533),.5,8.));
+    imageStore(result,at,vec4(optical,light,seam));
+}

@@ -17,25 +17,58 @@ layout(std430,binding=1) readonly buffer Stream {
 #endif
     uint indices,count,firstIndex,vertexOffset,base;
     uint quadVertices,contacts,firstVertex,firstInstance;
-    uint reserved0,reserved1,reserved2;
+    uint bushIndices,bushCount,bushFirst,bushOffset,bushBase;
+    uint hasPlots,pad;
     Clast clasts[];
 };
 
+// Plants grow down from the other end of the stream. The shared capacity
+// follows from at most one emission per spatial candidate.
+uint bushAddress(uint i) {
+    return uint(clasts.length())-1u-i;
+}
+
 #ifndef SHORE_PLACE
+#ifdef SHORE_BUSH
+layout(std430,binding=2) readonly buffer Foliage {
+    vec4 centres[16*6];
+    uvec4 twigs[];
+};
+#else
 layout(std430,binding=2) readonly buffer Geometry {
     uvec4 shape[64*24];
     vec4 planes[64*14];
     vec4 bounds[64*2];
 };
+#endif
 mat3 support(uvec4 data) {
     vec3 n=normalize(unpackSnorm4x8(data.y).xyz);
     vec3 x=unpackSnorm4x8(data.x).xyz;
     x=normalize(x-n*dot(n,x));
     return mat3(x,cross(n,x),n);
 }
-float hostReflectance(vec4 cover) {
-    float growth=clamp((cover.w-.08)/.76,0.,1.);
-    float relative=clamp(.4*cover.x*cover.x/mix(.13,.056,growth),.48,1.82);
-    return mix(1.,relative,.5);
+mat3 growth(mat3 ground) {
+    // Gravitropism rotates the leader toward vertical, with some
+    // outward lean to the downhill side.
+    vec3 n=normalize(mix(ground[2],vec3(0.,0.,1.),.66));
+    vec3 x=normalize(ground[0]-n*dot(n,ground[0]));
+    return mat3(x,cross(n,x),n);
 }
+vec2 leafMask(uint index,vec3 p,vec3 light) {
+    // Stable orthonormal basis for the ray in plant coordinates.
+    float s=light.z<0.?-1.:1.;
+    vec2 h=-light.xy/(s+light.z);
+    vec3 u=vec3(1.+s*light.x*h.x,s*light.x*h.y,-s*light.x);
+    vec3 v=vec3(light.x*h.y,s+light.y*h.y,-light.y);
+    vec2 tile=vec2(index%26u,index/26u);
+    return (tile+.5+vec2(dot(p,u),dot(p,v))*(1./1.64))/vec2(26.,33.);
+}
+#ifdef SHORE_BUSH
+vec3 windBend(vec3 shoot,uint packed,mat3 axes) {
+    vec3 local=axes*shoot;
+    float height=max(0.,shoot.z);
+    local.xy+=unpackSnorm4x8(packed).zw*(.15*height*height);
+    return local;
+}
+#endif
 #endif

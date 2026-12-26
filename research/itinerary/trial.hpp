@@ -3,6 +3,7 @@
 #include "itinerary.hpp"
 #include "timeline.hpp"
 #include "wind.hpp"
+#include <cmath>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -37,26 +38,28 @@ inline void loadGameAtlas(Terrain &world) {
 struct Flight {
     const Terrain &field;
     Wind wind;
-    double start;
+    std::int64_t initialTick;
     Airframe a;
     int tick{};
 
     Flight(const Terrain &map, const Route &route, double epoch = 0., double strength = 1.)
-        : field(map), start(epoch) {
+        : field(map), initialTick(std::llround(epoch * Timeline::hz)) {
         wind.sun = route.sun();
         wind.strength = strength;
         auto at = route.position(map);
         if (!at) {
             throw std::runtime_error("Missing survey region");
         }
-        a = launch(*at, route.bearing, route.slope, route.bank, 125., wind.sample(map, *at, epoch));
+        auto flow = wind.sample(map, *at, initialTick * Timeline::step);
+        a = launch(*at, route.bearing, route.slope, route.bank, 125., flow);
     }
 
-    void step() {
+    void step(Pilot input = {}) {
         constexpr double dt = Timeline::step;
-        V3 breeze =
-            wind.sample(field, a.location + a.velocity * (.5 * dt), start + (tick + .5) * dt);
-        integrate(a, {}, breeze, dt);
+        // Keep the addition and scaling order of Journey::step across jumps.
+        V3 breeze = wind.sample(field, a.location + a.velocity * (.5 * dt),
+                                (double(initialTick + tick) + .5) * dt);
+        integrate(a, input, breeze, dt);
         ++tick;
     }
 };

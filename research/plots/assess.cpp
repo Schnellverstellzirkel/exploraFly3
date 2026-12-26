@@ -1,4 +1,4 @@
-#include "farming.hpp"
+#include "footprint.hpp"
 #include <cstdio>
 using namespace farm;
 
@@ -54,6 +54,36 @@ V3 local(const Fields &field, std::span<const Albedo> model, const Core &target,
     return support.mass > 0 ? support.mean() : parent.value;
 }
 
+// Push the interpolated result through the sensor's 10 m footprint.
+// Predictions for every neighbour must exclude the entire test fold.
+void supportError(const Fields &field, int block) {
+    Error area;
+    for (int f = 0; f < 5; f++) {
+        auto ground = predict(field, f, block);
+        for (size_t i = 0; i < field.cores.size(); ++i) {
+            const auto &c = field.cores[i];
+            if (fold(c, block) != f || !pure(c) || !ground[i].mass) {
+                continue;
+            }
+            int x0 = c.cell % side * 10, y0 = c.cell / side * 10;
+            V3 energy{};
+            double open = 0;
+            for (int y = y0; y < y0 + 10; ++y) {
+                for (int x = x0; x < x0 + 10; ++x) {
+                    auto s = evaluate(field, ground, x, y);
+                    open += s.coverage;
+                    energy += s.colour;
+                }
+            }
+            if (open >= 50.) {
+                area.add(c.colour - energy / open);
+            }
+        }
+    }
+    printf("%d m reconstruction with >=50 m² retained support, %d sites RMS %.6f MAE %.6f\n",
+           block * 10, area.n, area.rms(), area.mae());
+}
+
 int main(int argc, char **) try {
     TIFFSetWarningHandler(nullptr);
     Fields field;
@@ -76,6 +106,9 @@ int main(int argc, char **) try {
                         continue;
                     }
                     int groups = field.group(k, minimum);
+                    if (time && k == .28f && minimum == 12) {
+                        supportError(field, block);
+                    }
                     Error base, mean, spatial, nir, split, interior, boundary;
                     for (int f = 0; f < 5; f++) {
                         const auto plots = fit(field, f, false, block);

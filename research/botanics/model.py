@@ -110,11 +110,12 @@ def sky_stand(v):
     return (2 * u * w) @ stand(u[:, None], v, c).mean(axis=1)
 
 
-def sky_crown(v, z, n):
+def sky_crown(v, z, n, joint=None, gradient=None):
     # v = n dot V, z = V.z, n = n.z. The clump integral uses the WORLD
     # upper hemisphere even for crowns on vertical and back-facing slopes.
-    mu, w = quadrature(18)
-    a = (np.arange(48) + .5) * 2 * np.pi / 48
+    rings, rays, nodes = (18, 48, 12) if joint is None else (36, 72, 8)
+    mu, w = quadrature(rings)
+    a = (np.arange(rays) + .5) * 2 * np.pi / rays
     x = np.cos(a) * np.sqrt(1 - mu[:, None]**2)
     y = np.sin(a) * np.sqrt(1 - mu[:, None]**2)
     vh = np.sqrt(1 - z * z)
@@ -122,8 +123,20 @@ def sky_crown(v, z, n):
     ny = np.sqrt(np.maximum(0., 1 - n * n - nx * nx))
     c = x * vh + z * mu[:, None]
     u = nx * x + ny * y + n * mu[:, None]
-    attenuation = sun_path(u, v, c, 12)
-    return 2 * w @ (scattering(c) * attenuation[..., None]).mean(axis=1)
+    attenuation = sun_path(u, v, c, nodes)
+    phase = scattering(c) * attenuation[..., None]
+    dome = 2 * w @ phase.mean(axis=1)
+    if joint is None:
+        return dome
+    k = joint(np.sqrt(np.maximum(0., 2 - 2*c)))
+    shared = 2 * w @ (phase * k[..., None]).mean(axis=1)
+    if gradient is None:
+        return np.stack((dome, shared))
+    # The gradient follows the original normal, before reconstructing the
+    # illuminated entry point of a possible exit-side hit.
+    signed_v, original_z = gradient
+    g = u + 2 * min(signed_v, 0.) * c + original_z * (mu[:, None]**3 - mu[:, None] - .25)
+    return np.stack((dome, shared, 2 * w @ (phase * (g * (1-k))[..., None]).mean(axis=1)))
 
 
 def reduce_stand(cover):
@@ -311,6 +324,9 @@ def calibration(shortcut):
                      for v, a in [(7.62, -22.46), (37.23, 19.79), (56.71, 23.43)]])
     measured = (obs['directional'] @ weights.T).transpose((1, 0, 2))
     print('CHRIS D65 prediction, observation\n', pred, '\n', measured)
+    delta = measured - pred
+    print('CHRIS residual across species, mean and population SD per angle',
+          delta.mean(axis=1), delta.std(axis=1), sep='\n')
     y = [.2126, .7152, .0722]
     for name, values in [('model', pred), ('CHRIS', measured)]:
         print(name, 'luminance ratio\n', values @ y / (values[0] @ y))

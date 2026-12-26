@@ -2,6 +2,6 @@
 #include "loft.hpp"
 
 namespace fly::wyvern {
-// Both wings spread and locked. Add to the opaque, fixed airframe.
+// Locked folding joints and a fictional boost actuator on motion part 19.
 void fold(Builder &b);
 } // namespace fly::wyvern

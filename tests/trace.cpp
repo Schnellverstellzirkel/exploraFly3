@@ -38,7 +38,7 @@ bool same(V3 a, V3 b) {
 bool same(Pilot a, Pilot b) {
     return same(a.pitch, b.pitch) && same(a.roll, b.roll) && same(a.yaw, b.yaw) &&
            same(a.boost, b.boost) && same(a.brake, b.brake) && a.cruise == b.cruise &&
-           a.level == b.level;
+           a.level == b.level && a.surge == b.surge && a.agile == b.agile;
 }
 
 bool same(const Airframe &a, const Airframe &b) {
@@ -53,7 +53,7 @@ bool same(const Airframe &a, const Airframe &b) {
            same(a.load, b.load) && same(a.thrust, b.thrust) && same(a.speed, b.speed) &&
            same(a.alpha, b.alpha) && same(a.beta, b.beta) && same(a.wind, b.wind) &&
            same(a.power, b.power) && same(a.rpm, b.rpm) && same(a.rotorPhase, b.rotorPhase) &&
-           same(a.pathSlope, b.pathSlope) && same(a.lever, b.lever);
+           same(a.pathSlope, b.pathSlope) && same(a.lever, b.lever) && same(a.boost, b.boost);
 }
 
 bool same(const TraceWorld &a, const TraceWorld &b) {
@@ -63,10 +63,11 @@ bool same(const TraceWorld &a, const TraceWorld &b) {
            same(a.light.exposure, b.light.exposure) && same(a.density, b.density) &&
            same(a.weather.wind, b.weather.wind) && same(a.weather.offset, b.weather.offset) &&
            same(a.weather.base, b.weather.base) && same(a.weather.cover, b.weather.cover) &&
-           same(a.wind.speed, b.wind.speed) && same(a.wind.fetch, b.wind.fetch) &&
-           same(a.wind.direction, b.wind.direction) && same(a.gustOffset, b.gustOffset) &&
-           same(a.timeOffset, b.timeOffset) && same(a.strength, b.strength) &&
-           same(a.turbulence, b.turbulence) && a.sensor.automatic == b.sensor.automatic &&
+           same(a.weather.ice, b.weather.ice) && same(a.wind.speed, b.wind.speed) &&
+           same(a.wind.fetch, b.wind.fetch) && same(a.wind.direction, b.wind.direction) &&
+           same(a.gustOffset, b.gustOffset) && same(a.timeOffset, b.timeOffset) &&
+           same(a.strength, b.strength) && same(a.turbulence, b.turbulence) &&
+           a.sensor.automatic == b.sensor.automatic &&
            same(a.sensor.compensation, b.sensor.compensation) &&
            same(a.sensor.shutter, b.sensor.shutter) && a.temporal == b.temporal &&
            same(a.measuredGain, b.measuredGain) && same(a.measuredShutter, b.measuredShutter);
@@ -83,12 +84,17 @@ bool same(const TraceSample &a, const TraceSample &b) {
            same(a.fraction, b.fraction);
 }
 
-std::vector<TraceSample> script(Trace &log) {
+std::vector<TraceSample> script(Trace &log, bool extended = false) {
     constexpr uint32_t n = 240 * 18 + 37;
     std::vector<TraceSample> reference;
     reference.reserve(n + 1);
     TraceSample s;
     s.aircraft = launch({-4400, 9230, 1450}, rad(113), rad(5), rad(13), 132.);
+    if (extended) {
+        s.aircraft.boost = .375;
+        s.aircraft.actuators.surge = true;
+        s.aircraft.actuators.agile = true;
+    }
     s.cut = true;
     s.tick = 0x10000009dull;
     s.input.pilot.yaw = -0.;
@@ -126,6 +132,15 @@ std::vector<TraceSample> script(Trace &log) {
             w.turbulence = .95 + .01 * t;
             w.measuredGain = 11. + .01 * t;
             w.measuredShutter = .0006 + .00001 * t;
+        }
+        if (extended) {
+            // Hold past full deployment, brake while still engaged, then coast.
+            in.pilot.surge = i % 719 < 427;
+            if (i % 719 < 400) {
+                in.pilot.brake = 0.;
+            }
+            in.pilot.agile = i % 239 < 121;
+            w.weather.ice = double(i % 257) / 256.;
         }
         V3 wind{3. + .25 * std::cos(t), std::sin(.7 * t), .33 * std::cos(t * 3)};
         s.cut = i == 741 || i == 960 || i == 1721 || i == 2399;
@@ -275,6 +290,12 @@ void limits() {
     require(wrong.push(turn, {}), "cut test capacity");
     require(wrong.push(state, {}, true), "cut test replacement");
     reject([&] { wrong.verify(); }, "cut silently hid lever divergence");
+    wrong.begin(state);
+    auto missed = state;
+    integrate(missed, {}, {}, Timeline::step);
+    missed.boost = std::nextafter(missed.boost, 1.);
+    require(wrong.push(missed, {}), "boost test capacity");
+    reject([&] { wrong.verify(); }, "undetected single-bit boost divergence");
 }
 
 void presentation() {
@@ -282,6 +303,7 @@ void presentation() {
     TraceInput a;
     a.view = {4, rad(179.), rad(2.), rad(60.), 10.};
     a.world.weather.cover = .1;
+    a.world.weather.ice = .25;
     a.world.light.sun = north;
     a.world.measuredGain = 12.;
     a.world.measuredShutter = .00025;
@@ -292,6 +314,7 @@ void presentation() {
     b.pilot.roll = .7;
     b.view = {4, rad(-179.), rad(6.), rad(62.), 20.};
     b.world.weather.cover = .9;
+    b.world.weather.ice = .75;
     b.world.light.sun = east;
     b.world.measuredGain = 16.;
     b.world.measuredShutter = .00075;
@@ -306,6 +329,7 @@ void presentation() {
             "fractional camera or command mismatch");
     require(s.input.world.measuredGain == 14. && s.input.world.measuredShutter == .0005 &&
                 s.input.world.measuredCompression == .25f && s.input.world.weather.cover == .5 &&
+                s.input.world.weather.ice == .5 &&
                 norm2(s.input.world.light.sun - unit(east + north)) < 1.e-26,
             "fractional metering or atmosphere mismatch");
     auto c = p.frame(3, 480);
@@ -322,6 +346,72 @@ struct Temporary {
     const char *path() const { return name.c_str(); }
 };
 
+void legacy(const char *path) {
+    auto log = Trace::load(path);
+    log.verify();
+    Playback playback(log);
+    for (uint32_t i = 0; i <= log.ticks(); ++i) {
+        const auto &s = playback.at(i);
+        const auto &a = s.aircraft;
+        require(!s.input.pilot.surge && !s.input.pilot.agile && !a.actuators.surge &&
+                    !a.actuators.agile && same(a.boost, 0.) && same(s.input.world.weather.ice, 0.),
+                "legacy trace enabled new features");
+    }
+    Temporary tmp;
+    log.save(tmp.path());
+    auto bytes = [](const char *name) {
+        std::ifstream in(name, std::ios::binary);
+        return std::vector<char>(std::istreambuf_iterator<char>(in), {});
+    };
+    require(bytes(path) == bytes(tmp.path()), "legacy archive changed");
+    std::printf("Legacy EFT3 · %s · %u ticks · verified and byte-identical\n", path, log.ticks());
+}
+
+void fractions() {
+    constexpr double tiny = std::numeric_limits<double>::denorm_min();
+    const double values[]{0., -0., tiny, .125, std::nextafter(1., 0.), 1.};
+    Temporary tmp;
+    Trace log(128u << 10);
+    std::vector<std::pair<Airframe, TraceInput>> saved;
+    for (unsigned flags = 0; flags < 16; ++flags) {
+        TraceInput input;
+        auto &p = input.pilot;
+        p.cruise = flags & 1;
+        p.level = flags & 2;
+        p.surge = flags & 4;
+        p.agile = flags & 8;
+        auto state = launch({150., 80., 1700.}, .3);
+        state.actuators = p;
+        for (size_t i = 0; i < std::size(values); ++i) {
+            state.boost = values[i];
+            input.world.weather.ice = values[std::size(values) - 1 - i];
+            if (saved.empty()) {
+                log.begin(state, input);
+            } else {
+                require(log.push(state, input, true), "fraction capacity");
+            }
+            saved.emplace_back(state, input);
+        }
+    }
+    log.save(tmp.path());
+    auto disk = Trace::load(tmp.path());
+    disk.verify();
+    Playback playback(disk);
+    for (size_t i = 0; i < saved.size(); ++i) {
+        const auto &[state, input] = saved[i];
+        auto &s = playback.at(uint32_t(i));
+        require(same(s.input.pilot, input.pilot) && same(s.aircraft, state) &&
+                    same(s.input.world.weather.ice, input.world.weather.ice),
+                "lost mode or fraction bit");
+    }
+    TraceInput invalid;
+    invalid.world.weather.ice = -tiny;
+    reject([&] { log.begin({}, invalid); }, "accepted negative ice fraction");
+    Airframe bad;
+    bad.boost = std::nextafter(1., 2.);
+    reject([&] { log.begin(bad); }, "accepted out-of-range boost");
+}
+
 void metering() {
     Trace live(1 << 20), direct(1 << 20);
     auto state = launch({0., 0., 1200.}, .3);
@@ -333,6 +423,9 @@ void metering() {
             input.pilot.roll = .7 * std::sin(i * .05);
         }
         input.world.sensor.automatic = i % 11 != 0;
+        input.pilot.surge = i % 269 < 131;
+        input.pilot.agile = i % 159 < 127;
+        input.world.weather.ice = double(i % 65) / 64.;
         input.world.sensor.compression = i % 19 == 0 ? 1.f : -0.f;
         input.world.temporal = i % 13 != 0;
         if (i % 11 == 0) {
@@ -490,12 +583,26 @@ int main(int argc, char **argv) try {
     file(log, reference);
     residuals();
     metering();
-    if (argc == 2) {
+    if (argc >= 2) {
         log.save(argv[1]);
     }
     std::printf("Trace · %u ticks · %zu bytes · bit-exact sequential, 2048 random seeks, "
                 "7 display cadences, 6 video rates and file round trip\n",
                 log.ticks(), log.bytes());
+    for (int i = 2; i < argc; ++i) {
+        legacy(argv[i]);
+    }
+    fractions();
+    auto boosted = script(log, true);
+    auto reached = [&](double value) {
+        return std::any_of(boosted.begin(), boosted.end(),
+                           [=](const auto &s) { return s.aircraft.boost == value; });
+    };
+    require(reached(0.) && reached(1.), "missing boost endpoints");
+    trajectories(log, boosted);
+    file(log, boosted);
+    std::printf("Boost, agile and ice · %u ticks · %zu bytes · bit-exact replay\n", log.ticks(),
+                log.bytes());
     return 0;
 } catch (const std::exception &e) {
 

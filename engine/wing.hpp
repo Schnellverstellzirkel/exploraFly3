@@ -36,6 +36,12 @@ inline double airDensity(double height) {
     return .3639 * std::exp(-(height - 11000) / 6342.);
 }
 
+inline double speedOfSound(double height) {
+    // Same lapse and isothermal continuation used by the aerodynamic model.
+    const double temperature = 288.15 - .0065 * std::clamp(height, -500., 11000.);
+    return std::sqrt(1.4 * 287.05 * temperature);
+}
+
 struct Polar {
     double lift{}, drag{};
 };

@@ -22,7 +22,7 @@ def bindings():
     source = replace(source[i:j], 'shade.compute(gpu, "land.comp"',
                      'replay.compute(gpu, "color.comp"')
     source = replace(source, 'output(hdr)', 'texture(hdr, gpu.nearest)')
-    return source + ', slot(29, storage(report))});'
+    return source + ', slot(29, storage(report))}, sizeof(uint32_t));'
 
 
 def shader():
@@ -33,6 +33,7 @@ def shader():
     output = 'layout(binding=4,rgba16f) uniform writeonly image2D result;'
     land = replace(land, output, """
 layout(binding=4) uniform sampler2D measured;
+layout(push_constant) uniform SampleGrid { uint stride; } sampling;
 struct Record {
     vec4 hdr, surface, air, trans, beam, diffuse, normal, context;
 };
@@ -67,6 +68,12 @@ Record qColor;
     render = replace(render, '#include "cloudview.glsl"', cloud)
     render = replace(render, 'ivec2 dims=imageSize(result);',
                      'ivec2 dims=textureSize(measured,0);')
+    render = replace(render, 'ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);', """
+    ivec2 sampleId=ivec2(gl_GlobalInvocationID.xy);
+    int stepSize=int(sampling.stride);
+    ivec2 pixel=sampleId*stepSize+stepSize/2;""")
+    render = replace(render, 'greaterThanEqual(pixel,dims)',
+                     'greaterThanEqual(sampleId,dims/stepSize)')
     i = render.index('    if(options.y>.5){')
     j = render.index('    vec3 light;',i)
     render = render[:i]+"""
@@ -89,7 +96,7 @@ Record qColor;
     render = replace(render, '    imageStore(result,pixel,vec4(light,axial));', """
     vec3 residual=abs(qColor.hdr.rgb-light);
     qColor.normal.w=max(residual.r,max(residual.g,residual.b));
-    samples[pixel.x+pixel.y*dims.x]=qColor;""")
+    samples[sampleId.x+sampleId.y*(dims.x/stepSize)]=qColor;""")
     return render
 
 

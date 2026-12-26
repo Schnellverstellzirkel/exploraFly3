@@ -66,9 +66,7 @@ vec4 erosionGather(sampler2D heights,vec2 uv) {
 }
 
 // Return height, east gradient, north gradient in metres and m/m.
-vec3 erosionPatch(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel,vec4 lake) {
-    vec2 origin=floor(cell);
-    vec2 f=cell-origin;
+vec3 erosionPatchAt(sampler2D heights,GridFrame grid,vec2 origin,vec2 f,float waterLevel,vec4 lake) {
     vec2 inv=grid.anchor.zw;
     vec4 a=erosionGather(heights,origin*inv);
     vec4 b=erosionGather(heights,(origin+vec2(2,0))*inv);
@@ -156,6 +154,11 @@ vec3 erosionPatch(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel,ve
     return vec3(height,grad/grid.eye.w);
 }
 
+vec3 erosionPatch(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel,vec4 lake) {
+    vec2 origin=floor(cell);
+    return erosionPatchAt(heights,grid,origin,cell-origin,waterLevel,lake);
+}
+
 vec3 erosionSurface(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel) {
     return erosionPatch(heights,grid,cell,waterLevel,vec4(0));
 }
@@ -183,5 +186,66 @@ float erosionHeight(sampler2D heights,GridFrame grid,vec2 cell,sampler2D lakes) 
     vec4 guard=erosionLakes(lakes,grid,cell);
     if(all(greaterThan(guard,vec4(0))))return elevation(heights,grid,cell);
     return erosionPatch(heights,grid,cell,0.,guard).x;
+}
+
+// Exact contact with a regular, uncollapsed patch. stepCell is the vertex
+// spacing in survey intervals (2.5 m = .25). Split cell = origin + f so
+// subcentimetre placement can retain precision at the far end of an atlas.
+// The return value is height and the two triangle slopes in m/m.
+vec3 erosionGroundAt(sampler2D heights,GridFrame grid,vec2 origin,vec2 f,
+                     sampler2D lakes,float stepCell) {
+    vec2 q=f/stepCell;
+    vec2 a=origin+floor(q)*stepCell;
+    vec2 uv=fract(q);
+    bool lower=uv.x>=uv.y;
+    vec2 corner=lower?vec2(stepCell,0.):vec2(0.,stepCell);
+    float z0=erosionHeight(heights,grid,a,lakes);
+    float z1=erosionHeight(heights,grid,a+corner,lakes);
+    float z2=erosionHeight(heights,grid,a+stepCell,lakes);
+    vec2 edge=vec2(z1-z0,z2-z1);
+    edge=lower?edge:edge.yx;
+    return vec3(z0+dot(uv,edge),edge/(grid.eye.w*stepCell));
+}
+
+vec3 erosionGround(sampler2D heights,GridFrame grid,vec2 cell,sampler2D lakes,float stepCell) {
+    return erosionGroundAt(heights,grid,floor(cell),fract(cell),lakes,stepCell);
+}
+
+// Half the summed squared lengths of the two XY pixel differentials, in m².
+// The projection from ray space to terrain is I - v n^T / dot(v,n).
+// Its XY trace minus the rejected forward axis needs no neighbouring depths.
+float erosionPitch2(vec3 n,vec3 v,vec3 forward,float pitch) {
+    float nv=dot(n,v);
+    float axial=dot(forward,v)*pitch;
+    vec2 rejected=nv*forward.xy-dot(n,forward)*v.xy;
+    float trace=dot(v.xy,v.xy)+2.*nv*v.z*n.z-dot(rejected,rejected);
+    return .5*axial*axial*max(trace,0.)/max(nv*nv,1.e-9);
+}
+
+// Minimal rotation of the existing material frame. Preserve the angle that
+// the material normal made with its landform. Reject antipodal corrections.
+vec3 erosionTarget(vec3 macro,vec3 detail,float weight) {
+    weight*=smoothstep(-1.,0.,dot(macro,detail));
+    return normalize(mix(macro,detail,weight));
+}
+vec3 erosionRotate(vec3 material,vec3 macro,vec3 n) {
+    vec3 bisector=macro+n;
+    return material+2.*dot(material,macro)*n
+                   -bisector*(dot(material,bisector)/(1.+dot(macro,n)));
+}
+vec3 erosionTransfer(vec3 material,vec3 macro,vec3 detail,float weight) {
+    return erosionRotate(material,macro,erosionTarget(macro,detail,weight));
+}
+
+// Analytic reference, with split cell coordinates to resolve centimetres
+// even at the opposite end of the combined atlas.
+vec3 erosionNormal(sampler2D heights,GridFrame grid,sampler2D lakes,vec3 point,
+                   vec3 macro,vec3 material,float weight) {
+    if(weight<=0.)return material;
+    vec2 rel=(point.xy+grid.eye.xy)/grid.eye.w;
+    vec2 origin=grid.anchor.xy+floor(rel);
+    vec4 guard=erosionLakes(lakes,grid,origin);
+    vec2 grad=erosionPatchAt(heights,grid,origin,fract(rel),0.,guard).yz;
+    return erosionTransfer(material,macro,normalize(vec3(-grad,1.)),weight);
 }
 #endif

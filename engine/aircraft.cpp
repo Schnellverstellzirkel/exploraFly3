@@ -3,8 +3,13 @@
 #include "flight.hpp"
 #include "lettering.hpp"
 #include "cockpit_faces.hpp"
+#include "seat_fabric.hpp"
 #include "stencil.hpp"
 #include "aircraftlight.hpp"
+#include "rigging.hpp"
+#include "rearview.hpp"
+#include "rearcrop.hpp"
+#include <cstring>
 
 namespace fly {
 namespace {
@@ -13,7 +18,90 @@ struct State {
 };
 
 static_assert(sizeof(State) == 128);
+
+using wyvern::RearState;
+
+wyvern::RearWindow rearWindow(const Camera &eye, const AirView &craft, VkExtent2D extent) {
+    using namespace wyvern;
+    if (!craft.visible || !craft.cockpit || !extent.width || !extent.height) {
+        return {};
+    }
+    // Conservative sphere against a rectilinear camera frustum.
+    constexpr double radius = .067;
+    V3 offset = craft.centre - eye.eye + craft.axes.world(mirrorCentre);
+    V3 p = eye.axes.local(offset);
+    if (p.y + radius <= eye.nearPlane) {
+        return {};
+    }
+    double ty = std::tan(eye.verticalFov * .5), tx = ty * extent.width / extent.height;
+    auto outside = [&](double v, double t) {
+        return std::abs(v) > p.y * t + radius * std::sqrt(1. + t * t);
+    };
+    if (outside(p.x, tx) || outside(p.z, ty)) {
+        return {};
+    }
+    V3 observer = craft.axes.local(eye.eye - craft.centre);
+    Axes axes{craft.axes.local(eye.axes.right), craft.axes.local(eye.axes.forward),
+              craft.axes.local(eye.axes.up)};
+    return RearWindow::fit(observer, axes, tx, ty, extent.width, extent.height, rearMaximum.width,
+                           rearMaximum.height);
+}
+
+RearState rearParameters(const Camera &eye, const AirView &craft, VkExtent2D extent) {
+    auto active = rearWindow(eye, craft, extent);
+    if (!active.width) {
+        return {};
+    }
+    return RearState::encode(craft.axes.local(eye.eye - craft.centre), active.view,
+                             double(active.width) / rearMaximum.width,
+                             double(active.height) / rearMaximum.height);
+}
+
+void beginRear(VkCommandBuffer cmd, Image &color, Image &depth, const RearState &view) {
+    VkExtent2D extent{uint32_t(std::lround(float(color.extent.width) * view.side.w)),
+                      uint32_t(std::lround(float(color.extent.height) * view.up.w))};
+    bool ready = view.ahead.w > 0.f;
+    auto use = colorWrite;
+    if (ready) {
+        use.access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+    }
+    color.transition(cmd, use);
+    depth.transition(cmd, depthWrite);
+    VkRenderingAttachmentInfo c{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, d = c;
+    c.imageView = color.view;
+    c.imageLayout = colorWrite.layout;
+    c.loadOp = ready ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    c.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    d.imageView = depth.view;
+    d.imageLayout = depthWrite.layout;
+    d.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    d.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    info.renderArea.extent = extent;
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &c;
+    info.pDepthAttachment = &d;
+    vkCmdBeginRendering(cmd, &info);
+    VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &info.renderArea);
+}
 } // namespace
+
+RearProjection rearProjection(const Camera &eye, const AirView &craft, VkExtent2D extent) {
+    auto frame = rearWindow(eye, craft, extent);
+    if (!frame.width) {
+        return {};
+    }
+    auto axes = frame.view.axes;
+    return {
+        {craft.centre + craft.axes.world(frame.view.centre),
+         {craft.axes.world(axes.right), craft.axes.world(axes.forward), craft.axes.world(axes.up)},
+         2. * std::atan(frame.view.height),
+         .035},
+        {frame.width, frame.height}};
+}
 
 AirView airView(const Airframe &a, bool cockpit) {
     Axes axes = a.pose.axes();
@@ -35,7 +123,8 @@ AirView airView(const Airframe &a, bool cockpit) {
             a.beta,
             turn,
             -1.,
-            a.lever};
+            a.lever,
+            a.boost};
 }
 
 Camera cockpitCamera(const Airframe &a, double verticalFov) {
@@ -69,29 +158,60 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
         stencils.upload(gpu, {ink.width, ink.width}, VK_FORMAT_R8G8B8A8_UNORM, ink.atlas.data(),
                         ink.atlas.size() * sizeof(wyvern::Stencil::Ink), ink.levels);
     }
+    wyvern::uploadSeatFinish(gpu, hides);
     map.create(gpu, {1536, 1536}, VK_FORMAT_D16_UNORM,
                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    cockpitMap.create(gpu, {2048, 2048}, map.format,
+                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     rotorView.create(gpu, mesh, scene, sky, shadow, map, cloudShade, surround);
     caster.graphics(gpu, "wyvern.vert", nullptr, {.depth = map.format, .cull = VK_CULL_MODE_NONE},
                     {scene, vertices}, sizeof(State));
-    auto bindings = {scene,
-                     vertices,
-                     texture(sky, gpu.linear),
-                     texture(shadow, gpu.repeat),
-                     texture(map, gpu.nearest),
-                     slot(5, texture(cloudShade.view ? cloudShade : shadow, gpu.repeat)),
-                     slot(6, texture(lettering, gpu.linear)),
-                     slot(7, texture(paint.view ? paint : sky, gpu.repeat)),
-                     slot(8, texture(surround.view ? surround : sky, gpu.linear)),
-                     slot(9, texture(stencils, gpu.linear)),
-                     slot(11, texture(scales, gpu.linear))};
+    rearImage.create(gpu, rearMaximum, VK_FORMAT_R16G16B16A16_SFLOAT,
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_STORAGE_BIT);
+    rearDepth.create(gpu, rearMaximum, VK_FORMAT_D32_SFLOAT,
+                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    VkDeviceSize a = gpu.properties.limits.minUniformBufferOffsetAlignment;
+    rearStride = (sizeof(RearState) + a - 1) / a * a;
+    rearCamera.create(gpu, rearStride * framesInFlight, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+    auto kept = wyvern::RearCone{}.select(mesh);
+    rearCount = kept.size();
+    if (rearCount) {
+        if (rearCount & 1) {
+            kept.push_back(0);
+        }
+        rearIndices.upload(gpu, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, kept.data(),
+                           kept.size() * sizeof(uint16_t));
+    }
+    auto configure = [&](Pass &pass, const char *vert, const char *frag, Raster mode,
+                         bool reflected = false) {
+        auto bindings = {scene,
+                         vertices,
+                         texture(sky, gpu.linear),
+                         texture(shadow, gpu.repeat),
+                         texture(map, gpu.nearest),
+                         slot(5, texture(cloudShade.view ? cloudShade : shadow, gpu.repeat)),
+                         slot(6, texture(lettering, gpu.linear)),
+                         slot(7, texture(paint.view ? paint : sky, gpu.repeat)),
+                         slot(8, texture(surround.view ? surround : sky, gpu.linear)),
+                         slot(9, texture(stencils, gpu.linear)),
+                         slot(10, texture(hides, gpu.repeat)),
+                         slot(11, texture(scales, gpu.linear)),
+                         slot(12, uniform(rearCamera, rearStride)),
+                         slot(13, texture(reflected ? sky : rearImage, gpu.linear)),
+                         slot(14, texture(cockpitMap, gpu.nearest))};
+        pass.graphics(gpu, vert, frag, mode, bindings, sizeof(State));
+    };
     Raster mode{VK_FORMAT_R16G16B16A16_SFLOAT};
-    hull.graphics(gpu, "wyvern.vert", "wyvern.frag", mode, bindings, sizeof(State));
-    panel.graphics(gpu, "wyvern.vert", "cockpit.frag", mode, bindings, sizeof(State));
+    configure(hull, "wyvern.vert", "wyvern.frag", mode);
+    configure(rear, "rearview.vert", "wyvern.frag", mode, true);
+    configure(panel, "panel.vert", "panel.frag", mode);
     mode.cull = VK_CULL_MODE_NONE;
     mode.writeDepth = false;
     mode.blend = true;
-    canopy.graphics(gpu, "wyvern.vert", "glazing.frag", mode, bindings, sizeof(State));
+    configure(canopy, "wyvern.vert", "glazing.frag", mode);
+    mode.prefiltered = true;
+    configure(wires, "wyvern.vert", "rigging.frag", mode);
 }
 
 static State parameters(const Camera &eye, const AirView &craft) {
@@ -117,7 +237,10 @@ static State parameters(const Camera &eye, const AirView &craft) {
         pack(craft.axes.up, heading),
         {float(p.pitch), float(p.roll), float(p.yaw), float(p.brake)},
         {float(craft.frontAngle), float(craft.rearAngle), float(craft.rpm), float(craft.power)},
-        {float(craft.speed), float(craft.altitude), float(craft.load), float(craft.climb)},
+        // The hull and caster need wing deployment. Only the cockpit
+        // pass uses this component for the Mach meter's true airspeed.
+        {float(std::clamp(craft.boost, 0., 1.)), float(craft.altitude), float(craft.load),
+         float(craft.climb)},
         // Positive w is reserved for the shadow pass. Zero denotes missing radar altitude.
         {float(knots), float(craft.slip), float(craft.headingRate),
          craft.clearance < 0. ? 0.f : float(-1. - craft.clearance)}};
@@ -136,18 +259,29 @@ void Aircraft::opaque(VkCommandBuffer cmd, uint32_t last, bool moving) const {
 void Aircraft::cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft) {
     if (craft.visible) {
         State params = parameters(eye, craft);
-        params.engine.w = 1;
-        beginDrawing(cmd, nullptr, &map, true);
-        vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
-        caster.bind(cmd, frame, &params);
-        opaque(cmd, craft.cockpit ? exteriorEnd : opaqueEnd, craft.rpm != 0.);
+        // The narrow projection changes only the light-space XY window.
+        // The entire aircraft, including the moving blades, can cast into it.
+        auto castMap = [&](Image &target, float projection) {
+            params.engine.w = projection;
+            beginDrawing(cmd, nullptr, &target, true);
+            vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+            caster.bind(cmd, frame, &params);
+            opaque(cmd, craft.cockpit ? exteriorEnd : opaqueEnd, craft.rpm != 0.);
+            if (craft.cockpit) {
+                vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
+            }
+            if (craft.rpm != 0.) {
+                rotorView.cast(cmd, frame, &params);
+            }
+            vkCmdEndRendering(cmd);
+        };
+        castMap(map, 1.f);
         if (craft.cockpit) {
-            vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
+            castMap(cockpitMap, 3.f);
         }
-        if (craft.rpm != 0.) {
-            rotorView.cast(cmd, frame, &params);
-        }
-        vkCmdEndRendering(cmd);
+    }
+    if (!cockpitMap.use.stage || (craft.visible && craft.cockpit)) {
+        cockpitMap.transition(cmd, sampled);
     }
     if (!map.use.stage || craft.visible) {
         map.transition(cmd, sampled);
@@ -155,17 +289,42 @@ void Aircraft::cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
 }
 
 void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
-                    Image &hdr, Image &depth) {
+                    Image &hdr, Image &depth, bool rearReady) {
     if (!craft.visible) {
         return;
     }
     State params = parameters(eye, craft);
+    auto reflected = rearParameters(eye, craft, hdr.extent);
+    reflected.ahead.w = float(rearReady);
+    std::memcpy(static_cast<uint8_t *>(rearCamera.ptr) + frame * rearStride, &reflected,
+                sizeof(reflected));
+    if (reflected.centre.w > 0.f) {
+        State surface = params;
+        surface.engine.w = 2.f;
+        beginRear(cmd, rearImage, rearDepth, reflected);
+        rear.bind(cmd, frame, &surface);
+        if (rearCount && reflected.eye.w > 0.f) {
+            vkCmdBindIndexBuffer(cmd, rearIndices.handle, 0, VK_INDEX_TYPE_UINT16);
+            vkCmdDrawIndexed(cmd, rearCount, 1, 0, 0, 0);
+            vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, pilotEnd - endRotors, 1, endRotors, 0, 0);
+        } else {
+            vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+            opaque(cmd, pilotEnd, true);
+        }
+        vkCmdEndRendering(cmd);
+    }
+    if (!rearImage.use.stage || reflected.centre.w > 0.f) {
+        rearImage.transition(cmd, sampled);
+    }
     beginDrawing(cmd, &hdr, &depth, false);
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
     hull.bind(cmd, frame, &params);
     opaque(cmd, craft.cockpit ? exteriorEnd : pilotEnd, craft.rpm != 0.);
     if (opaqueEnd > pilotEnd) {
-        panel.bind(cmd, frame, &params);
+        auto instruments = params;
+        instruments.instruments.x = float(craft.speed);
+        panel.bind(cmd, frame, &instruments);
         vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
     }
     // Both layers transmit light. From aft, the glazing is in front
@@ -174,8 +333,11 @@ void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
     if (craft.rpm != 0. && behind) {
         rotorView.draw(cmd, frame, &params, hdr.extent.height);
     }
+    wires.bind(cmd, frame, &params);
+    vkCmdDrawIndexed(cmd, wyvern::riggingIndices, 1, opaqueEnd, 0, 0);
+    uint32_t firstGlass = opaqueEnd + wyvern::riggingIndices;
     canopy.bind(cmd, frame, &params);
-    vkCmdDrawIndexed(cmd, end - opaqueEnd, 1, opaqueEnd, 0, 0);
+    vkCmdDrawIndexed(cmd, end - firstGlass, 1, firstGlass, 0, 0);
     if (craft.rpm != 0. && !behind) {
         rotorView.draw(cmd, frame, &params, hdr.extent.height);
     }

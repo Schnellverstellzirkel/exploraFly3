@@ -21,12 +21,12 @@ struct Cell {
     }
 };
 
-// A future refinement can supply per-vertex offsets in metres, indexed
-// in the fine atlas and bounded in magnitude by maxOffset for broad-phase use.
+// A refinement can supply new fine vertices with an optional allowance
+// beyond the four source height extrema for broad-phase use.
 struct Linear {
     static constexpr double maxOffset = 0.;
 
-    constexpr double operator()(int, int) const { return 0.; }
+    constexpr double operator()(int, int, double linear) const { return linear; }
 };
 
 struct Patch {
@@ -47,17 +47,15 @@ struct Patch {
         double base = z + dx * i + (dy + mixed * i) * j;
         double eastward = dx + mixed * j, northward = dy + mixed * i;
         int u = x + i, v = y + j;
-        return {base + detail(u, v), base + eastward + detail(u + 1, v),
-                base + northward + detail(u, v + 1),
-                base + eastward + northward + mixed + detail(u + 1, v + 1)};
+        return {detail(u, v, base), detail(u + 1, v, base + eastward),
+                detail(u, v + 1, base + northward),
+                detail(u + 1, v + 1, base + eastward + northward + mixed)};
     }
 };
 
 // Coordinates are relative to the southwest sample, including on an
 // atlas with a translated origin. The sea plane fills the exterior.
-template <class Detail = Linear>
-double ground(const Terrain &field, Point point, const Detail &detail = {}) {
-    V3 q = point - field.origin;
+template <class Detail> double localGround(const Terrain &field, V3 q, const Detail &detail) {
     if (!(q.x >= 0. && q.y >= 0. && q.x < (field.width - 1) * gridStep &&
           q.y < (field.height - 1) * gridStep)) {
         return 0.;
@@ -65,5 +63,10 @@ double ground(const Terrain &field, Point point, const Detail &detail = {}) {
     int x = int(q.x / spacing), y = int(q.y / spacing);
     auto cell = Patch(field, x / cuts, y / cuts).cell(x % cuts, y % cuts, detail);
     return std::max(0., cell.height(q.x - x * spacing, q.y - y * spacing));
+}
+
+template <class Detail = Linear>
+double ground(const Terrain &field, Point point, const Detail &detail = {}) {
+    return localGround(field, point - field.origin, detail);
 }
 } // namespace fly::contact

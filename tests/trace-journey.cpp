@@ -14,6 +14,8 @@ struct Probe {
     double seconds, lever, rotor;
     float pan, phase;
     uint32_t route;
+    double boost, ice;
+    bool surge, agile;
 };
 
 bool same(double x, double y) {
@@ -44,7 +46,9 @@ struct Result {
                      same(a.verticalFov, b.verticalFov) && same(a.nearPlane, b.nearPlane) &&
                      same(s.seconds, j.scene.time) && same(s.lever, j.shown.lever) &&
                      same(s.rotor, j.shown.rotorPhase) && same(s.pan, j.sound.pan) &&
-                     same(s.phase, j.sound.phase);
+                     same(s.phase, j.sound.phase) && same(s.boost, j.shown.boost) &&
+                     same(s.ice, j.scene.weather.ice) && s.surge == j.command.surge &&
+                     s.agile == j.command.agile;
         differences += !match;
     }
 };
@@ -70,7 +74,11 @@ void run(const Terrain &field, Settings settings, bool dynamic, const char *keep
                 }
                 double t = i * Timeline::step;
                 live.look(.001 * std::sin(t), .0003 * std::cos(.5 * t), i % 227 == 0 ? 1 : 0);
-                live.step({.02 * std::sin(.4 * t), .08 * std::cos(.7 * t), .04 * std::sin(t), .35});
+                live.scene.weather.ice = double(i % 257) / 256.;
+                Pilot p{.02 * std::sin(.4 * t), .08 * std::cos(.7 * t), .04 * std::sin(t), .35};
+                p.surge = (i % 600) < 370;
+                p.agile = (i % 723) > 160;
+                live.step(p);
             } else {
                 live.step({});
             }
@@ -81,7 +89,9 @@ void run(const Terrain &field, Settings settings, bool dynamic, const char *keep
             }
             live.sample(f);
             frames.push_back({live.scene.camera, live.scene.time, live.shown.lever,
-                              live.shown.rotorPhase, live.sound.pan, live.sound.phase, live.route});
+                              live.shown.rotorPhase, live.sound.pan, live.sound.phase, live.route,
+                              live.shown.boost, live.scene.weather.ice, live.command.surge,
+                              live.command.agile});
         }
     }
     std::string name = keep ? keep : ".cache/trace/journey-" + std::to_string(getpid()) + ".eft";

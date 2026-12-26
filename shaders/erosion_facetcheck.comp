@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "patch_facet.glsl"
+layout(local_size_x=64) in;
+struct Case {vec4 probe,block;};
+layout(binding=0,std430) readonly buffer Input { Case cases[]; };
+layout(binding=1,std430) writeonly buffer Output { vec4 results[]; };
+layout(push_constant) uniform Source { GridFrame grid; };
+
+float outside(vec2 a,vec2 b,vec2 p) {
+    vec2 d=b-a;
+    return dot(a-p,vec2(-d.y,d.x))/max(.000001,length(d));
+}
+
+void main() {
+    uint index=gl_GlobalInvocationID.x;
+    Case sampleCase=cases[index];
+    vec4 p=sampleCase.probe,ref=sampleCase.block;
+    float level;
+    mat3x2 c=patchFacetAt(grid,p.zw,p.xy,ref.w,level);
+    vec2 a=relativeXY(grid,c[0]);
+    vec2 b=relativeXY(grid,c[1]);
+    vec2 e=relativeXY(grid,c[2]);
+    float edge=max(max(outside(a,b,p.xy),outside(b,e,p.xy)),outside(e,a,p.xy));
+    float area=(b.x-a.x)*(e.y-a.y)-(b.y-a.y)*(e.x-a.x);
+    // Enumerate all nine terrain.vert vertices in the independent CPU-selected block.
+    vec2 v[9];
+    for(int k=0;k<9;k++) {
+        ivec2 ij=ivec2(k%3,k/3);
+        vec2 cell=ref.xy+vec2(ij)*ref.z;
+        vec2 offset=relativeXY(grid,cell);
+        float d=sqrt(max(p.w,dot(offset,offset)));
+        float collapse=smoothstep(.75,.9998,d/(ref.z*grid.eye.w*p.z));
+        cell-=vec2(ij&1)*ref.z*collapse;
+        v[k]=cell;
+    }
+    // Compare the returned triangle to the actual six indices of each
+    // complete grid square. A cyclic change in the first vertex is harmless.
+    float error=1.e6;
+    for(int face=0;face<8;face++) {
+        int i=((face>>1)&1)+3*(face>>2);
+        mat3x2 t=(face&1)==0?mat3x2(v[i],v[i+1],v[i+4]):mat3x2(v[i],v[i+4],v[i+3]);
+        for(int j=0;j<3;j++) {
+            float mismatch=max(max(length(t[j]-c[0]),length(t[(j+1)%3]-c[1])),
+                               length(t[(j+2)%3]-c[2]));
+            error=min(error,mismatch);
+        }
+    }
+    results[index]=vec4(edge,area,error*grid.eye.w,level);
+}

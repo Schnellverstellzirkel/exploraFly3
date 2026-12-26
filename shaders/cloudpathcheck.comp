@@ -18,6 +18,7 @@ void main(){
     vec3 dim=vec3(textureSize(field,0));
     if((at.x&1)==0)p=(floor(p*dim)+.5)/dim;
     vec4 value=textureLod(field,p,0.);
+    value.g=cloudDensity(value.g);
     int table=id*2;
     if(value.g<.003){
         values[table]=vec4(0.);
@@ -29,7 +30,7 @@ void main(){
     vec2 depth=vec2(0.);
     for(int k=0;k<count;k++){
         float h=(float(k)+.5)/float(count);
-        float dens=textureLod(field,vec3(p.xy+slope*(h-p.z),h),0.).g;
+        float dens=cloudDensity(textureLod(field,vec3(p.xy+slope*(h-p.z),h),0.).g);
         depth+=dens*(h>p.z?vec2(1.,0.):vec2(0.,1.));
     }
     depth*=cloudDepth*cloudExtinction/(float(count)*max(.06,direction.z));

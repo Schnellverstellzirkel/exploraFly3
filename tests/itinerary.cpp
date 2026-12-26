@@ -1,4 +1,5 @@
-#include "../research/itinerary/trial.hpp"
+#include "../research/itinerary/sweep.hpp"
+#include "handling.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -6,58 +7,15 @@
 #include <string>
 using namespace fly;
 using namespace fly::itinerary;
+using namespace fly::itinerary::verify;
 
 namespace {
-void require(bool condition, const char *message) {
-    if (!condition) {
-        throw std::runtime_error(message);
-    }
-}
-
-// For every group of ticks include all grid cells the XY footprint can
-// touch. Bilinear heights over a cell never exceed the largest corner.
-struct Sweep {
-    double x0 = 1.e30, x1 = -1.e30, y0 = 1.e30, y1 = -1.e30, z0 = 1.e30;
-
-    void add(Point p) {
-        require(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z),
-                "Non-finite simulated position");
-        x0 = std::min(x0, p.x);
-        x1 = std::max(x1, p.x);
-        y0 = std::min(y0, p.y);
-        y1 = std::max(y1, p.y);
-        z0 = std::min(z0, p.z);
-    }
-
-    double clearance(const Terrain &f, double margin) const {
-        double left = (x0 - margin - f.origin.x) / gridStep;
-        double right = (x1 + margin - f.origin.x) / gridStep;
-        double bottom = (y0 - margin - f.origin.y) / gridStep;
-        double top = (y1 + margin - f.origin.y) / gridStep;
-        require(left >= 0 && bottom >= 0 && right < f.width - 1 && top < f.height - 1,
-                "Left survey tile");
-        uint16_t peak{};
-        for (int j = int(bottom); j <= int(top) + 1; ++j) {
-            for (int i = int(left); i <= int(right) + 1; ++i) {
-                peak = std::max(peak, f.values[j * f.width + i]);
-            }
-        }
-        return z0 - std::max(0., altitude(peak));
-    }
-};
-
 struct Checks {
     double centre = 1.e30, corridor = 1.e30, reserve = 1.e30, cloud = 1.e30, chord = 1.e30;
     double vMin = 1.e30, vMax{}, peakBank{}, drift{};
+    double minLoad = 1.e30, maxLoad = -1.e30;
     int runs{};
 };
-
-constexpr int rate = Timeline::hz;
-constexpr int leg = 15 * rate;
-constexpr int duration = 4 * leg;
-constexpr int extra = 15 * rate;
-constexpr int batch = 16;
-static_assert(duration % batch == 0 && extra % batch == 0);
 
 void sample(const Route &r, const Terrain &field, Point centre, double start, double strength,
             Checks &out, bool report) {
@@ -69,12 +27,17 @@ void sample(const Route &r, const Terrain &field, Point centre, double start, do
     for (;;) {
         auto p = a.location;
         box.add(p);
+        require(std::isfinite(a.speed) && std::isfinite(a.load), "Non-finite flight state");
+        require(a.separation == 0., "Launch entered separated flow");
         if (sim.tick <= duration) {
             out.centre = std::min(out.centre, p.z - field.ground(p));
             out.cloud = std::min(out.cloud, r.base - p.z);
             out.vMin = std::min(out.vMin, a.speed);
             out.vMax = std::max(out.vMax, a.speed);
-            out.peakBank = std::max(out.peakBank, std::abs((a.pose * east).z));
+            out.minLoad = std::min(out.minLoad, a.load);
+            out.maxLoad = std::max(out.maxLoad, a.load);
+            auto axes = a.pose.axes();
+            out.peakBank = std::max(out.peakBank, std::abs(std::atan2(-axes.right.z, axes.up.z)));
         }
         if (sim.tick > 0 && sim.tick % batch == 0) {
             double &bound = sim.tick <= duration ? out.corridor : out.reserve;
@@ -124,7 +87,58 @@ double polyline(const Route &r, const Terrain &field) {
     return bound;
 }
 
-enum class Mode { smoke, waypoints, extended, atlas, phases };
+// An offline check of the steering cues in the route guide. Emulate a
+// single manual key press with the default keyboard pressure curve.
+void turns(const Terrain &field) {
+    struct Press {
+        std::string_view name;
+        int second, signedTicks, end;
+    };
+
+    for (auto key : {Press{"Geiranger bend", 72, 157, 95}, Press{"Green River", 60, -72, 88},
+                     Press{"Oldevatnet", 63, -108, 88}}) {
+        auto it = std::find_if(routes.begin(), routes.end(),
+                               [&](const Route &r) { return r.name == key.name; });
+        require(it != routes.end(), "Missing steering example");
+        int runs = 0;
+        double low = 1.e30, peak = 0.;
+        for (double t : epochs) {
+            Flight neutral(field, *it, t);
+            while (neutral.tick < (key.second - 1) * rate) {
+                neutral.step();
+            }
+            for (int sec : {key.second - 1, key.second, key.second + 1}) {
+                for (int ticks : {key.signedTicks - 6, key.signedTicks, key.signedTicks + 6}) {
+                    Flight f = neutral;
+                    Handling keys;
+                    Sweep box;
+                    box.add(f.a.location);
+                    while (f.tick < key.end * rate) {
+                        int elapsed = f.tick - sec * rate;
+                        bool held = elapsed >= 0 && elapsed < std::abs(ticks);
+                        double roll = held ? std::copysign(1., ticks) : 0.;
+                        // Devices::sample enables the live control response.
+                        f.step(keys.update({0, roll, 0}, {.agile = true}));
+                        require(f.a.separation == 0., "Separated flow during manual turn");
+                        peak = std::max(peak, f.a.load);
+                        box.add(f.a.location);
+                        if (f.tick % batch == 0) {
+                            low = std::min(low, box.clearance(field, 50.));
+                            box = {};
+                            box.add(f.a.location);
+                        }
+                    }
+                    ++runs;
+                }
+            }
+        }
+        std::printf("%-20.*s %d turns · box %.1f m · %.2f g peak through %d s\n",
+                    int(key.name.size()), key.name.data(), runs, low, peak, key.end);
+        require(low >= 60., "Manual turn clearance too low");
+    }
+}
+
+enum class Mode { smoke, waypoints, extended, atlas, phases, turns };
 
 Mode modeFor(std::string_view flag) {
     if (flag == "--waypoints") {
@@ -139,7 +153,10 @@ Mode modeFor(std::string_view flag) {
     if (flag == "--phases") {
         return Mode::phases;
     }
-    throw std::invalid_argument("Try --waypoints, --atlas, --extended or --phases NUMBER");
+    if (flag == "--turns") {
+        return Mode::turns;
+    }
+    throw std::invalid_argument("Try --waypoints, --atlas, --extended, --turns or --phases NUMBER");
 }
 
 bool check(const Route &r, Terrain &field, Mode mode) {
@@ -154,37 +171,37 @@ bool check(const Route &r, Terrain &field, Mode mode) {
     double drift = c.drift;
     c.chord = polyline(r, field);
     sample(r, field, nominal, 0., 0., c, false);
-    auto epochs = [&](Point centre) {
+    auto later = [&](Point centre) {
         if (mode == Mode::smoke) {
             return;
         }
         if (mode == Mode::phases) {
             // Sixty-four neutral starts over six game hours at this route's
             // atlas coordinates. Time zero was tested above.
-            for (int i = 1; i < 64; ++i) {
-                sample(r, field, centre, i * (21600. / 64), 1., c, false);
+            for (int i = 1; i < phases; ++i) {
+                sample(r, field, centre, i * phaseSeconds, 1., c, false);
             }
             return;
         }
-        for (double t : {5.75, 23., 91.4, 352.8, 1800., 12998.}) {
-            sample(r, field, centre, t, 1., c, false);
+        for (size_t i = 1; i < epochs.size(); ++i) {
+            sample(r, field, centre, epochs[i], 1., c, false);
         }
     };
-    epochs(nominal);
+    later(nominal);
     if (mode != Mode::atlas && mode != Mode::phases && norm2(nominal - Point{}) > 0.) {
         Point original = field.origin;
         field.origin = {-regionWidth / 2, -regionWidth / 2, 0};
         sample(r, field, {}, 0., 1., c, false);
-        epochs({});
+        later({});
         field.origin = original;
     }
     bool pass = c.centre >= 60 && c.corridor >= 60 && c.reserve >= 60 && c.chord >= 60 &&
                 drift <= 1 && c.drift <= 125 && c.vMin >= 110 && c.vMax <= 140 && c.cloud > 150 &&
-                c.peakBank < .75;
+                c.peakBank < rad(45);
     std::printf(" %2d trials · AGL %5.1f · box %5.1f · extra %5.1f · chord %5.1f · drift "
-                "%.1f/%5.1f · base %5.1f m · %.1f–%.1f m/s · %.1f° %s\n",
+                "%.1f/%5.1f · base %5.1f m · %.1f–%.1f m/s · %.1f° · %.2f–%.2f g %s\n",
                 c.runs, c.centre, c.corridor, c.reserve, c.chord, drift, c.drift, c.cloud, c.vMin,
-                c.vMax, deg(std::asin(c.peakBank)), pass ? "" : "FAIL");
+                c.vMax, deg(c.peakBank), c.minLoad, c.maxLoad, pass ? "" : "FAIL");
     return pass;
 }
 
@@ -199,6 +216,9 @@ void atlasCheck() {
         atlas.regions.set(i % 3, i / 3, order[i]);
     }
     Terrain empty;
+    Terrain independent;
+    independent.height = independent.width = gridSide;
+    independent.surveyPath = "alternate.veg";
     Terrain sparse;
     sparse.width = sparse.height = 4 * gridSide;
     sparse.origin = {-123456.75, 789.125, 0};
@@ -215,6 +235,7 @@ void atlasCheck() {
                 "Atlas translation error");
         require(!r.position(empty), "Matched an empty atlas");
         require(!r.position(sparse), "Matched an empty tile");
+        require(!r.position(independent), "Matched an independent survey");
         for (unsigned i = 0; i < 16; ++i) {
             unsigned x = i % 4, y = i / 4;
             sparse.regions.set(x, y, r.region);
@@ -251,9 +272,20 @@ int main(int argc, char **argv) try {
     }
     require(argc <= 2, "Use one mode at a time");
     bool valid = true;
+    if (mode == Mode::turns) {
+        Terrain field;
+        loadGameAtlas(field);
+        turns(field);
+        return 0;
+    }
     if (mode == Mode::atlas) {
         Terrain field;
         loadGameAtlas(field);
+        for (Region id : layout) {
+            require(std::count_if(routes.begin(), routes.end(),
+                                  [=](const Route &r) { return r.region == id; }) == 2,
+                    "Expected two starts per game region");
+        }
         for (const Route &r : routes) {
             valid &= check(r, field, mode);
         }

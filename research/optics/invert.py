@@ -3,12 +3,12 @@ from pathlib import Path
 import sys
 import numpy as np
 from PIL import Image
-from chroma import sensor, transform, grey, toe
-from photometry import input_data, areas
+from chroma import sensor, adaptive, grey, toe, gain
+from photometry import input_data, areas, names, compression, weights
 from response import response, linear
 
 
-def invert(encoded):
+def invert(encoded, strength=0):
     rgb = linear(encoded)
     sensor_rgb = rgb @ sensor.T
     low = np.min(sensor_rgb,axis=-1,keepdims=True)
@@ -30,14 +30,26 @@ def invert(encoded):
     slope = b*(hi+lo+toe)/((hi*(hi+toe)+b)*(lo*(lo+toe)+b))
     slope += .8*np.minimum(0,ratio-slope)
     x = hi+(rgb-high)/slope
-    out = transform(x,'top80')
+    if strength:
+        # y times the digital gain is strictly increasing on [0,infinity).
+        # Bisection therefore gives a unique inverse even in deep shadow.
+        upper = np.maximum(0,x@weights)
+        left, right = np.zeros_like(upper), upper
+        for _ in range(40):
+            m = .5*(left+right)
+            smaller = m*gain(m,strength) < upper
+            left = np.where(smaller,m,left)
+            right = np.where(smaller,right,m)
+        x /= gain(right,strength)[...,None]
+    out = adaptive(x,strength)
     assert np.abs(out[valid]-rgb[valid]).max(initial=0)<1.e-8
     return x,valid
 
 
 def report(base):
     view = Path(base).name.split('-')[0]
-    filename = {'olden':'1000154371.jpg','vatn':'1000154367.jpg','bank':'1000154368.jpg'}[view]
+    filename = names[view]
+    strength = compression(base)
     raw, gain, _ = input_data(base)
     photo = np.asarray(Image.open(next(Path('.codex-attachments').glob('**/'+filename))))[:,:,:3]
     print(view, 'gain',round(gain,4),'linear x1000. Virtual camera equivalents, actual, residual')
@@ -45,7 +57,7 @@ def report(base):
         if tag != view: continue
         rgb = raw[y:y+h, x:x+w].astype(float)
         encoded = photo[y:y+h,x:x+w]/255.
-        target, valid = invert(encoded)
+        target, valid = invert(encoded,strength)
         want = 1000*target[valid].mean(axis=0)/gain
         have = 1000*rgb[valid].mean(axis=0)
         print(f'{n:2d} valid {100*valid.mean():5.1f}%', *(v.round(3) for v in (want,have,have-want)))

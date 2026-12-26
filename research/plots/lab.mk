@@ -15,8 +15,16 @@ $(BUILD)/plots-sweep: $(BUILD)/research/plots/sweep.o
 PLOTS_CONTROL := $(addprefix $(BUILD)/shaders/plots-base-,land.comp.spv mirror.comp.spv panorama.comp.spv)
 $(BUILD)/shaders/plots-base-%.comp.spv: shaders/%.comp
 	@mkdir -p $(@D)
-	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DFLY_PLOTS_GLSL '-DfarmReflectance(r,p,f)=vec4(0.)' --depfile $@.d $< -o $@
+	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DFLY_PLOTS_CONTROL --depfile $@.d $< -o $@
 $(BUILD)/plots-bench: $(BUILD)/research/plots/bench.o $(RENDER) | $(SHADERS) $(PLOTS_CONTROL)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 $(BUILD)/plots-weather: $(BUILD)/research/plots/weather.o
 	$(CXX) $(LDFLAGS) $^ -ltiff -o $@
+$(BUILD)/plots-aperture: $(BUILD)/research/plots/aperture.o $(BUILD)/engine/plots.o $(BUILD)/engine/gpu.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+$(BUILD)/plots-farms: $(BUILD)/research/plots/farms.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -o $@
+$(BUILD)/plots-ground: $(BUILD)/research/plots/facility-ground.o $(GROUND) $(BUILD)/engine/lakes.o
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+$(BUILD)/plots-fields: $(BUILD)/tests/plots_fields.o $(BUILD)/engine/plots_place.o $(GROUND) $(BUILD)/engine/lakes.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@

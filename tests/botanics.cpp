@@ -11,7 +11,8 @@ using namespace fly;
 namespace {
 struct Case {
     F4 n, v, l, choice;
-    F4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped, branchBeam;
+    F4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped, branchBeam,
+        branchSky, gradientSky, shellBeam, shellSky;
 };
 
 constexpr int count = 16384;
@@ -50,6 +51,24 @@ double overlap(double c) {
 
 double geometric(double c) {
     return 1 / (1 + 2 * (1 - c) / (.27 * .27));
+}
+
+double sharedPath(double c) {
+    double broad = .27 / (.27 + std::sqrt(std::max(0., 2 - 2 * c)));
+    return .5 * (1 + c) * std::lerp(overlap(c), broad, .6144665);
+}
+
+V3 shellResponse(V3 q, V3 v, V3 l, int species) {
+    constexpr double limits[3] = {.91191958, .89631771, .95046305};
+    constexpr double levels[3] = {.52074679, .57399192, .57910959};
+    constexpr double slopes[3] = {.00549919, -.09547025, -.10776937};
+    double c = dot(v, l), g = q.x * (l.x - v.x) + q.y * (l.y - v.y);
+    double access = levels[species] + slopes[species] * q.z - .08419467 * c + .41000545 * g -
+                    .14780829 * std::pow(l.z, 3) + .38590856 * q.z * std::pow(l.z, 3) -
+                    .09511894 * v.z * v.z - .17944162 * q.z * v.z + .11018023 * v.z +
+                    .14113679 * g * c;
+    double tr = std::lerp(access, limits[species], overlap(c));
+    return phase(c, leaf[species]) * std::clamp(tr, 0., 1.);
 }
 
 V3 canopy(double u, double v, double c, Leaves a, Leaves unoccluded) {
@@ -125,7 +144,8 @@ struct Error {
 };
 
 bool compare(const Case *cases) {
-    Error directStand, directCrown, skyStand, skyCrown, directShade, skyShade, reciprocal, branch;
+    Error directStand, directCrown, skyStand, skyCrown, directShade, skyShade, reciprocal, branch,
+        branchSky, gradientSky, shellBeam, shellSky;
     for (int i = 0; i < count; ++i) {
         const auto &q = cases[i];
         V3 n = unit(q.n.xyz()), v = unit(q.v.xyz()), l = unit(q.l.xyz());
@@ -136,8 +156,9 @@ bool compare(const Case *cases) {
         directStand.add(q.standBeam.xyz(), canopy(dot(n, l), nv, c, far, open));
         auto clump = crown(dot(shell, l), sv, c, near);
         directCrown.add(q.crownBeam.xyz(), clump * q.choice.w);
-        double conditional = q.choice.w + (1 - q.choice.w) * overlap(c) * geometric(c);
+        double conditional = q.choice.w + (1 - q.choice.w) * sharedPath(c);
         branch.add(q.branchBeam.xyz(), clump * conditional);
+        shellBeam.add(q.shellBeam.xyz(), shellResponse(shell, v, l, i % 3));
         reciprocal.add(q.swapped.xyz() * std::max(0., dot(n, l)), q.standBeam.xyz() * nv);
         directShade.add(q.shadeBeam.xyz(), shade(q.choice.xyz(), q.n.w, std::max(.0001, l.z)));
         if (i < 1024) {
@@ -152,7 +173,9 @@ bool compare(const Case *cases) {
         if (i >= 96) {
             continue;
         }
-        V3 horizon{}, dome{};
+        V3 horizon{}, dome{}, joint{}, gradient{}, shellDome{};
+        double access = (i % 7) / 6.;
+        double slope = std::min(access, 1. - access);
         // Stand response is normalized to the terrain's local hemisphere.
         // Clump response is normalized to the world upper hemisphere.
         constexpr int row = 28, col = 64;
@@ -162,17 +185,31 @@ bool compare(const Case *cases) {
                 V3 d = spherical(z, 2 * pi * (k + .5) / col);
                 double cosine = z * nv + d.x * std::sqrt(std::max(0., 1 - nv * nv));
                 horizon += canopy(z, nv, cosine, far, open);
-                dome += crown(dot(shell, d), sv, dot(v, d), near, 20);
+                V3 response = crown(dot(shell, d), sv, dot(v, d), near, 20);
+                dome += response;
+                shellDome += shellResponse(shell, v, d, i % 3);
+                double shared = sharedPath(dot(v, d));
+                joint += response * (access + (1 - access) * shared);
+                double g = n.x * d.x + n.y * d.y + n.z * (z * z * z - .25);
+                double q1 = std::clamp(access + slope * g, 0., 1.);
+                gradient += response * (q1 + (1 - q1) * shared);
             }
         }
         skyStand.add(q.standSky.xyz(), horizon * (2. / (row * col)));
+        shellSky.add(q.shellSky.xyz(), shellDome * (2. / (row * col)));
         skyCrown.add(q.crownSky.xyz(), dome * (2. * q.choice.z / (row * col)));
+        branchSky.add(q.branchSky.xyz(), joint * (2. / (row * col)));
+        gradientSky.add(q.gradientSky.xyz(), gradient * (2. / (row * col)));
     }
     bool result = directStand.check("stand beam", .005, .002);
     result &= skyStand.check("stand sky ", .003, .0005);
     result &= reciprocal.check("reciprocal", .00001, .000001);
     result &= directCrown.check("crown beam", .018, .006);
+    result &= shellBeam.check("shell beam", .004, .0005);
+    result &= shellSky.check("shell sky ", .012, .0025);
     result &= branch.check("branch sun", .018, .006);
+    result &= branchSky.check("branch sky", .035, .005);
+    result &= gradientSky.check("sloped sky", .04, .005);
     result &= skyCrown.check("crown sky ", .024, .006);
     result &= directShade.check("shade beam", .00001, .000002);
     result &= skyShade.check("shade sky ", .003, .001);
@@ -261,7 +298,7 @@ void costs(const Gpu &gpu) {
     }
     Buffer result;
     result.create(gpu, 1024 * 1024 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
-    constexpr int stages = 5;
+    constexpr int stages = 6;
     Pass runs[stages];
 
     struct Push {
@@ -269,7 +306,7 @@ void costs(const Gpu &gpu) {
     };
 
     const char *names[] = {"botanicstime0.comp", "botanicstime1.comp", "botanicstime2.comp",
-                           "botanicstime3.comp", "botanicstime4.comp"};
+                           "botanicstime3.comp", "botanicstime4.comp", "botanicstime5.comp"};
     for (int i = 0; i < stages; i++) {
         runs[i].compute(gpu, names[i], {storage(result)}, sizeof(Push));
     }
@@ -311,7 +348,6 @@ int main() try {
     costs(gpu);
     return ok ? 0 : 1;
 } catch (const std::exception &e) {
-
     std::fprintf(stderr, "%s\n", e.what());
     return 2;
 }

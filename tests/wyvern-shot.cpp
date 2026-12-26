@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "eyewear.hpp"
 #include "flight.hpp"
 #include "png.hpp"
 #include <cstdio>
@@ -23,6 +24,15 @@ constexpr Framing studies[]{{"flight", {1280, 720}, {0, -.55, 0}, 128, -11, 22, 
                             {"fin", {960, 540}, wyvern::finCamera, 0, -12, 0, 60.440385},
                             {"port", {960, 540}, wyvern::portCamera, 90, 8, 0, 60.440385},
                             {"eye", {960, 540}, {}, 0, -6.5, 0, 60.440385, true},
+                            {"seat", {1280, 960}, {}, 180, 0, 0, 65, true},
+                            {"seat-side", {1280, 960}, {}, 140, -8, 0, 65, true},
+                            {"lap", {1280, 960}, {}, -38, -62, 0, 52, true},
+                            {"mirror-close", {1280, 720}, {}, -5.3, 13.15, 0, 2.5, true},
+                            {"mirror-tail", {1280, 720}, {}, -5.3, 11., 0, 2., true},
+                            {"mirror", {792, 360}, {}, -5.3, 13.15, 0, 8.5, true},
+                            {"specs", {1280, 720}, {}, 0., -6.5, 0, 37.85, true},
+                            {"specs-mirror", {792, 360}, {}, 2.8, 11.6, 0, 8.7, true},
+                            {"joint", {1056, 594}, {-1.40, 1.50, -.49}, 180, -5, .61, 25},
                             {"profile", {952, 400}, {0, -.69, .55}, 90, 0, 100, 3.407, false, true},
                             {"formation", {952, 480}, {0, -.69, .50}, -71, 10, 46, 8.35},
                             {"plan", {960, 960}, {0, -.69, .24}, 0, -89.99, 90, 9.1, false, true},
@@ -91,6 +101,33 @@ void timing(const Gpu &gpu, Renderer &renderer, const Terrain &field, Scene scen
     report("cast", shadow);
     report("draw", colour);
 }
+
+// Automatic exposure consumes the previous frame slot's metering data.
+// Evaluate a static camera after three seconds of live sensor history.
+void settle(const Gpu &gpu, Renderer &renderer, const Terrain &field, Scene &scene) {
+    constexpr int frames = 180;
+    constexpr double hz = 60.;
+    Frames queue;
+    queue.create(gpu, false);
+    auto &craft = scene.aircraft;
+    double phase = craft.frontAngle;
+    scene.sensor.automatic = true;
+    scene.temporal = true;
+    for (int i = 0; i < frames; i++) {
+        auto &slot = queue.slots[i % framesInFlight];
+        slot.wait();
+        scene.time = i / hz;
+        craft.frontAngle =
+            std::remainder(phase + (i - frames) / hz * craft.rpm * pi / 30., 2. * pi);
+        craft.rearAngle = wyvern::rearOffset - craft.frontAngle;
+        renderer.record(slot.begin(), slot.index, field, scene, &slot);
+        slot.submit();
+    }
+    queue.drain();
+    scene.time = frames / hz;
+    craft.frontAngle = phase;
+    craft.rearAngle = wyvern::rearOffset - phase;
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -119,6 +156,9 @@ int main(int argc, char **argv) try {
     }
     frame.rotorPhase = rad(13.);
     scene.aircraft = airView(frame, view->cockpit);
+    if (const char *value = std::getenv("WYVERN_BOOST")) {
+        scene.aircraft.boost = std::clamp(std::atof(value), 0., 1.);
+    }
     auto &controls = scene.aircraft.controls;
     controls.pitch =
         std::clamp(number(13, view->name == "controls" ? 1. : controls.pitch), -1., 1.);
@@ -133,19 +173,33 @@ int main(int argc, char **argv) try {
     auto look = frame.pose * attitude(rad(view->azimuth), rad(view->elevation));
     scene.camera = cockpitCamera(frame, rad(view->fov));
     scene.camera.axes = look.axes();
+    if (view->name == "specs") {
+        scene.camera =
+            eyewear::view(scene.aircraft, eyewear::field(double(size.width) / size.height));
+    } else if (view->name.starts_with("specs-")) {
+        scene.camera.eye = eyewear::view(scene.aircraft, scene.camera.verticalFov).eye;
+    }
     if (!view->cockpit) {
         scene.camera.eye =
             origin + frame.pose * view->target - scene.camera.axes.forward * view->range;
         if (view->name == "fin") {
             scene.camera.nearPlane = .045;
+        } else if (view->name == "port") {
+            scene.camera = mount(Mount::port).camera(scene.aircraft, rad(view->fov));
         }
     }
     Gpu gpu;
+    auto rear = rearProjection(scene.camera, scene.aircraft, size);
+    std::printf("Rear viewport %u × %u at %.6f degrees\n", rear.extent.width, rear.extent.height,
+                deg(rear.camera.verticalFov));
     gpu.open();
     Terrain field;
     field.loadFjord();
     Renderer renderer;
     renderer.create(gpu, field, size);
+    if (std::getenv("WYVERN_AUTO")) {
+        settle(gpu, renderer, field, scene);
+    }
     Buffer copy;
     copy.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     auto cmd = gpu.begin();

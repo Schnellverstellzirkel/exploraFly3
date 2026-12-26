@@ -32,8 +32,8 @@ const char *missingFlightFeature(VkPhysicalDevice device, const VkPhysicalDevice
     }
     if (std::min({limits.maxPerStageDescriptorSamplers, limits.maxDescriptorSetSamplers,
                   limits.maxPerStageDescriptorSampledImages,
-                  limits.maxDescriptorSetSampledImages}) < 21) {
-        return "21 combined image samplers for terrain";
+                  limits.maxDescriptorSetSampledImages}) < 23) {
+        return "23 combined image samplers for terrain";
     }
     if (std::min(limits.maxPerStageDescriptorStorageImages, limits.maxDescriptorSetStorageImages) <
         5) {

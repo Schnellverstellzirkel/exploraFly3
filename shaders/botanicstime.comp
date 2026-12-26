@@ -25,7 +25,9 @@ void main() {
     vec3 soil=vec3(.032,.067,.027);
     Botanical r=Botanical(soil*shade.beam*max(0.,dot(n,l)),soil*shade.sky);
 #elif BOTANICS_STAGE == 4
-    Botanical r=botanicsBranch(n,v,l,sp,sv,bv);
+    Botanical r=botanicsBranch(n,v,l,sp,sv,bv,.5);
+#elif BOTANICS_STAGE == 5
+    Botanical r=botanicsShell(n,v,l,sp);
 #else
     vec3 soil=vec3(.032,.067,.027);
     Botanical r=Botanical(soil*max(0.,dot(n,l)),soil);

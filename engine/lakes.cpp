@@ -1,4 +1,5 @@
 #include "resident_runs.hpp"
+#include "resident_pages.hpp"
 #include <array>
 #include <bit>
 #include <limits>
@@ -34,6 +35,26 @@ struct Flood {
             seen[left >> 6] |= (~uint64_t(0) >> (64 - n)) << (left & 63);
             left += n;
         }
+    }
+
+    // A one-dimensional terrace can seed a flood on gently sloping land.
+    // Require one level 3x3 neighbourhood anywhere in the candidate. Keep
+    // the original growth order so adjacent basins retain the same cells.
+    bool levelCore(size_t first) const {
+        for (size_t i = first; i < runs.size(); ++i) {
+            auto [row, left, right] = runs[i];
+            if (!row || row + 1 == h) {
+                continue;
+            }
+            for (int k = std::max(1, left); k < std::min(w - 1, right); ++k) {
+                const uint16_t *p = v + row * w + k;
+                if (*p == p[-1] && *p == p[1] && *p == p[-w] && *p == p[w] &&
+                    *p == p[-w - 1] && *p == p[-w + 1] && *p == p[w - 1] && *p == p[w + 1]) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void grow(int x, int y) {
@@ -80,7 +101,7 @@ struct Flood {
                 expand(r.y + 1, r.left, r.right);
             }
         }
-        if (cells < 256 || x1 - x0 < 5 || y1 - y0 < 5) {
+        if (cells < 256 || x1 - x0 < 5 || y1 - y0 < 5 || !levelCore(first)) {
             runs.resize(first);
             return;
         }
@@ -95,36 +116,42 @@ struct Flood {
     // those lanes are excluded from the final mask.
     __attribute__((target("avx512bw"))) void wideScan() {
         for (int y = 2; y < h - 2; ++y) {
-            for (int x = 0; x < w; x += 32) {
-                int id = y * w + x;
-                const auto *p = v + id;
-                auto c = _mm512_loadu_si512(p);
-                unsigned mask = _mm512_cmpgt_epu16_mask(c, _mm512_set1_epi16(2048));
-                if (!mask) {
+            for (int first = 0; first < w; first += gridSide) {
+                if (!mayContainLakes(field.regions.at(first / gridSide, y / gridSide))) {
                     continue;
                 }
-                mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p - 1));
-                mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p + 1));
-                if (!mask) {
-                    continue;
-                }
-                mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p - w));
-                mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p + w));
-                mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p - 2 * w));
-                mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p + 2 * w));
-                if (!mask) {
-                    continue;
-                }
-                if (x == 0) {
-                    mask &= ~3u;
-                }
-                if (x == w - 32) {
-                    mask &= ~(3u << 30);
-                }
-                mask &= ~unsigned(seen[id >> 6] >> (id & 63));
-                while (mask) {
-                    grow(x + std::countr_zero(mask), y);
-                    mask &= mask - 1;
+                const int end = std::min(w, first + gridSide);
+                for (int x = first; x < end; x += 32) {
+                    int id = y * w + x;
+                    const auto *p = v + id;
+                    auto c = _mm512_loadu_si512(p);
+                    unsigned mask = _mm512_cmpgt_epu16_mask(c, _mm512_set1_epi16(2048));
+                    if (!mask) {
+                        continue;
+                    }
+                    mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p - 1));
+                    mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p + 1));
+                    if (!mask) {
+                        continue;
+                    }
+                    mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p - w));
+                    mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p + w));
+                    mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p - 2 * w));
+                    mask &= _mm512_cmpeq_epu16_mask(c, _mm512_loadu_si512(p + 2 * w));
+                    if (!mask) {
+                        continue;
+                    }
+                    if (x == 0) {
+                        mask &= ~3u;
+                    }
+                    if (x == w - 32) {
+                        mask &= ~(3u << 30);
+                    }
+                    mask &= ~unsigned(seen[id >> 6] >> (id & 63));
+                    while (mask) {
+                        grow(x + std::countr_zero(mask), y);
+                        mask &= mask - 1;
+                    }
                 }
             }
         }
@@ -186,7 +213,7 @@ void Runs::find(const Terrain &field, std::vector<Lake> &bodies) {
         return;
     }
     Flood flood{field, spans, bodies};
-    flood.seen.resize((field.values.size() + 63) / 64);
+    flood.seen = zeroGrid<uint64_t>((field.values.size() + 63) / 64);
     // Exclude dry tiles from both seeding and cross-tile growth. Keep
     // the per-cell inner loops free of region and boundary lookups.
     for (int y = 0; y < field.height; y += gridSide) {
@@ -243,7 +270,7 @@ void Lakes::find(const Terrain &field) {
     runs.mask(field.width, field.height, water);
 }
 
-Plane mirrorPlane(std::span<const Lake> lakes, const Camera &camera) {
+Plane mirrorView(std::span<const Lake> lakes, const Camera &camera, double aspect) {
     // Select a single planar reflection. Other water surfaces retain the sky.
     // Keep ownership independent of flight history and renderer cadence.
     struct Peer {
@@ -252,8 +279,22 @@ Plane mirrorPlane(std::span<const Lake> lakes, const Camera &camera) {
 
     // Measure the ocean priority relative to a square with the viewport's
     // height in focal-length units. A wider lens shows more competing water.
-    const double span = 2. * std::tan(.5 * camera.verticalFov);
-    const double sea = .033 * std::max(span * span, std::numeric_limits<double>::epsilon());
+    // Broaden the selection window independently of the rendered lens.
+    // At high magnification an exact clip can change the selected lake
+    // within one simulation tick, while a centre-only score includes
+    // off-axis lakes.
+    constexpr double width = .25;
+    const double scale = 2. * std::tan(.5 * camera.verticalFov);
+    const double span2 = scale * scale + width * width;
+    const double sea = .033 * span2;
+    const double yExtent = .5 * std::sqrt(span2), xExtent = aspect * yExtent;
+    const V3 horizontal = camera.axes.forward * xExtent;
+    const V3 vertical = camera.axes.forward * yExtent;
+    const double normX = 1. / std::sqrt(1. + xExtent * xExtent);
+    const double normY = 1. / std::sqrt(1. + yExtent * yExtent);
+    const std::array<V3, 4> inward{
+        (horizontal + camera.axes.right) * normX, (horizontal - camera.axes.right) * normX,
+        (vertical + camera.axes.up) * normY, (vertical - camera.axes.up) * normY};
     const double cutoff = 2. / sea;
     const double range = cutoff / .18;
     auto smooth = [](double t) {
@@ -285,7 +326,21 @@ Plane mirrorPlane(std::span<const Lake> lakes, const Camera &camera) {
         const double axis = std::max(0., centre);
         const double reach = std::max(centre2, camera.nearPlane * camera.nearPlane);
         const double mass = (area * reach + distance2 * axis * axis) / (area + distance2);
-        return {lake.centre.z, visible * incline * area * mass / (divisor * reach)};
+        double score = visible * incline * area * mass / (divisor * reach);
+        if (score <= .5 * sea) {
+            return {};
+        }
+        // Signed support of the horizontal bounds against the view cone.
+        // A squared Lorentzian makes both the score and its derivative
+        // continuous when the last corner leaves the selection window.
+        double gap = 0.;
+        for (auto normal : inward) {
+            double radius = std::abs(normal.x) * lake.half.x + std::abs(normal.y) * lake.half.y;
+            gap = std::max(gap, -dot(normal, d) - radius);
+        }
+        double variance = width * width * reach;
+        double response = variance / (variance + gap * gap);
+        return {lake.centre.z, score * response * response};
     };
 
     Peer best{};

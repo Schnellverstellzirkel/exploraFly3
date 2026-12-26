@@ -1,14 +1,16 @@
 # ExploraFly3
 
-A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland Wyvern S.4 from the cockpit or five exterior mounts over Norwegian fjords, the Isle of Skye and the Namib dunes.
+A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland Wyvern S.4 from the cockpit or five exterior mounts over Norwegian fjords, the Isle of Skye, the Namib dunes and Utah canyons.
 
-[Download v0.1.1 for Linux x86-64](https://github.com/Schnellverstellzirkel/exploraFly3/releases/tag/v0.1.1) · [Flight controls and release notes](RELEASE.md)
+[Download v0.2.0 for Linux x86-64](https://github.com/Schnellverstellzirkel/exploraFly3/releases/tag/v0.2.0) · [Flight controls and release notes](RELEASE.md)
 
 ![Wyvern in flight](work/frames/21-vz749.png)
 
 ## First flight
 
 Extract the Linux package and run `./fly`. Press **F1** for controls, **1** for the cockpit, **2** for the fin, **Tab** to change air start, **R** to reset and **Esc** to exit.
+
+Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In the cockpit, right-click to toggle free look and scroll to zoom. Crashes restart you near the impact.
 
 ## Build from source
 

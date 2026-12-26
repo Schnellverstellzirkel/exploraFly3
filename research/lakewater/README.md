@@ -436,3 +436,237 @@ optical roughness at a real site. For context,
 predict mean square slope around 0.028 at 4.8 m/s. The undamped
 simulation with an 18 km fetch gives 0.029. The conditional angular
 spread of the FFT is narrower than in some of these observations.
+
+On the pinned Ryzen 7 7840HS, 64 startup measurements after four
+warmups gave the following p50/p95 times. The 1 MiB FFT seed took
+5.030/6.110 ms, the 24 KiB wave gains 1.770/2.140 ms, and the 48 KiB
+optical table 2.452/2.929 ms. The timing excludes Vulkan upload.
+
+## 6. Directional solar reflection
+
+The original isotropic distribution was inconsistent with the actual
+wave gradients. It also broadened the reflected sun by a constant
+amount in normal space. Near the horizon a round sun became a thin
+vertical streak even over glassy water. Recent
+[real-time work on discrete glints](https://arxiv.org/abs/2507.02674)
+and [water-reflection filtering](https://link.springer.com/article/10.1007/s41095-021-0204-1)
+show the sensitivity to the sampling model. Here the FFT already
+provides a continuous gradient field and local unresolved power.
+[LEADR](https://perso.liris.cnrs.fr/ostrom/publications/pdf/SAsia2013-LEADR_supplemental.pdf)
+and [Heitz's masking analysis](https://jcgt.org/published/0003/02/03/paper.pdf)
+motivate working with projected slopes and normalizing their visible
+area.
+
+The distribution now translates by the resolved slope in **horizontal
+metres**. It uses twice the unresolved covariance, diag(1.47, 0.53)
+times mean square slope in the wind basis. For a required half vector
+**H** the conversion from density on the slope plane to density per
+steradian and unit of resolved surface area multiplies by Nᶻ/Hᶻ⁴.
+The Smith factors use the variance projected onto the viewing or
+lighting direction. Texture lookup and the direct glint no longer
+share a solar blur parameter.
+
+### Keeping the source finite
+
+For view and light directions **V**, **L**, let **s** = **V** + **L**,
+**p** = **s**.xy / sᶻ and **t** = **L**.xy − Lᶻ**p**. A small change
+d**L** shifts **p** by (d**L**.xy − dLᶻ**p**) / sᶻ. A luminous disc
+of angular radius R has tangent-plane variance R²/4 on either axis.
+Applying the derivative gives twice the covariance in slope space,
+S = R²/(2sᶻ²) × (I + **p p**ᵀ − **t t**ᵀ). The pixel contributes
+an additional angular variance approximated by a square's half-width
+squared divided by three. To avoid a near-singular subtraction at the
+horizon, use the identity
+det(I + **p p**ᵀ − **t t**ᵀ) = (‖**s**‖²/(2sᶻ))².
+
+The covariance alone gives a Gaussian sun. For a uniform disc, the
+[Bessel series](https://dlmf.nist.gov/10.2#E2) for the normalized
+Fourier transform 2 J₁(2√t)/(2√t) differs from its Gaussian factor
+exp(−t/2) by 1 − t²/24 − t³/144 + O(t⁴). Transforming the fourth and
+sixth derivatives back gives the short polynomial in
+`waterglint.glsl`. It only runs where the source is appreciable
+relative to unresolved waves. In the first trial the cubic produced
+a second bright rim in HDR even though its integrated error was
+small. The tangent at the inflection gives a decreasing continuation
+of the tail. For extremely smooth water, projecting the wave spread
+onto the normal and tangent of the actual solar limb gives a better
+edge. The tangent variance shifts the edge inward by variance / (2R).
+The transition between these regimes is approximate.
+
+```sh
+make -f Makefile -f research/lakewater/lab.mk build/waterglint
+build/waterglint
+```
+
+The separate CPU quadrature samples Gaussian slopes for a nearly
+smooth surface and integrates light directions over the sun for
+rougher surfaces. Each row accumulates relative absolute radiance
+error over a 79² area around the reflected sun at 5°, 15°, 45° and
+75° elevations, with wind angles 0°, 45° and 90°. The final column
+is signed relative integrated flux error in the same windows.
+
+| RMS slope | Isotropic L1 | Directional L1 | Projected covariance L1 | Finite disc L1 | Flux |
+|---|---:|---:|---:|---:|---:|
+| 0 | 127.79% | 127.79% | 49.38% | .001% | −.001% |
+| .0005 | 137.81% | 137.81% | 41.70% | 2.43% | +.015% |
+| .001 | 135.76% | 135.86% | 31.61% | 7.36% | +.208% |
+| .002 | 126.56% | 126.85% | 22.57% | 7.29% | +.342% |
+| .01 | 63.72% | 61.57% | 9.76% | 2.10% | +.085% |
+| .05 | 29.76% | 5.24% | .52% | .42% | +.128% |
+| .15 | 29.77% | .36% | .20% | .20% | −.029% |
+
+These are local estimates against the same single-scattering wave
+assumptions on a flat mean surface. The oracle excludes camera
+filtering and atmospheric attenuation. It does not cover the
+planetary limb, where only part of the solar disc may be visible.
+Limited support at zero roughness explains the large truncated-window
+flux error for an isotropic Gaussian. The earlier camera-matched
+Olden render with isotropic glints showed a broad white patch, with
+mean absolute error 36.60 on the near lake. Directional slopes reduced
+that to 24.22 under the same exposure and sky. The far ridge still
+lacked contrast. A separate 7 m flight toward the sun confirmed the
+thin streak changed into a small round reflection.
+
+### Cost in the renderer
+
+These are GPU timestamps from the RTX 4060 Laptop at 1920 × 1080. The
+first comparison held the renderer, lens, wave field and atmosphere
+fixed for 320 frames after a 120-frame warm-up. It measures the entire
+land and water shading dispatch. The first finite-disc version lacked
+the later monotone correction at the edge of the disc.
+
+| Scene | Isotropic glint p50/p95 ms | Directional p50/p95 ms | Directional finite disc p50/p95 ms |
+|---|---:|---:|---:|
+| Olden | .378/.720 | .398/.722 | .370/1.557 |
+| Calm | .416/.692 | .421/.677 | .396/.611 |
+| Shore | .457/1.652 | .453/1.629 | .475/1.461 |
+| Low ocean | .358/1.315 | .362/1.415 | .387/.625 |
+| High ocean | .359/.562 | .371/.571 | .379/.620 |
+
+Surface shading changes by tens of microseconds at the median. Tails
+vary more than this effect. There are no additional frame-sized images,
+dispatches or descriptor updates for these glints. Spatial wave gains
+cost 24 KiB of static half-float data and one lookup for height, two
+for shading including the instantaneous wind response.
+
+In the newer shared renderer with the corrected tail, profile each path
+separately. The following run used 240 measured frames per pose and
+120 warm-up frames. CPU spans command recording and submission, with
+the queue wait excluded. The shore pass, aircraft and optics can have
+their own costs. GPU columns show p50/p95/p99 in milliseconds. There
+is no active aircraft in these measurements.
+
+```sh
+make -f Makefile -f research/lakewater/lab.mk build/watercost build/waterpatch
+tools/validate build/waterpatch
+build/watercost 240
+```
+
+| Scene | CPU p50/p95/p99 | Waves | Mirror | Land + water | Full GPU |
+|---|---:|---:|---:|---:|---:|
+| Olden | .061/.129/.388 | .026/.031/.031 | .103/.122/1.172 | .481/1.426/1.718 | .998/2.143/2.372 |
+| Calm | .044/.075/.107 | .071/.073/.074 | .075/.078/.087 | .436/.438/1.630 | .875/1.351/2.076 |
+| Shore | .086/.163/.227 | .070/.072/.201 | .133/.138/1.350 | .572/.589/1.535 | 1.152/2.121/2.361 |
+| 155 m/s | .065/.092/.142 | .067/.069/.070 | .114/.120/.125 | .465/.473/.474 | 1.016/1.041/2.196 |
+| Low ocean | .025/.051/.142 | .060/.061/.062 | .056/.057/.058 | .425/.433/.433 | .781/.792/1.748 |
+| High ocean | .028/.076/.156 | .026/.027/.027 | .054/.056/.056 | .415/.431/1.381 | .728/1.314/1.940 |
+
+At this point the Olden near-water reference and simulation averaged
+RGB 17/138/147 and 64/146/165. The far reflection gave 110/173/189 and
+97/162/192. The far reflection's luma standard deviation was 28.3 in
+the photograph and 12.4 in the render. Vatn basin gave 31/93/141 and
+18/45/71 under heavy cloud. These are measurements of the whole optical
+path. For example, the independent Vatn lighting control in the colour
+audit showed median CIEDE2000 near 13.6 under this cloud and 2.9 in the
+clear control with the same bulk absorption and scattering.
+
+## 7. Preserving visibility at the mirrored waterline
+
+The Skye sea showed dark upright marks below the horizon. A readback of
+the 640 × 360 camera with a 320 × 184 reflection identified the failure.
+Pixel (266, 131) saw water at about 10.75 km. The actual reflected depth
+buffer contained sky at the centre sample. The later colour pass had
+copied a 7.04 km bank into that sample, from a different direction. The
+apparent object then sat in front of the water. Its distance erased
+the projected wave blur, producing a dark, stationary strip.
+
+[Glossy probe reprojection](https://d1qx31qr3h6wln.cloudfront.net/publications/siga20_glossyProbeReprojection.pdf)
+and [recent hybrid reflection work](https://open.metu.edu.tr/handle/11511/119719)
+deal with visibility and depth errors in projected reflections.
+[Image-space intersection refinement](https://jcgt.org/published/0015/01/03/paper-lowres.pdf)
+is also relevant when only an image of the target geometry is available.
+Here the engine already has terrain elevations and a second camera.
+An analytic visibility test in that camera can avoid another ray march.
+
+Let H be the real eye height above the selected lake level. In the
+eye-tangent coordinates of `grid.glsl`, the mirror origin sits H metres
+below a sphere of radius R. A unit mirror ray **q** first reaches that
+sphere at distance
+
+* X = (R − H) qᶻ
+* G = H(2R − H)
+* d = √(X² + G) − X, evaluated as G / (√(X² + G) + X) when X > 0.
+
+At that crossing a survey height above the level identifies dry land.
+Only these dry receivers need extension across the clipped edge. A wet
+receiver keeps its own ray. At dry receivers two neighbouring samples
+toward increasing elevation can supply the missing bank. The candidate
+must be nearer than the original hit and closer to d. For radial
+distances A > B this second test is d ≤ (A + B) / 2. Multiplying through
+by the positive inverse depths avoids both divisions and includes the
+sky limit. The copied radiance records a depth of at least d.
+
+Removing the old extension entirely produced bright leaks at banked and
+low eye positions. Allowing a replacement only for empty sky texels
+missed far hills visible through the same gap. The geometric test also
+handles that case. Its remaining limits include the 10 m terrain
+sampling, half-resolution silhouettes, the chosen two-texel support and
+the approximation of a rough lake by a single mirror plane.
+
+### Measurements
+
+This table uses the mirrored HDR readback before exposure or temporal
+filtering. For each non-sky distance D at its own ray **q**, evaluate
+the altitude relative to the selected level as D qᶻ − H + drop(D **q**.xy).
+Count a failure below −(.5 + |D qᶻ| / 1024) m to tolerate half-float
+rounding and mesh curvature. The two right columns count water pixels
+whose largest absolute RGB change exceeded .005 linear radiance against
+the previous pass. These counts measure the extent of the change, not
+ground-truth image error.
+
+| Scene | Mirror samples | Submerged before | Submerged after | Simple deletion | Guarded fill |
+|---|---:|---:|---:|---:|---:|
+| Skye | 58,880 | 84 | 0 | 15 | 15 |
+| Olden eye 7 m | 58,880 | 1,115 | 0 | 348 | 26 |
+| Olden bank 29° | 58,880 | 1,002 | 0 | 356 | 5 |
+| Olden registered | 256,000 | 185 | 0 | 0 | 0 |
+| Vatn registered | 230,400 | 1,871 | 0 | 49 | 0 |
+
+The largest low-view linear change fell from .222 for deletion to .011
+for guarded filling. Skye no longer showed the pillars. The local
+32 × 32 synthetic scene in `waterpatch` gives the mirror pass a
+rectangular wall above a continuously wet field. On both llvmpipe and
+the RTX, the previous fill copied wall colour into 36 of the other
+texels. The new pass preserved sky in all of them.
+
+At 1920 × 1080, the private renderer alternated 400 dispatches of each
+reflection shader in ABBA order, reversing order on alternate command
+buffers. The input depth and remaining bindings were held constant
+after a single render at each position. This isolates mirror shading
+and its mip chain, with warm caches. The p95 and p99 were affected by
+large scheduling delays on the shared machine. Full-frame costs are
+measured separately.
+
+| Scene | Previous p50/p95/p99 ms | Guarded p50/p95/p99 ms | Median change µs |
+|---|---:|---:|---:|
+| Registered | .0604/.1910/1.4562 | .0632/.4564/1.4704 | +2.75 |
+| Calm | .0605/.1413/1.5974 | .0584/.7096/1.5421 | −2.14 |
+| Bank | .0932/.1337/1.2825 | .0930/1.1943/1.5211 | −.22 |
+| Low | .0751/.0850/1.4866 | .0740/.1116/1.4869 | −1.12 |
+| Ocean | .0525/.0554/1.4581 | .0495/.0524/1.4613 | −3.01 |
+
+The pass still uses the same four RGBA16F mip levels. It trades up to
+three unconditional neighbouring depth reads near and above the horizon
+for one bilinear height query at a reachable crossing and at most two
+depth reads on dry receivers. It adds no per-frame CPU work, image copy
+or allocation.

@@ -643,3 +643,198 @@ lateral distance. A paired 640×360 probe gave .291/.289 ms for the
 main stride and .219/.225 for the surround stride, with identical
 mean errors to reported precision. The production shader retains the
 shared exact expression.
+
+## 17 · Can small cloud edges retain the measured coarse water content?
+
+[Wang et al. 2025](https://doi.org/10.1016/j.cag.2025.104456)
+combine stratified density and a noise-driven flow map for detail.
+[Nubis³](https://www.guerrilla-games.com/read/nubis-cubed) develops a
+volume representation for flying close to clouds. Here I isolated the
+effect of a fine trilinear detail field on both the image and the water
+content represented by the cached light field.
+
+The target is a random density Y with E[Y|x] = x for each value x of
+the coarse density, and support inside the existing skip bounds.
+Map a sample of the advected billows to its approximate uniform rank u.
+For half-width w let c = clamp(x,w,1−w) and let
+s = smoothstep(−w,w,c+u−1). By symmetry of the transition E[s] = c.
+Then
+
+    Y = x + a min(1,x/w,(1−x)/w) (s − c)
+
+has the requested mean for any amplitude a in [0,1] independent of u.
+The min term keeps the entire distribution in [0,1], includes the
+fully saturated limit and preserves the exact dry support. Independent
+rank is a model assumption because both fields share a periodic noise
+texture. To decorrelate them, the extra sample uses a rotation and
+scale with integer horizontal coefficients (19,25) and (−25,19).
+This preserves the horizontal seams and produces a leading cell size
+of 32,768/(8 sqrt(986)) = 130.4 m. The rank lookup uses a quartic
+least-squares fit to the filtered texture's empirical CDF in the
+form 1/(1+2^p(x)). For 1,048,576 positions from a rank-1 lattice the
+maximum CDF discrepancy was .00184, compared with .0341 for a
+two-parameter smoothstep fit. Actual layer mass and transmitted light
+are checked separately. Jensen's inequality implies that preserving
+mean extinction alone cannot preserve mean direct transmittance.
+
+A first trial at w = .20 and amplitude fading across 20–86 m projected
+footprints yielded mass ratios .9973–.9999 at four sun elevations.
+At 49° the mean absolute mismatch against the receiver map rose from
+.0044 to .0436, with a .0157 transmission bias. At b = 24 m the
+640×360 timing in §13 rose from .299 to .427 ms and normalized opacity
+error against a 4 m detailed reference reached .00436. With the new
+camera estimate in §14 at .22 cover, 2070 m, the cloud summit patch
+(268,483,87,63) follows. Band RMS compares successive Gaussian scales
+in native display luminance. These include image compression,
+camera response and display dithering as well as subject texture.
+
+| Summit | 1 px | 2 px | 4 px | 8 px |
+|---|---:|---:|---:|---:|
+| Photo | .78 | 1.06 | 2.28 | 4.47 |
+| Coarse | .39 | .44 | 1.23 | 2.91 |
+| First trial | .69 | 1.14 | 2.62 | 4.43 |
+
+The larger mixed patch also showed too much variation. At 4 px the
+trial had 2.45 compared with 1.62 in the photo and 1.70 in the
+coarse rendering. Those two crops argue for a variance control check
+across the whole scene and a smaller discrepancy with the light field.
+
+## 18 · Isolating square silhouettes in sparse, backlit cloud
+
+The low-sun flight and a separate mountain test at 13.3° and .06
+cover revealed square outlines on small puffs. The grid contained
+nonnegative density. One wet lattice sample therefore occupied almost
+the entire 2×2×2 cube around it. A strong forward lobe made even very
+small densities visible. The distinction between interpolating
+density and interpolating the field driving it is discussed in the
+[hardware volume rendering reference](https://vcg.seas.harvard.edu/publications/20040101-hardware-accelerated-volume-rendering/paper#page=3)
+and [analytic volume integration study](https://www.cs.cit.tum.de/en/cg/research/publications/2021/analytic-ray-splitting-for-controlled-precision-dvr/).
+
+Store signed saturation potential in the same byte as before, with
+128 marking onset and 248 marking full condensation. Trilinearly
+interpolate potential and only then apply the smoothstep transfer.
+The skip field uses a conservative wet bit for every unrounded
+potential above 128. The light paths, primary view, shadow and
+reflection all use the same material law.
+
+Straight interpolation lost 10.0% of integrated water at .06 cover
+and 2.8% at .40 in 262,144 subvoxel probes per setting. The loss is
+largest in sparse clouds where the low end of the nonlinear transfer
+dominates. In a separate numerical fit, compute the positive potential
+increment needed to match the total of the continuous generator. At
+.06, .40 and .90 cover the increments were 4.109, 2.116 and .961
+UNORM counts. The quadratic through these values in log odds x is
+.082 x² − .591 x + 1.863. Apply it when forming the volume. At .22
+and .75 cover, withheld from the fit, mass ratios were .9998 and .9998.
+The following GPU test changes the sample sequence and checks nine
+cover settings. Each result compares the old interpolation and the
+new one against direct evaluation of the same continuous generator.
+
+| Cover | Density MAE before | After | Support mismatch before | After | New mass ratio |
+|---:|---:|---:|---:|---:|---:|
+| .06 | .00048 | .00034 | .00511 | .00092 | 1.00315 |
+| .13 | .00184 | .00127 | .01445 | .00257 | 1.00011 |
+| .22 | .00369 | .00255 | .02560 | .00486 | .99929 |
+| .35 | .00639 | .00439 | .03826 | .00720 | 1.00052 |
+| .40 | .00740 | .00510 | .04239 | .00816 | 1.00025 |
+| .55 | .01048 | .00712 | .05403 | .00980 | .99937 |
+| .72 | .01402 | .00932 | .06321 | .01128 | .99926 |
+| .75 | .01465 | .00969 | .06391 | .01188 | .99935 |
+| .90 | .01797 | .01138 | .06767 | .01151 | .99991 |
+
+The support criterion is a density of .001. The peak pointwise error
+at .40 still reached .382 and the occupied **column** fraction rose
+from .404 to .411 in the discrete field. This test isolates smooth
+shape reproduction from the independent fine detail in §17. Refit the
+profile if the underlying procedural shape changes.
+
+## 19 · Matching the primary ray, sun and moving observer
+
+The final detail transition in this pass uses w = .36 and attenuation
+1 − smoothstep(0,80,footprint). Beyond 80 m the projected ray footprint
+approaches the smaller billow spacing and can skip the detail lookup.
+The main and mirror cameras compute the footprint from their actual
+projection. The shadow map uses its 42.67 m texel spacing. The small
+surround probe and the digital illumination sweep retain the coarse
+expected water content. This keeps the large volume and source table
+shared without another image. Detail and shadow creation reuse the
+existing noise volume.
+
+The 49° receiver comparison against a direct 8 m walk through the
+fine field improved from .0287 MAE using a coarse shadow to .0203
+with filtered detail. Against a 512-sample march at the actual map
+footprint, MAE was .0074. At 90°, 49°, 25° and 13° in the finer
+comparison the mass ratios ranged from .9981 to .9999 with transmission
+bias .0058–.0068 on the 4060. The 780M gave .9983–1.0001 and
+.0057–.0067. The measured map creation at 49° changed from .804 ms
+to .875 ms in one paired run. It is reused while light and cover
+stay constant.
+
+The 640×360 test gave .341 ms coarse and .429 ms detailed with the
+same signed shape. Normalized opacity and beam errors against the
+4 m detailed reference were .00148 and .00422. The largest opacity
+error was .091, down from .544 with the first detail trial on the
+signed field. The initial fade depended on integration step width,
+so the reference and the tested step could see different fields.
+The revised fade depends on the optical footprint alone. In the
+bank summit crop the resulting 1, 2, 4 and 8 px RMS values were
+.57, .96, 2.39 and 4.30. The mixed patch at 4 px still has excess
+contrast, 2.39 against the photograph's 1.62. A single projected
+cloud sample still covers roughly 3×3 display pixels. Distant
+backlit puffs can show that footprint.
+
+The `cloudmotion` test flies at 150 m/s and 180 Hz, comparing two
+frames against the 4 m march in both frames. Include six altitudes,
+a sparse low sun and one crossing of the horizontal wrap. At
+384×216, peak temporal MAE of opacity across poses was .000203 on
+the 4060 and .000186 on the 780M. The highest 99.9th percentiles
+were .00635 and .00610 respectively. These errors measure the
+difference between opacity changes, before scene compositing,
+exposure and display filtering. The test does not bound camera
+rotation or low-resolution spatial reconstruction error.
+
+Reproduce with `cloudshape`, `clouddetail`, `cloudmotion`, `clouds`
+and `cloudstep` from the same local build directory. The dedicated
+step test counted zero skipped contributions at all four cover
+settings on the signed field.
+
+## 20 · A tighter lower bound from the same distance byte
+
+[Deakin and Knackstedt](https://researchportalplus.anu.edu.au/en/publications/accelerated-volume-rendering-with-chebyshev-distance-maps/)
+study skipping with distance maps and [the 2024 IEEE VIS
+work](https://arxiv.org/abs/2407.21552) addresses changes in
+classification. Here the transform is already built. The next
+question was how much additional space a trilinear read can certify.
+
+Let p be the query point, P its random grid vertex with probabilities
+given by trilinear weights and q the point of the support nearest p.
+For the stored lower bound L on distance D,
+
+    E[L(P)]² ≤ E[|P−q|²] = |p−q|² + E[|P−p|²]
+                          ≤ D(p)² + 3 × 64²/4.
+
+The cross term vanishes since E[P] = p. Subtract 9 m from the
+interpolated byte to cover texture weight rounding, then use
+(d − 9)² − 3072 as a conservative squared step. If d < 9 this
+expression is negative and cannot be selected. The old linear
+bound subtracted 64 m everywhere. At d = 128 m this change raises
+the skip from 64 to 105 m before the curvature guard. Only take
+the square root if the bound is larger than a bin.
+
+The 16 m fixed-sample test at .40 cover dropped from 218.66 to
+198.10 lookups per ray on the 4060. In four weather states both
+GPUs gave zero missed contributions. A paired 640×360 detail probe
+cycled four implementations and then reversed their order. At
+each of the five heights it recorded two sets of 17 dispatches
+per variant. The means of per-set p50/p95 were .428/1.712 to
+.399/1.442 ms on the 4060 and 2.203/2.694 to 2.084/2.923 ms on
+the 780M. The small sample and noisy tails do not establish a tail
+latency improvement. On both devices the output half floats were
+identical for all variants.
+
+An anisotropic experiment stretched the distance metric vertically
+by factors 2, 4 and 8. Dividing by the corresponding ray speed and
+using the larger interpolation variance retained agreement, but
+the .40-cover sample counts were 196.12, 217.05 and 263.41.
+The simple isotropic bound keeps a smaller margin and lower
+preprocessing cost.

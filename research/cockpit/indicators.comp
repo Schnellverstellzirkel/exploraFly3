@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+const float pi=3.14159265359;
+struct Data { vec4 right,forward,up,rotors,instruments,engine; };
+Data craft;
+vec4 options;
+#include "lettering.glsl"
+#include "cockpit_dials.glsl"
+layout(local_size_x=128) in;
+struct Input { vec4 panel,auxiliary,strip; };
+struct Result { vec4 panel,auxiliary; };
+layout(std430,binding=0) readonly buffer Inputs { Input src[]; };
+layout(std430,binding=1) writeonly buffer Results { Result dst[]; };
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    vec4 p=src[i].panel,a=src[i].auxiliary,s=src[i].strip;
+    craft.instruments.w=p.w*.00508;
+    dst[i].panel=degrees(vec4(airspeedAngle(p.x),machAngle(p.y),radioAngle(p.z),conditionAngle(VARIOMETER,0.)));
+    dst[i].auxiliary=vec4(degrees(slipAngle(radians(a.x))),degrees(turnAngle(radians(a.y*3.))),
+                           degrees(oilAngle(a.z)),stripCoverage(s.z,s.w,s.xy));
+}

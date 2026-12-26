@@ -44,7 +44,7 @@ def partial(url, path, rect):
         layout=(raster.shape,raster.tilewidth,raster.tilelength)
         if layout not in [((10980,10980),1024,1024), ((10012,10012),512,512),
                           ((10812,10812),512,512), ((5490,5490),1024,1024),
-                          ((37001,52002),512,512)]:
+                          ((37001,52002),512,512), ((12320,9890,4),512,512)]:
             raise ValueError("Unexpected regional survey grid")
         count = math.ceil(raster.imagewidth / raster.tilewidth)
         offsets, lengths = raster.dataoffsets, raster.databytecounts
@@ -81,7 +81,7 @@ def fetch(url, name, digest, rect=None):
     if not path.exists():
         print(f"Acquiring {name}", flush=True)
         temp = path.with_suffix(".partial")
-        if "nasademeuwest.blob" in url:
+        if "nasademeuwest.blob" in url or "naipeuwest.blob" in url:
             # The public Planetary Computer endpoint signs this one object on demand.
             endpoint = "https://planetarycomputer.microsoft.com/api/sas/v1/sign?"
             url = json.loads(download(endpoint+urllib.parse.urlencode({"href":url})))["href"]
@@ -138,7 +138,12 @@ def island(name, level, *surveys):
     parameters = surveys if name=="dunes" else (name,*surveys)
     local(build/elevation,*parameters,grid.with_suffix(".f32"))
     local(build/"coast",grid.with_suffix(".f32"),grid.with_suffix(".r16"),str(level))
-    local(build/"compress",grid.with_suffix(".r16"),grid.with_suffix(".efh"))
+    heights = grid.with_suffix(".r16")
+    if name == "skye":
+        bank = grid.with_suffix(".bank.r16")
+        local(sys.executable,"research/hydroedge/contact.py",heights,bank,"--shelf",str(-level))
+        heights = bank
+    local(build/"compress",heights,grid.with_suffix(".efh"))
     local(build/"regional-cover",name,cache)
     for target in [f"{name}.efh",f"regional-{name}.zst"]:
         publish(target)
@@ -212,6 +217,18 @@ def canyon():
         "B08":"4702b7cb54259e521c61b6797e8684e2057f1a4098036bbf165d00d3a5391a6e",
     })
     island("canyon",0,west,east,cache/(name+"-B03.tif"),cache/(name+"-B08.tif"))
+    wall()
+
+def wall():
+    compile_tools("regional-grass")
+    (cache/"lidar").mkdir(exist_ok=True)
+    base="https://s3-us-west-2.amazonaws.com/usgs-lidar-public/UT_WestEast_4_B22/ept-data/"
+    for line in Path("research/regions/lidar.sha256").read_text().splitlines():
+        digest,name=line.split()
+        fetch(base+name,"lidar/"+name,digest)
+    local("tools/regional-wall",cache/"lidar",cache/"wall.f32",cache/"canyon.r16",cache/"cap.r8")
+    local(build/"regional-grass","cliff",cache/"wall.f32",cache/"cap.r8",cache/"wall.mat.zst")
+    publish("wall.mat.zst")
 
 if __name__=="__main__":
     jobs={"skye":skye,"grass":grass,"dunes":dunes,"canyon":canyon}

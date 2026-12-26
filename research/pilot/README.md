@@ -96,3 +96,27 @@ The cockpit alignment pass raised the column 40 mm and both pedals 50 mm. The ne
 The initial forearm envelope test reported positive clearance after the shift. A second test against the actual deformed glove and arm found a potential 2.32 mm overlap at the thumb. The test samples the oxygen hose centreline at intervals no greater than 1 mm and uses [nearest points on the shaded triangles](https://github.com/davideberly/GeometricTools/blob/master/GTE/Mathematics/DistPointTriangle.h). Subtracting the 13 mm tube radius and a half-step allowance provides a conservative bound for those poses. Pulling the hose loop closer to the vest brought that bound to 10.13 mm. It also kept 4.71 mm clearance to the original tapered forearm approximation.
 
 The 81-pose GPU check now tests 369,360 rigid positions, with peak errors 0.068 µm at the controls and 0.115 µm on bone lengths. No triangle inverted and the hose connections stayed fixed. Three independent checks use the same pilot mesh. The controls team's [intersection test](../controls/intersection.cpp) reported zero contacts over 729 simultaneous pitch, roll and pedal positions and 81 power and pedal positions. The minimum sampled lateral stick gap is 14.76 mm. The shoes leave 3.64 mm over the runners. The [seat fit test](../../tests/seat-fit.cpp) checks hard seat surfaces, allowing the soft packs to compress.
+## 13 · Fastenings and clothing pattern
+
+The [Type H equipment drawing, figs. 1–3](https://scottbouch.com/rtfm/uk/sequential/ap/1182e/v1/s4/ap1182e-v1-s4-c4.pdf#page=2) and the [museum photograph](https://scottbouch.com/aircrew-uk-oxygen-mask-h-type.htm) identify two adjustable straps and a folded cheek strap. The upper tape on the pilot follows the same facepiece profile in each section, with a herringbone surface filtered in physical coordinates. The lower one wraps under the chin. A small rectangular buckle has an open centre. The exhaust trunk now lofts out of the moulded mask.
+
+[AP 1182E Volume 1 §1 Chapter 3](https://scottbouch.com/rtfm/uk/sequential/ap/1182e/v1/s1/ap1182e-v1-s1-c3-al69.pdf#page=1) describes the 1951 lightweight blue-grey gaberdine overall used here. That reference and the [surviving 22C/1141 example](https://www.militariazone.com/overalls/original-1950s-raf-overalls-lightweight-1951-pattern-flying-suit/itm47434) supersede the generic zip used at stage 4. Rubber buttons are concealed beneath a covered placket. The stand-and-fall collar now runs from the nape into two short lapels. The documented broad pocket above the left knee and narrower pencil pockets on the other knee and above the left elbow use garment coordinates and a shallow height gradient. The sleeve, glove, shoulder and knee contours remain unchanged.
+
+## 14 · Resource check
+
+The pilot contributes 17,894 vertices and 88,716 indices in one device-local mesh, or 1,213,776 bytes including the head and breathing equipment. There are 21,396 common triangles and 8,176 additional exterior triangles. Retaining those ranges adds no draw calls or textures. A 32-pass warm, preallocated build on a contended Ryzen 7 7840HS measured 5.86 ms median thread CPU for the body and 0.87 ms for the head. These are one-time construction costs.
+
+An alternating benchmark compares the same uploaded aircraft mesh and lighting with just the pilot range excluded, in adjacent pairs using the same pose. For a 1920 × 1080 forward cockpit view, Vulkan validation enabled, 16 pairs on a GeForce RTX 4060 Laptop GPU gave a paired median of +4.7 µs in the shadow pass and +2.0 µs in the material pass. The respective p95 differences were +11.1 and +12.3 µs. This short run is a smoke test. Looking directly at the clothing increases the fragment workload. It does not isolate a new shader variant, startup or colour differences due to occlusion.
+
+Reproduce the checks from the game directory.
+
+```sh
+make -s -j2 -f Makefile -f research/pilot/lab.mk BUILD=build-pilot build-pilot/pilot build-pilot/pilot-build build-pilot/pilot-motion build-pilot/pilot-shot build-pilot/pilot-cost
+build-pilot/pilot
+build-pilot/pilot-build 100
+tools/validate build-pilot/pilot-motion
+tools/validate build-pilot/pilot-shot /tmp/s4- gear filter profile hands pouch glasses lap
+tools/validate build-pilot/pilot-cost 16 forward
+```
+
+The views use in-engine rendering over terrain derived from © Kartverket, CC BY 4.0. No imagery from the photographic or technical references enters the mesh, renderer or build.

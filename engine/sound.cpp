@@ -15,8 +15,7 @@ SoundState soundOf(const Airframe &a, const Camera &listener, bool cockpit, doub
     s.speed = float(a.speed);
     s.density = float(airDensity(a.location.z));
     s.induced = float(Python(a.speed, s.density).induced(a.power));
-    double temperature = 288.15 - .0065 * std::clamp(a.location.z, -500., 11000.);
-    s.soundSpeed = float(std::sqrt(1.4 * 287.05 * temperature));
+    s.soundSpeed = float(speedOfSound(a.location.z));
     s.alpha = float(a.alpha);
     s.slip = float(a.beta);
     s.load = float(a.load);
@@ -225,9 +224,9 @@ struct Rotors {
         float density = std::sqrt(s.density * (1.f / 1.225f));
         power = rate * rate * density * (.30f + .70f * s.power);
         float single = power * disc;
-        a = .038f * single * (1 + .11f * drift);
-        b = .019f * single * (1 - .09f * drift + .08f * eddy);
-        interaction = .072f * power * (.4f + .6f * parallel) * (1 + .09f * eddy);
+        a = .032f * single * (1 + .13f * drift);
+        b = .017f * single * (1 - .10f * drift + .08f * eddy);
+        interaction = .053f * power * (.4f + .6f * parallel) * (1 + .11f * eddy);
 
         // Broadband wake encounter and blade self-noise. Frequency scales
         // with helical speed at the outer blade divided by local chord.
@@ -238,9 +237,9 @@ struct Rotors {
         float compressibility = float(ramp(.73, 1, mach));
         float incidence = limit(2 * std::abs(s.slip) + 1.5f * std::abs(s.alpha));
         float broad = power * (1 + .14f * drift + .21f * incidence);
-        wash = .39f * broad;
-        tips = (.080f + .062f * compressibility) * broad;
-        turbulence.tune(45 + .18f * sweep, .96f);
+        wash = .30f * broad;
+        tips = (.027f + .015f * compressibility) * broad;
+        turbulence.tune(40 + .13f * sweep, .96f);
         vortex.tune(160 + .92f * sweep, .88f);
     }
 
@@ -282,13 +281,13 @@ struct Machinery {
         float motion = rate * std::sqrt(s.density * (1.f / 1.225f));
         float load = .50f + .50f * s.power;
         float intakeGain = 1.f + .33f * s.axial;
-        casing = .014f * motion * load;
+        casing = .015f * motion * load;
         gearbox = .010f * motion * load;
         // The compressor has groups of 36 and 70 blades on the earlier
         // Python. Keep the high orders tucked into a wider intake band.
         float runup = 4 * rate * (1 - std::min(rate, 1.f));
-        whine = motion * intakeGain * (.0011f + .0034f * runup);
-        bearing = motion * intakeGain * (.011f + .008f * load + .008f * runup);
+        whine = motion * intakeGain * (.00093f + .0021f * runup);
+        bearing = motion * intakeGain * (.0031f + .0022f * load + .007f * runup);
         compressor.tune(90 + 35 * float(hz), .42f);
     }
 
@@ -330,11 +329,14 @@ struct Exhaust {
         float aftGain = .72f + .28f * s.jetRear;
         float burn = pressure * speed * (.46f + .54f * heat + .38f * surge);
         float mix = pressure * square(square(velocity));
-        flame = .19f * burn * (1 + .21f * flicker);
-        large = .58f * mix * aftGain;
-        fine = .083f * mix * (.87f + .13f * s.jetRear);
-        combustion.tune(310 + 115 * heat, 1.2f);
-        plume.tune(25 + .24f * scale, .93f);
+        // Opening the throttle brings out throat and exhaust ahead of
+        // turbine speed. The governor otherwise masks the power change.
+        float attack = limit(4.f * surge);
+        flame = .187f * burn * (1 + .21f * flicker + .50f * attack);
+        large = .49f * mix * aftGain;
+        fine = (.020f + .033f * attack) * mix * (.87f + .13f * s.jetRear);
+        combustion.tune(172 + 131 * heat, .94f);
+        plume.tune(25 + .18f * scale, .93f);
         fineL.tune(370 + 1.42f * scale, 1.35f);
         fineR.tune(370 + 1.42f * scale, 1.35f);
     }
@@ -349,11 +351,11 @@ struct Exhaust {
 struct Airflow {
     Band body, sideL, sideR, hissL, hissR, edgeL, edgeR;
     float low{}, mid{}, high{}, slow{}, fast{}, gust{}, shade{};
-    float balance{}, edge{};
+    float balance{}, edge{}, heldSpeed{}, surge{}, movement{};
     Noise weather{0xcad4b15331ULL};
     Noise excitation{0x4813b78162ULL};
 
-    void update(const SoundState &s, float windChange) {
+    void update(const SoundState &s, float windChange, bool cold) {
         float v = s.speed;
         float q = s.density * square(v) * (1.f / (1.225f * 10000));
         float pressure = std::sqrt(q);
@@ -371,21 +373,32 @@ struct Airflow {
         balance = limit(3.2f * roll - 2.3f * s.slip, -.46f, .46f) * s.wingPan;
         swell *= 1 + .14f * load + .09f * std::abs(balance);
         float scale = 1 + .10f * angle + .065f * drift;
-        body.tune(73 + .33f * v, .85f);
-        sideL.tune((205 + 2.45f * v) * scale, 1.08f);
-        sideR.tune((223 + 2.60f * v) * scale, 1.08f);
-        hissL.tune((660 + 13.5f * v) * scale, 1.15f);
-        hissR.tune((700 + 14.1f * v) * scale, 1.15f);
+        // Use the short wind-relative speed difference for acceleration,
+        // plus independent side-slip and local gust cues. Stable cruise
+        // carries only the slow roof pressure and a quiet lateral layer.
+        if (cold) {
+            heldSpeed = v;
+        }
+        approach(heldSpeed, v, .48f);
+        float impulse = limit(std::abs(v - heldSpeed) / 24.f);
+        float activity = limit(impulse + .68f * gust + .52f * load + .75f * std::abs(balance));
+        approach(movement, activity, activity > movement ? .035f : .23f);
+        surge = limit((v - 152.f) / 60.f);
+        body.tune(51 + .19f * v, .91f);
+        sideL.tune((161 + 1.57f * v) * scale, 1.10f);
+        sideR.tune((174 + 1.63f * v) * scale, 1.10f);
+        hissL.tune((491 + 6.10f * v) * scale, 1.26f);
+        hissR.tune((535 + 6.38f * v) * scale, 1.26f);
         // Compress the extremes while retaining a strong dynamic pressure
         // dependence in the upper band and a gentler bass response.
         float rush = (1.9296f * q * q / ((.8f + q) * (.072f + q))) * swell;
-        low = .45f * (1.43f * q / ((.1f + pressure) * (1 + .3f * pressure))) * swell *
-              (1 + .38f * gust);
-        mid = .155f * rush;
-        high = .048f * rush * (1 + .24f * angle);
+        low = .205f * (1.43f * q / ((.1f + pressure) * (1 + .3f * pressure))) * swell *
+              (1 + .38f * gust + .47f * movement + .28f * surge);
+        mid = (.064f + .052f * movement) * rush;
+        high = (.0046f + .017f * movement) * rush * (1 + .24f * angle);
         float speed = pressure * q;
         float flap = speed / (1 + speed) * s.brake;
-        edge = (.30f * flap + rush * (.35f * std::abs(roll) + .022f * load));
+        edge = (.15f * flap + rush * (.25f * std::abs(roll) + .017f * load));
         if (edge > 0) {
             edgeL.tune((194 + v * 3.8f) * (1 - .16f * balance), .62f);
             edgeR.tune((201 + v * 3.8f) * (1 + .16f * balance), .62f);
@@ -405,6 +418,56 @@ struct Airflow {
             r += edge * edgeR.sample(b.r);
         }
         return {rumble + l * (1 - balance), rumble + r * (1 + balance)};
+    }
+};
+
+// Separate structure-borne resonance, airborne drive noise and two local
+// boundary layers. Each ear retains independent pressure history. The
+// cockpit attenuates upper orders more strongly than vibrations in the tub.
+struct Ear {
+    float drive{}, air{}, cabin{}, muffled{}, shake{};
+
+    float sample(float engine, float wind, float structure, float inside) {
+        drive += .225f * (engine - drive);
+        air += .120f * (wind - air);
+        shake += .053f * (structure - shake);
+        float exterior = .28f * engine + .72f * drive + .12f * wind + .88f * air + shake;
+        cabin += .112f * (drive - cabin);
+        muffled += .059f * (air - muffled);
+        float interior = .05f * engine + .22f * drive + .52f * cabin + .14f * air + .53f * muffled +
+                         .78f * shake;
+        return exterior + inside * (interior - exterior);
+    }
+};
+
+// Fractional travel times to the ears of the pilot or a stereo camera.
+// The shell adds two short paths via the sill and rear canopy. Their
+// asymmetric lengths represent the wearable mount, offset to the left.
+struct Arrival {
+    static constexpr unsigned mask = 127;
+    float ring[mask + 1]{};
+    unsigned at{};
+    float delay = 13.f, goal = 13.f, reflect{};
+    unsigned side{}, aft{};
+
+    void target(float pan, float soundSpeed, float inside, bool cold) {
+        goal = 13.f + pan * (Sound::rate * .075f) / soundSpeed;
+        if (cold) {
+            delay = goal;
+        }
+        reflect = inside;
+    }
+
+    float sample(float x) {
+        ring[at] = x;
+        delay += .13f * (goal - delay);
+        unsigned whole = unsigned(delay);
+        float part = delay - whole;
+        unsigned t = at - whole;
+        float direct = ring[t & mask] + part * (ring[(t - 1) & mask] - ring[t & mask]);
+        float bounce = .155f * ring[(at - side) & mask] + .097f * ring[(at - aft) & mask];
+        at = (at + 1) & mask;
+        return direct + reflect * (bounce - .065f * direct);
     }
 };
 
@@ -458,6 +521,9 @@ struct Sound::Mix {
     Rotors rotors;
     Machinery mechanics;
     Exhaust exhaust;
+    Ear leftEar, rightEar;
+    Arrival toLeft{.side = 49, .aft = 113}, toRight{.side = 87, .aft = 102};
+    float propPan{}, pipePan{}, propGain{}, pipeGain{};
     int left{};
     float volume{};
     bool cold{true};
@@ -483,7 +549,27 @@ struct Sound::Mix {
         if (cold) {
             current.phase = limit(s.phase, -1, 1);
         }
-        track(current.speed, limit(s.speed, 0, 340), .032f);
+        // Keep subsonic aero cues on their original velocity scale. The
+        // fictional boost is represented by a transient, then a lower roar.
+        float raw = limit(s.speed, 0, 1200);
+        float excess = std::max(0.f, raw - 150.f);
+        float soundSpeed = std::min(raw, 150.f) + excess / (1.f + excess / 76.f);
+        track(current.speed, soundSpeed, .032f);
+        track(current.cockpit, limit(s.cockpit), .09f);
+        track(current.pan, limit(s.pan, -1, 1), .033f);
+        track(current.jetPan, limit(s.jetPan, -1, 1), .033f);
+        track(current.range, limit(s.range, .5f, 100), .06f);
+        track(current.jetRange, limit(s.jetRange, .5f, 100), .06f);
+        track(current.clearance, limit(s.clearance, 0.f, 500.f), .1f);
+        track(current.water, limit(s.water), .12f);
+        float proximity = 1.f / (1.f + square(current.clearance / 13.f));
+        float scatter = 1.f + proximity * (.09f + .11f * current.water);
+        propGain = scatter / std::sqrt(1.f + square(current.range / 32.f));
+        pipeGain = scatter / std::sqrt(1.f + square(current.jetRange / 24.f));
+        propPan = .24f * current.pan;
+        pipePan = .30f * current.jetPan;
+        toLeft.target(current.pan, current.soundSpeed, current.cockpit, cold);
+        toRight.target(-current.pan, current.soundSpeed, current.cockpit, cold);
         track(current.density, limit(s.density, 0, 1.5f), .04f);
         track(current.alpha, limit(s.alpha, -1, 1), .024f);
         track(current.separation, limit(s.separation), .018f);
@@ -500,7 +586,7 @@ struct Sound::Mix {
         float variance = windDelta(current.windEast, s.windEast) +
                          windDelta(current.windNorth, s.windNorth) +
                          windDelta(current.windUp, s.windUp);
-        wind.update(current, std::sqrt(variance));
+        wind.update(current, std::sqrt(variance), cold);
         buffet.update(current);
         rotors.update(current, cold);
         mechanics.update(current);
@@ -513,11 +599,16 @@ struct Sound::Mix {
         for (int i = 0; i < frames; ++i) {
             Pair stereo = wind.sample();
             Pair shake = buffet.sample();
-            float prop = rotors.sample() + mechanics.sample();
+            float prop = propGain * (rotors.sample() + mechanics.sample());
             Pair jet = exhaust.sample();
+            float leftSource =
+                toLeft.sample(prop * (1 - propPan) + pipeGain * jet.l * (1 - pipePan));
+            float rightSource =
+                toRight.sample(prop * (1 + propPan) + pipeGain * jet.r * (1 + pipePan));
             volume += std::clamp(current.volume - volume, -1.f / 512, 1.f / 1024);
-            out[i * 2] = volume * (stereo.l + shake.l + prop + jet.l);
-            out[i * 2 + 1] = volume * (stereo.r + shake.r + prop + jet.r);
+            out[i * 2] = volume * leftEar.sample(leftSource, stereo.l, shake.l, current.cockpit);
+            out[i * 2 + 1] =
+                volume * rightEar.sample(rightSource, stereo.r, shake.r, current.cockpit);
         }
     }
 };

@@ -11,6 +11,25 @@ inline double field(double aspect) {
     return 2. * std::atan(std::tan(horizontal * .5) / aspect);
 }
 
+// Keep the camera calibration above for the measurement and replay rigs.
+// The pilot starts at the wide stop of the variable focal length lens.
+constexpr double wide = rad(124), narrow = rad(1);
+
+inline double focalRatio(double vertical, double aspect) {
+    return std::tan(.5 * vertical) * aspect;
+}
+
+inline double setZoom(double ratio, double steps, double aspect) {
+    double lo = std::log(std::tan(.5 * narrow)), hi = std::log(std::tan(.5 * wide));
+    double target = std::clamp(std::log(ratio) - .14 * steps, lo, hi);
+    return 2. * std::atan(std::exp(target) / aspect);
+}
+
+inline double lookGain(double ratio) {
+    // Hold centre screen speed per input count below the calibrated FOV.
+    return std::min(1., ratio / std::tan(.5 * horizontal));
+}
+
 // Estimate relative to the midpoint of the two eyes, in the pilot's head.
 // Camera in the left corner of the spectacles, just inside the helmet visor.
 // Pan and tilt rotate the lens around the head, not its entrance pupil.

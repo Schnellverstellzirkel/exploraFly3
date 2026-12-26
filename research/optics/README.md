@@ -660,3 +660,422 @@ absolute error below 1e−8. Exclude pixels where any colour is clipped.
 The result is the linear radiance that would reproduce that JPEG colour
 **under this virtual camera**. Unknown white balance, tone curves,
 localized processing, exposure and haze limit physical interpretation.
+
+### Measured cost in the evolving scene
+
+A later snapshot with the new profile and cloud lighting at 1920 × 1080
+averaged 625.8 real frames/s offscreen on RTX 4060 Laptop, over 720 frames
+following 120 warmups. The preceding transfer with the same geometry
+at another moment averaged 639.7. Resolve cost was .2051/.4153/1.2194 ms
+at p50/p95/p99 versus .2010/.4043/.8101. The meter added
+.0109/.0121/.0129 ms. Shared system load and larger variations in
+unrelated stages make the tail difference difficult to attribute.
+
+### Analytic wire coverage
+
+An axial depth of zero marks an already integrated sample of a narrow
+wire at the display centre. Return that colour directly, and reject
+history carrying this sentinel. A neighbouring sample with a sentinel
+also disables current spatial reconstruction there. The synthetic GPU
+test moves a strand laterally one pixel per frame for 16 frames. All
+centres matched the constant-light reference exactly and all other
+pixels remained within 1/255 of the background on RTX 4060 Laptop.
+
+## 9. What changes when the camera is worn by the pilot?
+
+[The supplied Grumman source](https://www.youtube.com/watch?v=SvJ_o_QdmI0)
+identifies a Meta glasses recording on screen. [Meta's launch specifications](https://about.fb.com/news/2023/09/new-ray-ban-meta-smart-glasses/)
+describe a 12 MP ultra-wide camera and 1080p video. The original sensor
+model, optical crop, glass tint, grading and any white balance correction
+are unknown. Treat the delivered stream as evidence of the combined
+pipeline. The local visual-only sources are 1280 × 720, 30 Hz, BT.709
+limited-range Y′CbCr 4:2:0 and an overlapping 1920 × 1080 excerpt. A
+1920 × 1080 delivery does not establish native resolution. No video
+frames enter the game.
+
+### Signal levels by shot
+
+[glasses.py](glasses.py) samples every 15th source frame without resizing.
+Omit both title corners with conservative margins. The following entries
+average each selected frame's percentiles in the original Y′ units.
+Nominal black is 16, white is 235. The last column counts samples at or
+above 235, including over-range values.
+
+| Seconds | Content | p1 | p5 | p50 | p95 | p99 | Bright % |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16–25 | Upper arch, sky, hazy ground, cowling | 31.9 | 50.1 | 159.0 | 208.4 | 223.9 | .50 |
+| 33–42 | Arch and sky in a second pass | 34.2 | 52.7 | 161.7 | 208.9 | 223.0 | .61 |
+| 52–59 | Through the side glazing | 27.7 | 62.9 | 155.1 | 204.3 | 226.7 | .88 |
+| 66–72 | Fields and dashboard edge | 24.8 | 41.5 | 148.0 | 210.3 | 229.3 | .43 |
+| 72–74 | Head tilts down to instruments | 33.0 | 40.5 | 104.0 | 191.0 | 226.0 | .22 |
+| 74–77 | Dashboard and forward view | 33.5 | 46.7 | 155.2 | 214.8 | 227.5 | .07 |
+| 108–116 | Forest on approach, haze at left | 29.8 | 49.0 | 135.6 | 211.8 | 229.6 | .60 |
+| 122–134 | Runway threshold | 31.1 | 60.1 | 151.2 | 210.7 | 230.7 | .60 |
+| 160–169 | Ground roll and side glance | 35.2 | 46.8 | 153.3 | 206.2 | 216.6 | .14 |
+| 181–189 | Forward view into low sun | 47.9 | 61.5 | 121.6 | 197.2 | 213.1 | .46 |
+
+[patches.py](patches.py) measures native whole chroma blocks in smaller
+areas. Use limited-range BT.709 coefficients, reconstruct the nominal
+full-range R′G′B′ and average. The 19.2 s source and the 1080p overlap
+agree closely. The 110.1 s shot faces closer to the sun.
+
+| Area | 19.2 s 720p | 19.2 s 1080p | 110.1 s 720p |
+| --- | --- | --- | --- |
+| Blue sky | 85, 179, 240 | 86, 179, 240 | 110, 178, 222 |
+| Near horizon | 159, 225, 243 | 158, 225, 243 | 159, 204, 221 |
+| Distant land or forest | 102, 140, 162 | 102, 140, 162 | 105, 120, 130 |
+| White cowl | 180, 222, 232 | 180, 222, 232 | 203, 234, 241 |
+| Coaming | 71, 84, 88 | 71, 84, 88 | 108, 117, 122 |
+| Black window seal | 0, 2, 6 | 0, 2, 5 | 8, 14, 18 |
+
+The dark seal can approach black, even with bright sky and a pale
+cowling in frame. A constant grey lift would lose that behavior.
+At 73.733 s the deeper footwell gives 34, 40, 44. Near the instrument
+faces the two rectangles average 63, 76, 84 and 108, 124, 129, with
+Y′ standard deviations of 40.5 and 36.3. Those are contrast and
+readability checks. The aircraft, materials, location and day differ
+from our Wyvern.
+
+### How quickly does the image brighten?
+
+[Kim et al.](https://people.inf.ethz.ch/~pomarc/pubs/KimCVIU08.pdf)
+and [Bergmann et al.](https://cvg.cit.tum.de/_media/spezial/bib/bergmann17calibration.pdf)
+show why tracking and radiometric calibration depend on each other.
+Here an approximate response suffices for measuring relative timing.
+[adapt.py](adapt.py) follows Shi–Tomasi corners with pyramidal
+Lucas–Kanade flow, discards forward/backward disagreement above .8
+pixel, rejects overlays, and fits a robust homography to the panel.
+Take the median over an 11 × 11 native-pixel area about each surviving
+track. Keep the same set of points throughout the turn. Use each
+point's first five samples as the reference and the median relative
+log response over points. These are signal changes, with possible
+effects of changing specular direction, vibration, reflections,
+contrast processing, compression and motion blur.
+
+| Window | Initial features | Retained | Final reprojection errors p50 / p95 | Median proxy change |
+| --- | ---: | ---: | ---: | ---: |
+| 72.400–73.967 s | 349 | 134 | 1.42 / 3.51 px | +.77 EV |
+| 72.900–73.967 s | 486 | 236 | 1.54 / 3.59 px | +.95 EV |
+| 73.233–73.967 s | 600 | 537 unclipped | .88 / 2.39 px | +.41 EV |
+
+The cut at 74.0 s ends the measurement. In the middle window median
+tracked Y′ rises from 73 around 73.0 s to 109 by the cut. Inverting F
+after sRGB yields a 10% to 90% interval of .367 seconds, 73.133 to
+73.500 s. A pure 2.2 display gamma instead gives +1.43 EV, illustrating
+why inferred exposure should be treated cautiously.
+
+For the other direction [adapt_sky.py](adapt_sky.py) samples four
+sky strips during the rapid pan at 94.9 s. The median relative signal
+proxy falls from +1.43 EV to +.49 EV after .100 s and within .02 EV
+after .267 s. The view moves across a brightness gradient near sunlight,
+so a fraction of this change is unrelated to the exposure algorithm.
+
+[response_time.py](response_time.py) compares a family of bounded-slew
+and exponential controllers against these two approximate step
+transitions. The onset time is a nuisance parameter. It is fitted
+independently for each candidate and does not enter the game. The
+pilot camera retains the exact integration from section 6. Entering
+shade, use 2.5 EV/s with an exponential tail within one third stop.
+For .954 EV this gives .377 seconds from 10% to 90%, with .027 EV
+proxy RMS versus .155 for the mounted camera settings. Entering bright
+light, use 10 EV/s with a one-stop tail. For 1.432 EV this gives
+.223 seconds with .041 EV RMS versus .197. The 12 EV/s variant scored
+.038 on the moving sky. We chose the gentler response given the changing
+sun angle. Tests at 24–1000 Hz check both analytic transitions. These
+are emulation choices. The firmware constants remain unknown.
+
+```sh
+# Expects the two local, silent source files in .cache/footage/youtube/
+python3 research/optics/glasses.py
+python3 research/optics/patches.py
+python3 research/optics/adapt.py > .cache/optics/adapt.log
+python3 research/optics/adapt_sky.py > .cache/optics/adapt_sky.log
+python3 research/optics/response_time.py .cache/optics/adapt.log .cache/optics/adapt_sky.log
+```
+
+## 10. Recording the panel and bright sky together
+
+A forward camera with half its view deep in shade must preserve the
+bright view outside. The limiting case for a single linear exposure in
+our simulation was the cabin floor. Its reflected signal was as low as
+one code value. Merely increasing exposure clips the sky. A fixed
+pedestal would lift the window seal too. The supplied spectacles
+footage shows both readable gauges and very dark seals.
+
+[HDR+](https://research.google/pubs/burst-photography-for-high-dynamic-range-and-low-light-imaging-on-mobile-cameras/)
+addresses the sensor problem through aligned bursts and tone mapping.
+Our simulation already stores scene radiance in half precision and
+reconstructs the static signal temporally. We can keep the shutter tied
+to scene light and recover recorded shadow detail during development.
+[Epic's exposure documentation](https://dev.epicgames.com/documentation/unreal-engine/auto-exposure-in-unreal-engine?lang=en-US)
+and the [bilateral grid](https://people.csail.mit.edu/sparis/publi/2007/siggraph/Chen_07_Bilateral_Grid.pdf)
+suggest edge-preserving local correction. A global first stage offers
+two advantages in a fast-moving camera. It cannot introduce local
+halos, and the same radiance has the same response throughout the image.
+
+### How much shadow recovery?
+
+Use the metering histogram from section 6, moving its bin centres to
+−11 through +4.75 EV so low signals remain measurable. Measure d, m, b
+as the average log light in the 0.5–4%, 10–90%, and 96–99.5% intervals
+respectively. These are stops relative to metered grey after applying
+the estimated exposure shift, before artistic compensation. The
+middle and bright intervals retain their earlier role in exposure.
+
+Let c = π 12.5 / 250 be the neutral card reflectance, G = .18 / .82
+its exposed signal, and p = .5 log₂(.90/c) the midpoint in stops
+between the card and a 90% diffuse white. Below p, approximate a smooth
+change of log slope by mapping v to v + a(p − v). Solving for a
+produces a strength for each desired target reflectance r.
+
+```
+A(v, r) = (log₂(r/c) − v) / max(.01, p − v)
+a = clamp(max(A(d, .02), A(m, .10)), 0, 2/3)
+    × smoothstep(log₂(.90/.10), log₂(.90/.02), b − d)
+```
+
+The two targets are engineering assumptions about a shaded black and
+a low-key image. They are common across scenes and camera mounts.
+The last factor makes a narrow dark scene respond through ordinary
+exposure alone. The bound preserves at least a third of the original
+log contrast before the sensor curve. Integrate changes in a using
+an exponential with rate 7.5/s in the pilot view and 4/s in the other
+views. Manual strength defaults to zero. The recorder preserves the
+actual value displayed on each frame, including automatic transitions.
+
+For exposed linear RGB x and nonnegative luminance Y, pass this
+modified signal to the existing sensor curve.
+
+```
+P² = G² (.90/c)
+D = G/512
+x' = x (1 + P²/(Y²+D²))^(a/2)
+```
+
+At Y much larger than P the original highlights are preserved. At the
+darkest end D limits amplification and zero stays zero. The derivative
+of log luminance with respect to the input log luminance is
+1 − a Y² P² / ((Y²+D²)(Y²+D²+P²)), positive over the whole automatic
+range. No temporal history is exposed, so changing a cannot leave a
+bright copy in a later frame. [range.py](range.py) compares earlier
+power, shoulder and clipping variants. [digital.py](digital.py)
+varies the midpoint of the smooth transfer. Reducing p from 1.259 to
+.5 lowered the forward 720p median from 137 to 121 with almost
+unchanged highlights, which made it less consistent with section 9.
+
+### Measured signal and remaining differences
+
+The following pilot comparison used one snapshot of the 3D scene, an
+early 68° horizontal projection, 144 frames at 60 Hz and eight native
+1280 × 720 samples at the end. Only display compression differed.
+Later artwork and the delivered 62.73° field will change the numbers.
+The rows from the supplied video are analogous features in a different
+aircraft, at different light levels.
+
+| Region | Before R′ G′ B′ | After R′ G′ B′ | Grumman source |
+| --- | --- | --- | --- |
+| Forward upper sky | 133 175 231 | 162 195 242 | 85 179 240 |
+| Forward coaming | 3 3 5 | 40 48 61 | 71 84 88 |
+| Downward flight instruments | 14 21 29 | 71 94 124 | 63 76 84 |
+| Downward sunlit group | 56 57 58 | 108 117 127 | 108 124 129 |
+| Downward footwell | 1 1 1 | 29 34 42 | 34 40 44 |
+
+Forward limited-range Y′ quantiles p1/5/50/95/99 changed from
+16/17/81/208/228 to 28/41/135/211/229. Looking down, they changed
+from 16/16/26/193/231 to 27/38/88/202/231. The sky has too much red
+relative to the sample. The shaded instruments have excess blue.
+The intervals alone cannot distinguish light, material, lens,
+automatic white balance, grading and codec.
+
+The three native landscape checks used fixed linear inputs from an
+earlier terrain and cloud snapshot, with [checks.py](checks.py).
+The mean absolute RGB error of matched regional means was unchanged
+at 11.54 codes for Olden and 29.28 for Tafjord. It fell from 34.70 to
+13.82 for Vatn. Actual temporally reconstructed display frames gave
+11.58, 29.32 and 13.84 respectively. In Vatn patch 13, 22 54 84
+became 34 85 128 against the supplied 32 93 141. Later terrain
+changes moved the strength considerably. Illumination errors remain
+visible even where the scene histogram indicates no need for shadow
+recovery. [invert.py](invert.py) also inverts the gain by bisection.
+
+### Why leave local sharpness alone?
+
+[GPUOpen's RCAS documentation](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-upscaler/)
+describes controlling overshoot with neighbourhood bounds. We tested
+a cheaper alternative that reused the four history neighbours and
+applied a bounded residual to luminance only. For each neighbour v,
+centre u and a small positive floor, compute
+
+```
+d = (u − v)/(u + v + floor)
+r = d (1 − d²)²
+q = r_left + r_right
+h = |r_left − r_right|
+peak = q − clamp(q, −h, h)
+```
+
+A similar vertical term gives a local extremum correction. Two simpler
+residuals produced halos reaching 9.9 and 7.3 codes on an ideal step.
+The bounded version raised the instrument group's RMS neighbouring
+luma difference from 9.9 to 11.7, along with temporal RMS variation
+from .50 to .69. Against a separately rendered 16-sample reference at
+480 × 270 and fixed .56 compression, **every** trajectory got worse.
+The production profile retains the global mapping alone.
+
+| Path | RMS error before → after local correction | RMS error change between frames before → after |
+| --- | --- | --- |
+| Static | 1.792 → 2.393 | .885 → 1.066 |
+| Ridge roll | 3.276 → 3.644 | 3.307 → 3.579 |
+| Flypast | 3.581 → 4.256 | 4.208 → 5.264 |
+| Cockpit | 3.459 → 3.867 | 3.747 → 4.186 |
+| Glitter | 4.855 → 5.297 | 6.558 → 7.150 |
+| Fast pan | 3.546 → 4.094 | 4.906 → 5.760 |
+
+### Cost and verification
+
+[controller.cpp](controller.cpp) compares integrating every overlapping
+bin against one cumulative sum with exact fractions at six boundaries.
+2048 samples of mass 1024 multiplied by a maximum bin index of 63 fit
+in 27 bits. In 2048 varied histograms, worst disagreement was below
+6 × 10⁻¹⁴ EV. On the 7840HS in 150 batch repeats, p50/95/99 time per
+histogram fell from 172.6/245.2/285.3 ns to 47.2/58.6/69.7 ns.
+
+Two batches of 72 views check the sparse GPU histogram against sorting
+every pixel. The oracle also solves the robust exposure fit separately.
+
+| Batch | Exposure RMS / max in EV | Compression RMS / max |
+| --- | --- | --- |
+| 640 × 360 | .02295 / .09148 | .00427 / .01341 |
+| 768 × 432 perturbed | .01589 / .08913 | .00529 / .03274 |
+
+The two Vulkan test runs on RTX 4060 Laptop and Radeon 780M each check
+45,188 synthetic RGB samples at strengths 0, .5, 2/3 and 1 against
+double-precision functions. The largest error including dither is
+.9983/255. CPU tests check response rate at 24–1000 Hz, manual replay,
+dark uniform input and a two-peak histogram.
+
+The new term needs one frame-wide float. The push block grew to
+128 bytes. All three empty fields fit within that block. The manual
+fallback gets the same parameter in lens.offset.w. No additional image,
+dispatch or memory dependency is needed. A private paired renderer at
+1920 × 1080 on RTX 4060 Laptop used 180 warmups and 720 sampled frames.
+Median resolve was .2209 and .2205 ms bracketing the fixed-strength
+control at .2189 ms. P95/p99 fluctuated from 1.645/2.318 and
+1.816/2.647 ms against 1.668/1.978 ms under heavy shared load.
+The meter cost roughly .0124 ms. End-to-end offscreen throughput in
+that evolving scene was about 282 and 286 FPS respectively. Attribution
+of the tail difference would require better isolation.
+
+```sh
+g++ -std=c++20 -O3 -march=native -Iengine -I.deps/usr/include \
+  research/optics/controller.cpp -o build/controller
+build/controller
+make -f Makefile -f research/optics/quality.mk build/optics-photometry build/optics-meter
+mkdir -p .cache/optics/frames
+for view in level panel eyelevel eyepanel olden vatn tafjord; do
+    base=.cache/optics/frames/$view-check
+    build/optics-photometry "$view" "$base" 144 1 > "$base.log"
+    python3 research/optics/checks.py "$base"
+    python3 research/optics/digital.py "$base"
+done
+build/optics-meter 640
+build/optics-meter 768 extra
+```
+
+Terrain in the checks derives from © Kartverket under CC BY 4.0.
+
+## 11. Does the pilot's white balance change in the turn?
+
+[Integral Fast Fourier Color Constancy](https://openaccess.thecvf.com/content/CVPR2025/papers/Wei_Integral_Fast_Fourier_Color_Constancy_CVPR_2025_paper.pdf)
+estimates a spatially varying illuminant in mixed light, using regional
+chromaticity histograms and smoothing. [Time-Aware Auto White Balance](https://openaccess.thecvf.com/content/ICCV2025/papers/Afifi_Time-Aware_Auto_White_Balance_in_Mobile_Photography_ICCV_2025_paper.pdf)
+combines contextual information with R/G and B/G histograms. In a
+simulation the sky and direct beam are available analytically. We
+can use them to bound how much difference an adaptive camera might make
+and test those bounds against the actual signal.
+
+[white.py](white.py) follows the panel as in section 9. Take the median
+of a 5 × 5 native sample footprint in each 4:2:0 chroma plane and an
+11 × 11 footprint in Y′, rejecting tracks where any component leaves
+the interior of 15 to 240 in full-range RGB. Compare medians of the
+last six frames with the first five. Invert our camera response as one
+possible proxy for linear ratios. The unknown shadow recovery factor
+scales all three components equally and therefore cancels in a ratio.
+
+| Start | Usable tracks | Inverse linear Δ log₂ R/G, B/G | In daylight sensor space |
+| --- | --- | --- | --- |
+| 72.400 s | 123 | +.082, −.065 | +.041, −.040 |
+| 72.900 s | 227 | +.106, −.051 | +.053, −.036 |
+| 73.233 s | 534 | +.020, −.004 | +.011, −.003 |
+
+All windows end at 73.967 s. In the 72.900 s set, interquartile
+sensor shifts were +.003 to +.112 and −.078 to +.021 stops. The
+effect was strongest at low initial luminance. This observation can
+also result from increasing luma at constant **encoded** chroma.
+[chroma_change.py](chroma_change.py) tests that simpler explanation
+by holding the first five frames' median R′−Y′, G′−Y′, B′−Y′ values
+constant for each track and using measured luma. The median change in
+each of Cb and Cr across tracks was zero, within rounding. The
+constant-chroma control gave 1.39 mean absolute code error over all
+frames and tracks, versus 2.91 for scaling chroma in direct proportion
+to luma. Median residual in both inferred sensor ratios was below
+.001 stop after subtracting the constant-chroma prediction per point.
+Video compression and the unknown camera pipeline both matter here.
+
+### Testing a physical bound on illuminant correction
+
+[white_balance.py](white_balance.py) takes S as diffuse irradiance and
+B as projected direct beam. Infer a visible fraction of direct light
+from metered gain g, assuming reflected light from the reference card.
+
+```
+t = clamp((G 250/(12.5 g) − Y(S))/Y(B), 0, 1)
+W = (S + t B)/Y(S + t B)
+H = (S + B)/Y(S + B)
+```
+
+A full relative correction scales RGB by H/W, preserving the daylight
+cast. On the integrated 62.73° camera this would change the panel's
+R/G and B/G gains by +.307 and −.547 stops. In daylight sensor space
+the change between forward and downward views would be +.130 and
+−.231, much larger than the turn in the clip. Applied to the sky at
+3° elevation, it changed an instrument group at 110 116 126 to
+144 110 97. Geometry and reflectance also affect g. A view of a black
+interior cannot by itself establish the colour of the illumination.
+
+### Testing contrast-dependent colourfulness
+
+[Mantiuk et al.](https://www.cst.cam.ac.uk/~rkm38/pdfs/mantiuk09cctm.pdf)
+report a relationship between contrast and colourfulness. We tested
+their luminance-preserving expression with the local derivative c from
+section 10 as the contrast estimate. Retain the fraction
+3.3892 c^.8552 / (1 + 2.3892 c^.8552) of the chromatic deviation from
+grey. [saturation.py](saturation.py) compares that operation before
+and after development, a rational approximation and a constant
+per-frame derivative. The before-development case moved a shaded
+flight group from 74 99 130 to 80 97 120. It also dulled the red knob
+from 219 68 67 to 200 88 87 while the sample in the real cockpit was
+253 63 71.
+
+With 2/3 compression, the 54 coloured chart patches from section 8
+gave mean a*b* error 10.3 dropping to 5.2 at full metered daylight.
+At 10% illumination the error rose from 6.1 to 12.9. Worse, 360
+saturated hues increasing in 1/16-stop increments revealed accumulated
+channel drops of up to 22.1 codes for the local derivative and 34.9
+after development, versus zero in the existing mapping. The constant
+variant lowered mean chart chroma at 10% illumination to 70.9% of the
+reference. We kept the daylight profile. White balance changes and
+extra contrast-dependent desaturation are both unsupported by this
+combination of measurements.
+
+```sh
+python3 research/optics/white.py
+python3 research/optics/chroma_change.py
+for view in eyelevel eyepanel eyesun eyelowsun eyeshade eyeleft olden vatn tafjord; do
+    base=.cache/optics/frames/$view-check
+    build/optics-photometry "$view" "$base" 144 1 > "$base.log"
+done
+set -- $(printf "%s\n" .cache/optics/frames/*-check.log | sed "s/\\.log$//")
+python3 research/optics/white_balance.py "$@"
+python3 research/optics/saturation.py "$@"
+```

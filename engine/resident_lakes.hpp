@@ -3,7 +3,9 @@
 #include "gpu.hpp"
 
 namespace fly {
-void uploadLakes(const Gpu &gpu, Image &image, std::vector<Lake> &lakes, const Terrain &field);
+struct ContactLakes;
+void uploadLakes(const Gpu &gpu, Image &image, std::vector<Lake> &lakes, const Terrain &field,
+                 ContactLakes *guard = nullptr);
 
 namespace resident {
 struct Blocks {

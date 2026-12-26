@@ -1,12 +1,12 @@
 """Measure unchanged output pixels of the complete engine, including Fresnel filtering."""
+import argparse
 from pathlib import Path
-import sys
 import numpy as np
 from PIL import Image
-from score import errors, vector
+from score import AREAS, PHOTOS, errors, vector
 
 
-def measure(prefix):
+def measure(prefix, compare_olden=False):
     def read(name):
         return np.asarray(Image.open(Path(str(prefix)+'-'+name+'.png')))[:, :, :3]
 
@@ -35,6 +35,17 @@ def measure(prefix):
               np.argwhere(differences)[:8].tolist())
     assert differences.max() <= 1, 'Unexpected contribution from below terrain'
     assert np.abs(poison.astype(int)-packed.astype(int)).max() <= 1, 'Culled region was read'
+    if compare_olden:
+        jpeg = next(Path('.codex-attachments').glob('**/' + PHOTOS['olden']))
+        photo = np.asarray(Image.open(jpeg))[:, :, :3].astype(float)
+        assert photo.shape == old.shape, 'This comparison needs native Olden frames'
+        fields = [('Field', 'olden', 323, 682, 55, 30), ('Pasture', 'olden', 296, 624, 34, 15)]
+        regions = [AREAS[i] for i in (1, 4, 5, 9)] + fields
+        print('Olden full-crop MAE against photo, RGB codes')
+        print('Region /', ' / '.join(v[0] for v in regions))
+        for mode in ('legacy', 'common', 'small', 'nearby'):
+            diff = np.abs(read(mode)-photo)
+            print(mode, vector([diff[y:y+h, x:x+w].mean() for _, _, x, y, w, h in regions], 3))
     if not water.any():
         return
     wet = water & np.any(clipped != target, axis=2)
@@ -48,5 +59,10 @@ def measure(prefix):
 
 
 if __name__ == '__main__':
-    for argument in sys.argv[1:]:
-        measure(Path(argument))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compare-olden', action='store_true',
+                        help='compare all native Olden apertures for an HAZE_SOURCE=1 run')
+    parser.add_argument('prefix', nargs='+', type=Path)
+    args = parser.parse_args()
+    for argument in args.prefix:
+        measure(argument, args.compare_olden)

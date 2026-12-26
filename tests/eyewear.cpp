@@ -6,6 +6,26 @@ using namespace fly;
 int main() {
     double largest = 0;
     for (double aspect : {.5625, .75, 1., 16. / 9., 2.4}) {
+        double v = eyewear::setZoom(1., -999., aspect);
+        auto ratio = [&]() { return eyewear::focalRatio(v, aspect); };
+        if (std::abs(2. * std::atan(ratio()) - eyewear::wide) > 1.e-12) {
+            throw std::runtime_error("Wrong wide lens stop");
+        }
+        for (int i = 1; i <= 180; ++i) {
+            double old = ratio();
+            v = eyewear::setZoom(old, .25, aspect);
+            if (ratio() > old + 1.e-12) {
+                throw std::runtime_error("Reversed zoom");
+            }
+            if (ratio() < std::tan(.5 * eyewear::horizontal) &&
+                std::abs(eyewear::lookGain(ratio()) / ratio() -
+                         1. / std::tan(.5 * eyewear::horizontal)) > 1.e-12) {
+                throw std::runtime_error("Telephoto sensitivity changed");
+            }
+        }
+        if (std::abs(2. * std::atan(ratio()) - eyewear::narrow) > 1.e-12) {
+            throw std::runtime_error("Wrong long lens stop");
+        }
         for (int n = -180; n <= 180; n += 3) {
             AirView plane{};
             plane.centre = {180000.112, -92003.14, 4700.9};

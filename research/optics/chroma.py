@@ -15,6 +15,16 @@ toe = .0335
 modes = ['per','ends','gpr','secant','secant-flat','secant-clip','blend80','top80']
 
 
+def gain(y, strength):
+    return (1 + (18/np.pi)/((np.maximum(y,0)/grey)**2+1./512**2))**(.5*strength)
+
+
+def adaptive(rgb, strength):
+    if strength:
+        rgb = rgb*gain(rgb@weights,strength)[...,None]
+    return transform(rgb,'top80')
+
+
 def transform(rgb, mode):
     if mode in ('per','old','ends','slope'):
         return resolve(rgb, toe, mode)

@@ -33,18 +33,6 @@ void Builder::wings() {
     size_t start = vertices.size();
     for (double side : {-1., 1.}) {
         mainPanel(*this, side);
-        // Fillet the trailing root into the narrowing fuselage.
-        patch(
-            wing, 36, 16,
-            [&](double u, double v) {
-                double x = .375 + .8 * v;
-                auto section = wingSection(x);
-                section.trailing -= 1.4 * std::pow(1. - v, 2.4);
-                section.leading -= .42 * (1. - v);
-                section.thickness += .021 * (1. - v);
-                return section.point(side * x, u);
-            },
-            side > 0);
     }
     for (size_t i = start; i < vertices.size(); i++) {
         auto &v = vertices[i];

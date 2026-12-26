@@ -144,47 +144,54 @@ int main() try {
         signal[4 * i + 2] = _Float16(rgb.z);
         signal[4 * i + 3] = _Float16(10);
     }
-    auto shown = resolve();
-    double error = 0;
-    for (int i = 0; i < w * h; ++i) {
-        V3 x{signal[4 * i], signal[4 * i + 1], signal[4 * i + 2]};
-        double sensor[] = {dot(x, {.6787649647, .1722751552, .1489598801}),
-                           dot(x, {.1381599687, .6914825815, .1703574498}),
-                           dot(x, {.0617154255, .2329016026, .7053829719})};
-        auto [lo, hi] = std::minmax_element(sensor, sensor + 3);
-        auto evaluate = [](double z) {
-            double q = std::max(0., z);
-            double f = q * (q + .0335);
-            return f / (f + .0335 + .18 / .82);
-        };
-        auto interp = [&](double value) {
-            if (*hi - *lo < 1e-10) {
-                return evaluate(value);
+    for (float strength : {0.f, .5f, 2.f / 3.f, 1.f}) {
+        optics.sampling.data.sensor.x = strength;
+        auto shown = resolve();
+        double error = 0;
+        for (int i = 0; i < w * h; ++i) {
+            V3 x{signal[4 * i], signal[4 * i + 1], signal[4 * i + 2]};
+            double y0 = std::max(0., dot(x, {.2126, .7152, .0722})) / (.18 / .82);
+            x = x * std::pow(1. + (18. / pi) / (y0 * y0 + 1. / (512. * 512.)), .5 * strength);
+            double sensor[] = {dot(x, {.6787649647, .1722751552, .1489598801}),
+                               dot(x, {.1381599687, .6914825815, .1703574498}),
+                               dot(x, {.0617154255, .2329016026, .7053829719})};
+            auto [lo, hi] = std::minmax_element(sensor, sensor + 3);
+            auto evaluate = [](double z) {
+                double q = std::max(0., z);
+                double f = q * (q + .0335);
+                return f / (f + .0335 + .18 / .82);
+            };
+            auto interp = [&](double value) {
+                if (*hi - *lo < 1e-10) {
+                    return evaluate(value);
+                }
+                double weight = (value - *lo) / (*hi - *lo);
+                double secant = std::lerp(evaluate(*lo), evaluate(*hi), weight);
+                if (*hi <= 0.) {
+                    return 0.;
+                }
+                double ratio = evaluate(*hi) / *hi;
+                double slope = (evaluate(*hi) - evaluate(*lo)) / (*hi - *lo);
+                return slope > ratio ? std::lerp(secant, value * ratio, .8) : secant;
+            };
+            double out[] = {interp(x.x), interp(x.y), interp(x.z)};
+            auto [min, max] = std::minmax_element(out, out + 3);
+            double foot = std::min(0., *min);
+            double peak = std::max(1., *max);
+            for (int k = 0; k < 3; ++k) {
+                double y = (out[k] - foot) / (peak - foot);
+                double code =
+                    255 * (y < .0031308 ? 12.92 * y : 1.055 * std::pow(y, 1. / 2.4) - .055);
+                double diff = std::abs(shown[i * 4 + k] - code);
+                error = std::max(error, diff);
             }
-            double weight = (value - *lo) / (*hi - *lo);
-            double secant = std::lerp(evaluate(*lo), evaluate(*hi), weight);
-            if (*hi <= 0.) {
-                return 0.;
-            }
-            double ratio = evaluate(*hi) / *hi;
-            double slope = (evaluate(*hi) - evaluate(*lo)) / (*hi - *lo);
-            return slope > ratio ? std::lerp(secant, value * ratio, .8) : secant;
-        };
-        double out[] = {interp(x.x), interp(x.y), interp(x.z)};
-        auto [min, max] = std::minmax_element(out, out + 3);
-        double foot = std::min(0., *min);
-        double peak = std::max(1., *max);
-        for (int k = 0; k < 3; ++k) {
-            double y = (out[k] - foot) / (peak - foot);
-            double code = 255 * (y < .0031308 ? 12.92 * y : 1.055 * std::pow(y, 1. / 2.4) - .055);
-            double diff = std::abs(shown[i * 4 + k] - code);
-            error = std::max(error, diff);
         }
-    }
-    printf("Camera response, %d RGB samples over 28 stops, max dithered error %.4f/255\n", w * h,
-           error);
-    if (error > 1.01) {
-        return 10;
+        printf(
+            "Camera response at %.5f, %d RGB samples over 28 stops, max dithered error %.4f/255\n",
+            double(strength), w * h, error);
+        if (error > 1.01) {
+            return 10;
+        }
     }
     // Uniform targets exactly three stops apart from the grey corresponding
     // to the horizontal irradiance. Read through both independent frame slots.
@@ -192,19 +199,33 @@ int main() try {
     source.sun.z = 1;
     source.direct = pack({.3125, .3125, .3125});
     Sensor camera{.automatic = true};
-    auto expose = [&](unsigned index, float value) {
+    auto expose = [&](unsigned index, float value, bool still = false, bool mixed = false) {
         auto slot = index % framesInFlight;
-        double time = index / 60.;
+        double time = still ? 0. : index / 60.;
         optics.sampling.advance(size, {}, {}, {}, time);
         optics.expose(slot, source, camera, time);
         if (source.lens.offset.z != float(optics.exposure.shutter) ||
-            source.ambient.w != optics.sampling.data.filter.w) {
+            source.ambient.w != optics.sampling.data.filter.w ||
+            source.lens.offset.w != optics.sampling.data.sensor.x ||
+            source.lens.offset.w != optics.exposure.compression) {
             return -1.;
         }
         auto cmd = gpu.begin();
         hdr.transition(cmd, copyTo);
-        VkClearColorValue light{{value, value, value, 40}};
-        vkCmdClearColorImage(cmd, hdr.handle, copyTo.layout, &light, 1, &hdr.range);
+        if (mixed) {
+            for (int i = 0; i < w * h; ++i) {
+                _Float16 light = _Float16(i % w < w / 2 ? value : .125f);
+                signal[4 * i] = signal[4 * i + 1] = signal[4 * i + 2] = light;
+                signal[4 * i + 3] = _Float16(40);
+            }
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {w, h, 1};
+            vkCmdCopyBufferToImage(cmd, input.handle, hdr.handle, copyTo.layout, 1, &region);
+        } else {
+            VkClearColorValue light{{value, value, value, 40}};
+            vkCmdClearColorImage(cmd, hdr.handle, copyTo.layout, &light, 1, &hdr.range);
+        }
         hdr.transition(cmd, sampled);
         if (!optics.measure(cmd, slot)) {
             return -1.;
@@ -240,6 +261,45 @@ int main() try {
         return 9;
     }
     printf("Asynchronous metering, shadow +%.5f, bright %.5f EV, reset matches\n", lift, trim);
+    // The recorder holds world time fixed while it fills temporal history.
+    // Settle once on the first completed photograph, then hold the result
+    // even if later samples differ. Locked replay must ignore the request.
+    optics.reset();
+    Exposure primed;
+    for (unsigned i = 0; i < 12; ++i) {
+        if (i == framesInFlight) {
+            optics.prime();
+        }
+        double g = expose(i, 1.f / 16384, true, i == 0);
+        if (i == framesInFlight) {
+            primed = optics.exposure;
+        }
+        if (i < framesInFlight
+                ? g != gain
+                : g != primed.gain || optics.exposure.compression != primed.compression) {
+            return 13;
+        }
+    }
+    // The bright half is eight times grey, with the highlight ceiling
+    // at 0.8 / (12.5 / 120) = 7.68 times grey.
+    if (std::abs(primed.gain / gain - .96) > 1e-6 || primed.compression < .54f ||
+        primed.compression > .55f) {
+        return 14;
+    }
+    optics.prime();
+    source.ambient.w = 12;
+    optics.expose(0, source, {.shutter = .002, .compression = .25f}, 0.);
+    if (optics.exposure.gain != 12 || optics.exposure.shutter != .002 ||
+        optics.exposure.compression != .25f) {
+        return 15;
+    }
+    for (unsigned i = 0; i < 2 * framesInFlight; ++i) {
+        if (expose(i, 1.f / 16384, true, true) != gain || optics.exposure.compression != 0) {
+            return 16;
+        }
+    }
+    printf("Offline warm-up at fixed time, gain %.4f, compression %.5f, replay unchanged\n",
+           primed.gain, double(primed.compression));
     printf("Temporal resolve, %d partial edge pixels over 8 phases and %d/255 worst trail outside "
            "a moving silhouette\n",
            partial, trail);

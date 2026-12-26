@@ -11,7 +11,7 @@ from spectrum import (AZ, ELEV, HS, SUN, EXTERNAL, OLDEN, N, coefficients,
                       inputs, stats)
 
 class Columns:
-    def __init__(self):
+    def __init__(self, exponent=.75):
         self.nm, self.W, bins, ozone = inputs()
         self.coeff = coefficients(self.nm,bins,ozone,1.,1.2,1.)
         r,m,o = self.coeff
@@ -23,8 +23,13 @@ class Columns:
         # Terms for the direct beam and paths containing one or more
         # molecular or particle scattering events. The spectral powers are
         # normalized on each path to bound the influence of rare bright rays.
-        F = np.vstack([term*trans for term in (1, r, m, r*r, r*m)])
-        F /= np.linalg.norm(F@self.W,axis=1)[:,None]
+        terms = np.stack((np.ones_like(r),r,m,r*r,r*m))
+        terms /= np.linalg.norm(terms@self.W,axis=1)[:,None]
+        F = np.vstack([term*trans for term in terms])
+        # A geometric compromise between relative squared error (power 2)
+        # and a photon noise weight (power 1). The exponent is squared by
+        # least squares. The original, purely relative metric uses 1 here.
+        F /= np.linalg.norm(F@self.W,axis=1)[:,None]**exponent
         self.G = F.T@F
         self.T = self.G@self.W
         self.base = np.sum(self.T*self.W)
@@ -99,7 +104,7 @@ def compare(root,c,title,idx,M):
 
 def main():
     root=Path(sys.argv[1])
-    c=Columns()
+    c=Columns(1. if "--relative" in sys.argv else .75)
     for count,fixed in ((3,(680,550,440)),(4,(680,550,440)),(3,()),(4,()),(5,()),(6,())):
         idx,M = c.optimize(count,fixed)
         compare(root,c,"optimized",idx,M)

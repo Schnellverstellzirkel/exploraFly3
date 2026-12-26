@@ -1,10 +1,49 @@
 // Occupancy proof by construction, plus boundary checks at production atlas
-// sizes. Existing range tests can fail near an exact half-cell translation.
+// sizes. The old floating range test could fail at half-cell translations.
 #include "shadow.hpp"
+#include <array>
+#include <bitset>
 #include <cstdio>
 using namespace fly;
 
+namespace {
+// A numeric maximum can hide a missing contributor. Carry sets of source
+// lanes instead to check every possible exclusive prefix and the block carry.
+bool prefixSources() {
+    using Sources = std::bitset<128>;
+    std::array<Sources, 128> prefixes{};
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+        prefixes[i].set(i);
+    }
+    for (size_t step = 1; step < 64; step *= 4) {
+        auto prior = prefixes;
+        for (size_t i = 0; i < prefixes.size(); ++i) {
+            for (size_t offset = step; offset <= 3 * step && offset <= i; offset += step) {
+                prefixes[i] |= prior[i - offset];
+            }
+        }
+    }
+    Sources expected;
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+        auto exclusive = i ? prefixes[i - 1] : Sources{};
+        if (i > 64) {
+            exclusive |= prefixes[i - 65];
+        }
+        if (exclusive != expected) {
+            return false;
+        }
+        expected.set(i);
+    }
+    return (prefixes[63] | prefixes[127]) == expected;
+}
+} // namespace
+
 int main() {
+    if (!prefixSources()) {
+        std::fputs("Incorrect radix-4 prefix or carry\n", stderr);
+        return 1;
+    }
+    std::puts("Radix-4 source sets verified for 128 lanes and block carry");
     int holes = 0, overlaps = 0, failures = 0;
     for (int rows : {4096, 8192, 12288, 16384}) {
         for (int cols : {4096, 8192, 12288, 16384}) {

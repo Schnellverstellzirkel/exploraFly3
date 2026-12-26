@@ -20,7 +20,8 @@ mv "$north.part" "$north"
 "$bin/bank-terrain" "$south" "$north" "$dir/prior.f32"
 "$bin/survey-relief" "$dir/prior.f32" "$data/ndh"{00,10,01,11}.tif "$dir/relief.f32"
 "$bin/coast" "$dir/relief.f32" "$dir/taf.r16" 2.5
-"$bin/compress" "$dir/taf.r16" "$dest/tafjord.efh.part"
+python3 research/hydroedge/contact.py "$dir/taf.r16" "$dir/taf-bank.r16" --shelf -2.5
+"$bin/compress" "$dir/taf-bank.r16" "$dest/tafjord.efh.part"
 "$bin/bank-cover" "$data" "$dest/tafjord.efh.part" "$dest/tafjord.veg.part"
 for ext in efh veg; do
     mv "$dest/tafjord.$ext.part" "$dest/tafjord.$ext"

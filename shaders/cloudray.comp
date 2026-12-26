@@ -6,8 +6,9 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=1) uniform sampler3D field;
 #define CLOUD_SOURCE_BINDING 2
-#include "cloudtrace.glsl"
 layout(binding=3) uniform sampler3D eddies;
+#include "clouddetail.glsl"
+#include "cloudtrace.glsl"
 layout(binding=4,rgba16f) uniform writeonly image2D visible;
 layout(binding=5,rgba16f) uniform writeonly image2D reflected;
 
@@ -20,7 +21,9 @@ void main(){
     vec3 ray=bounce?viewRay(mirrorLens,ndc):viewRay(lens,ndc);
     float h=bounce?2.*options.z-grid.eye.z:grid.eye.z;
     vec2 stride=bounce?vec2(48.,.16):vec2(24.,.06);
-    vec4 q=cloudTrace(field,ray,h,65000.,stride);
+    float angle=bounce?2.*mirrorLens.up.w*dot(ray,mirrorLens.forward.xyz)
+                      :2.*lens.up.w*dot(ray,lens.forward.xyz);
+    vec4 q=cloudTrace(field,ray,h,65000.,stride,vec2(0.),angle/float(dims.y));
     if(bounce)imageStore(reflected,at,q);
     else imageStore(visible,at,q);
 }

@@ -7,6 +7,7 @@
 #include "cockpit.hpp"
 #endif
 #include "framing.hpp"
+#include "eyewear.hpp"
 #include "triangles.hpp"
 
 #include <algorithm>
@@ -74,13 +75,31 @@ const char *name(int id) {
 int main(int argc, char **argv) {
     using namespace fly;
     using namespace fly::wyvern;
-    // Keep the historical comparison camera and glasses trial reproducible
-    // if the runtime pilot view changes.
+    // The historical comparison eye stays fixed. The glasses and panned
+    // views use the same head pivot and entrance pupil as the runtime.
     bool glasses = argc == 2 && std::string_view(argv[1]) == "--glasses";
-    if (argc != 1 && !glasses) {
+    bool aim = argc == 2 && std::string_view(argv[1]) == "--aim";
+    if (argc != 1 && !glasses && !aim) {
         return EXIT_FAILURE;
     }
-    const V3 from = glasses ? V3{-.069, -.149, 1.539} : V3{0, -.17, 1.52};
+    auto viewpoint = [&](V3 centre) {
+        const double vertical = eyewear::field(16. / 9.);
+        auto camera = eyewear::view({}, vertical);
+        if (!aim) {
+            return glasses ? camera.eye - Point{} : V3{0, -.17, 1.52};
+        }
+        // Rotating the head shifts the entrance pupil. Iterate azimuth and
+        // elevation until this centre is on the physical view's optical axis.
+        for (int i = 0; i < 15; ++i) {
+            V3 q = centre - (camera.eye - Point{});
+            double pan = std::atan2(q.x, q.y);
+            double tilt = std::atan2(q.z, std::hypot(q.x, q.y)) - mount(Mount::cockpit).pitch;
+            camera = eyewear::view({}, vertical, pan, tilt);
+        }
+        V3 from = camera.eye - Point{};
+        assert(norm2(unit(centre - from) - camera.axes.forward) < 1e-14);
+        return from;
+    };
     Builder builder;
 #ifndef PANEL_ONLY
     framing(builder);
@@ -120,6 +139,7 @@ int main(int argc, char **argv) {
         if (!(fly::length(r) > .005 && fly::length(r) < .1 && std::abs(dot(n, r)) < 1e-6)) {
             return EXIT_FAILURE;
         }
+        V3 from = viewpoint(c);
         auto visible = [&](double f) {
             int free = 0;
             constexpr int samples = 32;
@@ -167,6 +187,7 @@ int main(int argc, char **argv) {
         if (norm2(p + r + u - labels.vertices[i + 3].point.xyz()) > 1e-12) {
             return EXIT_FAILURE;
         }
+        V3 from = viewpoint(p + (r + u) * .5);
         int occluded = 0, finish = -1;
         for (int x = 0; x < 3; ++x) {
             for (int y = 0; y < 5; ++y) {
@@ -186,7 +207,10 @@ int main(int argc, char **argv) {
         i += 4;
     }
     std::fprintf(stderr, "%s eye: %d windows, %d/%d legend probes obstructed\n",
-                 glasses ? "Glasses" : "Central", count, hidden, 15 * glyphs);
+                 aim       ? "Panned"
+                 : glasses ? "Glasses"
+                           : "Central",
+                 count, hidden, 15 * glyphs);
     clear &= glyphs > 0 && !hidden;
 #endif
     return count == 24 && clear ? EXIT_SUCCESS : EXIT_FAILURE;

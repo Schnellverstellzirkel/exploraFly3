@@ -1,7 +1,8 @@
 // Geometric context in the fin camera. Offline diagnostics only.
 #include "trial.hpp"
-#include "mount.hpp"
-#include "optics.hpp"
+#include "rig.hpp"
+#include "terrain-ray.hpp"
+#include "air.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -13,6 +14,9 @@ namespace {
 // Terrain relative to the tangent plane at the eye (shaders/grid.glsl).
 // Over 15 km the quadratic approximation differs by under 0.03 mm.
 double distance(const Terrain &f, Point origin, V3 ray, double step) {
+    if (!step) {
+        return survey::intersect(f, origin, ray);
+    }
     double curvature = (ray.x * ray.x + ray.y * ray.y) / (2. * 6371000.);
     auto blocked = [&](double d) {
         Point q = origin + ray * d;
@@ -43,12 +47,13 @@ struct Context {
     std::vector<double> motion;
     int near{}, land{}, water{}, lit{};
 
-    void view(const Terrain &field, const Airframe &a, V3 sun, double step, Mount id) {
+    void view(const Terrain &field, const Airframe &a, V3 sun, double step, Mount id,
+              const RigStabilizer &rig) {
         AirView craft;
         craft.centre = a.location;
         craft.axes = a.pose.axes();
         constexpr double aspect = 16. / 9;
-        auto camera = mount(id).camera(craft, actionFov(aspect));
+        auto camera = observe(craft, id, rig, aspect);
         auto lens = camera.lens(aspect);
         // Keep the upper two thirds, largely free of the wings in fin view.
         for (int j = 0; j < 12; ++j) {
@@ -72,22 +77,36 @@ struct Context {
         }
     }
 
-    void print() {
+    void print(const Route &r) {
         std::sort(motion.begin(), motion.end());
         auto pct = [&](int n) { return 100. * n / motion.size(); };
-        std::printf(" land %.1f%% · sea %.1f%% · near %.1f%% · unshaded %.1f%% · %.2f°/s\n",
+        std::printf(" land %.1f%% · sea %.1f%% · near %.1f%% · unshaded %.1f%% · %.2f°/s",
                     pct(land), pct(water), pct(near), 100. * lit / std::max(1, land + water),
                     motion[motion.size() * 9 / 10]);
+        // Geometric cloud base and approximate green transmission at the
+        // start. Include the same near-ground aerosol as shaders/mist.comp.
+        constexpr double range = 5.; // km
+        double h = r.offset.z * .001, drop = range * range / (2 * air::radius);
+        double loss = air::extinction(h).y + .011 * std::exp(-h / .38);
+        if (r.cover > 0) {
+            double angle = std::atan2(r.base * .001 - h - drop, range);
+            std::printf(" · base %.1f°", deg(angle));
+        } else {
+            std::printf(" · clear");
+        }
+        std::printf(" · transmission %.3f\n", std::exp(-range * loss));
     }
 };
 } // namespace
 
 int main(int argc, char **argv) try {
-    double step = 10.;
+    double step = 0.;
     Mount mountId = Mount::fin;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
-        if (arg == "--fine") {
+        if (arg == "--coarse") {
+            step = 10.;
+        } else if (arg == "--fine") {
             step = 2.5;
         } else if (arg == "--port") {
             mountId = Mount::port;
@@ -96,7 +115,7 @@ int main(int argc, char **argv) try {
         } else if (arg == "--cockpit") {
             mountId = Mount::cockpit;
         } else {
-            throw std::invalid_argument("Try --fine, --port, --starboard or --cockpit");
+            throw std::invalid_argument("Try --fine, --coarse, --port, --starboard or --cockpit");
         }
     }
     for (unsigned id = 0; id < filenames.size(); ++id) {
@@ -114,15 +133,17 @@ int main(int argc, char **argv) try {
                 continue;
             }
             Flight f(field, r);
+            RigStabilizer rig(f.a.rates);
             Context c;
             for (int i = 0; i <= 6; ++i) {
                 while (f.tick < i * 10 * Timeline::hz) {
                     f.step();
+                    rig.advance(f.a.rates);
                 }
-                c.view(field, f.a, r.sun(), step, mountId);
+                c.view(field, f.a, r.sun(), step, mountId, rig);
             }
             std::printf("%-20.*s", int(r.name.size()), r.name.data());
-            c.print();
+            c.print(r);
         }
     }
 } catch (const std::exception &e) {

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Metric relief from the side of a Utah 3DEP LiDAR outcrop. See research/regions."""
+from pathlib import Path
+import sys
+import laspy
+import numpy as np
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+
+def returns(files):
+    # Web Mercator metres in the source EPT. Outcrop extends north/south,
+    # faces west. Correct horizontal length using ellipsoidal point scales.
+    points = []
+    for path in files:
+        tile = laspy.read(path, laz_backend=laspy.LazBackend.Lazrs)
+        east = (tile.x + 12255498.288810145) / 1.273080377
+        north = (tile.y - 4625719.082636682) / 1.278360677
+        up = tile.z - 1686.
+        q = ((np.asarray(tile.classification) <= 2) & (east > 5.) & (east < 65.)
+             & (np.abs(north) < 156.) & (up >= -52.) & (up < 52.))
+        points.append(np.column_stack([north[q], up[q], -east[q]]))
+    p = np.concatenate(points)
+    _, ids = cKDTree(p[:, :2]).query(p[:, :2], 17)
+    neighbours = p[ids, 2]
+    centre = np.median(neighbours, axis=1)
+    mad = np.median(np.abs(neighbours-centre[:, None]), axis=1)
+    usable = np.abs(p[:, 2]-centre) < 4.*mad+.4
+    print(f"Wall · {len(p)} returns, {usable.sum()} inliers")
+    return p[usable]
+
+
+def estimate(tree, points, query):
+    # A local plane avoids a bias towards the centre of asymmetric samples.
+    # Increase the ridge penalty and bandwidth progressively through holes.
+    d, ids = tree.query(query, 32)
+    sparse = np.clip((d[:, 0]-.6)/1.4, 0., 1.)
+    sigma = np.maximum(.25, (.3+.2*sparse)*d[:, 15])
+    ridge = (.12+.28*sparse)**2
+    raw = np.exp(-.5*(d*d-d[:, :1]**2)/sigma[:, None]**2)
+    w = raw/raw.sum(axis=1)[:, None]
+    x, y, z = (points[ids, k] for k in range(3))
+    xc, yc, zc = ((w*col).sum(axis=1) for col in (x, y, z))
+    x -= xc[:, None]
+    y -= yc[:, None]
+    z -= zc[:, None]
+    xx = (w*x*x).sum(axis=1)+ridge
+    yy = (w*y*y).sum(axis=1)+ridge
+    xy = (w*x*y).sum(axis=1)
+    xz = (w*x*z).sum(axis=1)
+    yz = (w*y*z).sum(axis=1)
+    det = xx*yy-xy*xy
+    a = (yy*xz-xy*yz)/det
+    b = (xx*yz-xy*xz)/det
+    pred = zc+a*(query[:, 0]-xc)+b*(query[:, 1]-yc)
+    return pred, d[:, 0], points[ids[:, 0], 2]
+
+
+def check(points):
+    for method, train in [
+        ("interleaved", np.arange(len(points)) % 5 != 0),
+        ("4 m blocks", (np.floor(points[:, 0]/4.)+3*np.floor(points[:, 1]/4.)) % 5 != 0)
+    ]:
+        data, test = points[train], points[~train]
+        pred, _, nearest = estimate(cKDTree(data[:, :2]), data, test[:, :2])
+        rms = lambda y: np.sqrt(np.mean((test[:, 2]-y)**2))
+        print(f"{method} · {len(test)} held out · nearest {rms(nearest):.4f} m · plane {rms(pred):.4f} m")
+        if rms(pred) >= rms(nearest):
+            raise ValueError("Outcrop reconstruction failed")
+
+
+def wall(points):
+    tree = cKDTree(points[:, :2])
+    # Work in the wall tangent plane with uniform physical spacing.
+    y, x = np.mgrid[-52.:52.:.5, -156.:156.:.5]
+    query = np.column_stack([x.ravel(), y.ravel()])
+    z, distance = [np.zeros(len(query)) for _ in range(2)]
+    for start in range(0, len(query), 8192):
+        section = slice(start, start+8192)
+        z[section], distance[section], _ = estimate(tree, points, query[section])
+    z = z.reshape(y.shape)
+    distance = distance.reshape(y.shape)
+    print(f"Wall · median and p95 support distance {np.quantile(distance, [.5, .95])} m")
+    w = 1./(1.+(distance/1.5)**2)
+
+    def smooth(sigma):
+        return ndimage.gaussian_filter(z*w, sigma)/np.maximum(.001, ndimage.gaussian_filter(w, sigma))
+
+    # Remove the wall curvature already resolved by the 10 m terrain grid.
+    # The high frequencies retreat to the supported areas of the scan.
+    coarse = smooth(14.)
+    medium = smooth(3.)
+    fine = ndimage.gaussian_filter(z, .8)
+    detail = medium-coarse+(fine-medium)/(1.+(distance/2.)**2)
+    aspect = np.arange(512)/512.
+    x = aspect*256.-128.
+    y = aspect*80.-40.
+    out = np.zeros((512, 512))
+
+    def overlap(u, size, pad):
+        t = np.clip((u-size*.5+pad)/(2.*pad), 0., 1.)
+        w = t*t*(3.-2.*t)
+        return [(u, 1.-w), (u-size, w)]
+
+    # Stitch a full 256 x 80 m periodic span. Reconstruct the heights first,
+    # then take derivatives on the torus to preserve continuity at the seam.
+    for u, a in overlap(x+24., 256., 24.):
+        for v, b in overlap(y+10., 80., 10.):
+            p, q = np.meshgrid((u+156.)*2., (v+52.)*2.)
+            out += a[None, :]*b[:, None]*ndimage.map_coordinates(detail, [q, p], order=3)
+    print(f"Periodic wall · RMS height {np.std(out):.4f} m")
+    return out
+
+
+def caps(path):
+    # Find relatively flat ledges above an abrupt drop, then regress their
+    # heights across the face. Keep this absolute coordinate separate from
+    # the material UV, so sediment contacts cannot move as LOD changes.
+    h = np.fromfile(path, "<u2").reshape(4096, 4096).astype("float32")/16.-128.
+    slope = np.hypot(*np.gradient(h, 10.))
+    ledge = ((h > 35.) & (slope < .60) & (h-ndimage.minimum_filter(h, 9) > 26.)
+             & (ndimage.maximum_filter(h, 5)-h < 9.))
+    def average(values):
+        blocks = values.reshape(512, 8, 512, 8).sum(axis=(1, 3), dtype="float64")
+        return ndimage.gaussian_filter(blocks, .8)
+
+    weight = average(ledge)
+    top = average(ledge*h)/np.maximum(weight, .001)
+    print(f"Cap · {ledge.sum()} measured ledge samples")
+    return np.rint(np.clip(top/4., 0., 255.)).astype("uint8")
+
+
+if __name__ == "__main__":
+    path = Path(sys.argv[1])
+    inputs = [path/line.split()[1] for line in Path("research/regions/lidar.sha256").read_text().splitlines()]
+    data = returns(inputs)
+    check(data)
+    wall(data).astype("<f4").tofile(sys.argv[2])
+    caps(sys.argv[3]).tofile(sys.argv[4])

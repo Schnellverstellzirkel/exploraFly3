@@ -1,6 +1,6 @@
 # Boreal canopy radiance and shade
 
-[The production shader](../../shaders/botanics.glsl) estimates summer foliage radiance in linear sRGB at three scales. It treats an unresolved stand as a continuous reflecting surface, an isolated crown as a porous volume, and a visible branch cluster as a volume with a known clear path to the eye. A separate transmission function estimates light reaching a forest floor. All calculations run inline. There are no new production GPU resources, CPU jobs, lookups or per-frame allocations. The plots and measurements below are offline calibration and checks.
+[The production shader](../../shaders/botanics.glsl) estimates summer foliage radiance in linear sRGB across viewing scales. It treats an unresolved stand as a continuous reflecting surface, an isolated crown as a porous volume, and a visible branch cluster as a volume with a known clear path to the eye. A separate transmission function estimates light reaching a forest floor. All calculations run inline. There are no new production GPU resources, CPU jobs, lookups or per-frame allocations. The plots and measurements below are offline calibration and checks.
 
 ## Lighting contract
 
@@ -17,7 +17,8 @@ Here `direct.rgb` is irradiance normal to the sun, `lit` is independent sun visi
 |---|---|
 | `botanicsForest(n,V,L,mixPB)` | Stand including its average gaps and background. The sky integral uses the local upper hemisphere. |
 | `botanicsCrown(outward,V,L,species,skyVisibility,beamVisibility)` | A single crown or clump. `outward` is the normalized outward or bent surface direction. Supply independent external visibility factors in [0,1]. Sky uses the world upper hemisphere. |
-| `botanicsBranch(outward,V,L,species,b.sky,branchSun(b,L))` | Foliage on the [branch meshes](../branches/README.md). Use world-space normal and sun for the BRDF. Evaluate `branchSun` with both vectors in the same frame. The final two arguments describe occlusion from other branches of this tree only. Apply terrain and cloud shadows separately. Use the same lighting expression as for the stand and multiply by the branch atlas tint. |
+| `botanicsShell(q,V,L,species)` | A whole ellipsoidal crown replacing the explicit branch mesh. `q` is the first hit on its unit sphere in scaled coordinates. Keep `V` and `L` in world space. Apply coverage, terrain, cloud and neighbouring tree occlusion separately. |
+| `botanicsBranch(outward,V,L,species,b.sky,beamAccess,b.slope)` | Foliage on the [branch meshes](../branches/README.md). After yawing the normal, evaluate `beamAccess = branchSun(b,branchRay(L,species,radius,height))`. Keep the unmodified world sun direction for scattering. The final three arguments describe occlusion from other branches of this tree only. The six-argument overload assumes zero gradient. Apply terrain, cloud and neighbouring tree occlusion separately. Use the same lighting expression as for the stand and multiply by the branch atlas tint. |
 | `botanicsShade(L.z,effectiveLai,mixPB)` | Optional RGB **multipliers** on already lit beam and sky components of separate understorey geometry. The argument is effective plant area per horizontal ground area after clumping. Zero means no canopy. Skip this term where the stand or resolved tree shadows already account for the canopy. |
 
 Use the branch path at vertices when interpolating radiance. Bark has its own reflectance. The normal of a two-sided card may be on the exit side of the crown proxy. Reflecting the normal across the plane perpendicular to `V` reconstructs the entry side of the same chord without changing the branch silhouette.
@@ -84,7 +85,55 @@ beam = P(c) ∫ exp(-.825 [s+t-H min(s,t)]) ds / ∫ exp(-.825 s) ds
 
 The two-node rule is fitted against 64-node Gauss–Legendre integration on 32,768 random geometries. On 32,768 fresh geometries its attenuation RMS error is .003106, maximum .01263. Ordinary two-point Gauss gives .009528 and .03442. The escaping fraction per intercepted photon ranges from .0444 to .1427 across the nine channels after integrating the disk and all outgoing directions. Crown sky uses 1,536 orientation samples with 18×48 sky directions and 12 chord nodes. Its nine basis terms are `(1,v,v²)` multiplied by each of `1,n.z,V.z`. There is no extra Lambert cosine on the spherical volume.
 
-For explicit branches the vertex data estimate *unconditional* access to the sun. A visible hit already has a clear path to the eye. Model the correlation of the two binary visibility events as `H W`, giving conditional visibility `q + (1-q) H W` for unconditional access `q`. It reaches one for coincident directions. This correction applies only to within-tree direct occlusion. Sky access remains the baked low-frequency mean. The finite sun disk, individual leaf glints and multi-bounce transport between resolved trees are omitted.
+### Joint visibility on explicit branches
+
+The vertex data estimate *unconditional* access to the sun. A visible hit already has a clear path to the eye. [Myneni et al. 1992](https://misr.jpl.nasa.gov/media/documents/Myneni1992-RSE.pdf) model the resulting hot spot. [PATH_RT 2024](https://www.sciencedirect.com/science/article/pii/S0034425723005370) accounts for correlations at both leaf and crown scales. Here a short approximation targets the actual mesh representation. For unconditional beam access `q`, use
+
+```text
+K(d) = (1-d²/4) [(1-p) H + p / (1+d/.27)]
+q_visible = q + (1-q) K
+```
+
+Both shared path lengths contribute over the hemisphere. When the two rays coincide visibility is one. When they oppose, they share no path. [joint.py](joint.py) estimates one bounded weight `p = .6144665` by least squares over four mesh variants of each of the three species. Its training set contains 396 species and angle combinations at solar zenith 40° and 80°, azimuth 17°, with 128 and 256 pixel tiles. The fitted weights per size were .564 and .665. Geometry, mip levels and the depth approximation affect these values.
+
+[The test](../../tests/botanicslod.cpp) renders two orthographic projections of the same isolated tree. The first records the first hit and depth derivatives from the sun, including alpha-tested foliage and opaque bark. The second follows eye-visible foliage into that map. The receiver depth comparison evaluates the stored plane at the projected location with a .9 mm tolerance. The statistics weight each visible sample by the clump luminance it would return in full sun. This measures the contribution of shadowing separately from pigment or exposure. The following views were excluded from estimating `p`. The held-out 128 and 256 pixel tests use 20° and 60° light zenith. The 384 pixel test uses 15°, 33°, 54° and 74° at azimuth 83°. The same meshes and atlas are used throughout. Depth-map sampling, finite cutout resolution and the book-keeping of coplanar hits limit accuracy. Measured visibility at exact alignment was at least .990.
+
+| Test | RMS visibility error of baked access | With `H W` | With `K` | Relative RMS luminance error with `K` |
+|---|---:|---:|---:|---:|
+| 128 pixels, 198 cases | .1759 | .0933 | .0345 | 6.37% |
+| 256 pixels, 198 cases | .1903 | .1065 | .0262 | 4.28% |
+| 384 pixels, 396 cases | .1926 | .1117 | .0275 | 4.20% |
+
+For diffuse light the branch bake represents directional access by `s + m G`, with mean sky access `s`, slope `m` and `G = N·(L.x,L.y,L.z³−.25)`. Use the original normal `N` for access and the reconstructed entry normal `n` for scattering. Project the two extra sky integrals, weighted by `K` and by `(1−K)G`, relative to the unobstructed clump integral. The first uses `(1,V.z)`. The second uses `(N.xy·n.xy, N.xy·V.xy, N.z V.z, N.z n.z, N.z)`. Each projection covers 1,024 orientations, 36×72 sky directions and eight chord points. Clamping once after summing the projections saves sampling each direction.
+
+A separate light-map check integrates 96 equal-area directions over an isotropic sky for six fixed cameras from nadir through 20° below the horizon. All four variants of every species are included. Relative RMS luminance errors across the 18 angle and species combinations were
+
+| Tile and camera yaw | Baked mean alone | With shared paths | With shared paths and gradient | Explicit 96-direction shader integral |
+|---|---:|---:|---:|---:|
+| 128 pixels, 31° | 21.05% | 8.22% | 1.59% | 1.36% |
+| 256 pixels, 73° | 21.39% | 8.53% | 1.77% | 1.07% |
+
+Repeating at 7.33 m height and 2.03 m radius gave 2.35% and 2.77% with the same gradient projection. Changing the baked mean using the exact transformed moment of the axial cubic gave 2.29% and 2.91%. The shader keeps the simpler native mean. These comparisons concern within-tree visibility. The finite sun disk, individual leaf glints, multi-bounce transport between resolved trees and sky anisotropy are omitted.
+
+### A whole ellipsoidal crown
+
+A clump represents one intercepted group of leaves. A projected tree also includes stems, branches and shading by other clumps. [Bruneton and Neyret 2012](https://onlinelibrary.wiley.com/doi/full/10.1111/j.1467-8659.2012.03016.x) use precomputed lighting to connect representations, and [Bailey et al. 2020](https://gmd.copernicus.org/articles/13/4789/2020/) model separate paths within and between crowns. Here [shell.py](shell.py) projects explicit branch lighting onto a low-order function of position and angle. It works without texture or buffer access.
+
+Write `q` for the unit-sphere hit after inverse scaling by the ellipsoid axes and `g = q.xy·(L.xy−V.xy)` for the difference between projected directions. Multiply the original spectral phase by an access fraction bounded to [0,1]. It interpolates from a polynomial to the open backscatter limit with weight `H`. Its basis contains `1, c, g, L.z³, q.z L.z³, V.z², q.z V.z, q.z, V.z, g c`. Only the constant, the vertical gradient and the backscatter limit vary by species. Both spectra remain those of the measured plant material.
+
+[The angular sweep](../../tests/botanicslod.cpp) projects four variants onto a 10×10 grid in the apparent disk. It records luminance in patches with at least four occupied samples and retains an extra bin for protruding geometry. The projection uses a 16 m tree, semiaxes along the trunk of .425, .302 and .350 times height, and horizontal radii 2.35, 2.45 and 2.80 m. The fit includes only patches inside the ellipse. The least-squares objective combines occupied patches weighted by sample count and whole projected means at twice the residual weight. Sky residuals have weight .8 to balance their larger scale. The mean first-hit coordinate on a uniformly projected unit disk is 2/3 times the normalized, inverse-scaled view. This integrates the affine position dependence directly during the fit.
+
+Diffuse light is the upper hemisphere integral of the clipped beam. Two projected weights multiply the same reflection and transmission spectra. The sky projection uses 1,024 shell and view configurations, 30 elevations and 64 azimuths. A separate 777 configurations with 36×72 directions gave relative RGB RMS .475% and maximum absolute difference .001724.
+
+The training sweep used 522 combinations at yaw 11°. Each validation sweep used 594 at yaw 79° with different directions, including views from below. The table gives relative RMS for mean linear luminance on occupied patches within the disk. The comparison uses the isolated clump with beam access proportional to height and sky access ranging from .26 at the base to 1 at the top. The reference is explicit level-0 branch rendering, including bark. The lab gives bark the usual half-dome sky factor. It omits exterior occlusion.
+
+| Held-out shell | Height beam | Projected beam | Height sky | Projected sky |
+|---|---:|---:|---:|---:|
+| 16 m, 128 pixels | 26.73% | 6.13% | 38.90% | 4.93% |
+| 16 m, 224 pixels | 26.77% | 6.23% | 38.63% | 5.12% |
+| 7.33 m, radius 2.03 m, 128 pixels | 27.26% | 7.11% | 38.78% | 5.88% |
+
+Local structure is harder. Per-patch errors in the 224-pixel sweep were 16.18% for beam and 12.81% for sky. The fitted shell estimates luminance conditional on seeing tree material. Gaps still matter for integrated energy. At 80° view zenith the three actual silhouettes occupy about .48, .55 and .60 of the ideal ellipse area including outliers. The smooth lighting model alone cannot supply this structure.
 
 ### Light reaching the forest floor
 
@@ -122,7 +171,7 @@ The directional transmission mean (.1746, .1802, .1715) exceeds the measured (.1
 | Lambertian at each species' measured nadir mean | .02047 | .02041 |
 | Coupled stand and clump model | .01116 | .00762 |
 
-Relative to the near-nadir measurement, the three luminance ratios at 37.23° are 1.923, 1.680 and 1.630. The model predicts 1.666, 1.666 and 1.414. At 56.71° it predicts 1.392, 1.389 and 1.363 versus 1.934, 1.636 and 1.782. **The largest stand residual is blue at the most oblique view**, with spruce .0122 predicted versus .0439 observed. [CHRIS calibration work](https://foto.aalto.fi/seura/julkaisut/pjf/pjf_e/2010/PJF2010_Kuusk_et_al.pdf) flags blue band signal and aerosol sensitivity. The Järvselja report §5.4.2 also excludes scene 5707 from the normal atmospheric adjacency correction. The discrepancy cannot be assigned uniquely to measurement or model. No corresponding blue boost was introduced. Forward scatter, low sun, steep slopes and winter are less constrained by these records.
+Relative to the near-nadir measurement, the three luminance ratios at 37.23° are 1.923, 1.680 and 1.630. The model predicts 1.666, 1.666 and 1.414. At 56.71° it predicts 1.392, 1.389 and 1.363 versus 1.934, 1.636 and 1.782. **The largest stand residual is blue at the most oblique view**, with spruce .0122 predicted versus .0439 observed. Across species measured blue exceeds the model by .0278 on average, with standard deviation .0028. [CHRIS calibration work](https://foto.aalto.fi/seura/julkaisut/pjf/pjf_e/2010/PJF2010_Kuusk_et_al.pdf) flags blue band signal and aerosol sensitivity. The Järvselja report §5.4.2 also excludes scene 5707 from the normal atmospheric adjacency correction. The discrepancy cannot be assigned uniquely to measurement or model. No corresponding blue boost was introduced. Forward scatter, low sun, steep slopes and winter are less constrained by these records.
 
 **Olden reflectance.** [local.cpp](local.cpp) samples the actual 10 m Sentinel grid and aligns 100 elevation and surface-height differences per cell. Require at least 90% of these samples to be ≥5 m tall, mean ground elevation 40 to <1,000 m, and B08 > 4.5 B04 to reject non-vegetation. Near level means mean vertical normal component >.96 using 20 m centred ground differences. The [Sentinel-2A surface reflectance tile](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_32VLP_20180726_1_L2A) reports `earthsearch:boa_offset_applied`. Use scale .0001 without subtracting the offset twice. See [the Earth Search metadata issue](https://github.com/Element84/earth-search/issues/66). For comparison, integrate measured spectra against the S2A average B03 and B04 curves in the [2026 Sentinel-2 spectral response workbook, version 5](https://sentiwiki.copernicus.eu/web/s2-documents). This uses relative channel sensitivity alone. Actual atmospheric and solar spectral weighting can differ.
 
@@ -135,9 +184,9 @@ Relative to the near-nadir measurement, the three luminance ratios at 37.23° ar
 | Rautiainen et al. airborne conifer mean | .0318 | .0190 |
 | Rautiainen et al. airborne broadleaf mean | .0390 | .0214 |
 
-These band measurements check scale only. The observations are not species-labelled, and terrain shadows, seasonal changes, scattered buildings and registration can affect the sample. No spatial colour offset was fitted.
+The lowland mixture of .41 spruce, .24 pine and .35 birch projects the Järvselja spectra to B03 .0322 and B04 .0181. Of the 583 near-level cells, 570 are below 490 m where this prior applies. These band measurements check scale only. The observations are not species-labelled, and terrain shadows, seasonal changes, scattered buildings and registration can affect the sample. No spatial colour offset was fitted.
 
-**Mesh integration.** [botanicslod.cpp](../../tests/botanicslod.cpp) renders the actual branch meshes and atlas into linear RGBA16F at three mesh levels and seven illumination/view configurations, using four variants and six yaw angles per species. It counts only occupied pixels and reports beam luminance divided by solar cosine, sky luminance and the corresponding stand responses. At exact backscatter, 43° from the zenith, the original independent-visibility model gave crown/stand direct ratios .51, .53, .42. The conditional branch and open-clump limit gave .89, .89, .98 in a paired comparison on the same initial branch meshes. At the 37° CHRIS geometry the revised mesh estimates were .0386, .0579 and .0502 against the stand's .0413, .0588 and .0523. A stand includes occlusion and background outside a single crown. The isolated near-nadir direct values of .0359, .0470 and .0373 exceed the stand's .0201, .0284 and .0318. A blend must account for neighbours, ground coverage and light interception. Direct luminance changes across mesh levels reached about 17% for some angles. Branch data, geometry and the visibility bake can evolve independently. Repeat the test after changing them.
+**Mesh integration.** [botanicslod.cpp](../../tests/botanicslod.cpp) renders the actual branch meshes and atlas into linear RGBA16F at three mesh levels and seven illumination/view configurations, using four variants and six yaw angles per species. It counts only occupied pixels and reports beam luminance divided by solar cosine, sky luminance and the corresponding stand responses. At exact backscatter, 43° from the zenith, the revised branch occlusion bake and geometry give crown/stand direct ratios .87, .87 and .94. The 37° CHRIS geometry gives .0424, .0605 and .0506 against the stand's .0413, .0588 and .0523. A stand includes occlusion and background outside a single crown. The isolated near-nadir direct values of .0337, .0458 and .0365 exceed the stand's .0201, .0284 and .0318. A blend must account for neighbours, ground coverage and light interception. Direct luminance changes across mesh levels reached about 17% for some angles. Branch data, geometry and the visibility bake can evolve independently. Repeat the test after changing them.
 
 ## Numerical verification and cost
 
@@ -148,8 +197,12 @@ These band measurements check scale only. The observations are not species-label
 | Stand beam | .04% | .000118 |
 | Stand sky | .20% | .000226 |
 | Crown beam | .26% | .000912 |
-| Branch beam | .18% | .000918 |
-| Crown and branch sky | .94% | .002216 |
+| Ellipsoid beam | .10% | .000196 |
+| Ellipsoid sky | .50% | .000915 |
+| Branch beam | .19% | .000969 |
+| Crown sky | .94% | .002216 |
+| Branch sky, uniform access | 1.90% | .002089 |
+| Branch sky, directional access | 2.25% | .002818 |
 | Ground beam | <.01% | <.000001 |
 | Ground sky | .02% | .000339 |
 
@@ -157,11 +210,12 @@ RTX 4060 Laptop and Radeon 780M gave matching results to printed precision. The 
 
 | Mode | RTX 4060 Laptop | Radeon 780M RADV |
 |---|---:|---:|
-| 0 Lambertian | 17.82 / 18.21 / 19.39 | 96.30 / 109.37 / 118.22 |
-| 1 Continuous stand | 29.31 / 30.85 / 31.04 | 202.83 / 222.34 / 225.51 |
-| 2 Isolated crown | 30.59 / 32.16 / 32.29 | 221.74 / 236.97 / 244.34 |
-| 3 Understorey with shade | 32.42 / 33.98 / 34.02 | 223.83 / 240.98 / 246.07 |
-| 4 Conditional branch | 32.03 / 32.06 / 33.60 | 227.15 / 244.10 / 250.96 |
+| 0 Lambertian | 23.20 / 23.36 / 24.86 | 66.89 / 95.94 / 97.22 |
+| 1 Continuous stand | 38.43 / 38.56 / 40.10 | 104.36 / 201.70 / 204.35 |
+| 2 Isolated crown | 40.13 / 40.19 / 41.82 | 112.73 / 220.70 / 221.90 |
+| 3 Understorey with shade | 42.46 / 42.75 / 44.13 | 113.13 / 223.26 / 225.79 |
+| 4 Conditional branch | 44.54 / 44.67 / 46.24 | 126.48 / 245.91 / 248.51 |
+| 5 Ellipsoidal crown | 37.98 / 38.21 / 39.87 | 99.31 / 193.77 / 195.81 |
 
 In a separate paired 144-sample experiment on the RTX, projecting the full four-term stand onto three lowered median time from 34.24 to 29.28 μs. This shader-only microbenchmark omits geometry, alpha overdraw, texture sampling, atmospheric transport and visibility culling. Clocks varied between runs. The real frame cost depends on stand pixel coverage, register pressure in the containing shader and the number of vertices. These numbers do not predict frame rate.
 
@@ -192,6 +246,29 @@ curl -fsSL 'https://files.cie.co.at/Publications-datasets/CIE_std_illum_D65.csv'
 curl -fsSL 'https://sentiwiki.copernicus.eu/__attachments/a_ad595cc9fa0018a4e9eb28e1e234124a751149b5933b0b8b1f6b80612eaab586/sentinel-2-spectral-response-functions-v5.xlsx' -o "$d/srf.xlsx"
 env FLY_JOB=cpu .cache/reserved python3 -B research/botanics/spectra.py
 env FLY_JOB=cpu .cache/reserved python3 -B research/botanics/model.py
+```
+
+To regenerate the branch measurements, run the following after building the tests and obtaining the spectral data. These are isolated analysis passes. They draw hundreds of view and sun combinations and read back linear render targets. Only small aggregated CSV files are retained.
+
+```sh
+d=.cache/botanics/pair
+mkdir -p "$d"
+for n in 128 256
+do
+    .cache/reserved taskset -c 14 build-botanics/botanicslod pairs "$n" > "$d/train$n.csv"
+    .cache/reserved taskset -c 14 build-botanics/botanicslod sky "$n" > "$d/sky$n.csv"
+    .cache/reserved taskset -c 14 build-botanics/botanicslod short "$n" > "$d/short$n.csv"
+done
+.cache/reserved taskset -c 14 build-botanics/botanicslod check 384 > "$d/check384.csv"
+env FLY_JOB=cpu .cache/reserved python3 -B research/botanics/joint.py
+
+d=.cache/botanics/shell
+mkdir -p "$d"
+.cache/reserved taskset -c 14 build-botanics/botanicslod shell 128 > "$d/train.csv"
+.cache/reserved taskset -c 14 build-botanics/botanicslod shell-check 128 > "$d/check.csv"
+.cache/reserved taskset -c 14 build-botanics/botanicslod shell-short 128 > "$d/short.csv"
+.cache/reserved taskset -c 14 build-botanics/botanicslod shell-check 224 > "$d/fine.csv"
+env FLY_JOB=cpu .cache/reserved env OPENBLAS_NUM_THREADS=1 python3 -B research/botanics/shell.py
 ```
 
 For ground validation, download the following four individual files from [Fairdata, Laboratory and field data](https://etsin.fairdata.fi/dataset/ace2a123-00ff-4944-951e-eddbe209b70c/data). Store just the filenames together under `.cache/botanics/`. They total about 30 MB. Credit goes to [Aarne Hovi, Daniel Schraik, Jan Hanuš, Petr Lukeš, Zuzana Lhotáková, Lucie Homolová and Miina Rautiainen (2024), Aalto University](https://doi.org/10.23729/9a8d90cd-73e2-438d-9230-94e10e61adc9). © Aalto University, CzechGlobe Global Change Research Institute of the Czech Academy of Sciences and Charles University, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The analysis fits two angular coefficients and computes plot means and errors from the original observations.

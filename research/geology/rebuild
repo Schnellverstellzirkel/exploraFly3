@@ -31,15 +31,16 @@ fetch olNE 379195,6844995,399675,6865475 1278198776bb6a38f61140f383bfea6f1049424
 
 make -s BUILD="$bin" "$bin/survey-relief" "$bin/coast" "$bin/compress"
 island() {
-    local name="$1" code="$2" shift="$3"
+    local name="$1" code="$2" shift="$3" shelf="$4"
     local channels=()
     if [[ -f research/geology/$name-channels.tsv ]]; then
         channels+=("research/geology/$name-channels.tsv")
     fi
     "$bin/survey-relief" ".cache/terrain/$name.f32" "$data/$code"{SW,SE,NW,NE}.tif "$data/$name-h.f32" "${channels[@]}"
     "$bin/coast" "$data/$name-h.f32" "$data/$name.r16" "$shift"
-    "$bin/compress" "$data/$name.r16" "$dest/$name.efh.part"
+    python3 research/hydroedge/contact.py "$data/$name.r16" "$data/$name-bank.r16" --shelf "$shelf"
+    "$bin/compress" "$data/$name-bank.r16" "$dest/$name.efh.part"
     mv "$dest/$name.efh.part" "$dest/$name.efh"
 }
-island fjord fj 2.5
-island olden ol 34.05
+island fjord fj 2.5 -2.5
+island olden ol 34.05 -0.55

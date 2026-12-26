@@ -15,7 +15,7 @@ float cloudKnot(float k,vec2 stride) {
 
 // Premultiplied response to direct and diffuse illumination, opacity,
 // and first moment of distance. Distances use the eye-tangent chart.
-vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,vec2 offset){
+vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,vec2 offset,float pixelAngle){
     if(weather.w<=0.)return vec4(0.);
     float relative=height-weather.z;
     vec4 segments=cloudBand(relative,ray.z,min(limit,65000.));
@@ -42,7 +42,11 @@ vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,ve
             float width=max(0.,end-start);
             k+=1.;
             start=end;
+            medium.g=cloudDensity(medium.g);
             if(medium.g>0.){
+#ifdef FLY_CLOUD_DETAIL
+                medium.g=cloudDetail(uv,medium.g,t*pixelAngle);
+#endif
                 vec2 source=cloudSource(medium.ra,angle);
                 float next=T*exp(-cloudExtinction*width*medium.g);
                 sum+=(T-next)*vec4(source,1.,t);
@@ -51,8 +55,9 @@ vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,ve
             }else{
                 // Curvature changes the vertical velocity by less than
                 // 1.03% within 65 km on the local tangent chart.
-                float skip=.989*cloudStep(medium);
-                if(skip>width){
+                float squared=cloudStepSquared(medium);
+                if(squared>width*width){
+                    float skip=.989*sqrt(squared);
                     k=max(k,cloudIndex(t+skip,stride));
                     start=cloudKnot(k,stride);
                 }
@@ -63,6 +68,9 @@ vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,ve
     return sum;
 }
 
+vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,vec2 offset){
+    return cloudTrace(field,ray,height,limit,stride,offset,0.);
+}
 vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride){
     return cloudTrace(field,ray,height,limit,stride,vec2(0.));
 }

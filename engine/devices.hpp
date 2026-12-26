@@ -15,7 +15,7 @@ struct DeviceSettings {
 struct DeviceActions {
     bool quit{}, fullscreen{}, vsync{}, screenshot{}, pause{}, help{}, performance{}, telemetry{};
     bool slower{}, faster{}, step{}, record{}, play{};
-    bool reset{}, region{}, camera{}, center{}, looking{};
+    bool reset{}, region{}, camera{}, center{}, forward{}, looking{};
     int mount = -1;               // Direct selection, zero based. -1 leaves the camera unchanged.
     double pan{}, tilt{}, zoom{}; // Radians right/up and wheel steps inward.
 };
@@ -30,6 +30,8 @@ class Devices {
     ~Devices();
 
     void handle(const SDL_Event &event);
+    // Drop capture on mount changes. Exterior cameras keep drag-to-look.
+    void cockpitLook(bool enabled);
 
     // Drain UI edges and camera motion once after polling, including paused frames.
     DeviceActions frame(double wallSeconds, bool active) {
@@ -53,13 +55,13 @@ class Devices {
     // share one snapshot, with a separate mask for taps too quick to resolve.
     struct State {
         std::array<Sint16, SDL_CONTROLLER_AXIS_MAX> axes{};
-        uint16_t buttons{};
+        uint32_t buttons{};
     };
 
     struct Change {
         int64_t time; // SDL milliseconds, then converted to Timeline remainder units.
         State state;
-        uint16_t pressed;
+        uint32_t pressed;
     };
 
     DeviceSettings profile;
@@ -71,7 +73,7 @@ class Devices {
     Uint32 windowId{}, lastMs{};
     int64_t phase{}, cursor{};
     std::bitset<SDL_NUM_SCANCODES> keys;
-    bool focused{}, entering{}, dragging{}, captureRequested{}, captured{};
+    bool focused{}, entering{}, dragging{}, captureRequested{}, captured{}, toggleLook{};
 
     SDL_GameController *pad{};
     SDL_JoystickID padId = -1;
@@ -98,7 +100,7 @@ class Devices {
     void button(const SDL_ControllerButtonEvent &event);
     void axis(Uint8 index, Sint16 value, Uint32 stamp);
     V3 deflection(const State &state, bool camera) const;
-    void queue(Uint32 stamp, uint16_t pressed = 0);
+    void queue(Uint32 stamp, uint32_t pressed = 0);
     void apply(const State &state);
     void settle();
     int64_t age(int64_t stamp, int64_t span) const;

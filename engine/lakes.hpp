@@ -21,5 +21,8 @@ struct Plane {
     double level{}, weight{};
 };
 
-Plane mirrorPlane(std::span<const Lake> lakes, const Camera &camera);
+Plane mirrorView(std::span<const Lake> lakes, const Camera &camera, double aspect);
+inline Plane mirrorPlane(std::span<const Lake> lakes, const Camera &camera) {
+    return mirrorView(lakes, camera, 16. / 9.);
+}
 } // namespace fly

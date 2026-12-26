@@ -44,12 +44,41 @@ bool checkExposure() {
         histogram[63] += outliers * 1024;
         return meter.advance(day, camera, &histogram, -1).gain;
     };
-    double neutral = metered(36, 10), dark = metered(0), white = metered(46);
-    double bright = metered(36, 1024);
+    double neutral = metered(44, 10), dark = metered(0), white = metered(54);
+    double bright = metered(44, 1024);
     if (std::abs(neutral - base.gain) > 1e-8 || std::abs(dark / neutral - 8.) > 1e-8 ||
         white >= neutral || white < .5 * neutral ||
         std::abs(bright / neutral - 1. / (8000 * base.shutter)) > 1e-8) {
         return false;
+    }
+    // Broad shade and bright daylight need compression. A uniform
+    // night exposure cannot invoke it by light level alone.
+    LightMeter::Histogram lit{}, uniform{};
+    uniform[4] = 2048 * 1024;
+    lit[12] = 1024 * 1024;
+    lit[54] = 1024 * 1024;
+    auto before = meter.advance(day, camera, &uniform, -1, true);
+    auto after = meter.advance(day, camera, &lit, -1, true);
+    if (before.compression != 0 || after.compression < .45f || after.compression > 2.f / 3.f) {
+        return false;
+    }
+    auto replay = meter.advance(day, {.compression = after.compression}, nullptr, -1);
+    if (replay.compression != after.compression) {
+        return false;
+    }
+    for (int hz : {24, 60, 120, 240, 1000}) {
+        meter.advance(day, camera, &uniform, -1, true);
+        float current = 0;
+        for (int i = 0; i < hz / 2; ++i) {
+            float next = meter.advance(day, camera, &lit, 1. / hz, true).compression;
+            if (next < current || next > after.compression) {
+                return false;
+            }
+            current = next;
+        }
+        if (std::abs(current - after.compression * (1. - std::exp(-.5 * 7.5))) > 1.e-6) {
+            return false;
+        }
     }
 
     // The piecewise closed form should be independent of refresh rate.

@@ -27,9 +27,9 @@ int main(int argc, char **argv) try {
                 }
                 auto p = camera.eye + t * ray;
                 auto normal = unit(zenith - ground.gradient(p.x, p.y));
-                double mpp = t * 2. * lens.up.w / view.extent.height /
-                             std::sqrt(std::max(.18, dot(normal, -ray)));
-                auto plot = sample(*atlas, p.x - 2800, p.y - 1000, mpp);
+                double cosine = std::max(.18, dot(normal, -ray));
+                double mpp = t * 2. * lens.up.w / view.extent.height / std::sqrt(cosine);
+                auto plot = sample(*atlas, p.x - 2800, p.y - 1000, mpp, projectedScale(cosine));
                 for (int c = 0; c < 4; c++) {
                     stats[c] += plot[c];
                 }

@@ -4,6 +4,7 @@
 #include "shadow.glsl"
 #define CLOUD_LIGHT_BINDING 4
 #include "cloudlight.glsl"
+#include "cloudtransmission.glsl"
 #include "mist.glsl"
 
 layout(binding=1) uniform sampler2D groundZ;
@@ -27,9 +28,12 @@ void main(){
     float depth=texelFetch(groundZ,ivec2(gl_FragCoord.xy),0).r;
     float axial=lens.forward.w/max(1e-8,depth);
     bool deck=(info.z&255u)==255u;
+    bool sea=false;
     if(deck){
         float invLen=inversesqrt(dot(ray,ray));
-        axial=min(axial,seaHit(grid.eye.z,ray*invLen)*invLen);
+        float distance=seaHit(grid.eye.z,ray*invLen)*invLen;
+        sea=distance<axial;
+        axial=min(axial,distance);
     }
     vec3 relative=ray*axial;
     vec3 normal=cross(dFdy(relative),dFdx(relative));
@@ -38,11 +42,46 @@ void main(){
     if(p.z < -bounds.x || p.z>bounds.y || (!deck && (depth==0. || grid.eye.z+relative.z<0.)))discard;
     p.xy=transpose(villageAxes(info.x))*p.xy;
     vec4 m=villageMeasures(info.y);
-    float reach=length(max(abs(p.xy)-m.xy,vec2(0.)));
     float aa=.5*axial*pixelScale.z+.035;
+    // A conservative segment bound rejects receivers behind an unrelated
+    // shadow volume before doing the analytic hull and filter work.
+    vec2 shift=slope*(.5*(bounds.y-p.z));
+    vec2 ext=max(abs(p.xy)-m.xy,vec2(0.));
+    float reach=length(ext);
+    vec2 outside=abs(p.xy-shift)-abs(shift)-m.xy;
+    float cushion=max(2.55,aa+.36);
+    if(!deck && (max(outside.x,outside.y)>cushion || reach>72.))discard;
     float sunRadius=.00465*reach;
     float width=aa+sunRadius;
     float blocker=deck?deckGap(p,m,slope):houseGap(p,m,slope);
+    float porchAO=0.;
+    if(!deck && hasLanding(info.z&255u,m)){
+        float trim=trimScale(dot(lens.forward.xyz,base)*pixelScale.z);
+        if(trim>.02 && abs(p.x)<4.+abs(slope.x)*(3.-p.z)){
+            vec3 q=p+vec3(0.,m.y-.33+.69*trim,-.1);
+            vec4 volume=vec4(1.26,.68*trim,.2,0.);
+            blocker=min(blocker,deckGap(q,volume,slope));
+            vec2 side=max(abs(q.xy)-volume.xy,vec2(0.));
+            porchAO=.43*(1.-smoothstep(.0,.56,length(side)))*trim;
+            // Project the stepped entrance as a sloping support. Shear
+            // the local vertical axis to make the stair plane horizontal.
+            vec3 stair=q+vec3(0.,1.39*trim,.58);
+            float grade=.774/trim;
+            stair.z-=grade*stair.y;
+            float along=1.+grade*slope.y;
+            if(along>.03){
+                float stairs=deckGap(stair,vec4(.71,.701*trim,.2,0.),slope/along);
+                blocker=min(blocker,stairs);
+            }
+            vec2 edge=max(abs(stair.xy)-vec2(.71,.71*trim),vec2(0.));
+            float support=.46*(1.-smoothstep(.0,.37,length(edge)))*trim;
+            porchAO=max(porchAO,support*(1.-smoothstep(.04,.31,stair.z)));
+            if(hasPorch(info.z&255u,m)){
+                vec4 canopy=vec4(1.43,.73*trim,.18,0.);
+                blocker=min(blocker,deckGap(q-vec3(0.,0.,2.2),canopy,slope));
+            }
+        }
+    }
     float shadow=1.-smoothstep(-width,width,blocker);
     shadow*=smoothstep(.012,.065,sun.z)*(1.-smoothstep(61.,72.,reach));
 
@@ -51,6 +90,7 @@ void main(){
     float gap=length(max(abs(p.xy)-m.xy+.29,vec2(0.)));
     float high=max(.1,m.z-p.z);
     float ao=.5*(1.-gap*inversesqrt(gap*gap+high*high))*(1.-smoothstep(.25,2.4,gap));
+    ao=max(ao,porchAO);
     if(deck){
         float clearance=max(0.,-p.z);
         vec2 d=max(abs(p.xy)-m.xy,vec2(0.));
@@ -71,9 +111,13 @@ void main(){
     float z=(.5+(steps-1.)*sqrt(sat(length(relative)/volumeRange)))/steps;
     vec3 air=textureLod(scatter,vec3(uv,z),0.).rgb;
     float opacity=mix(ao,shadow,ratio);
-    if(pixelScale.w>0. && weather.w>0. && max(grid.eye.z,h)>weather.z){
-        vec4 cloud=textureLod(cloudLayer,uv,0.);
-        if(cloud.z*length(relative)>cloud.w)opacity*=1.-cloud.z;
+    // The sky reflected in the water remains illuminated. Attenuate
+    // the transmitted fraction that sees the sunlit bed below the deck.
+    if(sea){
+        float c=1.-max(0.,-normalize(ray).z);
+        float transmitted=.98*(1.-c*c*c*c*c);
+        opacity*=transmitted*.58;
     }
+    if(pixelScale.w>0.)opacity*=cloudTransmission(cloudLayer,uv,length(relative),grid.eye.z,h);
     color=vec4(air,opacity);
 }

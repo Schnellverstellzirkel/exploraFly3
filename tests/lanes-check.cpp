@@ -8,6 +8,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace fly;
@@ -92,7 +93,7 @@ void malformed() {
     reject(words);
 }
 
-std::vector<Stroke> load(const char *path, int region) {
+std::vector<Stroke> load(const char *path, int region, size_t required = 10) {
     std::ifstream in(path);
     std::vector<Stroke> result;
     Stroke s;
@@ -103,7 +104,7 @@ std::vector<Stroke> load(const char *path, int region) {
             result.push_back(s);
         }
     }
-    if (!in.eof() || result.size() < 10) {
+    if (!in.eof() || result.size() < required) {
         throw std::runtime_error("Missing lane test extract");
     }
     return result;
@@ -136,6 +137,14 @@ int main(int argc, char **argv) try {
     if (argc > 2) {
         truth[0] = load(".cache/lanes/fjord-metric.tsv", 0);
         truth[1] = load(".cache/lanes/olden-bridge.tsv", 1);
+        if (std::string_view(argv[2]) != "--base") {
+            auto branches = load(".cache/lanes/driveways.tsv", 1);
+            truth[1].insert(truth[1].end(), branches.begin(), branches.end());
+            if (std::string_view(argv[2]) != "--access") {
+                auto gates = load(".cache/plots/gatepaths.tsv", 1, 2);
+                truth[1].insert(truth[1].end(), gates.begin(), gates.end());
+            }
+        }
     }
     uint32_t seed = 0x5ba137u;
     auto random = [&]() {

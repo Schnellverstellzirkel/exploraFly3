@@ -23,7 +23,8 @@ void main(){
     if(craft.engine.w>.5) {
         vec3 s=lightSpace(position);
         vec2 hub=lightSpace(craft.origin.xyz+craft.forward.xyz*craft.instruments.x).xy;
-        vec2 uv=craft.engine.w>1.5?(s.xy-hub)/(lightX.w*craft.instruments.y):s.xy-.5;
+        bool testPlane=craft.engine.w>1.5&&craft.engine.w<2.5;
+        vec2 uv=testPlane?(s.xy-hub)/(lightX.w*craft.instruments.y):s.xy-.5;
         gl_Position=vec4(uv*2.,s.z,1.);
     }else gl_Position=project(lens,position);
     gl_Position.xy+=craft.controls.xy*gl_Position.w;

@@ -10,7 +10,7 @@ DISPLAY_IMAGE(3) uniform writeonly image2D result;
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
     vec4 bodyX,bodyY,bodyZ;
-    vec4 taps;
+    vec4 taps,sensor;
 };
 
 // Reversible compression keeps sun glints from dominating a whole pixel.
@@ -58,7 +58,7 @@ void main(){
     // Depth zero excludes it from both temporal and spatial reuse.
     if(taps.z>=1.||raw.a==0.){
         imageStore(nextFrame,pixel,vec4(c,raw.a));
-        imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel),1));
+        imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel,sensor.x),1));
         return;
     }
     vec2 centre=vec2(pixel)+.5;
@@ -105,5 +105,5 @@ void main(){
         signal=mix(limited,signal,weight);
     }
     imageStore(nextFrame,pixel,vec4(signal,prop?raw.a:depth));
-    imageStore(result,pixel,vec4(displayRGB(expandColor(signal),taps.w,pixel),1));
+    imageStore(result,pixel,vec4(displayRGB(expandColor(signal),taps.w,pixel,sensor.x),1));
 }

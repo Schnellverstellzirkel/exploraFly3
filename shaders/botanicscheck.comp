@@ -4,7 +4,8 @@
 
 struct Case {
     vec4 n, v, l, choice;
-    vec4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped, branchBeam;
+    vec4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped;
+    vec4 branchBeam, branchSky, gradientSky, shellBeam, shellSky;
 };
 layout(local_size_x=64) in;
 layout(binding=0,std430) buffer Cases {Case q[];};
@@ -16,7 +17,13 @@ void main() {
     Botanical b=botanicsCrown(n,v,l,i%3u,choice.z,choice.w);
     Botanical c=botanicsShade(l.z,q[i].n.w,choice.xy);
     Botanical d=botanicsForest(n,l,v,choice.xy);
-    Botanical e=botanicsBranch(n,v,l,i%3u,choice.z,choice.w);
+    float access=float(i%7u)/6.;
+    Botanical e=botanicsBranch(n,v,l,i%3u,access,choice.w);
+    Botanical f=botanicsBranch(n,v,l,i%3u,access,choice.w,min(access,1.-access));
+    vec3 hit=n-2.*min(0.,dot(n,v))*v;
+    Botanical g=botanicsShell(hit,v,l,i%3u);
+    q[i].shellBeam=vec4(g.beam,0.);
+    q[i].shellSky=vec4(g.sky,0.);
     q[i].standBeam=vec4(a.beam,0.);
     q[i].standSky=vec4(a.sky,0.);
     q[i].crownBeam=vec4(b.beam,0.);
@@ -25,4 +32,6 @@ void main() {
     q[i].shadeSky=vec4(c.sky,0.);
     q[i].swapped=vec4(d.beam,0.);
     q[i].branchBeam=vec4(e.beam,0.);
+    q[i].branchSky=vec4(e.sky,0.);
+    q[i].gradientSky=vec4(f.sky,0.);
 }

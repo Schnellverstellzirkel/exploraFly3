@@ -34,3 +34,23 @@ $(BUILD)/aircraftlight-compare: $(BUILD)/research/aircraftlight/compare.o $(BUIL
 -include $(BUILD)/.cache/aircraftlight/aircraft-ab.d
 $(BUILD)/aircraftlight-glass: $(BUILD)/research/aircraftlight/glass.o $(LIGHT_OBJS) $(PLANE) $(LIGHT_GPU)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+LIGHT_PANES := $(BUILD)/engine/aircraftlight_glass.o
+LIGHT_LAYER := $(BUILD)/shaders/aircraftlight_glass.vert.spv $(BUILD)/shaders/aircraftlight_glass.frag.spv
+$(BUILD)/shaders/panes.comp.spv: research/aircraftlight/panes.comp
+	@mkdir -p $(@D)
+	$(GLSL) -V --target-env vulkan1.2 -Ishaders --depfile $@.d $< -o $@
+$(BUILD)/aircraftlight-panes: $(BUILD)/research/aircraftlight/panes.o $(LIGHT_OBJS) $(PLANE) $(LIGHT_PANES) $(LIGHT_GPU) | $(LIGHT_LAYER) $(BUILD)/shaders/panes.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(BUILD)/aircraftlight-edge: $(BUILD)/research/aircraftlight/edge.o $(RENDER) $(FLIGHT) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+.cache/aircraftlight/aircraft-cabin.cpp: research/aircraftlight/compare.py engine/aircraft.cpp
+	python3 $< --focus
+$(BUILD)/research/aircraftlight/cabin.o: research/aircraftlight/compare.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DCOCKPIT_SHADOW -MMD -MP -c $< -o $@
+$(BUILD)/aircraftlight-cabin: $(BUILD)/research/aircraftlight/cabin.o $(BUILD)/.cache/aircraftlight/aircraft-cabin.o $(filter-out $(BUILD)/engine/aircraft.o,$(RENDER)) $(FLIGHT) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/.cache/aircraftlight/aircraft-cabin.d
+$(BUILD)/aircraftlight-cabin-accuracy: $(BUILD)/research/aircraftlight/cabin_accuracy.o $(LIGHT_OBJS) $(PLANE) $(LIGHT_GPU)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

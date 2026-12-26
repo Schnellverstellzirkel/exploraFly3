@@ -96,12 +96,22 @@ The road and trail network in `assets/lanes.efl` adapts [N50 Kartdata](https://k
 Contains data under the [Norwegian Licence for Open Government Data (NLOD)](https://data.norge.no/nlod/en/2.0)
 distributed by [Statens vegvesen](https://dataut.vegvesen.no/dataset/vegnett-og-vegregulering-i-nvdb).
 The game matches calculated pavement widths from NVDB object type 838 to
-road segments. It supplies estimates where width data are missing.
+road segments. NVDB Les object types 99 and 241 inform the markings and
+pavement survey under the same NLOD licence. The game supplies estimates
+where width data are missing.
 
 Accessed 2026-12-26. ExploraFly3 reprojects, simplifies, clips and quantizes
 the lines, omits tunnels and bridges, and interprets surface materials,
 widths and markings for fictional islands. Coverage is partial. These
 adaptations are unsuitable for navigation. No endorsement is implied.
+
+Access links into the farm plots are inferred for the game. Gate approaches
+use land classes from [AR50 © NIBIO](https://wfs.nibio.no/cgi-bin/ar50_2?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities)
+under the [Norwegian Licence for Open Government Data v1.0](https://data.norge.no/nlod/en/1.0).
+The roadside geometry study also adapts object types 5 and 14 from
+[Statens vegvesen NVDB Les](https://nvdbapiles.atlas.vegvesen.no/swagger-ui/index.html)
+under [NLOD 2.0](https://data.norge.no/nlod/en/2.0). Positions and shapes are
+simplified. Accessed 2026-12-26.
 
 ### Oldedalen crossings
 
@@ -170,7 +180,7 @@ and waterways for flight. See the [regional source notes](../research/regions/RE
 
 ## Oldedalen crown envelopes
 
-`assets/olden.efc` adapts [Høydedata](https://kartkatalog.geonorge.no/no/metadata/91bd03b1-54b5-4393-9fd0-3c927b4bb608)
+`assets/olden.efc` and the fitted `assets/stands.efp` distribution adapt [Høydedata](https://kartkatalog.geonorge.no/no/metadata/91bd03b1-54b5-4393-9fd0-3c927b4bb608)
 and [Matrikkelen building points](https://wfs.geonorge.no/skwms1/wfs.matrikkelen-bygningspunkt?service=WFS&request=GetCapabilities)
 from [© Kartverket](https://www.kartverket.no/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 accessed 2026-12-26. Contains modified Copernicus Sentinel data (2018).

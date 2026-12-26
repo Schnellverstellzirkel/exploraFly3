@@ -19,7 +19,7 @@ TraceView initialView(uint32_t location, double aspect) {
         throw std::invalid_argument("Unknown camera");
     }
     if (location == 0) {
-        return {location, 0, 0, eyewear::field(aspect), 0};
+        return {location, 0, 0, actionFov(aspect, eyewear::wide), 0};
     }
     if (location == 4) {
         return {location, 0, 0, actionFov(aspect, rad(72)), 17.4};
@@ -31,7 +31,7 @@ TraceView initialView(uint32_t location, double aspect) {
 }
 
 Camera observer(const Terrain &field, const AirView &frame, const TraceView &control,
-                const RigStabilizer &rig) {
+                const RigStabilizer &rig, ContactSurface surface) {
     if (control.mount == 0) {
         auto pivot = frame.centre + frame.axes.world(wyvern::eye + eyewear::pivot);
         return rig.pilot(eyewear::view(frame, control.verticalFov, control.pan, control.tilt),
@@ -56,19 +56,12 @@ Camera observer(const Terrain &field, const AirView &frame, const TraceView &con
     Point eye = target - look.forward * control.distance;
     // Keep an external camera out of the land when skimming a cliff.
     // The test is in metres and does not change the aircraft trajectory.
-    if (frame.clearance < control.distance * 3. + 4.) {
-        double lift = 0.;
-        for (int i = 1; i <= 8; ++i) {
-            double t = i * .125;
-            auto p = target + (eye - target) * t;
-            lift = std::max(lift, (field.ground(p) + .60 - p.z) / t);
-        }
-        if (lift > 0.) {
-            eye.z += lift;
-            look.forward = unit(target - eye, look.forward);
-            look.right = unit(cross(look.forward, look.up), look.right);
-            look.up = cross(look.right, look.forward);
-        }
+    double lift = cameraGroundLift(field, target, eye, .60, surface);
+    if (lift > 0.) {
+        eye.z += lift;
+        look.forward = unit(target - eye, look.forward);
+        look.right = unit(cross(look.forward, look.up), look.right);
+        look.up = cross(look.right, look.forward);
     }
     return {eye, followFrame(look, control.verticalFov, chase), control.verticalFov, .075};
 }
@@ -133,15 +126,22 @@ void Journey::launchAt(uint32_t chosen) {
         throw std::runtime_error("Requested location is missing from this world");
     }
     route = chosen;
-    command = {};
     scene.light.sun = wind.sun = start.sun();
     scene.wind = wind.breeze;
     scene.weather.wind = wind.aloft();
     scene.weather.base = start.base;
     scene.weather.cover = start.cover;
+    startFlight(*point, start.bearing, start.slope, start.bank);
+}
+
+void Journey::startFlight(Point point, double bearing, double slope, double bank) {
+    command = {};
     double t = tick * Timeline::step;
-    aircraft =
-        launch(*point, start.bearing, start.slope, start.bank, 125., wind.sample(field, *point, t));
+    aircraft = launch(point, bearing, slope, bank, 125., wind.sample(field, point, t));
+    if (sweepTerrain(field, aircraft, aircraft, surface)) {
+        point = safeLaunch(field, point, bearing);
+        aircraft = launch(point, bearing, 0., 0., 125., wind.sample(field, point, t));
+    }
     stabilization = RigStabilizer(aircraft.rates);
     cut = true;
     ++resets;
@@ -165,13 +165,15 @@ void Journey::select(uint32_t id) {
 }
 
 void Journey::look(double dx, double dy, double zoom) {
-    rig.pan = std::remainder(rig.pan + dx, 2 * pi);
-    rig.tilt = std::clamp(rig.tilt + dy, rad(-84), rad(84));
+    if (dx == 0. && dy == 0. && zoom == 0.) {
+        return;
+    }
+    double ratio = eyewear::focalRatio(rig.verticalFov, aspect);
+    double gain = eyewear::lookGain(ratio);
+    rig.pan = std::remainder(rig.pan + dx * gain, 2 * pi);
+    rig.tilt = std::clamp(rig.tilt + dy * gain, rad(-84), rad(84));
     if (zoom != 0.) {
-        double focal = std::tan(.5 * rig.verticalFov) * aspect;
-        double adjusted =
-            std::clamp(focal * std::exp(-.108 * zoom), std::tan(rad(9)), std::tan(rad(62)));
-        rig.verticalFov = 2. * std::atan(adjusted / aspect);
+        rig.verticalFov = eyewear::setZoom(ratio, zoom, aspect);
     }
 }
 
@@ -289,14 +291,16 @@ void Journey::step(Pilot p) {
     }
     double dt = Timeline::step;
     command = p;
+    Airframe prior = aircraft;
     Point middle = aircraft.location + aircraft.velocity * (.5 * dt);
     integrate(aircraft, p, wind.sample(field, middle, (double(tick) + .5) * dt), dt);
     ++tick;
-    stabilization.advance(aircraft.rates);
-    if (aircraft.location.z <= field.ground(aircraft.location) + 1.4) {
-        launchAt(route);
+    if (auto hit = sweepTerrain(field, prior, aircraft, surface)) {
+        auto restart = safeRecovery(field, prior, hit, surface);
+        startFlight(restart.point, restart.yaw, restart.slope, 0.);
         return;
     }
+    stabilization.advance(aircraft.rates);
     append(false);
 }
 
@@ -306,15 +310,22 @@ void Journey::sample(double fraction) {
     double lead = (finished() ? 0. : fraction) * Timeline::step;
     if (lead > 0.) {
         integrate(shown, command, aircraft.wind, lead);
+        // Keep the fractional display pose on the visible side of a
+        // pending strike. Only a canonical physics tick can restart.
+        if (auto hit = sweepTerrain(field, aircraft, shown, surface)) {
+            lead *= hit.fraction;
+            shown = aircraft;
+            integrate(shown, command, aircraft.wind, lead);
+        }
         stable.advance(shown.rates, lead);
     }
     double offset = player ? player->at(index).input.world.timeOffset : 0.;
     scene.time = double(tick) * Timeline::step + lead + offset;
     auto &a = scene.aircraft;
     a = airView(shown, rig.mount == 0);
-    double ground = field.ground(a.centre);
+    double ground = contactHeight(field, a.centre, surface);
     a.clearance = std::max(0., a.centre.z - ground);
-    scene.camera = observer(field, a, rig, stable);
+    scene.camera = observer(field, a, rig, stable, surface);
     sound = soundOf(shown, scene.camera, a.cockpit, a.clearance, ground == 0.);
 }
 

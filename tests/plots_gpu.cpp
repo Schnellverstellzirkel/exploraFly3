@@ -60,7 +60,10 @@ int main(int argc, char **argv) try {
                 x = (std::floor(x / footprint) + .5f) * footprint;
                 y = (std::floor(y / footprint) + .5f) * footprint;
             }
-            points[i].where = {23280 + x, 21480 + y, footprint, float(olden && i % 10 != 0)};
+            float cosine = i < filtered ? .18f + .82f * random() : 2.f;
+            // Repeat identical requests against the 1 × 1 fallback. This
+            // exercises its actual texel even when the region test passes.
+            points[i].where = {23280 + x, 21480 + y, footprint, i % 10 != 0 ? cosine : 0.f};
         }
         Pass check;
         check.compute(gpu, "plotscheck.comp",
@@ -83,7 +86,9 @@ int main(int argc, char **argv) try {
         int active = 0;
         for (int i = 0; i < count; i++) {
             auto q = points[i].where;
-            Quad ref = q.w > 0 ? sample(*atlas, q.x - 23280., q.y - 21480., q.z) : Quad{};
+            double scale = q.w > 0 && q.w <= 1 ? projectedScale(q.w) : 1.;
+            Quad ref =
+                olden && q.w > 0 ? sample(*atlas, q.x - 23280., q.y - 21480., q.z, scale) : Quad{};
             active += ref[3] > .001;
             for (int c = 0; c < 4; c++) {
                 double err = std::abs(ref[c] - points[i].measured[c]);

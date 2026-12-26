@@ -11,7 +11,7 @@ void main(){
     vec3 p=localPos-vec3(0.,hubY(hand),0.);
     vec3 d=-transpose(bodyAxes())*sun.xyz;
     float travel=max(.00001,shutterAngle());
-    Trace h=sweepBlade(p,d,hand,travel,-.0001);
+    Trace h=sweepBlade(p,d,hand,travel,-.0001,false);
     // Both layers use the same shutter time in one light-map texel.
     // The rank-1 sequence minimizes variance under our PCF kernels.
     uvec2 cell=uvec2(gl_FragCoord.xy);

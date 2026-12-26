@@ -2,6 +2,8 @@
 // copy of the scene constants and an HDR target that allows test readback.
 #include "scene.hpp"
 #include "views.hpp"
+#include "journey.hpp"
+#include "villages_clearance.hpp"
 #include "lanes.hpp"
 #include "hydroedge_lab.hpp"
 #include <chrono>
@@ -20,8 +22,8 @@ static_assert(sizeof(Color) == 8);
 struct Inputs {
     const Image &depth, &sky, &heights, &shadow, &climate, &stone, &scatter, &through, &mirror,
         &sea, &crest, &lake, &caster, &vegetation, &cloud, &layer, &coast, &region, &optics, &grass,
-        &plots;
-    const Buffer &lanes;
+        &plots, &talus, &strata;
+    const Buffer &lanes, &villageCover;
 };
 
 struct Comparison {
@@ -53,6 +55,8 @@ struct Comparison {
                          texture(in.crest, gpu.nearest),
                          texture(in.lake, gpu.linear),
                          texture(in.caster, gpu.nearest),
+                         slot(15, texture(in.talus, gpu.repeat)),
+                         slot(16, texture(in.strata, gpu.repeat)),
                          slot(17, texture(in.vegetation, gpu.linear)),
                          slot(20, texture(in.cloud, gpu.repeat)),
                          slot(21, texture(in.layer, gpu.linear)),
@@ -61,9 +65,10 @@ struct Comparison {
                          slot(24, texture(in.optics, gpu.linear)),
                          slot(25, texture(in.grass, gpu.repeat)),
                          slot(26, storage(in.lanes)),
-                         slot(27, texture(in.plots, gpu.linear))};
-        plain.compute(gpu, "land.comp", bindings);
-        area.compute(gpu, "hydroedge_land.comp", bindings, sizeof(meshLimits));
+                         slot(27, texture(in.plots, gpu.linear)),
+                         slot(28, storage(in.villageCover))};
+        plain.compute(gpu, "hydroedge_point.comp", bindings);
+        area.compute(gpu, "land.comp", bindings, sizeof(meshLimits));
     }
 
     void dispatch(VkCommandBuffer cmd, bool filtered) {
@@ -214,6 +219,10 @@ void smoke(const Gpu &gpu, bool measureBinds) {
     laneTable.create(gpu, lanes::roots * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                      true);
     std::memset(laneTable.ptr, 0, laneTable.size);
+    auto blank = village::makeClearance({});
+    Buffer villageCover;
+    villageCover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, blank.data(),
+                        blank.size() * sizeof(uint32_t));
     std::array<uint16_t, side * side> field{};
     for (int j = 0; j < side; ++j) {
         for (int i = 0; i < side; ++i) {
@@ -293,7 +302,10 @@ void smoke(const Gpu &gpu, bool measureBinds) {
                           neutral,
                           array,
                           neutral,
-                          laneTable});
+                          neutral,
+                          neutral,
+                          laneTable,
+                          villageCover});
         if (waves) {
             std::memcpy(pair.scene.ptr, &state, sizeof(state));
             smokeCrests(gpu, crest, neutral, array, pair.scene);
@@ -398,7 +410,28 @@ void radiance(const Gpu &gpu, Camera origin, Comparison &pair, Uniforms scene, h
 }
 
 void bench(const Gpu &gpu, std::string_view name, bool native) {
-    View v = reference(name == "bank" || name == "skim" ? "vatn" : name);
+    bool route = name == "fin" || name == "down";
+    View v = reference(name == "bank" || name == "skim" ? "vatn" : route ? "olden" : name);
+    Terrain field;
+    if (route) {
+        Settings settings;
+        settings.single = true;
+        settings.mount = 1;
+        settings.size = {2560, 1440};
+        loadWorld(field, settings);
+        Journey journey(field, settings);
+        for (int i = 0; i < 19 * Timeline::hz; ++i) {
+            journey.step({});
+        }
+        if (name == "down") {
+            journey.look(0., rad(-48.), 0.);
+        }
+        journey.sample(0.);
+        v.scene = journey.scene;
+        v.extent = settings.size;
+    } else {
+        field.load({&v.map, 1}, 1);
+    }
     if (name == "bank") {
         v.scene.camera = {{7200., 9690., 680.}, orientation(rad(-66), rad(-20), rad(29)), rad(53)};
         v.scene.density = 168;
@@ -416,10 +449,8 @@ void bench(const Gpu &gpu, std::string_view name, bool native) {
     // Keep the original terrain prepass intact. Later visible meshes
     // would otherwise overwrite depth before the measured redispatches.
     v.scene.surfaceMask = true;
-    Terrain field;
-    field.load({&v.map, 1}, 1);
     Renderer r;
-    r.create(gpu, field, native ? v.extent : VkExtent2D{1920, 1080});
+    r.create(gpu, field, native || route ? v.extent : VkExtent2D{1920, 1080});
     auto cmd = gpu.begin();
     r.record(cmd, 0, field, v.scene);
     gpu.finish(cmd);
@@ -432,7 +463,7 @@ void bench(const Gpu &gpu, std::string_view name, bool native) {
                  r.rock,        r.scatter,      r.through,        r.mirror,        r.filters.map,
                  r.crestZ,      r.lakeMask,     r.aircraft.map,   r.vegetation,    r.clouds.shade,
                  r.clouds.view, r.basins.coast, r.regionalCover,  r.basins.optics, r.grass,
-                 r.plots,       r.laneTable});
+                 r.plots,       r.talus,        r.strata,         r.laneTable,     r.villages.cover});
     Uniforms scene;
     std::memcpy(&scene, r.uniforms.ptr, sizeof(scene));
     pair.meshLimits = {float(v.scene.density),
@@ -460,7 +491,8 @@ void bench(const Gpu &gpu, std::string_view name, bool native) {
 
 int main(int argc, char **argv) try {
     if (argc != 2 && !(argc == 3 && std::string_view(argv[1]) == "native")) {
-        throw std::runtime_error("Expected smoke | bind | [native] vatn | olden | bank | skim");
+        throw std::runtime_error(
+            "Expected smoke | bind | [native] vatn | olden | bank | skim | fin | down");
     }
     Gpu gpu;
     gpu.open();

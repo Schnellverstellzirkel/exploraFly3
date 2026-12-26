@@ -24,6 +24,16 @@ void main(){
 #elif defined(EROSION_WETCHECK)
     results[index]=vec4(erosionSurface(heights,grid,probe.xy,lakes),
                         elevation(heights,grid,probe.xy));
+#elif defined(EROSION_CONTACT)
+    float stepCell=.25*exp2(-float(index%3u));
+    results[index]=vec4(erosionGroundAt(heights,grid,probe.xy,probe.zw,lakes,stepCell),1.);
+#elif defined(EROSION_NORMAL)
+    vec3 n=normalize(vec3(probe.xy,1.));
+    vec3 v=normalize(vec3(probe.zw,1.));
+    vec3 forward=normalize(vec3(.48,.62,-.302));
+    float p=erosionPitch2(n,v,forward,.325);
+    vec3 material=normalize(vec3(-.25,-.11,.9));
+    results[index]=vec4(erosionTransfer(material,n,v,.65),p);
 #else
     results[index]=vec4(erosionSurface(heights,grid,probe.xy,0.),1.);
 #endif

@@ -1,12 +1,15 @@
 # Atlas startup on the 7840HS
 
 This lab measures wall time, process CPU time and peak resident memory during
-startup. The target is the existing offline asset layout and **identical**
-pixel and height data. Renderer tests use Vulkan offscreen. Terrain and cover
+startup. The loader keeps the existing offline formats and exact sample values.
+Section 5 describes a change to inferred water coverage on two arid tiles. Renderer tests use Vulkan offscreen. Terrain and cover
 derive in part from [© Kartverket, CC BY 4.0](../../assets/SOURCES.md).
 
 Build from the project root using the standalone make fragment. The two
 `-f` arguments keep lab targets out of the regular renderer build.
+The local `.cache/reserved` wrapper and `FLY_JOB=cpu` setting schedule
+work on this shared test host. Omit those on a standalone build, and
+adapt the optional CPU affinity to your hardware.
 
 ```sh
 .cache/reserved make -s BUILD=build-resident -f Makefile -f research/resident/lab.mk -j2 \
@@ -207,6 +210,11 @@ downscales on RTX took 5.08 ms and 4.74 ms median with maxima of 5.45 ms
 and 10.31 ms respectively. The new image set used 91,589,120 B and
 43,128,320 B respectively with ten allocations and zero queue submissions.
 The eight-allocation case still reuses the rounded mirror image and depth.
+The subsequent shore contact pass now rebinds depth at slot 3. Village
+surface and shadow passes rebind cloud slot 7, and the shadow depth slot 1
+is updated together with the per-frame receiver cache. The RTX Olden test
+`resident-resize 0 assets/olden.efh` checks those live bindings under
+synchronization validation. It matched every byte after the round trip.
 
 ## 4. Where can EFH1 keep the low plane until the high plane arrives?
 
@@ -257,6 +265,10 @@ over three loads in these modes were 68.70, 64.96, 45.69, 28.33 and
 hint. This traded about 7 ms on the two-row trial for a 38.6 MiB lower
 peak than the fastest full-buffer trial. A reload retains the previous
 atlas until the new decode succeeds, so it transiently holds both.
+Page compaction and background CPU load can still stall allocation.
+One later six-distinct-file correctness run during heavy load took
+505.78 ms with 206.13 ms of kernel CPU time. The table characterizes
+the earlier controlled pilot. It gives no worst-case guarantee.
 
 ```sh
 .cache/reserved make -s BUILD=build-resident -f Makefile -f research/resident/lab.mk -j2 \
@@ -297,11 +309,31 @@ guards against a neighbouring flood capturing a flat dry tile at a seam.
 The small existing blur still spans two cells at a genuine shoreline.
 The sea surface remains a separate rendering path.
 
+The Canyon tile has a channel already mapped to sea level. The regional
+source audit identified nine spurious elevated components covering 3,868
+cells, or 0.3868 km². Within their bounding boxes, none of 1,219 Sentinel
+samples at the presumed water levels had positive [normalized difference
+water index](https://doi.org/10.1080/01431169608948714). The sensor audit and the existing model of the main channel
+support suppressing the elevated components. The solver leaves the
+terrain heights and sea-level river untouched.
+
 Running `resident-runs` without arguments checks the 2,000 irregular
-grids, both seam orientations and directions, both null and dry metadata,
-and the actual dunes tile. Its dense mask contains exactly zero wet
-bytes. Timing and equality modes against the historical detector should
-use ordinary water-bearing regions where the classification rule agrees.
+grids, both seam orientations and directions, sea and dry metadata and
+both actual arid tiles. Each dense elevated-lake mask contains exactly
+zero wet bytes. The arid comparison uses the unmodified historical
+detector. Normal timing and equality modes premark the same excluded
+areas in the reference detector before comparing results.
+The AVX-512BW path can then skip the dry input strips entirely. With
+the same dense page hint on its visited bitmap this reduced median
+detection time from 32.73 to 26.26 ms in five runs. This test substituted
+Tafjord for the unfinished tundra tile. All 100,663,296 mask bytes and
+446 wet components matched the masked reference. A negative repeat
+count times just the detector.
+
+```sh
+.cache/reserved taskset -c 14 build-resident/resident-runs -5 3 \
+    assets/{skye,olden,canyon,tafjord,fjord,dunes}.efh
+```
 
 ## 6. Can forest placement retain its source without doubling upload traffic?
 
@@ -503,3 +535,119 @@ The fallback 4-byte display image is already counted. Offscreen tests
 exclude swapchain images. Four 1920 × 1080 4-byte surfaces add 31.64 MiB
 before driver padding. Actual image count and memory placement depend
 on the selected surface and present mode.
+
+### Compact shadow snapshot
+
+After integrating the 32-bit shadow texture, the same offscreen 1080p
+test with the Canyon tile added and a single remaining sea placeholder
+reported 55 live application allocations on each device. Total requested
+bytes were 1,415,847,888 on RTX and 1,414,448,624 on RADV. The shadow
+image itself fell to 402,653,184 B on both. All allocations retired at
+renderer destruction. That later snapshot included the optional pipeline
+diagnostic below, so its process RSS and startup time are separate from
+the initial measurement.
+
+## 9. Can terrain reach its texture without a second 192 MiB host allocation?
+
+This section describes an isolated prototype for a future release.
+The production upload retains full-size staging in the tested release.
+
+The [Khronos host-image-copy sample](https://docs.vulkan.org/samples/latest/samples/extensions/host_image_copy/README.html)
+demonstrates a direct CPU-to-optimal-image path. Importing existing CPU
+memory via [VK_EXT_external_memory_host](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_external_memory_host.html)
+is another option. Both test GPUs require 4,096-byte alignment for imported
+host allocations. The current ordinary vectors carry no such guarantee.
+The RTX exposes host image copy directly and reports optimal device access
+and identical memory layout for the sampled R16 format. RADV on this 780M
+does not advertise that extension.
+
+An alternative is to split the image into consecutive, disjoint rows.
+A slot owns a coherent mapped slice and a command buffer with a fence.
+After writing a slice, submit its copy while filling the next one.
+Only reuse a slice after its own fence signals. The first command buffer
+establishes transfer layout. The final image barrier covers preceding
+transfer writes on the same queue in submission order. See [Vulkan
+synchronization and cache control](https://docs.vulkan.org/spec/latest/chapters/synchronization.html)
+and the [fence reuse example](https://docs.vulkan.org/samples/latest/samples/performance/wait_idle/README.html).
+
+[The transfer lab](transfer.cpp) rotates whole-buffer staging, one slot,
+two slots and direct host copy in a single process. Each method uploads
+the same 192 MiB of height samples. Three runs per technique on a busy
+machine with one logical CPU. The timing includes allocation, population,
+submission, completion, and staging release. Values are wall median and
+maximum, then process CPU median, all in ms.
+
+| Transfer method | RTX median | RTX max | RTX CPU | 780M median | 780M max | 780M CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Original full stage | 186.17 | 248.54 | 85.00 | 72.53 | 74.84 | 54.96 |
+| One 2 MiB slot | 92.88 | 100.45 | 25.62 | 64.70 | 79.86 | 34.44 |
+| One 8 MiB slot | 93.89 | 136.60 | 27.50 | 41.26 | 42.75 | 26.54 |
+| Two 2 MiB slots | 74.22 | 88.46 | 25.97 | 35.99 | 44.73 | 34.64 |
+| Two 8 MiB slots | 75.20 | 110.31 | 32.96 | 38.60 | 50.19 | 35.98 |
+| Direct host copy | 163.65 | 200.42 | 95.00 | — | — | — |
+
+The two small slots gave the lowest elapsed median on both tested
+devices. Their staging allocation is 4,177,920 bytes, 85 rows per slot
+at atlas width 12,288. This costs 97 submissions during startup. Whole
+staging performs a single submission. Timing variance and background
+load make small differences between methods inconclusive. The reduction
+in peak host-visible allocation is independent of the timing noise.
+
+```sh
+.cache/reserved make -s BUILD=build-resident -f Makefile -f research/resident/lab.mk -j2 build-resident/resident-transfer
+.cache/reserved tools/validate build-resident/resident-transfer 4 2 0 1 assets/fjord.efh
+.cache/reserved taskset -c 14 build-resident/resident-transfer 4 2 3 3 \
+    assets/{fjord,olden,skye,fjord,olden,skye}.efh
+FLY_GPU=780M .cache/reserved taskset -c 14 build-resident/resident-transfer 4 2 3 3 \
+    assets/{fjord,olden,skye,fjord,olden,skye}.efh
+```
+
+The parameters are method, slot MiB, repeats, columns and files. Method
+0 uses the original full stage, methods 1 and 2 use that many slots,
+method 3 uses the optional host extension and method 4 rotates through
+supported methods. Zero repeats runs each once with byte readback of
+the new paths. All five experimental RTX single-tile configurations
+matched 16,777,216 R16 texels under synchronization validation.
+
+
+On each GPU the two-slot path subsequently passed a complete 3 × 2
+readback under synchronization validation, all 100,663,296 R16 pixels.
+A private prototype applied the same two-slot scheme to the survey.
+Both packed and expanded modes again passed the original byte tests.
+Three repeated 64 MiB packed uploads took 12.08 ms median on RTX and
+7.25 ms on RADV. The prototype uses engine frame fences, so standalone
+executables linking the relief or survey objects would need to link the
+frame implementation as well.
+
+## 10. Would a separate application pipeline cache help?
+
+[Khronos pipeline management](https://docs.vulkan.org/samples/latest/samples/performance/pipeline_cache/README.html)
+describes saving a driver-specific cache for subsequent use.
+[VK_KHR_pipeline_binary](https://docs.vulkan.org/features/latest/features/proposals/VK_KHR_pipeline_binary.html)
+also describes explicit per-pipeline binaries and state-dependent keys.
+For the current Vulkan 1.3 target the lab tested standard pipeline cache
+objects. The [probe](cache.hpp) creates a fresh cache for each actual
+pipeline, serializes it in memory, and recreates the same pipeline from
+the serialized bytes. It also creates a second copy without a supplied
+cache, alternating order across pipelines. It does not write cache files.
+
+```sh
+FLY_RESIDENT_CACHE=1 .cache/reserved taskset -c 14 build-resident/resident-heap \
+    1920 1080 3 assets/{skye,olden,canyon}.efh - assets/{fjord,dunes}.efh
+FLY_GPU=780M FLY_RESIDENT_CACHE=1 .cache/reserved taskset -c 14 build-resident/resident-heap \
+    1920 1080 3 assets/{skye,olden,canyon}.efh - assets/{fjord,dunes}.efh
+```
+
+| Warm replay totals for 37 pipelines | RTX | 780M |
+|---|---:|---:|
+| Application cache hits reported | 37 | 37 |
+| Serialized bytes | 1,552,330 | 417,816 |
+| Serialization and cache recreation ms | 0.362 | 0.976 |
+| Creation with restored cache ms | 0.177 | 0.835 |
+| Creation with driver-managed reuse ms | 0.199 | 4.731 |
+
+The warm replay driver path was already inexpensive. This one-process
+experiment does not measure reuse across application launches or a cold
+driver cache. It provides no evidence that maintaining a separate cache
+file would materially reduce the observed startup on the RTX. No change
+to the production pipeline cache policy was made.

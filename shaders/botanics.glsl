@@ -53,17 +53,54 @@ Botanical botanicsForest(vec3 n,vec3 V,vec3 L,vec2 mixPB) {
                      dome.x*r+dome.y*t+openSky*dr);
 }
 
+void botanicalMaterial(uint species,out vec3 r,out vec3 t) {
+    r=species==2u?vec3(.1132045,.1344592,.0678794)
+          :species==1u?vec3(.1457665,.1676734,.092751)
+                       :vec3(.0928222,.1222134,.0489364);
+    t=species==2u?vec3(.0448183,.0624217,.0030163)
+          :species==1u?vec3(.0471173,.0657077,.0144365)
+                       :vec3(.0531086,.0687374,.030974);
+}
+
+// First visible point q on a unit sphere after inverse ellipsoid scaling.
+// V and L stay in world space. This integrates the occupied branch patches
+// of one tree. Terrain, cloud and neighbouring trees still shadow it.
+Botanical botanicsShell(vec3 q,vec3 V,vec3 L,uint species) {
+    vec3 r,t;
+    botanicalMaterial(species,r,t);
+    // Mean access and vertical gradient, plus the open backscatter limit.
+    vec3 a=species==2u?vec3(.57910959,-.10776937,.95046305)
+          :species==1u?vec3(.57399192,-.09547025,.89631771)
+                       :vec3(.52074679,.00549919,.91191958);
+    float base=a.x+a.y*q.z;
+    vec3 delta=L-V;
+    float d2=dot(delta,delta);
+    float c=max(-1.,1.-.5*d2);
+    float sharedRay=.02617994/(.02617994+sqrt(d2));
+    float z=V.z;
+    float access=base+z*(.11018023-.09511894*z-.17944162*q.z)
+                +L.z*L.z*L.z*(.38590856*q.z-.14780829)
+                +dot(q.xy,delta.xy)*(.41000545+.14113679*c)-.08419467*c;
+    vec2 beam=botanicalPhase(c)*clamp(mix(access,a.z,sharedRay),0.,1.);
+    // The corresponding world-hemisphere integral. A shared pair of weights
+    // multiplies the same projected reflection and transmission spectra.
+    vec2 sky=vec2(-.01258741,.02173406)
+        +z*(vec2(.03174125,.01648001)
+        +z*(vec2(-.01448396,-.08608919)+z*vec2(-.03133509,.03296443)))
+        +q.z*(vec2(.04253075,.04193258)
+        +z*(vec2(-.03786547,-.13194268)+z*vec2(-.0475954,.0645149)))
+        +dot(q.xy,V.xy)*(vec2(-.11543716,-.23242571)+z*vec2(-.12577287,.09163581))
+        +base*(vec2(.4726038,.46778886)+z*vec2(.31099463,-.27543519));
+    return Botanical(beam.x*r+beam.y*t,sky.x*r+sky.y*t);
+}
+
 // One visible clump, applicable to a crown shell or bent leaf cluster.
 // skyVisibility and beamVisibility describe external occluders only.
 // Species indices are shared with branches.glsl. No texture or sampler.
 Botanical botanicsCrown(vec3 outward,vec3 V,vec3 L,uint species,
                         float skyVisibility,float beamVisibility) {
-    vec3 r=species==2u?vec3(.1132045,.1344592,.0678794)
-          :species==1u?vec3(.1457665,.1676734,.092751)
-                       :vec3(.0928222,.1222134,.0489364);
-    vec3 t=species==2u?vec3(.0448183,.0624217,.0030163)
-          :species==1u?vec3(.0471173,.0657077,.0144365)
-                       :vec3(.0531086,.0687374,.030974);
+    vec3 r,t;
+    botanicalMaterial(species,r,t);
     // A two-sided card can expose the exit side of its proxy sphere.
     // Reconstruct the entry normal along the same ray for the chord model.
     float signedV=dot(outward,V);
@@ -91,14 +128,33 @@ Botanical botanicsCrown(vec3 outward,vec3 V,vec3 L,uint species,
 
 // Use when the light visibility estimate is an unconditional average over
 // other branches on the SAME tree. A hit lies on a clear view ray. Include
-// its correlation with the light ray as they approach one another.
+// its correlation with the light ray as they approach one another. The
+// optional slope is the magnitude of the directional gradient in branchSun.
 Botanical botanicsBranch(vec3 outward,vec3 V,vec3 L,uint species,
-                         float skyVisibility,float beamVisibility) {
+                         float skyVisibility,float beamVisibility,float slope) {
     vec3 delta=L-V;
     float d2=dot(delta,delta);
-    float sharedRay=(.02617994/(.02617994+sqrt(d2)))*(.0729/(.0729+d2));
-    return botanicsCrown(outward,V,L,species,skyVisibility,
+    // Two correlation lengths for shoots and crowns. A single weight from
+    // paired visibility on all mesh variants. The sky term integrates it.
+    float d=sqrt(d2);
+    float sharedRay=max(0.,1.-.25*d2)*mix(.02617994/(.02617994+d),.27/(.27+d),.6144665);
+    float sharedSky=.1020859+.072938*V.z;
+    // Isotropic sky convolved with both the shared path and the baked
+    // directionality. Use the original normal for visibility and the
+    // reconstructed entry normal for scattering, as in botanicsCrown.
+    float v=dot(outward,V);
+    float k=2.*min(0.,v);
+    float entryZ=outward.z-k*V.z;
+    float gradient=.18107298+v*(.03762062-.18107298*k)
+                  -outward.z*(.03633214*V.z+.12267797*entryZ+.05118245);
+    float access=clamp(mix(skyVisibility,1.,sharedSky)+slope*gradient,0.,1.);
+    return botanicsCrown(outward,V,L,species,access,
                          mix(beamVisibility,1.,sharedRay));
+}
+
+Botanical botanicsBranch(vec3 outward,vec3 V,vec3 L,uint species,
+                         float skyVisibility,float beamVisibility) {
+    return botanicsBranch(outward,V,L,species,skyVisibility,beamVisibility,0.);
 }
 
 // Multipliers for light reaching a separately rendered understorey.

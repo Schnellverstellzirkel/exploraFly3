@@ -1,12 +1,147 @@
-# Waterline coverage
+# Shoreline geometry and pixel coverage
 
-This isolated study uses the rendered depth of the moving terrain mesh. The
-terrain is derived from [© Kartverket](https://www.kartverket.no/) under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the
-[world data notes](../../assets/SOURCES.md) for survey and modification
-details and [Skye sources](../regions/README.md) for the Scottish check.
-No photograph enters the rendering path. Camera registration and local
-reference regions come from the [alignment study](../matching/README.md).
+The terrain builder continues the bank underneath flattened water so
+that changing the triangle spacing moves the shoreline less. The land
+shader then integrates the water fraction of pixels on that boundary.
+These two operations have separate error measurements. A beautifully
+antialiased edge can still be tens of metres from the surveyed shore.
+
+The Norwegian terrain adapts DTM 10, newer elevation surveys and N50
+data from [© Kartverket](https://www.kartverket.no/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The paired cover data contain modified Copernicus Sentinel data 2018.
+Skye uses NASA JPL [NASADEM HGT V001](https://doi.org/10.5067/MEaSUREs/NASADEM/NASADEM_HGT.001)
+and modified Copernicus Sentinel data 2026. See the [world data notes](../../assets/SOURCES.md),
+[survey fusion](../geology/README.md), [Tafjord credits](../bankview/CREDIT.md)
+and [regional credits](../regions/README.md) for dates, licences and changes.
+The [NVE lake database](https://www.nve.no/kart/kartdata/vassdragsdata/innsjoedatabase/)
+supplies independent outlines for evaluation only. Camera registration
+and local validation regions come from the [alignment study](../matching/README.md).
+Neither photographs nor NVE polygons enter the renderer.
+
+## Why the shoreline followed the grid
+
+The old Oldevatnet surface was a level 33.5 m in the survey. A 34.05 m
+shift and rounding to sixteenths of a metre put the submerged vertices at
+−0.5625 m. The terrain rasterizer clips a rising edge a fraction
+`d/(h+d)` of the way from its submerged endpoint to the dry endpoint,
+where `d` is the positive depth and `h` is the bank elevation. With a
+10 m bank, the intersection lies just 5.3% of the way along the edge.
+Coarsening to 40 or 80 m triangles therefore produces long steps
+approximately parallel to the grid axes and diagonals. Moving the
+camera changes the spacing, which can move the steps across the shore.
+
+[`contact.py`](contact.py) changes the hidden relief once during asset
+generation. [Tao et al.](https://hess.copernicus.org/articles/30/2741/2026/)
+discuss using topographic continuity and bank slope to infer submerged
+terrain. Here the only objective is the zero crossing. All depths below
+the flattened surface are geometric estimates unsuitable for navigation.
+
+1. Select an eight-connected level footprint of at least 256 posts and
+   adjacent shallow water within three axial steps. Use the local datum
+   for that tile. A river with an existing graded bed needs no such pass.
+2. Locate one contact on every horizontal and vertical edge whose
+   endpoints differ in wetness. Interpolate the 0.5 contour of a
+   Gaussian-filtered dry fraction with standard deviation one post,
+   truncated at three. Clamp each crossing to the inner 1/16 to 15/16
+   of its original edge. This keeps narrow channels and small islets
+   represented even when smoothing would remove a sign change.
+3. Use the normalized gradient of the filtered fraction as the dryward
+   normal. Estimate rise per post from the median of positive observed
+   elevations divided by distance at one, two and four posts inland.
+4. Project the six nearest contact offsets onto their normals. Blend
+   positive distances using weights `1/(0.04+r²)²`, where `r` is the
+   horizontal separation in posts. Bound the estimate to 0.2–1 times
+   the nearest separation. Blend rises using `1/(0.4+r²)²`. The product
+   gives the depth of the continuation. Fade back to the original
+   shelf from 16 to 32 posts offshore and limit depth to 1/16–112 m.
+5. Abort on any change to a dry height, wet/dry label or outer seam.
+   The existing terrain codec and renderer need no extra channel.
+
+| Tile | Input shelf, m | Submerged posts changed |
+|---|---:|---:|
+| Olden | −0.5625 | 66,431 |
+| Fjord | −2.5 | 161,122 |
+| Tafjord | −2.5 | 103,141 |
+| Skye | −1.75 | 430,360 |
+
+### Keeping sloping ground out of lakes
+
+A second source of steps was the flattening of gently sloping farmland
+and ice into a series of spurious lakes. Near-flat local neighbourhoods
+can join into a region with a substantial end-to-end slope.
+[`terrain.cpp`](../geology/terrain.cpp) now requires at least half the
+DTM 10 candidate elevations to agree within 1 mm of their median, or an
+interquartile range of at most 0.16 m in the qualifying newer survey
+samples. The first condition preserves a stable older water datum across
+newer acquisitions taken at different levels. The original surveyed
+Sunde channel adjustment still applies.
+
+This upstream correction intentionally restores dry relief. Relative to
+the earlier fusion, it changed 118,806 exposed posts in Olden, 40,158 in
+Fjord and 15,150 in Tafjord, with 3, 3 and 25 changes of wetness
+respectively. The subsequent bank continuation preserves the corrected
+classification. Together the four compressed terrain files grew by
+516,860 bytes. The three regenerated Norwegian cover files shrank by
+1,469 bytes. Skye cover was byte-identical.
+
+At load time [`lakes.cpp`](../../engine/lakes.cpp) also requires a level
+3 × 3 neighbourhood somewhere in each otherwise accepted elevated
+lake. The test occurs after the existing flood to preserve the traversal
+order. This rejects long narrow terraces. A real narrow or rough lake
+may also fail this check. Comparing the complete changes against NVE
+polygons of at least 0.02 km² gives these counts of 10 m terrain posts.
+
+| Region | Accepted bodies | Bodies with ≥50% mapped | Mapped posts | Other posts |
+|---|---:|---:|---:|---:|
+| Olden | 139 → 58 | 43 → 43 | 115,714 → 115,710 | 64,077 → 9,921 |
+| Fjord | 96 → 69 | 59 → 59 | 351,315 → 351,315 | 27,128 → 12,215 |
+
+Mapped overlap changes by four posts in aggregate. Individual lakes
+can differ more. For example, NVE 1801 loses 23 posts. The reference
+omits some small bodies and includes neither the fictional coastline
+nor every connector. Unmapped posts need independent interpretation.
+
+### Geometric validation
+
+[`contact_test.py`](contact_test.py) intersects a 30% grade at 24
+orientations. The 90th percentile perpendicular distance between
+the intended line and the axial crossings falls from 2.97 to 0.90 m
+at 10 m spacing, from 9.63 to 1.20 m at 20 m, from 22.97 to 1.06 m
+at 40 m and from 49.63 to 1.08 m at 80 m.
+
+[`hydroedge_intersection.cpp`](../../tests/hydroedge_intersection.cpp)
+replays route 1 with the fin camera at 2560 × 1440. It uses the engine's
+patch selector and reconstructs the indexed triangles with continuous
+level transitions, curvature and clipping in double precision. A cut
+is included when its midpoint projects inside the frame and lies in
+the bounding box of the two Oldevatnet polygons plus 100 m. Hidden
+cuts are included. [`verify.py`](verify.py) samples the segments and
+NVE rings 1805 and 27288 at intervals of at most 0.25 m in ETRS89 /
+UTM zone 32N. Each entry is the p50, p90 and p99 horizontal distance in
+metres to the nearest sample in the other set.
+
+| Query → reference | Earlier terrain | Updated terrain |
+|---|---|---|
+| Camera cuts at 19 s → NVE | 10.15 / 21.70 / 31.91 | 2.69 / 7.83 / 23.19 |
+| All 12 sampled poses with cuts → NVE | 9.72 / 25.34 / 45.13 | 2.87 / 9.39 / 29.16 |
+| NVE → uniform 10 m mesh | 2.74 / 8.65 / 23.54 | 2.39 / 7.42 / 23.42 |
+| NVE → uniform 20 m mesh | 5.27 / 12.54 / 26.44 | 2.60 / 7.98 / 24.69 |
+| NVE → uniform 40 m mesh | 11.75 / 24.00 / 35.02 | 3.09 / 10.31 / 28.26 |
+| NVE → uniform 80 m mesh | 26.68 / 51.60 / 64.87 | 5.22 / 15.88 / 39.61 |
+| NVE → uniform 160 m mesh | 62.98 / 109.49 / 133.71 | 11.71 / 33.91 / 67.14 |
+
+The fraction of sampled cuts aligned within 3° of the axes or diagonals
+falls from 73.9% to 20.6%. At 19 s it falls from 76.2% to 22.8%.
+These tests measure the geometry before coverage, lighting and temporal
+filtering. Remaining errors include survey disagreement, short islands
+and small inlets lost to coarse sampling.
+
+In the separate photographic check the 60 Olden lake landmarks retain
+the same median and p90 errors of 1.12 px and 3.92 px. The maximum
+increases from 8.14 to 8.85 px. The 42 Olden skyline and 57 Vatn lake
+landmarks retain the same median, p90 and maximum. Better registration
+at coarse spacing does not guarantee improvement in every close view.
 
 ## What the camera sees
 

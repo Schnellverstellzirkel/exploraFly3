@@ -2,29 +2,70 @@
 #extension GL_GOOGLE_include_directive : require
 #include "shoreflora.glsl"
 layout(binding=3) uniform sampler2D depthTex;
+layout(binding=4) uniform sampler2D canopy;
+layout(std430,binding=5) readonly buffer Foliage { vec4 centres[]; };
 layout(location=0) flat in vec4 centre;
 layout(location=1) flat in vec4 axisU;
 layout(location=2) flat in vec4 axisV;
 layout(location=3) flat in vec4 axisN;
 layout(location=4) flat in vec4 beam;
 layout(location=5) flat in vec4 correction;
+layout(location=6) flat in vec2 detail;
 layout(location=0) out vec4 result;
 
-float directShadow(vec3 p,float pixel) {
+float directShadow(vec3 p,float pixel,float resolution) {
     // Intersect the actual variant at the visible terrain receiver.
     // Two independent reductions avoid dependent branches per plane.
     uint basePlane=uint(axisU.w);
-    float enter=0.,leave=1.98;
+    float enter=0.,leave=1.98,outside=-1.;
     for(uint i=0u;i<14u;++i) {
         vec4 plane=planes[basePlane+i];
         float cosine=dot(plane.xyz,beam.xyz);
-        float t=(plane.w-dot(plane.xyz,p))/max(.00001,abs(cosine));
+        float offset=dot(plane.xyz,p)-plane.w;
+        outside=max(outside,offset);
+        float t=-offset/max(.00001,abs(cosine));
         leave=min(leave,cosine>=0.?t:1.98);
         enter=max(enter,cosine<0.?-t:0.);
     }
+    // The stone draw has already populated visibility. Reject this
+    // stone's own quantized hull. Other stones receive its shadow.
+    if(outside<.00012+2.e-6*resolution)discard;
     float softness=min(2.,enter)*.0093+1.5*pixel;
     float beyond=enter*length(beam.xy);
     return smoothstep(-softness,softness,leave-enter)*(1.-smoothstep(.82,1.16,beyond));
+}
+
+float crownShadow(vec3 p) {
+    // At distance use one porous ellipsoid per actual stem. Accumulate
+    // optical depths before exponentiating once per receiver.
+    bool tall=axisV.w>.3;
+    vec3 scale=vec3(5.,5.,tall?3.125:5.);
+    vec3 d=beam.xyz*scale;
+    float a=dot(d,d),inverse=1./a;
+    float path=0.;
+    for(uint i=0u;i<6u;++i) {
+        vec3 q=(p-centres[uint(detail.y)+i].xyz)*scale;
+        float b=dot(q,d);
+        float span=sqrt(max(0.,b*b-a*(dot(q,q)-1.)));
+        path+=max(0.,-b+span)-max(0.,-b-span);
+    }
+    float mu=beam.z*beam.z;
+    float density=tall?2.4+mu*(mu-.71):3.68+mu*(1.86*mu-1.18);
+    float t=dot(axisV.w*vec3(0.,0.,1.)-p,beam.xyz);
+    return (1.-exp2(-density*path*inverse))*(1.-smoothstep(.78,1.42,t*length(beam.xy)));
+}
+
+float shrubShadow(vec3 p) {
+    if(detail.x<=0.)return crownShadow(p);
+    vec3 q=p;
+    q.z-=axisV.w;
+    vec2 uv=leafMask(uint(-axisU.w)-1u,q,beam.xyz);
+    float t=-dot(q,beam.xyz);
+    float offset2=max(0.,dot(q,q)-t*t);
+    float weight=(1.-smoothstep(.43,.62,offset2))*(1.-smoothstep(.78,1.42,t*length(beam.xy)));
+    float value=textureLod(canopy,uv,0.).x*weight*smoothstep(-.37,.0,t);
+    if(detail.x>=1.)return value;
+    return mix(crownShadow(p),value,detail.x);
 }
 
 void main() {
@@ -35,14 +76,15 @@ void main() {
     vec3 q=(p*axial-centre.xyz)*centre.w;
     vec3 t=vec3(dot(q,axisU.xyz),dot(q,axisV.xyz),dot(q,axisN.xyz));
     float pixel=2.*axial*lens.up.w*limits.w*centre.w;
-    float shadow=beam.w>.002?directShadow(t,pixel):0.;
+    bool plant=axisU.w<0.;
+    float shadow=plant?shrubShadow(t):directShadow(t,pixel,axial*centre.w);
     t.z-=axisV.w;
     float radial=dot(t,t);
     float sphere=axisN.w;
     float inverse=inversesqrt(max(radial,sphere*sphere));
     float cone=sphere*inverse,cosine=-t.z*inverse;
     float ao=.5*(cosine+sqrt(cosine*cosine+.18*cone*cone))*cone*cone;
-    ao*=.83*(1.-smoothstep(.85,2.1,radial/(sphere*sphere)));
+    ao*=(plant?.54:.83)*(1.-smoothstep(.85,2.1,radial/(sphere*sphere)));
     float amount=mix(ao,shadow,shadow>ao?correction.w:beam.w);
     vec3 sky=correction.rgb*(max(0.,shadow-ao)/max(.001,amount));
     result=vec4(sky,clamp(amount,0.,.96));

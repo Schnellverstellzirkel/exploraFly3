@@ -9,6 +9,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+FILES = {"olden": "1000154371.jpg", "vatn": "1000154367.jpg", "tafjord": "1000154368.jpg"}
+
 # IEC sRGB primaries, normalised for x=.3127 y=.3290 D65.
 RGB_XYZ = np.array([[.4123907992659595, .3575843393838780, .1804807884018343],
                     [.2126390058715104, .7151686787677560, .0721923153607337],
@@ -99,7 +101,8 @@ def check(dataset):
     print("All 256 sRGB codes, D65 and black endpoints pass")
     from io import BytesIO
     from PIL import ImageCms
-    for p in Path('.codex-attachments').glob('**/*.jpg'):
+    for name in FILES.values():
+        p = next(Path(".codex-attachments").glob("**/" + name))
         with Image.open(p) as im:
             profile = ImageCms.ImageCmsProfile(BytesIO(im.info['icc_profile']))
             label = ImageCms.getProfileDescription(profile).strip()

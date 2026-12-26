@@ -16,12 +16,16 @@ def rgb(path):
     with Image.open(path) as image:
         return np.asarray(image)[:, :, :3]
 
-def evaluate(root, region):
+def evaluate(root, region, spectral=False):
     names = {"olden": "1000154371.jpg", "vatn": "1000154367.jpg"}
     photo = next(Path(".codex-attachments").glob("**/" + names[region]))
     views = {"photo": rgb(photo)}
-    for name in ("both", "ambient", "eye", "physical"):
-        views[name] = rgb(root / (region + "-" + name + ".png"))
+    if spectral:
+        views["three"] = rgb(root / ("base-" + region + ".png"))
+        views["spectral"] = rgb(root / (region + ".png"))
+    else:
+        for name in ("both", "ambient", "eye", "physical"):
+            views[name] = rgb(root / (region + "-" + name + ".png"))
     labels = rgb(root / (region + "-mask.png"))
     for name, view in views.items():
         if view.shape != labels.shape:
@@ -51,4 +55,4 @@ def evaluate(root, region):
 
 if __name__ == "__main__":
     for region in ("olden","vatn"):
-        evaluate(Path(sys.argv[1]), region)
+        evaluate(Path(sys.argv[1]), region, "--spectrum" in sys.argv[2:])

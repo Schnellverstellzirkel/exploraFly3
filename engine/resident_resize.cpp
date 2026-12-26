@@ -96,6 +96,10 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
             rebind(r.villages.shade, {slot(7, texture(cloudView, gpu.linear))});
             rebind(r.villages.surface, {slot(7, texture(cloudView, gpu.linear))});
         }
+        if (r.forest.canopy.pipeline) {
+            rebind(r.forest.canopy, {slot(7, texture(cloudView, gpu.linear))});
+            rebind(r.forest.boughs, {slot(7, texture(cloudView, gpu.linear))});
+        }
         swapImage(r.clouds.view, cloudView);
         swapImage(r.clouds.mirror, cloudMirror);
     }

@@ -1,3 +1,4 @@
+#include "../engine/rotorview.inc"
 // Meridional blade sections, generated from the same indexed triangles as
 // the stationary propeller. A local +Z blade rotates towards +X when hand=1.
 layout(binding=1) uniform sampler2D sections;
@@ -18,7 +19,7 @@ vec4 spanAt(float r) {
     return textureLod(sections,vec2(columnAt(r),.5/float(textureSize(sections,0).y)),0.);
 }
 float levels(){
-    return float((textureSize(sections,0).y-1)/3);
+    return float(rotorLevels);
 }
 vec2 foilUv(float r,float y,vec2 limits) {
     float height=float(textureSize(sections,0).y);
@@ -65,6 +66,23 @@ vec2 clipBlade(vec3 p,vec3 d,vec2 bounds) {
     return mix(bounds.xx,bounds.yy,hit);
 }
 
+// First intersection with the locally conical spinner, up to limit.
+float beforeSpinner(vec3 p,vec3 d,float hand,float limit){
+    vec4 cones=texelFetch(sections,ivec2(0,1),0);
+    vec2 cone=hand>0.?cones.xy:cones.zw;
+    float r=cone.x+cone.y*p.y;
+    float slope=cone.y*d.y;
+    float c=dot(p.xz,p.xz)-r*r;
+    if(c<0.)return 0.;
+    float b=dot(p.xz,d.xz)-r*slope;
+    float det=b*b-(dot(d.xz,d.xz)-slope*slope)*c;
+    if(det>0.) {
+        float den=sqrt(det)-b;
+        if(den>0.)limit=min(limit,c/den);
+    }
+    return limit;
+}
+
 Trace traceSide(vec3 p,vec3 d,float hand,float travel,float first) {
     float dy=abs(d.y)>.000001?d.y:.000001;
     vec2 ty=(vec2(-halfDepth,halfDepth)-p.y)/dy;
@@ -77,19 +95,8 @@ Trace traceSide(vec3 p,vec3 d,float hand,float travel,float first) {
     vec2 bounds=vec2(max(first,max(tr.x,min(ty.x,ty.y))),min(tr.y,max(ty.x,ty.y)));
     if(bounds.y<=bounds.x)return emptyTrace;
     // The solid spinner blocks the opposite face of a grazing chord.
-    vec4 cones=texelFetch(sections,ivec2(0,1),0);
-    vec2 cone=hand>0.?cones.xy:cones.zw;
-    vec3 start=p+d*bounds.x;
-    float shaft=cone.x+cone.y*start.y;
-    float change=cone.y*d.y;
-    float rr=dot(start.xz,start.xz)-shaft*shaft;
-    if(rr<0.)return emptyTrace;
-    float dr=dot(start.xz,d.xz)-shaft*change;
-    float inside=dr*dr-(A-change*change)*rr;
-    if(inside>0.){
-        float den=sqrt(inside)-dr;
-        if(den>0.)bounds.y=min(bounds.y,bounds.x+rr/den);
-    }
+    bounds.y=bounds.x+beforeSpinner(p+d*bounds.x,d,hand,bounds.y-bounds.x);
+    if(bounds.y<=bounds.x)return emptyTrace;
 
     vec2 mid=p.xz+d.xz*(.5*(bounds.x+bounds.y));
     float azimuth=atan(mid.x,mid.y+1.e-10);
@@ -126,12 +133,17 @@ Trace traceSide(vec3 p,vec3 d,float hand,float travel,float first) {
 // A ray through the shaft-normal plane at radius r has transverse
 // slope b and radial slope a. The projected angular support function gives
 // both bounds and their axial offsets. Correct each for its own parallax.
-Trace sweepBlade(vec3 p,vec3 d,float hand,float travel,float first) {
+Trace sweepBlade(vec3 p,vec3 d,float hand,float travel,float first,bool coarse) {
     vec2 v=d.xz/(abs(d.y)>.00001?d.y:.00001);
     vec2 q=p.xz-v*p.y;
     float r=length(q);
     float a=dot(v,q)/max(.001,r);
-    if(abs(d.y)<.46 || r<.535+abs(a)*.13 || (r>1.92&&abs(a)>.28))
+    // At coarse resolution each cell already spans the socket's fine
+    // contour. Project once per cell and clip at the measured hub radius.
+    if(coarse&&abs(d.y)>.54){
+        vec4 cones=texelFetch(sections,ivec2(0,1),0);
+        if(r<(hand>0.?cones.x:cones.z))return emptyTrace;
+    }else if(abs(d.y)<.46 || r<.535+abs(a)*.13 || (r>1.92&&abs(a)>.28))
         return traceSide(p,d,hand,travel,first);
     if(r>propEdge+.001||(halfDepth*sign(d.y)-p.y)/d.y<first)return emptyTrace;
     float b=hand*dot(v,vec2(q.y,-q.x))/r;
@@ -185,13 +197,37 @@ float overlap(vec2 farBand,vec2 nearBand,float travel) {
            coverage(vec2(farBand.x,min(stop,start+w-period)),travel);
 }
 
-vec2 meanHit(Trace h,float travel) {
+// Length and first moment within a subinterval of the far blade.
+vec2 portion(vec2 bounds,vec2 m,float turns) {
+    float a=clamp(m.x,bounds.x,bounds.y),b=clamp(m.y,bounds.x,bounds.y);
+    float whole=turns*(bounds.y-bounds.x);
+    return vec2(whole+b-a,.5*(whole*(bounds.x+bounds.y)+(b-a)*(b+a)));
+}
+
+// First moment and half-span of the visible chord. Full periods enter
+// the moment exactly. If a shutter straddles the wrap, the two shading
+// nodes remain in the physical bounds of the blade.
+vec4 meanHit(Trace h,vec2 nearBand,float travel,out vec2 projected) {
     float width=max(.00001,h.angle.y-h.angle.x);
     vec2 x=vec2(-.5,.5)*travel-h.angle.x;
     vec2 n=floor(x/period),m=clamp(x-n*period,vec2(0.),vec2(width));
     float turns=n.y-n.x;
     float dist=turns*width+(m.y-m.x);
-    float f=.5*(turns*width*width+(m.y-m.x)*(m.y+m.x))/max(.0000001,width*dist);
-    if(dist<=.00001) f=h.angle.x<0.?1.:0.;
-    return mix(vec2(h.depth.x,h.angle.x),vec2(h.depth.y,h.angle.y),clamp(f,0.,1.));
+    float first=.5*(turns*width*width+(m.y-m.x)*(m.y+m.x));
+    if(nearBand.y>nearBand.x&&width<period) {
+        float a=mod(nearBand.x-h.angle.x,period);
+        float b=a+min(period,nearBand.y-nearBand.x);
+        vec2 visible=portion(clamp(vec2(b-period,a),0.,width),m,turns)+
+                     portion(clamp(vec2(b,width),0.,width),m,turns);
+        if(visible.x>.00001) {
+            dist=visible.x;
+            first=visible.y;
+        }
+    }
+    float f=dist>.00001?first/(width*dist):-h.angle.x/width;
+    f=clamp(f,0.,1.);
+    vec2 x0=vec2(h.depth.x,h.angle.x),x1=vec2(h.depth.y,h.angle.y);
+    float radius=min(.5*clamp(dist/width,0.,1.),min(f,1.-f));
+    projected=vec2(1.-f,-radius);
+    return vec4(mix(x0,x1,f),(x1-x0)*radius);
 }

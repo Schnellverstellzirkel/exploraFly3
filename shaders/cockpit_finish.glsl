@@ -31,7 +31,7 @@ void panelFinish(int id,vec2 footprint,inout vec3 base,inout float rough,
         }
     }
     if(id==33) {
-        float gap=length(p)-1.015;
+        float gap=length(p)-.954;
         vec2 side=abs(p);
         float bore=length(side-.767);
         float shadow=1.-smoothstep(.01,.131,gap);
@@ -40,16 +40,16 @@ void panelFinish(int id,vec2 footprint,inout vec3 base,inout float rough,
         float outer=1.-max(side.x,side.y);
         edge=1.-smoothstep(.0,.022,min(outer,abs(bore-.08)));
     }
-    if(id==34) {
+    if(id==34||id==38) {
         // The outer shoulder wears through to metal in interrupted
         // arcs. The opening itself is blackened to reduce stray light.
-        float lip=smoothstep(.259,.298,p.y);
+        float lip=smoothstep(.269,.297,p.y);
         edge=max(lip,.42*stripe(p.y-.177,.005,.001+footprint.y));
         rough=mix(rough,.31,lip*.55);
         ao*=.52+.48*smoothstep(.148,.268,p.y);
     }
     float polish=clamp(.19+(coat.r-1.)*4.,0.,1.);
-    float exposed=clamp(edge*(.07+.8*polish),0.,1.);
+    float exposed=clamp(edge*(.032+.91*smoothstep(.16,.67,polish)),0.,1.);
     base*=mix(vec3(1),coat,grip?.64:1.);
     base=mix(base,vec3(.262,.241,.205),exposed);
     rough=mix(rough,.315,exposed);

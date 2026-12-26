@@ -20,6 +20,7 @@ mat2 intoHand(float a) {
 float stripe(float d,float radius,float pixel) {
     return clamp((radius-abs(d))/pixel+.5,0.,min(1.,2.*radius/pixel));
 }
+#include "cockpit_print.glsl"
 float diskInk(float r,float radius,float pixel) {
     return clamp(.5+(radius-r)/pixel,0.,1.);
 }
@@ -31,8 +32,24 @@ float segmentInk(vec2 p,vec2 a,vec2 b,float radius,float pixel) {
 }
 
 vec3 pivotCap(vec3 paint,float r,float radius,float pixel) {
-    vec3 hub=mix(vec3(.045,.044,.04),vec3(.008,.010,.011),smoothstep(.2,1.,r/radius));
+    // Separate the centre pin, retaining washer and drawn collar from
+    // the small rim shadow. Keep them integrated in the crystal draw.
+    float p=r/radius,stepSize=pixel/radius;
+    float washer=stripe(p-.81,.061,stepSize);
+    float pin=diskInk(p,.23,stepSize);
+    float lip=stripe(p-.259,.026,stepSize);
+    vec3 hub=vec3(.026,.028,.029)+vec3(.071,.061,.041)*(washer+.70*lip);
+    hub=mix(hub,vec3(.111,.107,.099),pin);
+    hub*=1.-.55*smoothstep(.842,1.,p);
     return mix(paint,hub,diskInk(r,radius,pixel));
+}
+
+vec3 facePin(vec3 paint,vec2 q,float pixel) {
+    float r=length(q);
+    float slot=stripe(q.x-.53*q.y,.005,pixel)*stripe(q.y,.036,pixel);
+    float outline=stripe(r-.033,.0032,pixel);
+    vec3 fastener=vec3(.035,.036,.034)*(1.-.82*slot)+vec3(.030,.029,.026)*outline;
+    return mix(paint,fastener,diskInk(r,.038,pixel));
 }
 
 // Integrate a strip through the projected unit pixel. Along its normal
@@ -48,17 +65,25 @@ float stripCoverage(float d,float halfWidth,vec2 projection) {
     return clamp((x<halfWidth?1.-tails.x:tails.x)-tails.y,0.,1.);
 }
 
-vec3 hand(vec3 base,vec2 point,float angle,float span,float halfWidth,mat2 footprint,float pixel) {
+vec3 hand(vec3 base,vec2 point,float angle,float span,float halfWidth,mat2 footprint,
+          float pixel,vec3 projectionOffset) {
     mat2 rotation=intoHand(angle);
     vec2 q=rotation*point;
     vec2 projection=vec2(rotation[0].x,rotation[1].x)*footprint;
     float t=q.y/span;
-    float width=halfWidth*clamp((1.-t)*7.,0.,1.);
+    float width=halfWidth*clamp((1.-t)*9.4,0.,1.);
     float shaft=stripCoverage(q.x,width,projection)*stripe(q.y-span*.5,span*.5,pixel);
-    float tail=stripe(q.x,.046,pixel)*stripe(q.y+.13,.138,pixel);
-    float shadow=stripe(q.x-.021,width*1.3,pixel+.027)*stripe(q.y-span*.46,span*.5,pixel);
-    base=mix(base*(1.-shadow*.56),vec3(.029,.031,.028),tail);
-    return mix(base,ivory,shaft);
+    vec2 occluder=q+rotation*projectionOffset.xy;
+    float shadow=stripe(occluder.x,width*1.16,pixel+projectionOffset.z)*stripe(occluder.y-span*.5,span*.5,pixel);
+    base*=1.-shadow*.595;
+    // A round-ended dark counterweight on the opposite end of the staff.
+    float tail=stripe(q.x,.032,pixel)*stripe(q.y+.147,.147,pixel);
+    float r=length(q+vec2(0.,.290));
+    vec3 dark=vec3(.028,.029,.027)*(1.+.65*stripe(q.x+.026,.004,pixel));
+    base=mix(base,dark,tail);
+    base=mix(base,vec3(.035,.037,.036)*(1.+stripe(r-.048,.003,pixel)),diskInk(r,.056,pixel));
+    float bevel=stripe(q.x+.81*width,.12*width,pixel);
+    return mix(base,ivory*(.965+.135*bevel),shaft);
 }
 
 vec3 indexedPointer(vec3 base,vec2 q,float pixel) {
@@ -162,7 +187,7 @@ vec3 e2aCompass(vec2 p,float pixel) {
     return mix(base,vec3(.748,.404,.048),stripe(p.x,.012,pixel));
 }
 
-vec3 facePaint(int id,vec2 p,vec2 dx,vec2 dy,vec2 depthOffset) {
+vec3 facePaint(int id,vec2 p,vec2 dx,vec2 dy,vec2 depthOffset,vec3 projectionOffset) {
     float pixel=max(.00001,max(length(dx),length(dy)));
     if(id==STANDBY)return e2aCompass(p,pixel);
     float radius=length(p);
@@ -190,12 +215,17 @@ vec3 facePaint(int id,vec2 p,vec2 dx,vec2 dy,vec2 depthOffset) {
         ink=.5*(textureLod(scales,uv-shift,lod)+textureLod(scales,uv+shift,lod));
     }else ink=textureLod(scales,uv,lod);
     vec2 marks=large?ink.rg:ink.ba;
+    float texels=radiusTexels*pixel;
+    if(texels<.84)
+        marks=mix(closeScale(id,bearing*p,max(pixel,.0017)),marks,smoothstep(.35,.84,texels));
     if(id==RADIO_HEIGHT)marks=vec2(-1.-craft.engine.w>121.92?marks.y:marks.x,0.);
     vec3 paint=mix(cardBlack,ivory,marks.x);
     paint=mix(paint,phosphor,marks.y);
+    if(id==AIRSPEED)paint=facePin(paint,vec2(abs(p.x)-.217,p.y),pixel);
     p+=depthOffset;
+    projectionOffset.xy-=depthOffset;
     mat2 footprint=mat2(dx,dy);
-    float hub=.093;
+    float hub=id==AIRSPEED?.061:.073;
     float clearance=-1.-craft.engine.w;
     if(id==HORIZON_BALL) {
         vec2 q=intoHand(-craft.right.w)*p;
@@ -226,27 +256,27 @@ vec3 facePaint(int id,vec2 p,vec2 dx,vec2 dy,vec2 depthOffset) {
         float ring=abs(length(shortHand-vec2(0,.381))-.109);
         paint=mix(paint,ivory,stripe(shortHand.x,.032,pixel)*stripe(shortHand.y-.143,.145,pixel));
         paint=mix(paint,ivory,stripe(ring,.020,pixel));
-        paint=hand(paint,p,turns*circle*.01,.724,.008,footprint,pixel);
-        paint=hand(paint,p,turns*circle,.906,.032,footprint,pixel);
+        paint=hand(paint,p,turns*circle*.01,.724,.008,footprint,pixel,projectionOffset);
+        paint=hand(paint,p,turns*circle,.906,.032,footprint,pixel,projectionOffset);
     } else if(id==CLOCK_FACE) {
         float seconds=options.x;
-        paint=hand(paint,p,seconds*(circle/43200.),.55,.044,footprint,pixel);
-        paint=hand(paint,p,seconds*(circle/3600.),.83,.03,footprint,pixel);
-        paint=hand(paint,p,seconds*(circle/60.),.927,.011,footprint,pixel);
+        paint=hand(paint,p,seconds*(circle/43200.),.55,.044,footprint,pixel,projectionOffset);
+        paint=hand(paint,p,seconds*(circle/3600.),.83,.03,footprint,pixel,projectionOffset);
+        paint=hand(paint,p,seconds*(circle/60.),.927,.011,footprint,pixel,projectionOffset);
     } else if(id==PNEUMATIC) {
-        paint=hand(paint,p,.42*pi,.813,.035,footprint,pixel);
+        paint=hand(paint,p,.42*pi,.813,.035,footprint,pixel,projectionOffset);
         for(int k=-1;k<=1;k+=2) {
             vec2 q=p-vec2(.37*k,-.25);
-            paint=hand(paint,q,.5*pi,.337,.018,footprint,pixel);
+            paint=hand(paint,q,.5*pi,.337,.018,footprint,pixel,projectionOffset);
             paint=pivotCap(paint,length(q),.058,pixel);
         }
     } else if(id==TRIM_POSITION) {
-        paint=hand(paint,p,0.,.811,.031,footprint,pixel);
-        paint=hand(paint,p,pi,.811,.031,footprint,pixel);
+        paint=hand(paint,p,0.,.811,.031,footprint,pixel,projectionOffset);
+        paint=hand(paint,p,pi,.811,.031,footprint,pixel,projectionOffset);
     } else if(id==OIL_TEMPERATURE) {
         vec2 shift=p+vec2(0.,.64);
         float temp=47.+16.*clamp(craft.rotors.w,0.,1.);
-        paint=hand(paint,shift,oilAngle(temp),1.116,.028,footprint,pixel);
+        paint=hand(paint,shift,oilAngle(temp),1.116,.028,footprint,pixel,projectionOffset);
         float rim=min(p.y+.494,length(shift)-.336);
         paint=mix(vec3(.032,.035,.038),paint,smoothstep(-.032,0.,rim));
         return paint*(1.-.49*stripe(rim+.032,.021,pixel));
@@ -259,7 +289,7 @@ vec3 facePaint(int id,vec2 p,vec2 dx,vec2 dy,vec2 depthOffset) {
         return mix(paint,vec3(.004,.009,.007),strut);
     } else {
         float a=conditionAngle(id,clearance);
-        paint=hand(paint,p,a,.864,.032,footprint,pixel);
+        paint=hand(paint,p,a,.864,.032,footprint,pixel,projectionOffset);
     }
-    return pivotCap(paint,length(p),hub,pixel)*(1.-.56*smoothstep(.779,1.03,radius));
+    return pivotCap(paint,length(p),hub,pixel)*(1.-.56*smoothstep(.824,1.03,radius));
 }

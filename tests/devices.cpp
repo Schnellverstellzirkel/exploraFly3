@@ -127,13 +127,18 @@ void controls() {
     key(input, SDL_SCANCODE_LSHIFT, true);
     key(input, SDL_SCANCODE_RSHIFT, true);
     key(input, SDL_SCANCODE_LSHIFT, false);
+    p = input.sample();
+    require(p.surge && !p.boost && p.agile, "Shift accelerates independently of throttle");
+    key(input, SDL_SCANCODE_RSHIFT, false);
+    require(!input.sample().surge, "Releasing the last Shift ends boost");
+    key(input, SDL_SCANCODE_PAGEUP, true);
     for (int i = 0; i < 300; ++i) {
         p = input.sample();
     }
-    require(near(p.boost, .5), "Both shift keys");
+    require(near(p.boost, .5) && !p.surge, "Manual throttle only");
     key(input, SDL_SCANCODE_RCTRL, true);
     require(input.sample().boost == p.boost, "Opposed throttle");
-    key(input, SDL_SCANCODE_RSHIFT, false);
+    key(input, SDL_SCANCODE_PAGEUP, false);
     require(input.sample().boost < p.boost, "Ctrl reduces throttle");
     key(input, SDL_SCANCODE_RCTRL, false);
     key(input, SDL_SCANCODE_G, true);
@@ -149,13 +154,14 @@ void controls() {
     windowEvent(input, SDL_WINDOWEVENT_FOCUS_LOST);
     key(input, SDL_SCANCODE_R, true);
     p = input.sample();
-    require(!p.roll && !p.yaw && !p.pitch && !p.boost, "Neutral on blur");
+    require(!p.roll && !p.yaw && !p.pitch && !p.boost && !p.surge, "Neutral on blur");
     windowEvent(input, SDL_WINDOWEVENT_FOCUS_GAINED);
     key(input, SDL_SCANCODE_D, true, 0, true);
     key(input, SDL_SCANCODE_RSHIFT, true);
     require(!input.frame(.01, true).reset, "Action ignored in background");
     p = input.sample();
-    require(p.roll == 0 && p.boost == 0, "Held key or Wayland modifier ignored after refocus");
+    require(p.roll == 0 && p.boost == 0 && !p.surge,
+            "Held key or Wayland modifier ignored after refocus");
     key(input, SDL_SCANCODE_RSHIFT, false);
     key(input, SDL_SCANCODE_D, true);
     input.frame(.01, false);
@@ -172,20 +178,21 @@ struct Press {
     bool down;
 };
 
-constexpr Press script[] = {{0, SDL_SCANCODE_H, true},        {0, SDL_SCANCODE_H, false},
-                            {3, SDL_SCANCODE_LSHIFT, true},   {7, SDL_SCANCODE_S, true},
-                            {13, SDL_SCANCODE_A, true},       {14, SDL_SCANCODE_A, false},
-                            {17, SDL_SCANCODE_Q, true},       {26, SDL_SCANCODE_W, true},
-                            {37, SDL_SCANCODE_Q, false},      {41, SDL_SCANCODE_L, true},
-                            {50, SDL_SCANCODE_W, false},      {63, SDL_SCANCODE_L, false},
-                            {65, SDL_SCANCODE_S, false},      {88, SDL_SCANCODE_SPACE, true},
-                            {107, SDL_SCANCODE_SPACE, false}, {192, SDL_SCANCODE_D, true},
-                            {192, SDL_SCANCODE_D, false},     {255, SDL_SCANCODE_E, true},
-                            {464, SDL_SCANCODE_E, false},     {603, SDL_SCANCODE_LSHIFT, false},
-                            {663, SDL_SCANCODE_LCTRL, true},  {863, SDL_SCANCODE_LCTRL, false},
-                            {895, SDL_SCANCODE_H, true},      {948, SDL_SCANCODE_H, false},
-                            {1012, SDL_SCANCODE_W, true},     {1131, SDL_SCANCODE_D, true},
-                            {1201, SDL_SCANCODE_W, false},    {1308, SDL_SCANCODE_D, false}};
+constexpr Press script[] = {{0, SDL_SCANCODE_H, true},         {0, SDL_SCANCODE_H, false},
+                            {3, SDL_SCANCODE_PAGEUP, true},    {7, SDL_SCANCODE_S, true},
+                            {13, SDL_SCANCODE_A, true},        {14, SDL_SCANCODE_A, false},
+                            {17, SDL_SCANCODE_Q, true},        {26, SDL_SCANCODE_W, true},
+                            {37, SDL_SCANCODE_Q, false},       {41, SDL_SCANCODE_L, true},
+                            {50, SDL_SCANCODE_W, false},       {63, SDL_SCANCODE_L, false},
+                            {65, SDL_SCANCODE_S, false},       {88, SDL_SCANCODE_SPACE, true},
+                            {107, SDL_SCANCODE_SPACE, false},  {192, SDL_SCANCODE_D, true},
+                            {192, SDL_SCANCODE_D, false},      {255, SDL_SCANCODE_E, true},
+                            {273, SDL_SCANCODE_LSHIFT, true},  {464, SDL_SCANCODE_E, false},
+                            {557, SDL_SCANCODE_LSHIFT, false}, {603, SDL_SCANCODE_PAGEUP, false},
+                            {663, SDL_SCANCODE_LCTRL, true},   {863, SDL_SCANCODE_LCTRL, false},
+                            {895, SDL_SCANCODE_H, true},       {948, SDL_SCANCODE_H, false},
+                            {1012, SDL_SCANCODE_W, true},      {1131, SDL_SCANCODE_D, true},
+                            {1201, SDL_SCANCODE_W, false},     {1308, SDL_SCANCODE_D, false}};
 
 struct Run {
     std::array<Pilot, 960> pilots;
@@ -245,7 +252,7 @@ void timeline() {
                 const auto &b = result.pilots[i];
                 require(a.pitch == b.pitch && a.roll == b.roll && a.yaw == b.yaw &&
                             a.boost == b.boost && a.brake == b.brake && a.level == b.level &&
-                            a.cruise == b.cruise,
+                            a.cruise == b.cruise && a.surge == b.surge && a.agile == b.agile,
                         "Frame rate changed pilot");
                 ++compared;
             }
@@ -356,6 +363,26 @@ void mouse() {
     move(20, 32);
     a = input.frame(.01, true);
     require(!a.looking && !a.tilt && !a.pan, "Blur releases drag");
+    input.cockpitLook(true);
+    button(SDL_BUTTON_RIGHT, true);
+    button(SDL_BUTTON_RIGHT, false);
+    require(input.frame(.001, true).looking, "Cockpit look remains on after release");
+    move(7, -13);
+    a = input.frame(.001, true);
+    require(near(a.pan, rad(.7)) && near(a.tilt, rad(1.3)), "Latched cockpit movement");
+    button(SDL_BUTTON_RIGHT, true);
+    button(SDL_BUTTON_RIGHT, false);
+    move(3, -11);
+    a = input.frame(.001, true);
+    require(a.forward && !a.looking && !a.pan && !a.tilt, "Second click returns to forward flight");
+    button(SDL_BUTTON_RIGHT, true);
+    windowEvent(input, SDL_WINDOWEVENT_FOCUS_LOST);
+    windowEvent(input, SDL_WINDOWEVENT_FOCUS_GAINED);
+    require(!input.frame(.001, true).looking, "Focus loss releases latched camera");
+    button(SDL_BUTTON_RIGHT, true);
+    input.cockpitLook(false);
+    move(-8, -16);
+    require(!input.frame(.001, true).looking, "Mount change releases mouse");
 }
 
 struct VirtualPad {

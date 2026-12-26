@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+const float pi=3.14159265359;
+struct Data { vec4 right,forward,up,rotors,instruments,engine; };
+Data craft;
+vec4 options;
+#include "lettering.glsl"
+#include "cockpit_dials.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(push_constant) uniform Settings { int id,zoom,stepSize,size; };
+layout(std430,binding=0) writeonly buffer Results { vec4 dst[]; };
+void main() {
+    ivec2 ij=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(ij,ivec2(size))))return;
+    vec2 p=((vec2(ij)+.5)*float(stepSize)-512.)/464.;
+    bool large=id<8;
+    int i=large?id:id-8;
+    vec2 rate=large?vec2(.25,.5):vec2(.125,.25);
+    vec2 tile=large?vec2(i&3,i>>2):vec2(i&7,i>>3);
+    vec2 uv=(tile+.5+(116./256.)*p)*rate;
+    vec4 old=textureLod(scales,uv,0.);
+    vec2 marks=large?old.rg:old.ba;
+    vec2 close=closeScale(id,p,max(float(stepSize)/464.,.0017));
+    dst[ij.y*size+ij.x]=vec4(marks,close);
+}

@@ -61,7 +61,7 @@ void main() {
     float rough=sqrt(sqrt(.016+min(.21,dot(g,g)/(12.*radius*radius))));
     float h=grid.eye.z+hit.z;
     vec3 sky=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,cloudAmbient(hit.xy,h),.5+.5*n.z);
-    float mask=cloudLight(hit.xy,h)*airLight(occlusion,gridPoint(grid,hit.xy),h)*aircraftSun(aircraftMap,hit,n);
+    float mask=cloudLight(hit.xy,h)*airLight(occlusion,gridPoint(grid,hit.xy),h)*aircraftSunPoint(aircraftMap,hit,n);
     vec3 beam=direct.rgb*max(0.,dot(n,sun.xyz))*mask;
     vec3 reflected=environment(reflect(-v,n),rough);
     vec3 light=.96*vec3(.007,.009,.011)*(sky+beam/pi)+beam*specular(n,v,vec3(.042),rough)

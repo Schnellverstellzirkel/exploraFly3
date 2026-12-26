@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(push_constant) uniform Pose {vec4 controls; vec4 sweep;} craft;
+#include "surfaces.glsl"
+#include "sweep.glsl"
+
+struct Sample {vec4 point;vec4 normal;};
+layout(std430,binding=0) buffer Samples {Sample samples[];};
+layout(local_size_x=64) in;
+
+void main(){
+    uint k=gl_GlobalInvocationID.x;
+    if(k>=samples.length())return;
+    Sample s=samples[k];
+    vec3 n=s.normal.xyz,p=s.point.xyz,transfer=vec3(0.);
+    int part=int(s.point.w);
+    if(part>=10&&part<=18)surfaceMotion(part,p,n,transfer);
+    wingSweep(craft.sweep.x,part,p,n,transfer);
+    samples[k].point.xyz=p;
+    samples[k].normal.xyz=n;
+}

@@ -30,3 +30,12 @@ check: $(BUILD)/cloudsun.ok
 $(BUILD)/cloudground: $(BUILD)/tests/cloudground.o $(CLOUDS) $(GPU) $(BUILD)/engine/frames.o | $(CLOUD_SHADERS) $(BUILD)/shaders/cloudground.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 check: $(BUILD)/cloudground.ok
+$(BUILD)/clouddetail: $(BUILD)/tests/clouddetail.o $(CLOUDS) $(GPU) $(BUILD)/engine/frames.o | $(CLOUD_SHADERS) $(BUILD)/shaders/clouddetail.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+check: $(BUILD)/clouddetail.ok
+$(BUILD)/cloudshape: $(BUILD)/tests/cloudshape.o $(CLOUDS) $(GPU) $(BUILD)/engine/frames.o | $(CLOUD_SHADERS) $(BUILD)/shaders/cloudshape.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+check: $(BUILD)/cloudshape.ok
+$(BUILD)/cloudmotion: $(BUILD)/tests/cloudmotion.o $(CLOUDS) $(GPU) $(BUILD)/engine/frames.o | $(CLOUD_SHADERS) $(BUILD)/shaders/cloudmotion.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+check: $(BUILD)/cloudmotion.ok

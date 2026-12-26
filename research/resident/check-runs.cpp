@@ -60,7 +60,7 @@ void dryCases() {
     for (const char *path : {"assets/dunes.efh", "assets/canyon.efh"}) {
         t.load({&path, 1}, 1);
         Lakes baseline;
-        resident_lab::reference(baseline, t);
+        resident_lab::reference(baseline, t, false);
         result.find(t);
         if (!result.bodies.empty() ||
             std::any_of(result.water.begin(), result.water.end(), [](auto c) { return c; })) {
@@ -122,6 +122,16 @@ int main(int argc, char **argv) try {
     int repeats = std::atoi(argv[1]);
     Terrain t;
     t.load({argv + 3, size_t(argc - 3)}, std::atoi(argv[2]));
+    if (repeats < 0) {
+        while (repeats++ < 0) {
+            std::vector<Lake> bodies;
+            Runs runs;
+            Mark clock;
+            runs.find(t, bodies);
+            clock.elapsed("runs");
+        }
+        return 0;
+    }
     for (int r = 0; r < repeats; r++) {
         Mark clock;
         Lakes baseline, candidate;

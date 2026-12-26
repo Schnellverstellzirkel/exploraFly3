@@ -123,8 +123,8 @@ void write(const char *path, std::span<const Crown> out) {
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc != 2) {
-        throw std::runtime_error("Usage: crown-bake output.efc");
+    if (argc < 2 || argc > 4) {
+        throw std::runtime_error("Usage: crown-bake output.efc [entry.tsv [roads.efl]]");
     }
     TIFFSetWarningHandler(nullptr);
     Input data;
@@ -137,9 +137,10 @@ int main(int argc, char **argv) try {
             out.insert(out.end(), rows.begin(), rows.end());
         }
     }
-    Clearances checks;
-    std::erase_if(out, [&](Crown c) { return checks.erase(c); });
-    printf("Excluded %d crown/roof overlaps and %d road centres\n", checks.roofs, checks.roads);
+    Clearances checks(argc > 2 ? argv[2] : nullptr, argc > 3 ? argv[3] : "assets/lanes.efl");
+    std::erase_if(out, [&](Crown c) { return checks.erase(c, data.field); });
+    printf("Excluded %d roofs, %d landings, %d approaches, %d road and %d shoreline roots\n",
+           checks.roofs, checks.porches, checks.approaches, checks.roads, checks.shores);
     auto finish = std::chrono::steady_clock::now();
     printf("detection %.2f ms\n",
            std::chrono::duration<double, std::milli>(finish - start).count());

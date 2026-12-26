@@ -6,10 +6,12 @@
 #include "shadow.hpp"
 #include "relief.hpp"
 #include "lakes.hpp"
+#include "contact.lakes.hpp"
 #include "aircraft.hpp"
 #include "optics.hpp"
 #include "clouds.hpp"
 #include "villages.hpp"
+#include "forest.hpp"
 #include "shoreflora.hpp"
 
 namespace fly {
@@ -33,6 +35,7 @@ struct Renderer {
     Receiver waterSky;
     Clouds clouds;
     Villages villages;
+    Forest forest;
     ShoreFlora shore;
     Aircraft aircraft;
     Relief relief;
@@ -48,8 +51,9 @@ struct Renderer {
     Pass surround;
     Image lakeMask;
     std::vector<Lake> lakes;
+    ContactLakes contactLakes;
     Image crestZ, rock, climate, depth, hdr, final;
-    Image vegetation, regionalCover, grass, paint, plots;
+    Image vegetation, regionalCover, grass, paint, plots, strata, talus;
     Buffer laneTable;
     Pass crests, mist, reflection, shade, display;
     Buffer uniforms;

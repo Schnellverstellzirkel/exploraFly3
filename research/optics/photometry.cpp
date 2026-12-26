@@ -3,6 +3,7 @@
 #include "views.hpp"
 #include "wyvern.hpp"
 #include "flight.hpp"
+#include "eyewear.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -19,24 +20,38 @@ View take(std::string_view id) {
     }
     Scene state;
     auto &camera = state.camera;
-    if (id == "inside" || id == "level" || id == "panel" || id == "sun" || id == "left") {
+    bool glasses = id.starts_with("eye");
+    if (glasses) {
+        id.remove_prefix(3);
+    }
+    if (id == "inside" || id == "level" || id == "panel" || id == "sun" || id == "left" ||
+        id == "lowsun" || id == "shade") {
         bool study = id == "inside";
         auto flight =
             launch({-4400, 9230, 2000}, rad(116), rad(study ? -3. : 0.), rad(study ? 26. : 0.));
         flight.rotorPhase = rad(13.);
         state.aircraft = airView(flight, true);
-        state.light.sun =
-            orientation(rad(id == "sun" ? 92. : 25.), rad(id == "sun" ? 11. : 37.)).forward;
+        bool low = id == "lowsun" || id == "shade";
+        state.light.sun = orientation(rad(id == "sun" || low ? 92. : 25.), rad(low           ? 3.
+                                                                               : id == "sun" ? 11.
+                                                                                             : 37.))
+                              .forward;
         state.density = 195;
         if (!study) {
             state.weather.cover = 0;
         }
-        camera = cockpitCamera(flight, study ? rad(65) : actionFov(16. / 9., rad(68)));
-        camera.axes =
-            (flight.pose * attitude(rad(id == "left" ? -70. : 0.), rad(id == "panel" ? -33.
-                                                                       : study       ? -6.5
-                                                                                     : -2.)))
-                .axes();
+        double pan = rad(id == "left" ? -70. : 0.);
+        bool panel = id == "panel" || id == "shade";
+        if (glasses) {
+            camera = eyewear::view(state.aircraft, eyewear::field(16. / 9.), pan,
+                                   panel ? rad(-26.5) : 0.);
+        } else {
+            camera = cockpitCamera(flight, study ? rad(65) : actionFov(16. / 9., rad(68)));
+            camera.axes = (flight.pose * attitude(pan, rad(panel   ? -33.
+                                                           : study ? -6.5
+                                                                   : -2.)))
+                              .axes();
+        }
         VkExtent2D size = study ? VkExtent2D{1920, 1080} : VkExtent2D{1280, 720};
         return {"assets/fjord.efh", size, state};
     }
@@ -77,9 +92,10 @@ void report(const char *label, F4 v) {
 
 int main(int argc, char **argv) try {
     if (argc < 3 || argc > 5) {
-        throw std::runtime_error("optics-photometry "
-                                 "olden|vatn|tafjord|bank|inside|level|panel|left|sun|cockpit|fin|"
-                                 "glare output-base [frames [auto]]");
+        throw std::runtime_error(
+            "optics-photometry "
+            "olden|vatn|tafjord|bank|inside|level|panel|left|sun|cockpit|fin|"
+            "glare|eye{level,panel,left,sun,lowsun,shade} output-base [frames [auto]]");
     }
     auto view = take(argv[1]);
     std::string base = argv[2];
@@ -106,9 +122,13 @@ int main(int argc, char **argv) try {
     report("sun", source.sun);
     report("direct", source.direct);
     report("ambient", source.ambient);
+    bool still = std::getenv("OPTICS_PRIME");
     for (int i = 0; i < frames; ++i) {
         auto cmd = gpu.begin();
-        scene.time = i / 60.;
+        scene.time = still ? 0. : i / 60.;
+        if (still && i == int(framesInFlight)) {
+            renderer.optics.prime();
+        }
         renderer.record(cmd, uint32_t(i) % framesInFlight, field, scene);
         if (!i) {
             linear.read(cmd);
@@ -122,7 +142,7 @@ int main(int argc, char **argv) try {
             printf("frame %d gain %.8f shutter %.9f ISO %.3f ND %.8f compression %.8f\n", i, e.gain,
                    e.shutter, e.iso, e.transmission, double(e.compression));
         }
-        double turn = scene.aircraft.rpm * (2 * pi / 3600.);
+        double turn = still ? 0. : scene.aircraft.rpm * (2 * pi / 3600.);
         scene.aircraft.frontAngle += turn;
         scene.aircraft.rearAngle -= turn;
     }

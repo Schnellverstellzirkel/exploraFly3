@@ -48,6 +48,24 @@ struct Test {
     double random() { return double(rng()) / 4294967296.; }
 
     void verify() {
+        // Worst possible population with every diameter at its upper
+        // limit and no habitat or frustum rejection. Vary subcell phase.
+        unsigned peakCells = 0;
+        for (int v = 0; v <= 20; ++v) {
+            for (int u = 0; u <= 20; ++u) {
+                unsigned accepted = 0;
+                for (int y = -45; y <= 45; ++y) {
+                    for (int x = -45; x <= 45; ++x) {
+                        double dx = std::max(0., std::abs(x + .5 - u * .05) - .5);
+                        double dy = std::max(0., std::abs(y + .5 - v * .05) - .5);
+                        accepted += dx * dx + dy * dy <= 44.001 * 44.001;
+                    }
+                }
+                peakCells = std::max(peakCells, accepted);
+            }
+        }
+        expect(peakCells * 6 <= maxInstances, "stream overflow");
+        printf("worst-case per-octave population sampled over 441 phases %u\n", peakCells);
         unsigned n = 0, passed = 0, peak = 0, total = 0;
         for (int trial = 0; trial < 1024; ++trial) {
             auto xy = [&] {

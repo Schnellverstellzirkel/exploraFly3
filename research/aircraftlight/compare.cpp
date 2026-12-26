@@ -3,6 +3,22 @@
 #include <random>
 namespace fly {extern Aircraft *alternateAircraft;}
 namespace {
+#ifdef COCKPIT_SHADOW
+const Pose shots[]={
+    {"inside",{},0,-6.5,0,65,-34,55,0,true},
+    {"gauges",{},0,-31,0,32,-34,55,0,true},
+    {"dial",{},-6.5,-25,0,10,-34,55,0,true},
+    {"zoom",{},-6.5,-25,0,4,-34,55,0,true},
+    {"screws",{},-6.5,-25,0,10,-64,36,0,true},
+    {"starboard",{},36,-35,0,42,-34,55,0,true},
+    {"blade",{},0,-10,0,40,116,18,0,true},
+    {"port",wyvern::portCamera,90,8,0,60.44,25,37,0,false},
+};
+const char *labels[]={"global","focus"};
+#else
+const auto &shots=studies;
+const char *labels[]={"D32","D16"};
+#endif
 struct Distribution {
     std::vector<double> samples;
     void print(const char *label) {
@@ -49,7 +65,11 @@ int main(int argc,char **argv)try{
     alternateAircraft=&other;
     other.create(gpu,uniform(renderer.uniforms,sceneStride),renderer.sky.view,renderer.shadow.field,
                  renderer.clouds.shade,renderer.paint,renderer.panorama);
+#ifdef COCKPIT_SHADOW
+    if(renderer.aircraft.cockpitMap.extent.width!=1||other.cockpitMap.extent.width<=1)throw std::runtime_error("Invalid cockpit pair");
+#else
     if(renderer.aircraft.map.format!=VK_FORMAT_D32_SFLOAT||other.map.format!=VK_FORMAT_D16_UNORM)throw std::runtime_error("Invalid map pair");
+#endif
     auto alternate=texture(other.map,gpu.nearest);
     VkWriteDescriptorSet swap{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     swap.dstSet=renderer.shade.sets[1];
@@ -64,10 +84,13 @@ int main(int argc,char **argv)try{
     copy.create(gpu,4ull*size.width*size.height,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);
     std::mt19937 rand(15441);
     printf("%u x %u, %u randomized paired frames · p50/p95 milliseconds\n",size.width,size.height,n);
-    for(auto &pose:studies) {
+    for(auto &pose:shots) {
         if(argc>4&&std::none_of(argv+4,argv+argc,[&](auto s){return std::string_view(s)==pose.tag;}))continue;
         Scene scene=setup(pose);
         scene.temporal=false;
+#ifdef COCKPIT_SHADOW
+        scene.weather.cover=0.;
+#endif
         Scores scores[2];
         constexpr int warm=10;
         for(unsigned i=0;i<n+warm;i++){
@@ -84,13 +107,13 @@ int main(int argc,char **argv)try{
                 frame.wait();
                 if(i>=warm)scores[id].add(frame.report);
                 if(i==warm-1) {
-                    auto name=std::string(argv[1])+pose.tag+(id?"-D16.png":"-D32.png");
+                    auto name=std::string(argv[1])+pose.tag+"-"+labels[id]+".png";
                     savePng(name.c_str(),size,copy);
                 }
             }
         }
         for(unsigned id:{0u,1u}){
-            printf("%s %s",pose.tag,id?"1536 D16":"1024 D32");
+            printf("%s %s",pose.tag,labels[id]);
             scores[id].print();
         }
     }

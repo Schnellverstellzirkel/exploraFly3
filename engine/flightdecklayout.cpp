@@ -259,7 +259,12 @@ void flight(Sheet &sheet, Box area, const Scale &size, const FlightdeckData &inp
         sheet.write(slot, num, value, color, centre);
     };
     Number n;
-    field(5, "TAS kt", n.format(info.knots));
+    if (input.aircraft && input.aircraft->boost > 0.) {
+        auto &a = *input.aircraft;
+        field(5, "MACH", n.format(a.speed / speedOfSound(a.location.z), false, 0, true), mint);
+    } else {
+        field(5, "TAS kt", n.format(info.knots));
+    }
     field(7, "ALT ft", n.format(info.feet));
     field(7, "AGL ft", n.format(info.clearance), mint);
     field(5, "HDG", n.format(info.heading, false, 3, false, "°"));
@@ -334,6 +339,7 @@ Instruments read(const FlightdeckData &input) {
     auto status = input.status;
     if (status.empty()) {
         status = act.brake > .02   ? "Brake"
+                 : a.boost > .0    ? "Boost"
                  : act.level       ? "Level"
                  : act.cruise      ? "Cruise"
                  : act.boost > .01 ? "Power"

@@ -1,9 +1,11 @@
 #include "material.hpp"
 #include "pass.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace fly;
@@ -18,8 +20,18 @@ struct Scene {
     Vec slope, survey, period;
 };
 
+// Projected pitch in metres, independent material tilt in degrees.
+// Derived from the 1 m DEM residuals and the displaced mesh transfer.
+struct Pitch {
+    float width;
+    double cliff{}, shelf{};
+};
+
+constexpr Pitch samples[] = {{.03f},         {.1f},           {.3f},          {1, 15.5, 9.},
+                             {2, 15.5, 10.}, {4, 15.8, 10.5}, {5, 14.5, 9.7}, {10, 9.2, 6.45}};
+
 struct Pixel {
-    float light, albedo, snow, specular;
+    float light, albedo, snowOrCosine, specular;
 };
 
 struct Correlation {
@@ -70,10 +82,12 @@ int main() try {
         Scene{"ice", {.59f, .69f, .41f, .3f}, {.0f, 1, 0, 1}, strike}};
     int groups = 0;
     double bias = 0, err = 0, temporal = 0, energy = 0, peak = 0;
-    printf("class   cos  pitch  mean    bias    rms    motion   corr   snow    spec   peak\n");
+    printf("class   cos  pitch  mean    bias    rms    motion   corr   snow    spec   peak  "
+           "rms-deg\n");
     for (auto c : cases) {
         for (float cosine : {.12f, .25f, .5f, .95f}) {
-            for (float spacing : {.03f, .30f, 1.f, 4.f}) {
+            for (auto pitch : samples) {
+                float spacing = pitch.width;
                 Settings params{{15639.f, 8095.f, 1217.f, 0}, c.slope,
                                 {cosine, spacing, 0, 0},      c.survey,
                                 {.48f, -.36f, .8f, 0},        c.period};
@@ -89,6 +103,7 @@ int main() try {
                     }
                 }
                 double average = 0, error = 0, ms = 0, diff = 0, snow = 0, spec = 0, high = 0;
+                double angle2 = 0;
                 Correlation phase;
                 for (int i = 0; i < count; i++) {
                     auto &a = pixels[i];
@@ -107,9 +122,24 @@ int main() try {
                     ms += sq(a.light - sum);
                     diff += sq((pixels[count + i].light - a.light) - (moved - sum));
                     phase.add(a.albedo, pixels[22 * count + i].albedo);
-                    snow += a.snow;
+                    snow += a.snowOrCosine;
+                    double cosineAngle = std::clamp(double(pixels[count + i].snowOrCosine), 0., 1.);
+                    angle2 += sq(std::acos(cosineAngle));
                     spec += a.specular;
                     high = std::max(high, double(a.specular));
+                }
+                double angle = std::sqrt(angle2 / count) * 57.29577951308232;
+                // Individual planes need room to differ from the regional
+                // average. Detect a lost band or duplicate slope energy.
+                double target = 0;
+                if (std::string_view(c.name) == "cliff") {
+                    target = pitch.cliff;
+                }
+                if (std::string_view(c.name) == "scree") {
+                    target = pitch.shelf;
+                }
+                if (cosine > .9f && target > 0. && std::abs(angle - target) > .3 * target) {
+                    throw std::runtime_error("Slope spectrum left the measured range");
                 }
                 groups++;
                 bias += error / count;
@@ -117,18 +147,19 @@ int main() try {
                 temporal += diff / count;
                 energy += spec / count;
                 peak = std::max(peak, high);
-                printf("%-5s  %.2f  %.2f  %.4f  %+.4f  %.4f  %.4f  %+.3f  %.3f  %.4f  %.4f\n",
-                       c.name, cosine, spacing, average / count, error / count,
-                       std::sqrt(ms / count), std::sqrt(diff / count), phase.compare(count),
-                       snow / count, spec / count, high);
+                printf(
+                    "%-5s  %.2f  %.2f  %.4f  %+.4f  %.4f  %.4f  %+.3f  %.3f  %.4f  %.4f  %5.2f\n",
+                    c.name, cosine, spacing, average / count, error / count, std::sqrt(ms / count),
+                    std::sqrt(diff / count), phase.compare(count), snow / count, spec / count, high,
+                    angle);
             }
         }
     }
     printf("%d cases · bias %+.5f · RMS %.5f · motion %.5f · specular %.6f peak %.4f\n", groups,
            bias / groups, std::sqrt(err / groups), std::sqrt(temporal / groups), energy / groups,
            peak);
-    if (!(std::abs(bias / groups) < .05 && std::sqrt(err / groups) < .18 &&
-          std::sqrt(temporal / groups) < .15)) {
+    if (!(std::abs(bias / groups) < .01 && std::sqrt(err / groups) < .06 &&
+          std::sqrt(temporal / groups) < .03)) {
         throw std::runtime_error("Surface integration diverged");
     }
 } catch (const std::exception &e) {

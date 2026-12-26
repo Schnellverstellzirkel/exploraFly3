@@ -3,25 +3,7 @@ layout(binding=11) uniform sampler2DArray sea;
 #include "basins.glsl"
 #include "fetch.glsl"
 #include "wateroptics.glsl"
-struct Ripples { vec2 slope; float unresolved; };
-
-Ripples ripples(vec2 p,float mpp,vec4 gain) {
-    vec2 g=vec2(0.);
-    float variance=0.;
-    for(int i=0;i<4;i++) {
-        vec4 band=waterBands[i]; // cos, sin, reciprocal period, mean-square slope
-        float lod=log2(max(1.e-6,mpp*128.*band.z));
-        float amp=gain[i];
-        if(lod>=5.||amp==0.){variance+=band.w*amp*amp;continue;}
-        mat2 orientation=mat2(band.xy,vec2(-band.y,band.x));
-        vec2 uv=waveUv(i,p);
-        vec4 r=textureLod(sea,vec3(uv,i),lod);
-        float weight=1.-smoothstep(3.,5.,lod);
-        g+=orientation*r.yz*(weight*amp);
-        variance+=amp*amp*max(0.,mix(band.w,r.w,weight)-dot(r.yz,r.yz)*weight*weight);
-    }
-    return Ripples(g,variance);
-}
+#include "ripples.glsl"
 
 float fresnelWater(float cosine) {
     // Air to freshwater, averaged polarizations.
@@ -42,6 +24,8 @@ vec2 reflectUv(vec3 reflected){
 
 vec3 water(vec3 p,vec3 ray,float footprint,float level){
     vec2 cell=gridPoint(grid,p.xy);
+    // Evaluate terrain occlusion before wave intermediates are live.
+    float sunlight=airLight(occlusion,cell,level);
     float mpp=footprint*inversesqrt(max(.18,-ray.z));
     WaterSite site=basinAt(cell);
     Ripples ripple=ripples(p.xy,mpp,waveGain(cell,site,true));
@@ -55,7 +39,7 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level){
     reflected.z=abs(reflected.z);
     vec2 centre=reflectUv(flatReflection);
     vec2 uv=reflectUv(reflected);
-    float terrainShadow=cloudLight(p.xy,level)*airLight(occlusion,cell,level)*planeShade(aircraftMap,p,n);
+    float terrainShadow=cloudLight(p.xy,level)*sunlight*planeShade(aircraftMap,p,n);
     vec3 beam=direct.rgb*terrainShadow;
     // The mirror holds radiance and the distance to the reflected object.
     // Avoid pulling a nearby piece of shore into a distant patch of water.

@@ -19,7 +19,7 @@ void main() {
         float light=dot(sampleRGB,vec3(.2126,.7152,.0722));
         // A quarter stop between centres with a linear contribution to
         // each neighbour prevents jumps across bin edges.
-        float index=clamp(36.+4.*log2(max(.001,light*reference)),0.,63.);
+        float index=clamp(44.+4.*log2(max(.0001,light*reference)),0.,63.);
         uint left=uint(index);
         uint t=uint(fract(index)*1024.+.5);
         atomicAdd(bins[left],1024-t);

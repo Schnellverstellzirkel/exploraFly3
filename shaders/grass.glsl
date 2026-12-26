@@ -50,6 +50,17 @@ vec4 grassField(vec2 uv,float lod,float layer) {
 #endif
 }
 
+// The scan and the resolving geometric leaves share the same gust and
+// quadratic drag law. xy is in metres relative to the island centre.
+vec2 grassBend(vec2 xy,float lod){
+    vec2 phase=(xy-breeze.zw)*(1./256.);
+    float gust=textureLod(grassScan,vec3(phase,1.),clamp(lod,2.,7.)).a;
+    // A 12 cm sward has about 15% of U10 at the tips (FAO-56).
+    vec2 tip=breeze.xy*(.153*(1.+3.*(gust-128./255.)));
+    float speed2=dot(tip,tip);
+    return tip*(speed2*inversesqrt(max(speed2,1.e-6))/(1.44+speed2));
+}
+
 Pasture pasture(vec3 p,vec3 macro,vec3 V,float footprint,float vigor,float wetness) {
     // All coordinates are fixed in the world. The 256 m phase wrap of the
     // integrated wind spans exactly one gust period along both axes.
@@ -71,13 +82,7 @@ Pasture pasture(vec3 p,vec3 macro,vec3 V,float footprint,float vigor,float wetne
 #ifndef MIRRORED
         if(footprint<4.) {
             float wake=1.-smoothstep(.75,4.,footprint);
-            vec2 phase=(xy-breeze.zw)*(1./256.);
-            float gust=textureLod(grassScan,vec3(phase,1.),clamp(lod,2.,7.)).a;
-            // A 12 cm sward has about 15% of U10 at the tips (FAO-56).
-            // Quadratic drag with finite bend limits keeps roots fixed in gales.
-            vec2 tip=breeze.xy*(.153*(1.+3.*(gust-128./255.)));
-            float speed2=dot(tip,tip);
-            vec2 bend=tip*(speed2*inversesqrt(max(speed2,1.e-6))/(1.44+speed2));
+            vec2 bend=grassBend(xy,lod);
             slope-=.10*growth*bend*wake;
             if(footprint<1.25) {
                 // Shift the visible tips of the sward, keeping roots fixed.

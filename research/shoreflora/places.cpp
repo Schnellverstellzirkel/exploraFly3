@@ -53,12 +53,19 @@ int main(int argc, char **argv) {
             if (type >= 2 && std::abs(px + 7150) < 160. && std::abs(py + 5040) < 200.) {
                 type = 4;
             }
-            if(ndvi>.5) {
-                if(h(i)>1.5 && h(i)<7.)type=5;
-                else if(l.water[i]>5 && l.water[i]<64)type=6;
-                else if(h(i)>810. && h(i)<1100.)type=7;
-                else continue;
-                if(slope>.36)continue;
+            if (ndvi > .5) {
+                if (h(i) > 1.5 && h(i) < 7.) {
+                    type = 5;
+                } else if (l.water[i] > 5 && l.water[i] < 64) {
+                    type = 6;
+                } else if (h(i) > 810. && h(i) < 1100.) {
+                    type = 7;
+                } else {
+                    continue;
+                }
+                if (slope > .36) {
+                    continue;
+                }
             }
             double score = 0.;
             auto I = orientation(rad(bearing));
@@ -79,16 +86,19 @@ int main(int argc, char **argv) {
                                   : type == 1 ? double(l.water[k] > 0)
                                   : type == 2 ? double(grade < .32)
                                               : double(grade > .53 && grade < .8);
-                    if(type>=5) {
-                        v=1.-v;
-                        if(v>.86 || (s[k]>>12)>4 || grade>.65)v=0.;
-                        land=type==5?double(h(k)>1.4 && h(k)<8.) :
-                             type==6 ? double(l.water[k]>2 && l.water[k]<77) : 1.;
+                    if (type >= 5) {
+                        v = 1. - v;
+                        if (v > .86 || (s[k] >> 12) > 4 || grade > .65) {
+                            v = 0.;
+                        }
+                        land = type == 5   ? double(h(k) > 1.4 && h(k) < 8.)
+                               : type == 6 ? double(l.water[k] > 2 && l.water[k] < 77)
+                                           : 1.;
                     }
                     score += land * a * v;
                 }
             }
-            score = score * (type>=5?ndvi:1. - ndvi) * (1. - snow) + .05 * ambient;
+            score = score * (type >= 5 ? ndvi : 1. - ndvi) * (1. - snow) + .05 * ambient;
             score *= type >= 3 ? 1. + std::clamp(supply, 0., 1.) : 1.;
             if (score > selected[type].score) {
                 selected[type] = {score, px, py, h(i), bearing, slope, snow, ndvi};
@@ -96,7 +106,8 @@ int main(int argc, char **argv) {
         }
     }
     int t = 0;
-    for (auto *name : {"shore", "lake", "plateau", "talus", "photo","bank birch","lake birch","alpine birch"}) {
+    for (auto *name : {"shore", "lake", "plateau", "talus", "photo", "bank birch", "lake birch",
+                       "alpine birch"}) {
         selected[t++].show(name);
     }
 }

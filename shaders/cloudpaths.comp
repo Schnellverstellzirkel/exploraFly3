@@ -36,14 +36,15 @@ void main(){
     }
     float stepDepth=64.*cloudExtinction/peak;
     float sum=0.;
-    for(int k=first;k<last;++k)sum+=imageLoad(field,location(origin,stride,k)).g;
+    for(int k=first;k<last;++k)sum+=cloudDensity(imageLoad(field,location(origin,stride,k)).g);
     float below=0.;
     for(int k=first;k<last;++k){
         ivec3 at=location(origin,stride,k);
         vec4 value=imageLoad(field,at);
-        float bottom=below+.5*value.g;
+        float density=cloudDensity(value.g);
+        float bottom=below+.5*density;
         value.ra=cloudCoord(stepDepth*vec2(sum-bottom,bottom));
         imageStore(field,at,value);
-        below+=value.g;
+        below+=density;
     }
 }

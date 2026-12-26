@@ -14,19 +14,35 @@ void main(){
     // This pass is rounded up to whole 8x8 groups so no lane leaves a barrier.
     vec3 ray=viewRay(mirrorLens,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
     float z=texelFetch(depthTex,pixel,0).x;
-    // A clipped shore can cut through a half-resolution filter footprint.
-    // Extend only from the shore side, leaving real sky silhouettes intact.
-    if(ray.z>-.04){
-        vec2 up=vec2(mirrorLens.right.z,-mirrorLens.up.z);
-        vec2 stepDir=up*inversesqrt(max(dot(up,up),1.e-6));
-        for(int k=1;k<=3;k++){
-            ivec2 samplePx=clamp(pixel+ivec2(round(stepDir*float(k))),ivec2(0),dims-1);
-            float neighbor=texelFetch(depthTex,samplePx,0).x;
-            if(neighbor<=z*1.14)continue;
-            vec3 q=viewRay(mirrorLens,2.*(vec2(samplePx)+.5)/vec2(dims)-1.);
-            float d=mirrorLens.forward.w/(neighbor*dot(mirrorLens.forward.xyz,q));
-            if(d*q.z+options.z-grid.eye.z+dropAt(d*q.xy)<12.+.062*d){z=neighbor;ray=q;}
-            break;
+    // A mirror pixel over dry terrain can blend sky into the water when
+    // geometry clips at a shore. Locate the receiver before inpainting.
+    float fill=0.;
+    if(grid.eye.z>options.z){
+        float h=grid.eye.z-options.z;
+        float g=h*(2.*earthMeters-h);
+        float x=(earthMeters-h)*ray.z;
+        float root=sqrt(x*x+g);
+        float d=x>0.?g/(root+x):root-x;
+        vec2 cell=gridPoint(grid,d*ray.xy);
+        if(d<65000.&&filteredElevation(heights,grid,cell)>options.z){
+            vec2 up=vec2(mirrorLens.right.z,-mirrorLens.up.z);
+            vec2 stepDir=up*inversesqrt(max(dot(up,up),1.e-6));
+            float sourceRay=z*dot(mirrorLens.forward.xyz,ray);
+            for(int k=1;k<=2;k++){
+                ivec2 px=clamp(pixel+ivec2(round(float(k)*stepDir)),ivec2(0),dims-1);
+                float nearZ=texelFetch(depthTex,px,0).x;
+                if(nearZ<=0.)continue;
+                vec3 q=viewRay(mirrorLens,2.*(vec2(px)+.5)/vec2(dims)-1.);
+                float candidate=nearZ*dot(q,mirrorLens.forward.xyz);
+                // Choose a nearer candidate only while its distance is
+                // closer to the clipped water crossing than the original.
+                if(candidate<=sourceRay||2.*d*sourceRay*candidate>
+                    mirrorLens.forward.w*(sourceRay+candidate))continue;
+                ray=q;
+                z=nearZ;
+                fill=d;
+                break;
+            }
         }
     }
     vec3 skyLight=skyAt(ray);
@@ -34,7 +50,7 @@ void main(){
     float lengthToHit=65000.;
     if(z>0.){
         float d=mirrorLens.forward.w/(z*dot(mirrorLens.forward.xyz,ray));
-        lengthToHit=min(65000.,d);
+        lengthToHit=min(65000.,max(d,fill));
         vec3 point=d*ray;
         float h=point.z+2.*options.z-grid.eye.z+dropAt(point.xy);
         light=landscape(point,h,d*2.*mirrorLens.up.w/float(dims.y));

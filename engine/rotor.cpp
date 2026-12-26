@@ -27,6 +27,17 @@ void Builder::rotors() {
             V3 tangent{hand * std::cos(a), 0, -hand * std::sin(a)};
             V3 centre{0, y, 0};
             rod(dark, centre + radial * .258, centre + radial * .487, .123, .093, 16);
+            // Close the socket on the exact shoulder ring. Its end face
+            // shares positions with the taper but has a sharp normal break.
+            uint32_t first = vertices.size();
+            for (uint32_t j = 0; j < 16; ++j) {
+                auto v = vertices[first - 17 + j];
+                v.normal = pack(radial, occlusion);
+                vertices.push_back(v);
+                if (j > 1) {
+                    indices.insert(indices.end(), {first, first + j - 1, first + j});
+                }
+            }
             patch(
                 prop, 20, 18,
                 [&](double u, double v) {

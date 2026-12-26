@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "cloudconstants.glsl"
 #include "clouddistance.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler3D field;
@@ -22,12 +23,13 @@ void main(){
         if(p.z<0.||p.z>=2048.)break;
         vec4 fieldValue=textureLod(field,p/vec3(32768.,32768.,2048.),0.);
         samples++;
+        fieldValue.g=cloudDensity(fieldValue.g);
         if(fieldValue.g>0.) {
             optical+=fieldValue.g;
             first=min(first,k);
             solid++;
         }
-        k+=mode==0?1:max(1,int(ceil(cloudStep(fieldValue)/stepSize)));
+        k+=mode==0?1:max(1,int(ceil(sqrt(max(0.,cloudStepSquared(fieldValue)))/stepSize)));
     }
     imageStore(result,at,vec4(optical,samples,solid,first));
 }

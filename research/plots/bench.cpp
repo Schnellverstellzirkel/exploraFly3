@@ -71,10 +71,10 @@ double elapsed(const Times &r, std::string_view stage) {
     throw std::runtime_error("Missing GPU stage");
 }
 
-double median(std::vector<double> &values) {
-    auto mid = values.begin() + values.size() / 2;
-    std::nth_element(values.begin(), mid, values.end());
-    return *mid;
+double percentile(std::vector<double> &values, int rank) {
+    auto at = values.begin() + values.size() * rank / 100;
+    std::nth_element(values.begin(), at, values.end());
+    return *at;
 }
 
 void summary(std::string_view stage, const std::vector<Times> &rows, int skip) {
@@ -87,18 +87,30 @@ void summary(std::string_view stage, const std::vector<Times> &rows, int skip) {
         diffs.push_back(test - base);
     }
     std::mt19937 gen(3493);
-    std::vector<double> replicate(diffs.size()), bootstrap(1000);
-    for (auto &delta : bootstrap) {
-        for (auto &trial : replicate) {
-            trial = diffs[gen() % diffs.size()];
+    // Keep every sample, including preemption. Report the difference
+    // of lower deciles separately from quantiles of paired differences.
+    // Both intervals resample complete pairs with replacement.
+    auto a = without, b = with, d = diffs;
+    std::vector<double> bootstrap(1000), decile(1000);
+    for (size_t j = 0; j < bootstrap.size(); j++) {
+        for (size_t i = 0; i < d.size(); i++) {
+            size_t k = gen() % diffs.size();
+            a[i] = without[k];
+            b[i] = with[k];
+            d[i] = diffs[k];
         }
-        delta = median(replicate);
+        bootstrap[j] = percentile(d, 50);
+        decile[j] = percentile(b, 10) - percentile(a, 10);
     }
     std::sort(bootstrap.begin(), bootstrap.end());
+    std::sort(decile.begin(), decile.end());
     std::sort(diffs.begin(), diffs.end());
-    printf("%8s %8.2f %8.2f %7.2f %7.2f %7.2f %7.2f %7.2f\n", stage.data(), median(without),
-           median(with), diffs[diffs.size() / 2], bootstrap[25], bootstrap[974],
-           diffs[diffs.size() * 95 / 100], diffs[diffs.size() * 99 / 100]);
+    double base10 = percentile(without, 10), test10 = percentile(with, 10);
+    printf("%8s %8.2f %8.2f %7.2f %7.2f %7.2f %7.2f %7.2f %8.2f %8.2f %7.2f %7.2f %7.2f\n",
+           stage.data(), percentile(without, 50), percentile(with, 50), diffs[diffs.size() / 2],
+           bootstrap[25], bootstrap[974], diffs[diffs.size() * 95 / 100],
+           diffs[diffs.size() * 99 / 100], base10, test10, test10 - base10, decile[25],
+           decile[974]);
 }
 } // namespace
 
@@ -178,7 +190,8 @@ int main(int argc, char **argv) try {
     }
     printf("%s %ux%u %d AB/BA pairs, %d warmup pairs, microseconds\n", mode.c_str(), extent.width,
            extent.height, pairs, skip);
-    printf("   stage base-p50 with-p50   d-p50   CI-lo   CI-hi   d-p95   d-p99\n");
+    printf("   stage base-p50 with-p50   d-p50   CI-lo   CI-hi   d-p95   d-p99 "
+           "base-p10 with-p10   shift   CI-lo   CI-hi\n");
     for (auto stage : {"land", "mirror", "total"}) {
         summary(stage, rows, skip);
     }

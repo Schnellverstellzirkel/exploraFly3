@@ -9,6 +9,8 @@ layout(std430,binding=1) writeonly buffer Outputs { vec4 outputs[]; };
 float sat(float v){return clamp(v,0.,1.);}
 #include "villages_filter.glsl"
 #include "villages_sun.glsl"
+#include "villages_ggx.glsl"
+layout(std430,binding=2) writeonly buffer Optics { vec2 optics[]; };
 void main(){
     uint i=gl_GlobalInvocationID.x;
     Probe a=inputs[i];
@@ -16,4 +18,16 @@ void main(){
     outputs[i]=vec4(houseGap(a.point.xyz,a.dims,a.solar.xy),
                     lineRepeat(line.x,line.y,line.z),rect(line.w,line.y,line.z),
                     deckGap(a.point.xyz,a.dims,a.solar.xy));
+    vec2 angle=vec2(a.point.w,line.w)*3.14159265;
+    vec2 z=a.solar.zw;
+    vec2 r=sqrt(1.-z*z);
+    vec3 v=vec3(cos(angle.x)*r.x,sin(angle.x)*r.x,z.x);
+    vec3 l=vec3(cos(angle.y)*r.y,sin(angle.y)*r.y,z.y);
+    vec3 h=normalize(v+l);
+    bool sheet=(i&1u)==0u;
+    float a2=sheet?.42*.42*.42*.42:.625*.625*.625*.625;
+    float roll=sheet?.23:.26;
+    float factor=sheet?2.45:1.9;
+    float response=ridgeReflection(vec3(v.z,l.z,h.z),vec3(v.x,l.x,h.x),a2,roll*roll,factor);
+    optics[i]=vec2(response,ridgeTransfer(abs(line.w)));
 }

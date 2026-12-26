@@ -121,8 +121,8 @@ void Builder::fuselage() {
     part = 0;
     // Fixed screen, rubber seal and the separate sliding canopy bow.
     sweep(rail, curve<56>(arch), north, .017, .031, 16, true);
-    sweep(dark, curve<56>([](double t) { return arch(t) - north * .032; }), north, .014, .006, 12,
-          true);
+    sweep(dark, curve<56>([](double t) { return hoodPoint(t, arch(t).y - .032); }), north, .015,
+          .011, 12, true);
     sweep(paint, curve<56>([](double t) { return hoodPoint(t, arch(t).y - .051); }), north, .013,
           .014, 12, true);
     for (double side : {-1., 1.}) {
@@ -154,7 +154,7 @@ Model build() {
     b.empennage();
     empennage(b);
     fold(b);
-    rigging(b);
+    rigging(b, true);
     b.exterior();
     framing(b);
     b.beginRotors = b.indices.size();
@@ -166,6 +166,7 @@ Model build() {
     b.pilot = b.indices.size();
     b.cockpit();
     b.inside = b.indices.size();
+    riggingGlass(b);
     b.glazing();
     b.cockpitGlass();
     b.transparent = b.indices.size();

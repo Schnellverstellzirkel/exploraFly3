@@ -21,11 +21,16 @@ inline Pixel at(const Atlas &atlas, int x, int y, int mip) {
     return {};
 }
 
-inline Quad sample(const Atlas &atlas, double x, double y, double footprint) {
+inline double projectedScale(double cosine) {
+    return .5 * std::sqrt(cosine + 1. / cosine);
+}
+
+inline Quad sample(const Atlas &atlas, double x, double y, double footprint, double scale = 1.) {
     if (x < 0 || x >= extent || y < 0 || y >= extent || footprint >= 48) {
         return {};
     }
-    double m = std::clamp(std::log2(std::max(1., footprint / pitch)), 0., double(levels - 1));
+    double m =
+        std::clamp(std::log2(std::max(1., scale * footprint / pitch)), 0., double(levels - 1));
     Quad value{};
     for (int mip = int(m); mip <= std::min(int(m) + 1, levels - 1); mip++) {
         double u = x / (pitch << mip) - .5, v = y / (pitch << mip) - .5;

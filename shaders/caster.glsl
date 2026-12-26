@@ -1,8 +1,15 @@
+#ifdef CAST_ONLY
+#include "aircraftlight_focus.glsl"
+#endif
 // Orthographic light space with its origin locked to the aircraft.
 // All inputs in camera-relative metres, including the terrain receivers.
 vec3 lightSpace(vec3 p) {
     vec3 d=p-wingCentre.xyz;
-    return vec3(dot(d,lightX.xyz),dot(d,lightY.xyz),dot(d,sun.xyz)*lightX.w)+.5;
+    vec3 uv=vec3(dot(d,lightX.xyz),dot(d,lightY.xyz),dot(d,sun.xyz)*lightX.w)+.5;
+#ifdef CAST_ONLY
+    if(craft.engine.w>2.5)uv.xy=cockpitProjection(uv.xy);
+#endif
+    return uv;
 }
 #ifndef CAST_ONLY
 float blocker(sampler2D atlas,vec2 uv,float z){

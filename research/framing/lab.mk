@@ -11,8 +11,8 @@ FRAMING_DIR := $(BUILD)/research/framing
 $(FRAMING_DIR)/before.cpp: engine/wyvern.cpp research/framing/reference.sed
 	@mkdir -p $(@D)
 	sed -f research/framing/reference.sed $< > $@
-	@grep -q 'patch(windscreen,16,14' $@
-	@grep -q 'b.rod(rail, {s\*' $@
+	@grep -Fq 'patch(windscreen, 16, 14' $@
+	@grep -Fq 'b.rod(rail, {s' $@
 	@! grep -q 'hoodGlass(\*this)' $@
 $(FRAMING_DIR)/camera.cpp: tests/wyvern-shot.cpp research/framing/timing.sed
 	@mkdir -p $(@D)
@@ -24,3 +24,5 @@ $(BUILD)/framing-before: $(FRAMING_DIR)/camera.o $(FRAMING_DIR)/before.o $(filte
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 $(BUILD)/framing-after: $(FRAMING_DIR)/camera.o $(RENDER) $(FLIGHT) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+$(BUILD)/framing-seal: $(BUILD)/research/framing/seal.o $(PLANE)
+	$(CXX) $(LDFLAGS) $^ -o $@

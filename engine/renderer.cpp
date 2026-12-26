@@ -31,6 +31,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         }
     }
     loadMaterial(gpu, rock, "assets/rock.mat.zst");
+    loadMaterial(gpu, strata, "assets/strata.mat.zst");
+    loadMaterial(gpu, talus, "assets/talus.mat.zst");
     {
         Survey cover;
         cover.read(field);
@@ -40,8 +42,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     loadGrass(gpu, grass, &field);
     loadPlots(gpu, plots, field);
     loadLanes(gpu, laneTable, field);
-    relief.create(gpu, field);
-    uploadLakes(gpu, lakeMask, lakes, field);
+    uploadLakes(gpu, lakeMask, lakes, field, &contactLakes);
+    relief.create(gpu, field, &lakeMask);
     basins.create(gpu, relief.heights, lakeMask);
     shadow.create(gpu, relief.heights);
     {
@@ -90,6 +92,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     clouds.createViews(gpu, scene, size, reflected);
     villages.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through,
                     lanes::bridges(field), &clouds.view);
+    forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view);
     auto illumination = [&](Pass &pass, const char *shader, Binding surface, Image &target,
                             Mip *levels) {
         bool planar = &target == &mirror;
@@ -105,6 +108,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       levels[1].target(target, 1),
                       levels[2].target(target, 2),
                       levels[3].target(target, 3),
+                      slot(13, texture(strata, gpu.repeat)),
                       slot(14, texture(vegetation, gpu.linear)),
                       slot(15, texture(clouds.body, gpu.repeat)),
                       slot(16, texture(clouds.source, gpu.linear)),
@@ -115,7 +119,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       slot(21, storage(laneTable)),
                       slot(23, texture(plots, gpu.linear)),
                       slot(22, texture(basins.coast, gpu.linear)),
-                      slot(24, texture(basins.optics, gpu.linear))});
+                      slot(24, texture(basins.optics, gpu.linear)),
+                      slot(28, storage(villages.cover))});
     };
     illumination(reflection, "mirror.comp", texture(mirrorZ, gpu.nearest), mirror, mirrorMips);
     illumination(surround, "panorama.comp", texture(lakeMask, gpu.linear), panorama, probeMips);
@@ -141,6 +146,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    texture(crestZ, gpu.nearest),
                    texture(lakeMask, gpu.linear),
                    texture(aircraft.map, gpu.nearest),
+                   slot(15, texture(talus, gpu.repeat)),
+                   slot(16, texture(strata, gpu.repeat)),
                    slot(17, texture(vegetation, gpu.linear)),
                    slot(20, texture(clouds.shade, gpu.repeat)),
                    slot(21, texture(clouds.view, gpu.linear)),
@@ -149,9 +156,11 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    slot(24, texture(basins.optics, gpu.linear)),
                    slot(25, texture(grass, gpu.repeat)),
                    slot(26, storage(laneTable)),
-                   slot(27, texture(plots, gpu.linear))});
+                   slot(27, texture(plots, gpu.linear)),
+                   slot(28, storage(villages.cover))},
+                  2 * sizeof(float));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
-                 clouds.shade, scatter, through, depth, laneTable);
+                 clouds.shade, scatter, through, depth, laneTable, &forest.atlas, &plots);
     optics.create(gpu, hdr, final);
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
@@ -176,7 +185,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (clouds.update(cmd, state.light.sun, state.weather.cover)) {
         measure(timer, "cloudlight");
     }
-    Plane plane = mirrorPlane(lakes, state.camera);
+    Plane plane = mirrorView(lakes, state.camera, double(size.width) / size.height);
     auto reflected = reflectionOf(state.camera);
     reflected.eye.z += 2 * plane.level;
     Uniforms data{
@@ -254,7 +263,8 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     run(cmd, mirror.extent);
     mirror.transition(cmd, sampled);
     measure(timer, "mirror");
-    int n = relief.draw(cmd, frame, field, depth, camera, state.density);
+    float meshLimits[2]{float(state.density), 0.f};
+    int n = relief.draw(cmd, frame, field, depth, camera, state.density, false, 0., &meshLimits[1]);
     measure(timer, "depth");
     depth.transition(cmd, sampled);
     bool stones = !state.surfaceMask &&
@@ -263,7 +273,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "scree");
     }
     hdr.transition(cmd, storeOnly);
-    shade.bind(cmd, frame);
+    shade.bind(cmd, frame, meshLimits);
     run(cmd, size);
     measure(timer, "land");
     if (stones) {
@@ -272,6 +282,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     if (!state.surfaceMask && villages.draw(cmd, frame, camera, hdr, depth)) {
         measure(timer, "villages");
+    }
+    if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth)) {
+        measure(timer, "forest");
     }
     if (!state.surfaceMask && state.aircraft.visible) {
         aircraft.draw(cmd, frame, state.camera, state.aircraft, hdr, depth);

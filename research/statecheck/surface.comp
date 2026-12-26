@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "ecology.glsl"
+#include "basins.glsl"
+#include "fetch.glsl"
+layout(binding=1) uniform sampler2DArray sea;
+#include "ripples.glsl"
+
+layout(local_size_x=64) in;
+layout(binding=2,std430) readonly buffer Positions { vec4 points[]; };
+layout(binding=3,std430) writeonly buffer Probes { vec4 samples[]; };
+layout(push_constant) uniform Setup { vec4 site; uint mode; uint count; };
+
+void main() {
+    uint index=gl_GlobalInvocationID.x;
+    if(index>=count)return;
+    vec4 point=points[index];
+    vec2 p=point.xy;
+    float mpp=point.z;
+    int band=int(point.w);
+    vec2 cell=gridPoint(grid,p);
+    WaterSite location=WaterSite(site.x,site.y,site.z,site.w);
+    vec4 gain=vec4(0.);
+    if(band<0) gain=waveGain(cell,location,true);
+    else gain[band]=1.;
+    if(mode==2u) {
+        samples[index]=gain;
+        return;
+    }
+    Ripples r=ripples(p,mpp,gain);
+    float h=0.;
+    if(mode==1u) {
+        vec4 weights=band<0?waveGain(cell,location,false):gain;
+        for(int i=0;i<4;i++) {
+            float lod=log2(max(1.e-6,mpp*128.*waterBands[i].z));
+            if(lod>=5.||weights[i]==0.)continue;
+            float w=weights[i]*(1.-smoothstep(3.,5.,lod));
+#ifdef PRIOR
+            h+=w*textureLod(sea,vec3(waveUv(i,p),i),lod).x;
+#else
+            h+=w*waveHeight(sea,i,p,lod);
+#endif
+        }
+    }
+    samples[index]=vec4(r.slope,r.unresolved,h);
+}

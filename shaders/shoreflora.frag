@@ -4,6 +4,7 @@
 #include "pages.glsl"
 #include "mist.glsl"
 #include "stone.glsl"
+#include "geology_specular.glsl"
 #define CLOUD_LIGHT_BINDING 5
 #include "cloudlight.glsl"
 layout(binding=3) uniform sampler3D scatter;
@@ -32,7 +33,7 @@ void main() {
         mineral.ratio*=mix(1.,.43+.57*grain.ratio,fine);
     }
     n=normalize(n+grad-n*dot(n,grad));
-    vec3 gneiss=mix(vec3(.115,.118,.117),vec3(.245,.222,.183),phase.z);
+    vec3 gneiss=mix(vec3(.099,.102,.101),vec3(.211,.194,.159),phase.z);
     vec3 stoneColor=gneiss*clamp(mineral.ratio,.27,2.1)*light.z*(1.-.43*light.w);
     float supportHeight=local.w;
     float cavity=.43+.57*smoothstep(-.03,.22,supportHeight);
@@ -40,7 +41,9 @@ void main() {
     vec3 diffuse=cloudAmbient(point.xy,grid.eye.z+point.z)*
                  (vec3(.155,.14,.12)+vec3(.66,.83,1.08)*skyView);
     vec3 beam=direct.rgb*(light.y*max(0.,dot(n,sun.xyz))*.318309886);
-    vec3 reflected=stoneColor*(diffuse*cavity+beam);
+    vec3 sparkle=normalize(n+.69*mineral.slope);
+    float specular=geologyShine(n,-point/max(.01,d),sun.xyz,sparkle,footprint,light.w,0.,0.);
+    vec3 reflected=stoneColor*(diffuse*cavity+beam)+direct.rgb*(specular*light.y);
     vec2 uv=gl_FragCoord.xy*limits.zw;
     result=vec4(travel(scatter,through,uv,d,reflected),1./gl_FragCoord.w);
 }

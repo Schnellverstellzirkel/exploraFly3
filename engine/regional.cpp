@@ -40,19 +40,22 @@ unsigned populated(const Terrain &field){
 
 void loadGrass(const Gpu &gpu, Image &target,const Terrain *field) {
     constexpr uint32_t side=512, levels=10;
-    constexpr unsigned dry=(1u<<(unsigned(Region::dunes)-unsigned(Region::skye)))|
-                           (1u<<(unsigned(Region::canyon)-unsigned(Region::skye)));
-    unsigned layers=(!field||(populated(*field)&dry))?4:2;
+    unsigned used=field?populated(*field):~0u;
+    const bool dunes=used&(1u<<(unsigned(Region::dunes)-unsigned(Region::skye)));
+    const bool wall=used&(1u<<(unsigned(Region::canyon)-unsigned(Region::skye)));
+    // Keep the cliff in the last layer, with or without the two dune scans.
+    unsigned layers=2+2*unsigned(dunes)+unsigned(wall);
     constexpr size_t layerBytes = 4 * ((4 * side * side - 1) / 3);
     std::vector<uint8_t> data(layerBytes*layers);
     readAsset("assets/grass.mat.zst",std::span(data).first(2*layerBytes));
-    if(layers>2)readAsset("assets/aeolian.mat.zst",std::span(data).subspan(2*layerBytes));
+    if(dunes)readAsset("assets/aeolian.mat.zst",std::span(data).subspan(2*layerBytes,2*layerBytes));
+    if(wall)readAsset("assets/wall.mat.zst",std::span(data).last(layerBytes));
     target.create(gpu,{side,side},VK_FORMAT_R8G8B8A8_UNORM,
                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,levels,1,layers);
     Buffer stage;
     stage.create(gpu,data.size(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
     std::memcpy(stage.ptr,data.data(),data.size());
-    std::array<VkBufferImageCopy,levels*4> copies{};
+    std::array<VkBufferImageCopy,levels*5> copies{};
     VkDeviceSize offset=0;
     for(uint32_t layer=0;layer<layers;++layer) {
         for(uint32_t mip=0;mip<levels;++mip){

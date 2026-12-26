@@ -8,11 +8,12 @@ namespace fly {
 namespace {
 constexpr int64_t ms = 1'000'000;
 constexpr int64_t tick = Timeline::denominator;
-constexpr uint16_t up = 1, down = 2, left = 4, right = 8, yawLeft = 16, yawRight = 32;
-constexpr uint16_t faster = 64, slower = 128, brake = 256, level = 512;
-constexpr uint16_t glide = 1024, direct = 2048, modes = glide | direct;
-constexpr uint16_t padMore = 4096, padLess = 8192, padBrake = 16384, padLevel = 32768;
-constexpr uint16_t padMask = padMore | padLess | padBrake | padLevel;
+constexpr uint32_t up = 1, down = 2, left = 4, right = 8, yawLeft = 16, yawRight = 32;
+constexpr uint32_t faster = 64, slower = 128, brake = 256, level = 512;
+constexpr uint32_t glide = 1024, direct = 2048, modes = glide | direct;
+constexpr uint32_t padMore = 4096, padLess = 8192, padBrake = 16384, padLevel = 32768;
+constexpr uint32_t padMask = padMore | padLess | padBrake | padLevel;
+constexpr uint32_t surge = 1u << 16;
 
 double setting(const char *name, double fallback) {
     if (const char *s = std::getenv(name)) {
@@ -35,16 +36,16 @@ double trigger(Sint16 value) {
     return t * t * (2. - t);
 }
 
-int direction(uint16_t bits, uint16_t plus, uint16_t minus) {
+int direction(uint32_t bits, uint32_t plus, uint32_t minus) {
     return int(bool(bits & plus)) - int(bool(bits & minus));
 }
 
-V3 keyboard(uint16_t bits) {
+V3 keyboard(uint32_t bits) {
     return {double(direction(bits, up, down)), double(direction(bits, right, left)),
             double(direction(bits, yawRight, yawLeft))};
 }
 
-int throttle(uint16_t bits) {
+int throttle(uint32_t bits) {
     return direction(bits, faster | padMore, slower | padLess);
 }
 
@@ -126,6 +127,15 @@ void Devices::release() {
     look = {};
     syncPad = pad != nullptr;
     settle();
+}
+
+void Devices::cockpitLook(bool enabled) {
+    if (enabled == toggleLook) {
+        return;
+    }
+    capture(false);
+    dragging = false;
+    toggleLook = enabled;
 }
 
 void Devices::focus(bool active) {
@@ -240,7 +250,7 @@ void Devices::button(const SDL_ControllerButtonEvent &event) {
         return;
     }
     padButtons[code] = pressed;
-    uint16_t bit{};
+    uint32_t bit{};
     switch (code) {
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
         bit = padMore;
@@ -290,7 +300,7 @@ void Devices::key(const SDL_KeyboardEvent &event) {
         return;
     }
     // On Wayland, SDL can reissue held modifiers immediately after keyboard
-    // entry. Do not treat a Shift held in another app as a throttle command.
+    // entry. A Shift held in another app must not start a speed boost.
     if (entering && pressed &&
         (code == SDL_SCANCODE_LSHIFT || code == SDL_SCANCODE_RSHIFT || code == SDL_SCANCODE_LCTRL ||
          code == SDL_SCANCODE_RCTRL)) {
@@ -359,19 +369,23 @@ void Devices::key(const SDL_KeyboardEvent &event) {
             return;
         }
     }
-    uint16_t bits = live.buttons & (padMask | modes);
+    uint32_t bits = live.buttons & (padMask | modes);
     bits |= (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) ? down : 0;
     bits |= (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) ? up : 0;
     bits |= keys[SDL_SCANCODE_A] ? left : 0;
     bits |= keys[SDL_SCANCODE_D] ? right : 0;
     bits |= keys[SDL_SCANCODE_Q] ? yawLeft : 0;
     bits |= keys[SDL_SCANCODE_E] ? yawRight : 0;
-    bits |= keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ? faster : 0;
-    bits |= keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL] ? slower : 0;
+    bits |= keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ? surge : 0;
+    bits |= keys[SDL_SCANCODE_PAGEUP] || keys[SDL_SCANCODE_KP_PLUS] ? faster : 0;
+    bits |= keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL] || keys[SDL_SCANCODE_PAGEDOWN] ||
+                    keys[SDL_SCANCODE_KP_MINUS]
+                ? slower
+                : 0;
     bits |= keys[SDL_SCANCODE_SPACE] ? brake : 0;
     bits |= keys[SDL_SCANCODE_L] ? level : 0;
     if (bits != live.buttons) {
-        uint16_t rising = bits & ~live.buttons;
+        uint32_t rising = bits & ~live.buttons;
         live.buttons = bits;
         queue(event.timestamp, rising);
     }
@@ -413,8 +427,20 @@ void Devices::handle(const SDL_Event &event) {
             event.button.which != SDL_TOUCH_MOUSEID) {
             bool pressed = event.type == SDL_MOUSEBUTTONDOWN;
             if (event.button.button == SDL_BUTTON_RIGHT) {
-                dragging = pressed;
+                if (!toggleLook) {
+                    dragging = pressed;
+                } else if (pressed) {
+                    dragging = !dragging;
+                    if (!dragging) {
+                        actions.forward = true;
+                        actions.pan = actions.tilt = 0.;
+                    }
+                }
             } else if (event.button.button == SDL_BUTTON_MIDDLE && pressed) {
+                if (toggleLook) {
+                    dragging = false;
+                }
+                actions.pan = actions.tilt = 0.;
                 actions.center = true;
             }
         }
@@ -474,7 +500,7 @@ V3 Devices::deflection(const State &state, bool camera) const {
     return stick(x, invert ? -y : y, profile.inner, profile.outer, profile.expo);
 }
 
-void Devices::queue(Uint32 stamp, uint16_t pressed) {
+void Devices::queue(Uint32 stamp, uint32_t pressed) {
     if (count > assigned && changes[count - 1].time == stamp) {
         changes[count - 1].state = live;
         changes[count - 1].pressed |= pressed;
@@ -603,7 +629,7 @@ Pilot Devices::sample() {
     if (assigned < count) {
         settle(); // Manual single stepping without Timeline::advance.
     }
-    auto power = [&](uint16_t bits, double part) {
+    auto power = [&](uint32_t bits, double part) {
         if (!(current.buttons & glide)) {
             boost = std::clamp(boost + (Timeline::step / 2.5) * throttle(bits) * part, 0., 1.);
         }
@@ -613,7 +639,7 @@ Pilot Devices::sample() {
         if (count) {
             cursor += tick;
         }
-        uint16_t bits = current.buttons;
+        uint32_t bits = current.buttons;
         power(bits, 1.);
         Pilot target{padInput.x,
                      padInput.y,
@@ -621,15 +647,17 @@ Pilot Devices::sample() {
                      boost,
                      (bits & (brake | padBrake)) ? 1. : 0.,
                      !(bits & glide),
-                     bool(bits & (level | padLevel))};
+                     bool(bits & (level | padLevel)),
+                     bool(bits & surge),
+                     true};
         return handling.update(keyboard(bits), target, !(bits & direct));
     }
     V3 keyDuty{}, analog{};
     double brakeDuty = 0;
-    bool leveling = false;
+    bool leveling = false, accelerate = false;
     auto accumulate = [&](int64_t duration) {
         double part = double(duration) / double(tick);
-        uint16_t bits = current.buttons;
+        uint32_t bits = current.buttons;
         V3 digital = keyboard(bits);
         keyDuty += digital * part;
         analog += V3{digital.x ? 0. : padInput.x, digital.y ? 0. : padInput.y,
@@ -639,13 +667,14 @@ Pilot Devices::sample() {
             brakeDuty += part;
         }
         leveling |= bits & (level | padLevel);
+        accelerate |= bits & surge;
         power(bits, part);
     };
 
     // Split only at actual changes.
     int64_t at = cursor;
     cursor += tick;
-    uint16_t taps = 0;
+    uint32_t taps = 0;
     while (first < assigned && changes[first].time < cursor) {
         const auto &change = changes[first++];
         if (change.time > at) {
@@ -664,6 +693,7 @@ Pilot Devices::sample() {
             brakeDuty = 1.;
         }
         leveling |= taps & (level | padLevel);
+        accelerate |= taps & surge;
         power(taps, 1.);
     }
     if (first == count) {
@@ -676,7 +706,9 @@ Pilot Devices::sample() {
                  boost,
                  std::min(brakeDuty, 1.),
                  !(current.buttons & glide),
-                 leveling};
+                 leveling,
+                 accelerate,
+                 true};
     return handling.update(keyDuty, target, !(current.buttons & direct));
 }
 } // namespace fly

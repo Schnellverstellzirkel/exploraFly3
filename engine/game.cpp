@@ -156,6 +156,7 @@ void flyLive(Settings settings) {
     Devices devices(host.window);
     Renderer renderer;
     renderer.create(host.gpu, field, settings.size);
+    trip.surface.lakes = &renderer.contactLakes;
     Flightdeck deck;
     deck.create(host.gpu, renderer.final);
     Audio audio;
@@ -182,6 +183,7 @@ void flyLive(Settings settings) {
     fflush(stdout);
     bool quit = false;
     auto events = [&] {
+        devices.cockpitLook(!trip.player && trip.rig.mount == 0);
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             host.handle(event);
@@ -285,6 +287,10 @@ void flyLive(Settings settings) {
                               ? unsigned(action.mount)
                               : (trip.rig.mount + unsigned(action.camera)) % mounts.size();
                 trip.select(uint32_t(id));
+            }
+            if (action.forward) {
+                trip.rig.pan = trip.rig.tilt = 0.;
+                trip.cut = true;
             }
             trip.look(action.pan, action.tilt, action.zoom);
         }

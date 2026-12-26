@@ -1,4 +1,5 @@
 #pragma once
+#include "contact.hpp"
 #include "itinerary.hpp"
 #include "mount.hpp"
 #include "renderer.hpp"
@@ -27,6 +28,7 @@ struct Settings {
 // output camera, including the fractional lookahead, cannot change it.
 struct Journey {
     const Terrain &field;
+    ContactSurface surface;
     Airframe aircraft, shown;
     Scene scene;
     TraceView rig;
@@ -61,6 +63,7 @@ struct Journey {
     std::string_view location() const;
 
   private:
+    void startFlight(Point point, double bearing, double slope, double bank);
     void restore(const TraceSample &state);
     void append(bool discontinuity);
     TraceInput input() const;

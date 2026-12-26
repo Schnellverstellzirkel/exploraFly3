@@ -25,4 +25,6 @@ ready = "shore.prepare(cmd, frame, field, relief.tiles, camera, size, state.dens
 replace(ready, ready+"""
     labCPU = std::chrono::duration<double,std::micro>(
         std::chrono::steady_clock::now() - started).count();""")
+if "through, depth, laneTable);" in source:
+    replace("through, depth, laneTable);","through, depth, laneTable, &forest.atlas, &plots);")
 Path(sys.argv[1]).write_text(source)

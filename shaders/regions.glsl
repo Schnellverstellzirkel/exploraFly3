@@ -77,6 +77,25 @@ Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out ve
     return Geology(surface,n,0.,0.,0.);
 }
 
+vec3 regionalWall(vec2 p,float layer,float lod,int axis){
+    const vec3 neutral=vec3(128.,128.,96.)/255.;
+#ifdef MIRRORED
+    vec3 wall=textureLod(grassScan,vec3(p,layer),lod).rgb;
+#else
+    // Two staggered views of the same outcrop. The crossover is slanted
+    // so the boundaries cannot coincide with the vertical periodicity.
+    float position=dot(p,vec2(.73,1.07));
+    int i=int(floor(position));
+    float t=smoothstep(.04,.96,fract(position));
+    vec2 w=normalize(vec2(1.-t,t));
+    vec2 a=shift(ivec2(i,axis)),b=shift(ivec2(i+1,axis));
+    vec3 x=textureLod(grassScan,vec3(p+a,layer),lod).rgb;
+    vec3 y=textureLod(grassScan,vec3(p+b,layer),lod).rgb;
+    vec3 wall=neutral+(x-neutral)*w.x+(y-neutral)*w.y;
+#endif
+    return (wall*255.-vec3(128.,128.,0.))*vec3(4./128.,4./128.,1./96.);
+}
+
 Geology regionalCanyon(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out vec2 gain){
     vec2 rb=survey*(255./256.)*vec2(.5,.25);
     float dark=max(0.,.20-rb.x);
@@ -89,8 +108,41 @@ Geology regionalCanyon(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
     if(footprint<48.) {
         Rock r=sampleRock(vec3(xy,p.z),macro,92.,footprint,false);
         float weight=1.-smoothstep(24.,48.,footprint);
-        vec3 g=r.slope*mix(.4,1.4,cliff)*weight;
-        surface*=mix(1.,clamp(r.ratio,.27,2.),(.34+.66*cliff)*weight);
+        vec3 g=r.slope*mix(.5,1.1,cliff)*weight;
+        if(cliff>0.){
+            float layer=float(textureSize(grassScan,0).z-1);
+            // This channel is in island coordinates. The other three hold
+            // periodic wall relief and diffuse visibility in surface metres.
+            vec2 uv=fract((p.xy+5.)*(1./40960.));
+            float cap=textureLod(grassScan,vec3(uv,layer),0.).a*1020.;
+            float depth=cap-p.z;
+            float bed=p.z-dot(xy,vec2(.004,-.012));
+            float lod=log2(max(.01,6.4*footprint));
+            vec2 w=macro.xy*macro.xy;
+            w*=w;
+            w/=w.x+w.y;
+            vec2 st=xy*(1./256.);
+            vec3 west=regionalWall(vec2(st.y,bed*(1./80.)),layer,lod,5);
+            vec3 north=regionalWall(vec2(st.x,bed*(1./80.)),layer,lod,9);
+            float brightness=max(.12,dot(w,vec2(west.b,north.b)));
+            vec3 wall=vec3(0.,west.rg)*w.x+vec3(north.r,0.,north.g)*w.y;
+            float amount=cliff*weight;
+            g+=wall*(amount/brightness);
+            // A vertical face occupies a vanishing fraction of a nadir
+            // sensor pixel. Use a geological prior for that missing area.
+            // Endmembers measured on gently sloping exposed beds.
+            const vec3 iron=vec3(.228543,.114362,.045298);
+            const vec3 pale=vec3(.333304,.235502,.147178);
+            float width=max(2.,footprint);
+            float bleach=smoothstep(.22,.40,rb.y/max(.01,rb.x));
+            float boundary=8.-.0004*xy.x;
+            float top=1.-smoothstep(boundary-width,boundary+width,depth);
+            float confidence=smoothstep(-16.,-4.,depth)*(1.-smoothstep(120.,160.,depth));
+            vec3 prior=mix(iron,pale,top*bleach);
+            surface=mix(surface,prior,(1.-macro.z)*amount*confidence);
+            surface*=mix(1.,brightness*.92852,amount);
+        }
+        surface*=mix(1.,clamp(r.ratio,.27,2.),(.45+.55*cliff)*weight);
         n=normalize(macro+g-macro*dot(macro,g));
     }
     gain=vec2(regionalDiffuse(n,V,.6),1.);
