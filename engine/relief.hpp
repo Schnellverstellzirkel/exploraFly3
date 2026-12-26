@@ -12,6 +12,6 @@ struct Relief {
     void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr);
     int draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
              const Camera &camera, double density, bool reflection = false, double level = 0,
-             float *clearanceSquared = nullptr);
+             float *clearanceSquared = nullptr, VkExtent2D rear = {});
 };
 } // namespace fly

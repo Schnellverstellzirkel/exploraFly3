@@ -11,6 +11,13 @@
 
 namespace fly {
 namespace {
+struct RearFrame {
+    Lens lens;
+    F4 origin, image;
+};
+
+static_assert(sizeof(RearFrame) == 96);
+
 void run(VkCommandBuffer cmd, VkExtent2D dims) {
     vkCmdDispatch(cmd, (dims.width + 7) / 8, (dims.height + 7) / 8, 1);
 }
@@ -95,18 +102,19 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     auto illumination = [&](Pass &pass, const char *shader, Binding surface, Image &target,
                             Mip *levels) {
         bool planar = &target == &mirror;
+        bool rear = levels == nullptr;
         pass.compute(gpu, shader,
                      {scene,
                       surface,
                       texture(planar ? waterSky.view : sky.view, gpu.linear),
                       texture(relief.heights, gpu.linear),
-                      levels[0].target(target, 0),
+                      rear ? output(target) : levels[0].target(target, 0),
                       texture(shadow.field, gpu.repeat),
                       texture(climate, gpu.linear),
                       texture(rock, gpu.repeat),
-                      levels[1].target(target, 1),
-                      levels[2].target(target, 2),
-                      levels[3].target(target, 3),
+                      rear ? texture(lakeMask, gpu.linear) : levels[1].target(target, 1),
+                      rear ? texture(panorama, gpu.linear) : levels[2].target(target, 2),
+                      rear ? texture(filters.map, gpu.repeat) : levels[3].target(target, 3),
                       slot(13, texture(strata, gpu.repeat)),
                       slot(14, texture(vegetation, gpu.linear)),
                       slot(15, texture(clouds.body, gpu.repeat)),
@@ -119,10 +127,13 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       slot(23, texture(plots, gpu.linear)),
                       slot(22, texture(basins.coast, gpu.linear)),
                       slot(24, texture(basins.optics, gpu.linear)),
-                      slot(28, storage(villages.cover))});
+                      slot(28, storage(villages.cover))},
+                     rear ? sizeof(RearFrame) : 0);
     };
     illumination(reflection, "mirror.comp", texture(mirrorZ, gpu.nearest), mirror, mirrorMips);
     illumination(surround, "panorama.comp", texture(lakeMask, gpu.linear), panorama, probeMips);
+    illumination(rearWorld, "rear.comp", texture(aircraft.rearDepth, gpu.nearest),
+                 aircraft.rearImage, nullptr);
     crestZ.create(gpu, size, VK_FORMAT_D32_SFLOAT,
                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     crests.graphics(gpu, "crests.vert", nullptr, {},
@@ -301,7 +312,26 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "forest");
     }
     if (!state.surfaceMask && state.aircraft.visible) {
-        aircraft.draw(cmd, frame, state.camera, state.aircraft, hdr, depth);
+        auto rear = rearProjection(state.camera, state.aircraft, size);
+        if (rear.active()) {
+            auto rect = rear.extent;
+            auto lens = rear.camera.lens(double(rect.width) / rect.height);
+            RearFrame rearData{
+                lens,
+                pack(rear.camera.eye - state.camera.eye),
+                {1.f / rect.width, 1.f / rect.height, 2.f * lens.up.w / rect.height, 0}};
+            // Select ground by reflected angular sample density, independently of
+            // the main field of view. The source survey bounds useful refinement.
+            double detail = std::clamp(.24 / rearData.image.z, minDensity, 320.);
+            relief.draw(cmd, frame, field, aircraft.rearDepth, rear.camera, detail, false, 0.,
+                        nullptr, rect);
+            aircraft.rearDepth.transition(cmd, sampled);
+            aircraft.rearImage.transition(cmd, storeOnly);
+            rearWorld.bind(cmd, frame, &rearData);
+            run(cmd, rect);
+            measure(timer, "rear world");
+        }
+        aircraft.draw(cmd, frame, state.camera, state.aircraft, hdr, depth, rear.active());
         measure(timer, "Wyvern");
     }
     hdr.transition(cmd, sampled);

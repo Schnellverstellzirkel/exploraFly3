@@ -52,7 +52,7 @@ struct Renderer {
     Mip mirrorMips[4];
     Image panorama;
     Mip probeMips[4];
-    Pass surround;
+    Pass surround, rearWorld;
     Image lakeMask;
     std::vector<Lake> lakes;
     ContactLakes contactLakes;

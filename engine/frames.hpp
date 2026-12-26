@@ -3,7 +3,7 @@
 #include <array>
 
 namespace fly {
-constexpr int maxMarks = 24;
+constexpr int maxMarks = 32;
 
 struct Times {
     uint32_t count{};

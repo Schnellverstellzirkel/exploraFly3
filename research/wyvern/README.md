@@ -247,3 +247,20 @@ A grazing view compresses one dimension of a stud. Using the larger pixel width 
 
 Final native Vulkan validation at 1440 × 960 using `build-plane/wyvern-shot wing.png fold 2 32` measured 0.0926 ms cast and 0.7158 ms colour medians over 32 frames. The 95th percentiles were 0.0955 and 0.7363 ms. This close study covers most of the view with the aircraft. It measures the complete stages including the new materials. A final intersection rejection at the nearest footprint corner improved the isolated coverage RMS to 0.00000381, step RMS to 0.00000426 and area ratio RMS to 0.000000226. NVIDIA validation was clean in both the panel and port views. The cache rebuilt for 140,998 vertices, with 960 articulated samples and 128 rays per probe, measured 567,864 bytes and passed the independent mesh-key check.
 
+
+### Reflected terrain
+
+The convex mirror receives a separate visibility buffer. The crop follows
+the ray bundle of the visible glass. A pinhole fit supplies the virtual
+origin for distant terrain and the per-surface Fermat solve still handles
+the nearby aircraft. [Sample-based cameras for reflections](https://www.cs.purdue.edu/xrlab/assets/pdf/popescuSBCReflections.pdf)
+discuss the error from a single viewpoint for a curved surface.
+The three terrain draws use disjoint instance ranges per frame slot. A
+16-pixel aligned crop keeps the render area and compute dispatch consistent.
+
+At Geiranger, compare `build/wyvern-shot side.png mirror 1 0 -3330 9190 240 24 -4 20`
+and `build/wyvern-shot near.png mirror-close 1 0 -3330 9190 140 217 -1 4`.
+These request 880 × 336 and 1664 × 1024 samples of the rear field. The
+environment probe still supplies secondary water reflections. The terrain
+pass uses the aggregate woodland and settlement materials. Individual
+tree and building draws are omitted in this view.

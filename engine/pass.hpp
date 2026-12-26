@@ -76,7 +76,8 @@ struct Raster {
     bool prefiltered = false;
 };
 
-void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth);
+void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,
+                  VkExtent2D extent = {});
 
 struct Pass {
     VkDevice device{};

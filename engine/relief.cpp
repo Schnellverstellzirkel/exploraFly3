@@ -4,7 +4,7 @@
 namespace fly {
 namespace {
 constexpr int indexCount = patchCells * patchCells * 6;
-constexpr VkDeviceSize stride = 2 * maxPatches * sizeof(Patch);
+constexpr VkDeviceSize stride = 3 * maxPatches * sizeof(Patch);
 
 struct Params {
     Lens lens;
@@ -46,12 +46,14 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
 
 int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
                  const Camera &camera, double density, bool reflection, double level,
-                 float *clearanceSquared) {
-    double aspect = double(depth.extent.width) / depth.extent.height;
+                 float *clearanceSquared, VkExtent2D rear) {
+    auto extent = rear.width ? rear : depth.extent;
+    double aspect = double(extent.width) / extent.height;
     double clearance = reflection ? (camera.eye.z - level) * (camera.eye.z - level)
                                   : tiles.clearance2(field, camera.eye);
-    int offset = reflection ? maxPatches : 0;
-    auto data = static_cast<Patch *>(instances.ptr) + frame * 2 * maxPatches + offset;
+    // Separate mapped ranges for all three frusta until this slot's fence signals.
+    int offset = (rear.width ? 2 : int(reflection)) * maxPatches;
+    auto data = static_cast<Patch *>(instances.ptr) + frame * 3 * maxPatches + offset;
     int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches});
     Params params{camera.lens(aspect),
                   relativeGrid(field, camera.eye),
@@ -59,7 +61,7 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     if (clearanceSquared) {
         *clearanceSquared = params.limits.x;
     }
-    beginDrawing(cmd, nullptr, &depth, true);
+    beginDrawing(cmd, nullptr, &depth, true, extent);
     pipeline.bind(cmd, frame, &params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
     vkCmdDrawIndexed(cmd, indexCount, count, 0, 0, offset);

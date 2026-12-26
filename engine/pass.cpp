@@ -263,8 +263,11 @@ void Pass::graphics(const Gpu &gpu, const char *vert, const char *frag, Raster r
     VK_TRY(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pc, nullptr, &pipeline));
 }
 
-void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth) {
-    VkExtent2D size = (depth ? depth : color)->extent;
+void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,
+                  VkExtent2D size) {
+    if (!size.width) {
+        size = (depth ? depth : color)->extent;
+    }
     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
     ri.renderArea.extent = size;
     ri.layerCount = 1;

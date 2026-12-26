@@ -1,0 +1,65 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A separate visibility pass only for the solid angle covered by the convex
+// mirror. Use the same survey, shadow, surface and atmosphere as the forward view.
+#define MIRRORED 1
+#define PANORAMA 1
+#include "landscape.glsl"
+#include "panorama.glsl"
+layout(binding=8) uniform sampler2D lakes;
+layout(binding=9) uniform sampler2D surround;
+layout(binding=10) uniform sampler2DArray sea;
+#include "basins.glsl"
+#include "fetch.glsl"
+#include "wateroptics.glsl"
+#include "ripples.glsl"
+#define CLOUD_SOURCE_BINDING 16
+#include "cloudsky.glsl"
+layout(binding=15) uniform sampler3D cloudField;
+layout(push_constant) uniform RearFrame {
+    Lens reflected;
+    vec4 origin;
+    vec4 imageStep; // 1/width, 1/height, tangent-plane pitch
+};
+
+vec3 reflectedWater(vec3 ray,vec3 p,vec2 cell,float h,float footprint){
+    WaterSite site=basinAt(cell);
+    float mpp=footprint*inversesqrt(max(.18,-ray.z));
+    Ripples ripple=ripples(p.xy,mpp,waveGain(cell,site,true));
+    vec3 n=normalize(vec3(-ripple.slope,1.));
+    float ndv=clamp(-dot(ray,n),0.,1.);
+    float f=.0204+.9796*pow(1.-ndv,5.);
+    float beam=cloudLight(p.xy,h)*airLight(occlusion,cell,h);
+    vec3 flux=cloudAmbient(p.xy,h)*.933542+direct.rgb*(max(0.,sun.z)*beam*.96/pi);
+    vec3 body=waterColumn(cell,h,site,ndv,flux,ray,n,mpp,ripple.unresolved);
+    vec3 r=reflect(ray,n);
+    r.z=abs(r.z);
+    return mix(body,exteriorRadiance(surround,r,sqrt(sqrt(max(0.,ripple.unresolved)))),f);
+}
+
+void main(){
+    // RearWindow rounds the active rectangle to 16x16, fully covering 8x8 groups.
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    vec2 ndc=2.*(vec2(pixel)+.5)*imageStep.xy-1.;
+    vec3 ray=viewRay(reflected,ndc);
+    float z=texelFetch(depthTex,pixel,0).x;
+    float axial=dot(reflected.forward.xyz,ray);
+    float ground=z>0.?reflected.forward.w/(z*axial):1.e12;
+    float eye=grid.eye.z+origin.z;
+    float ocean=seaHit(eye,ray);
+    float d=min(ground,ocean);
+    vec3 skyLight=skyAt(ray);
+    vec3 light=skyLight;
+    if(d<volumeRange){
+        vec3 p=origin.xyz+d*ray;
+        vec2 cell=gridPoint(grid,p.xy);
+        float h=ground<ocean?grid.eye.z+p.z+dropAt(p.xy):0.;
+        float footprint=d*imageStep.z*axial;
+        bool wet=ground>=ocean || textureLod(lakes,gridUv(grid,cell),0.).r>.448;
+        vec3 surface=wet?reflectedWater(ray,p,cell,h,footprint):landscape(p,h,footprint);
+        vec3 tr=exp(-(rayleigh+.008)*(.001*d));
+        light=mix(skyLight,surface,tr);
+    }
+    light=cloudSky(cloudField,ray,eye,min(d,volumeRange),light,origin.xy);
+    imageStore(result,pixel,vec4(light,1.));
+}
