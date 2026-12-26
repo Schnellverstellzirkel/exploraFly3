@@ -71,15 +71,15 @@ struct Mesh {
         });
     }
 
-    void screw(V3 centre, double turn) {
+    void screw(V3 centre, double turn, double radius = .0048, int metal = Fastener) {
         auto side = unit(cross(centre, zenith));
         auto up = unit(cross(side, centre));
         auto r = side * std::cos(turn) + up * std::sin(turn);
         auto u = up * std::cos(turn) - side * std::sin(turn);
-        parametric(Fastener, 24, 7, [&](double x, double y) {
+        parametric(metal, 24, 7, [&](double x, double y) {
             auto ray = r * std::cos(x * 2 * pi) + u * std::sin(x * 2 * pi);
             double rim = std::max(0., 1. - std::abs(y - .82) * 9.);
-            return centre + .0048 * y * ray - unit(centre) * (.0027 * (1. - y * y) + rim * .00055);
+            return centre + radius * (y * ray - unit(centre) * (.5625 * (1. - y * y) + rim * .115));
         });
     }
 
@@ -122,6 +122,97 @@ struct Mesh {
         loft(Felt, gasket, eyebrow, 6, .004);
         loft(PanelLip, eyebrow, lip);
         loft(Panel, lip, front);
+    }
+
+    // Front surface of the vertical compass. The card sits just below
+    // the centreline of its housing and turns about the local face normal.
+    void compass() {
+        auto tl = station(1678, 78, .683), tr = station(1880, 71, .658);
+        auto bl = station(1711, 283, .675), br = station(1919, 276, .650);
+        auto at = [&](double u, double v) {
+            return (tl + (tr - tl) * u) * (1. - v) + (bl + (br - bl) * u) * v;
+        };
+        auto back = station(1597, 140, .757) - tl;
+        auto align = unit(cross(tr - tl, bl - tl));
+        auto casePoint = [&](double u, double v) {
+            double curve = .235 * std::sin(pi * u);
+            return at(u, v * (1. + curve));
+        };
+        parametric(CompassCase, 24, 1, casePoint);
+        parametric(CompassBase, 24, 1, [&](double u, double v) {
+            return at(u, 1. + .235 * std::sin(pi * u) * (1. - .94 * v)) + back * v;
+        });
+        parametric(CompassSide, 1, 1,
+                   [&](double u, double v) { return at(0., .139 + .861 * v) + back * u; });
+        parametric(CompassShade, 1, 1,
+                   [&](double u, double v) { return at(v * .22, 0.) + back * u; });
+        parametric(CompassSide, 1, 1, [&](double u, double v) {
+            return at(0., .128 + .856 * v) + .002 * align + back * u * .97;
+        });
+        auto centre = station(1787, 199, .667);
+        auto right = unit(tr - tl) * .0331;
+        auto up = unit(tl - bl) * .0351;
+        parametric(CompassFace, 72, 1, [&](double x, double y) {
+            return centre + y * (std::cos(x * 2 * pi) * up + std::sin(x * 2 * pi) * right) -
+                   .003 * north;
+        });
+        static constexpr V3 cap[]{station(1591, -11, .511), station(1615, 21, .51),
+                                  station(1653, 22, .514),  station(1690, 35, .514),
+                                  station(1712, 32, .514),  station(1732, 45, .515),
+                                  station(1894, 40, .513),  station(2006, 22, .507)};
+        static constexpr V3 top[]{station(1431, -154, .49), station(1704, -149, .501),
+                                  station(2097, -170, .495)};
+        loft(Headliner, cap, top);
+        static constexpr V3 socket[]{station(1689, -28, .63), station(1719, 40, .64),
+                                     station(1714, 68, .65), station(1692, 81, .66)};
+        static constexpr V3 clamp[]{station(1882, -48, .622), station(1862, 41, .63),
+                                    station(1856, 66, .64), station(1839, 79, .65)};
+        loft(CompassCase, socket, clamp);
+        static constexpr V3 foot[]{station(1705, 315, .715), station(1735, 322, .701),
+                                   station(1808, 320, .675), station(1871, 306, .664)};
+        static constexpr V3 lip[]{station(1711, 350, .722), station(1734, 354, .708),
+                                  station(1805, 335, .681), station(1873, 311, .662)};
+        loft(CompassBase, foot, lip, 4, .008);
+        screw(station(1839, 316, .646), .8, .0018, Polished);
+    }
+
+    void receiver() {
+        static constexpr V3 shell[]{station(1745, 886, .718), station(1730, 896, .715),
+                                    station(1733, 933, .624), station(1746, 946, .598),
+                                    station(1769, 950, .578), station(1840, 939, .587)};
+        static constexpr V3 collar[]{station(1834, 886, .59),  station(1822, 897, .58),
+                                     station(1823, 932, .573), station(1831, 951, .555),
+                                     station(1841, 955, .546), station(1935, 951, .552)};
+        static constexpr V3 bottom[]{station(2048, 875, .631), station(2046, 883, .63),
+                                     station(2044, 903, .623), station(2042, 938, .618),
+                                     station(2046, 941, .615), station(2062, 951, .618)};
+        static constexpr V3 cushion[]{station(1734, 940, .605), station(1818, 946, .573),
+                                      station(2059, 930, .6)};
+        static constexpr V3 foot[]{station(1744, 947, .602), station(1827, 956, .555),
+                                   station(2070, 961, .529)};
+        loft(Panel, cushion, foot);
+        loft(ReceiverSide, shell, collar);
+        loft(ReceiverFace, collar, bottom);
+        static constexpr V3 back[]{station(1743, 888, .717), station(1808, 881, .723),
+                                   station(1909, 878, .699), station(2025, 879, .689)};
+        static constexpr V3 crown[]{station(1746, 889, .714), station(1834, 899, .562),
+                                    station(1942, 895, .578), station(2046, 879, .629)};
+        loft(ReceiverTop, back, crown);
+        // A sleeved aerial and a strain relief on the power lead.
+        auto start = station(1884, 884, .693), end = station(1866, 781, .706);
+        auto span = end - start;
+        auto across = unit(cross(span, north)), reacross = unit(cross(span, across));
+        parametric(Aerial, 16, 16, [&](double u, double v) {
+            double radius = .00625 * (v < .04 ? 1.32 : v >= 1. ? .79 : 1.);
+            return start + span * v +
+                   (across * std::sin(u * 2 * pi) + reacross * std::cos(u * 2 * pi)) * radius;
+        });
+        static constexpr V3 cord[]{station(1773, 944, .581), station(1700, 939, .614),
+                                   station(1688, 931, .626), station(1705, 919, .637),
+                                   station(1754, 920, .627), station(1789, 941, .584),
+                                   station(1819, 955, .552), station(1887, 966, .639)};
+        cable(cord, .00092);
+        cable(Profile(cord).subspan(3, 3), .00191);
     }
 
     void bow() {
@@ -202,6 +293,8 @@ std::vector<Vertex> interior() {
     Mesh m;
     m.bow();
     m.nose();
+    m.compass();
+    m.receiver();
     return std::move(m.vertices);
 }
 } // namespace fly::traveler
