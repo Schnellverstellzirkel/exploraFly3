@@ -216,6 +216,10 @@ int main(int argc, char **argv) try {
     } else {
         field.loadFjord();
     }
+    static_assert(Renderer::captureExtent({2560, 1440}).width == 1920);
+    static_assert(Renderer::captureExtent({3840, 2160}).height == 1080);
+    static_assert(Renderer::captureExtent({1920, 1080}).width == 1920);
+    static_assert(Renderer::captureExtent({1366, 768}).height == 768);
     Renderer r;
     counts = {};
     auto start = Clock::now();

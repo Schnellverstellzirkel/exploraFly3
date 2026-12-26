@@ -65,12 +65,14 @@ struct Renderer {
 
     // The compressed picture has its own sampling lattice. Keep square
     // pixels at arbitrary aspect ratios and never magnify a smaller source.
-    static VkExtent2D captureExtent(VkExtent2D image) {
-        if (image.height <= 480) {
+    static constexpr VkExtent2D captureExtent(VkExtent2D image) {
+        constexpr unsigned lines = 1080;
+        if (image.height <= lines) {
             return image;
         }
-        unsigned width = unsigned((uint64_t(image.width) * 240 + image.height / 2) / image.height);
-        return {std::min(image.width, std::max(2u, width * 2)), 480};
+        unsigned width =
+            unsigned((uint64_t(image.width) * (lines / 2) + image.height / 2) / image.height);
+        return {std::min(image.width, std::max(2u, width * 2)), lines};
     }
 
     Image recording[2];
