@@ -5,7 +5,9 @@ namespace fly {
 namespace {
 struct GlarePush {
     float exposure, wide, scaleY, stepX;
-    int32_t mode, pad0, pad1, pad2;
+    int32_t mode;
+    float focusDiopter;
+    int32_t pad1, pad2;
 };
 static_assert(sizeof(GlarePush) == 32);
 } // namespace
@@ -96,17 +98,18 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             // Resolve has already consumed the jitter. These two components
             // describe the delivered lens for the subsequent recording pass.
             parameters.filter.x = projection == Projection::wide ? 1.f : 0.f;
-            parameters.filter.y = 0.f;
+            const float focusD = projection == Projection::wide ? optics.focusDiopter() : 0.f;
+            parameters.filter.y = focusD;
             if (!predicting) {
                 parameters.filter.z = 1.f;
             }
             // Build multi-scale HDR optical lens PSF (1/4-res tight halation + dilated
-            // near-field CoC bound, and 1/16-res broad veiling glare) before glasses.comp.
+            // autofocus CoC bound, and 1/16-res broad veiling glare) before glasses.comp.
             const float aspect = float(size.width) / float(std::max(1u, size.height));
             const float aspectCorr = std::clamp((16.f / 9.f) / aspect, .5f, 2.f);
             const float scaleY = float(recording[index].extent.height) / 1080.f;
             GlarePush push{parameters.filter.w, parameters.filter.x, scaleY,
-                           aspectCorr / float(glareTight.extent.width), 0};
+                           aspectCorr / float(glareTight.extent.width), 0, focusD, 0, 0};
             glareTight.transition(cmd, storeOnly);
             glareExtract[index].bind(cmd, frame, &push);
             run(cmd, glareTight.extent);

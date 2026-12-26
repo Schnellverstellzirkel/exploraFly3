@@ -21,14 +21,21 @@ vec3 expandColor(vec3 c) {
     return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
 }
 
-// Thin-lens near-field Circle-of-Confusion (in output pixels) for a fixed-focus
-// wearable camera. Matches optics_bloom.comp identically.
-float nearCoC(float depth,float wide,float scaleY) {
+// Thin-lens Circle-of-Confusion (in output pixels) matching optics_bloom.comp.
+// Rectified capture uses calibrated fixed-focus optics; wide playable mode uses
+// live center-weighted autofocus diopter (packed in taps.y).
+float nearCoC(float depth,float wide,float scaleY,float focusD) {
     float d=abs(depth);
-    if(d<.05||d>=64000.)return 0.;
-    float invH=mix(1./1.50,1./0.65,wide);
-    float k=mix(1.40,0.58,wide)*scaleY;
-    return min(k*max(0.,1./d-invH),2.6*scaleY);
+    if(d<.05)return 0.;
+    if(wide<.5) {
+        if(d>=64000.)return 0.;
+        return min(1.40*scaleY*max(0.,1./d-1./1.50),2.6*scaleY);
+    }
+    float diopter=d>=64000.?0.:(1./d);
+    float diff=diopter-focusD;
+    float mag=max(0.,abs(diff)-.18);
+    float cap=diff>=0.?7.5*scaleY:3.2*scaleY;
+    return min(mag*2.35*scaleY,cap);
 }
 
 vec2 apparentMotion(vec2 centre,float depth){
@@ -95,7 +102,8 @@ void main(){
     float scaleY=float(dims.y)*(1./1080.);
     float exposure=max(1e-5,taps.w);
     float invExposure=1./exposure;
-    float centerCoC=nearCoC(depth,taps.x,scaleY);
+    float focusD=taps.y;
+    float centerCoC=nearCoC(depth,taps.x,scaleY,focusD);
 
     // Precomputed multi-scale HDR lens PSF (in exposed linear units) and
     // tile-dilated maximum near-field CoC bound for zero-cost far-field fast path.
@@ -133,8 +141,8 @@ void main(){
         // occupancy high while producing smooth bokeh and authentic sky bleed
         // across thin backlit foreground silhouettes (wire, arch, compass rim).
         float centerD=(abs(depth)>=.05&&abs(depth)<64000.)?abs(depth):1e5;
-        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.20,0.45*scaleY,2.8*scaleY);
-        float softBand=.55*scaleY;
+        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.18,0.45*scaleY,mix(2.8,7.8,taps.x)*scaleY);
+        float softBand=.65*scaleY;
         float rRing=.745356*gatherR;
         vec2 srcScale=vec2(sourceSize)*pitch;
         const float invN=1./9.;
@@ -161,7 +169,7 @@ void main(){
             vec3 cTap=max(vec3(0.),expandColor(rawTap.rgb));
             float dRaw=rawTap.w;
             float dK=(abs(dRaw)>=.05&&abs(dRaw)<64000.)?abs(dRaw):1e5;
-            float cocK=nearCoC(dRaw,taps.x,scaleY);
+            float cocK=nearCoC(dRaw,taps.x,scaleY,focusD);
 
             if(cocK>.05 && (dK<=centerD+.12 || centerCoC<=.08)) {
                 float discM=1.-smoothstep(cocK-softBand,cocK+softBand,rRing);
