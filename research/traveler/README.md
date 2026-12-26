@@ -38,3 +38,32 @@ ffmpeg -v error -ss 118 -i "$SOURCE" -an -frames:v 930 -vf extractplanes=y \
     -pix_fmt gray -f rawvideo .cache/traveler/grumman.luma
 python3 research/traveler/cabin.py .cache/traveler .cache/rhythm/meta/track-118.csv
 ```
+
+## Runway 12
+
+The north-west end of the asphalt is (0, 0, 0). X runs to the right,
+Y down the runway and Z up, all in metres. The [surveyed endpoints,
+width and displaced threshold](https://www.airnav.com/airport/KERV) set
+the metric scale. Cross-check the [airport plan, page 7](https://www.dot.state.tx.us/avn/avninfo/notice/consult/rfq24mpkerrv00024.pdf#page=7)
+and [FAA marking dimensions](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf).
+Positions of the markings follow measurements on [USDA NAIP, via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer).
+The threshold is 209.55 m along the pavement. Transverse arrows on a
+7.62 m pitch, the bar and eight long stripes give independent baselines.
+The grade changes along the field according to
+[USGS 3DEP](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer).
+
+Run `python3 research/traveler/runway.py` for the six-parameter initial
+estimate at 131 s. It minimizes a robust error in image coordinates
+using 18 approximate paint landmarks. The results are in-sample.
+
+To render this pose at native resolution, use the same GPU setup as the
+game and run the following from the project root.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/traveler-probe
+build/traveler-probe /tmp/runway.png 13 12 1920 1
+```
+
+The last argument selects the glasses pipeline. Use 0 for the resolved
+clean view. Paint coverage uses the projected footprint of a pixel along
+each marking, including the perspective shear at a grazing angle.

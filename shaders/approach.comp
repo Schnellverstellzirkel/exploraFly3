@@ -1,0 +1,53 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "approach.glsl"
+#include "runway.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1,rgba16f) uniform writeonly image2D target;
+
+vec3 skyLight(vec3 ray){
+    vec3 zenith=vec3(.132,.451,.738);
+    vec3 horizon=vec3(.373,.756,.866);
+    return mix(zenith,horizon,exp2(-ray.z*12.));
+}
+
+vec3 landscape(vec3 ray,vec2 pitch,out float z){
+    const vec3 normal=vec3(0.,-.00415,1.);
+    float slope=-dot(ray,normal);
+    vec3 eye=observer.xyz;
+    if(slope<.00001 || dot(eye,normal)>slope*1850.){
+        z=65000.;
+        return ray.z>.016 ? skyLight(ray) : vec3(.136,.225,.301);
+    }
+    z=dot(eye,normal)/slope;
+    vec2 p=eye.xy+ray.xy*z;
+    vec3 dx=lens.right.xyz*(lens.right.w*pitch.x);
+    vec3 dy=-lens.up.xyz*(lens.up.w*pitch.y);
+    mat2 J=mat2(dx.xy+ray.xy*(dot(normal,dx)/slope),dy.xy+ray.xy*(dot(normal,dy)/slope))*z;
+    vec2 span=sqrt(J[0]*J[0]+J[1]*J[1]);
+    float runway=runwayCoverage(p,span);
+    vec3 field=vec3(.251,.312,.223);
+    vec3 base=field;
+    if(runway>0.){
+        float tape=paint(p,J,span);
+        vec3 asphalt=vec3(.175,.224,.266);
+        base=mix(field,asphalt+vec3(.36,.465,.517)*tape,runway);
+    }
+    return mix(vec3(.224,.353,.437),base,exp2(-.00123*z));
+}
+
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(target);
+    if(any(greaterThanEqual(pixel,dims)))return;
+    vec2 pitch=2./vec2(dims);
+    vec2 screen=(vec2(pixel)+.5)*pitch-1.+lens.offset.xy;
+    vec3 r=lens.forward.xyz+lens.right.xyz*(screen.x*lens.right.w)
+                               -lens.up.xyz*(screen.y*lens.up.w);
+    float z;
+    vec3 light=landscape(r,pitch,z);
+    float mu=dot(normalize(r),sunlight.xyz);
+    float veil=.015/(.045+max(0.,1.-mu));
+    light+=vec3(.95,1.2,1.42)*veil;
+    imageStore(target,pixel,vec4(light*sceneScale,z));
+}
