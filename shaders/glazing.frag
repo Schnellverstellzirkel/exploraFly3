@@ -27,7 +27,8 @@ void main(){
     }
     bool inside=craft.origin.w>.5;
     if(inside==gl_FrontFacing)discard;
-    vec3 n=normalize(normal)*(inside?-1.:1.);
+    vec3 outN=normalize(normal);
+    vec3 n=outN*(inside?-1.:1.);
     float nv=clamp(dot(n,v),0.,1.);
     bool front=material==WINDSCREEN;
     vec2 rt=sheet(nv,front?1.52:1.49,front?.044:.011);
@@ -39,14 +40,25 @@ void main(){
     if(inside){
         float up=dot(reflected,craft.up.xyz);
         float opening=smoothstep(-.44,.09,up);
-        reflection=mix(ambient.rgb*.032,reflection,opening);
+        reflection=mix(ambient.rgb*.045,reflection,opening);
     }
-    float sunVis=visibility();
-    // Trig-free algebraic metric canopy coordinates & frame-sill proximity.
-    vec2 archXZ=vec2(localPos.x,max(.05,localPos.z-.95));
+    // Thin transmissive Perspex receives direct sun on whichever face points sunward
+    // (never self-occluded across the inward dome terminator!), while still receiving
+    // true shadows from opaque canopy arches, fuselage, wings, clouds and mountains.
+    vec3 sunFaceN=dot(outN,sun.xyz)>=0.?outN:-outN;
+    vec3 shadowN=normalize(mix(sunFaceN,sun.xyz,.25));
+    vec2 cell=gridPoint(grid,relative.xy);
+    float sunVis=cloudLight(relative.xy,grid.eye.z+relative.z)
+                *airLight(occlusion,cell,grid.eye.z+relative.z)
+                *aircraftSun(aircraftMap,relative,shadowN);
+    // Metric arc-length canopy coordinates + exact UV-aligned world tangent basis (T, B)
+    // so concentric chamois swirls always align radially around the sun at every bank/pitch.
+    vec2 archXZ=vec2(localPos.x,max(.05,localPos.z-1.02));
     vec2 glassUv=front
         ?vec2(localPos.x*1.15,localPos.y*.85+localPos.z*.72)
-        :vec2(archXZ.x*inversesqrt(dot(archXZ,archXZ))*.62,localPos.y);
+        :vec2(atan(archXZ.x,archXZ.y)*.56,localPos.y);
+    vec3 tanB=normalize(craft.forward.xyz-outN*dot(outN,craft.forward.xyz));
+    vec3 tanT=normalize(cross(tanB,outN));
     float edgeDist=front
         ?(abs(localPos.x)<.156
             ?min(min(details.x,1.-details.x),min(details.y,1.-details.y))
@@ -54,34 +66,35 @@ void main(){
         :min(min(details.x,1.-details.x)*1.12,min(details.y,1.-details.y)*1.32);
     // Perspex sliding hood carries dense chamois wipe swirls; laminated armoured glass
     // carries lighter swirls plus subtle concentric wiper-blade micro-arc wear.
-    AcrylicImperfection acr=acrylicScratches(glassUv,v,sun.xyz,n,max(0.,edgeDist),front?.42:1.);
+    AcrylicImperfection acr=acrylicScratches(glassUv,v,sun.xyz,outN,tanT,tanB,max(0.,edgeDist),front?.45:1.);
     float wiperArc=0.;
     float uvFp=max(1e-4,length(fwidth(details.xy)));
     if(front&&abs(localPos.x)<.156){
-        // Aperiodic hash-jittered wiper-blade rubber grit micro-arcs pivoted from spindle.
+        // Subtle aperiodic hash-jittered wiper-blade rubber grit micro-arcs pivoted from spindle.
         vec2 wp=details.xy-vec2(.62,1.08);
         float wr=length(wp);
         float arcBand=smoothstep(.26,.34,wr)*(1.-smoothstep(.84,.94,wr))*smoothstep(-.05,.45,-wp.y);
-        float rS=wr*54.;
+        float rS=wr*62.;
         vec2 rRnd=weatherHash2(vec2(floor(rS)*2.31,7.4));
-        if(rRnd.y>.42){
+        if(rRnd.y>.56){
             float dW=abs(fract(rS)-(.2+.6*rRnd.x));
-            float wP=.024;
-            float wE=max(wP,uvFp*54.*.9);
+            float wP=.010;
+            float wE=max(wP,uvFp*62.*.95);
             float wGroove=(1.-smoothstep(0.,wE*1.5,dW))*(wP/wE);
             float sunFwd=max(0.,dot(-v,sun.xyz));
-            wiperArc=arcBand*wGroove*(.25+.75*sunFwd*sunFwd);
+            float angFade=smoothstep(.2,.8,weatherNoise2(vec2(atan(wp.y,wp.x)*4.5,floor(rS)*1.7)));
+            wiperArc=arcBand*wGroove*angFade*(.04+.96*pow(sunFwd,4.));
         }
     }
-    reflection=mix(reflection,ambient.rgb*.30,acr.roughDelta*1.25);
+    reflection=mix(reflection,ambient.rgb*.32,acr.roughDelta*1.15);
     vec3 glint=direct.rgb*max(0.,dot(n,sun.xyz))*sunVis*specular(n,v,vec3(.041),.13+acr.roughDelta*.5);
-    // Velinov/Werner anisotropic wave-optical sunlit scratch & swirl glints + wiper arcs.
-    vec3 scratchGlint=direct.rgb*sunVis*(acr.glintRGB*(inside?.62:.82)
-                                        +vec3(wiperArc*(inside?.28:.35))
-                                        +vec3(acr.forwardHaze*(inside?.18:.09)));
-    // Sparkling backlit dust motes + sill perimeter dust patina + subsurface stress crazing.
-    vec3 dustPatina=(direct.rgb*sunVis*(.085*acr.dust+.065*acr.edgePatina+.14*acr.crazing)
-                    +ambient.rgb*(.024*acr.dust+.072*acr.edgePatina+.11*acr.crazing))*(inside?1.:.80);
+    // Velinov/Werner anisotropic wave-optical sunlit scratch glints + silky Perspex forward Mie veil.
+    vec3 scratchGlint=direct.rgb*sunVis*(acr.glintRGB*(inside?.44:.68)
+                                        +vec3(wiperArc*(inside?.12:.18))
+                                        +vec3(.96,.98,1.03)*(acr.forwardHaze*(inside?.13:.07)));
+    // Pinpoint sunlit dust motes + subtle warm-tinted gasket edge crazing (no bright white sill fog).
+    vec3 dustPatina=(direct.rgb*sunVis*(.055*acr.dust+.016*acr.edgePatina+.042*acr.crazing)
+                    +ambient.rgb*(.008*acr.dust+.018*acr.edgePatina+.030*acr.crazing))*(inside?1.:.75);
     vec3 aeroGlaze=vec3(0.);
     float boost=clamp(craft.instruments.x,0.,1.);
     float drive=boost*boost*(3.-2.*boost);
@@ -106,8 +119,8 @@ void main(){
         aeroGlaze=mist+edgeGlow;
     }
     float alpha=1.-rt.y;
-    float patinaAlpha=clamp(acr.edgePatina*.115+acr.crazing*.095+acr.dust*.028
-                           +acr.glint*.022+wiperArc*.015,0.,.18);
+    float patinaAlpha=clamp(acr.edgePatina*.12+acr.crazing*.10+acr.dust*.030
+                           +acr.glint*.022+acr.forwardHaze*.065+wiperArc*.015,0.,.26);
     float outAlpha=clamp(alpha+patinaAlpha+min(.45,dot(aeroGlaze,vec3(.25))),alpha,1.);
     color=vec4((rt.x*reflection+glint+scratchGlint+dustPatina+aeroGlaze)/max(.001,outAlpha),outAlpha);
 }

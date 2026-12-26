@@ -78,7 +78,7 @@ void main(){
         applyPaint(base,rough,n,p,localN);
         // Shared micro-weathering: oil-canning ripples, sprayed orange peel, chalking & scuffs.
         float wearLevel=mix(.44,.72,smoothstep(-.15,.68,localN.z));
-        if(material==RAIL)wearLevel=.82;
+        if(material==RAIL)wearLevel=.46;
         // Wing-root boarding walkway sees heavy Fleet Air Arm deck-crew boot scuffing.
         float walkway=0.;
         if(material==WING&&localN.z>.45){
@@ -94,13 +94,13 @@ void main(){
         base=mix(base,mix(base,vec3(.23,.245,.25),.34),chalkMask*.34);
         rough=clamp(rough+ew.roughDelta,.15,.88);
         // Centimeter/millimeter paint chipping & bare-alloy micro-glints on leading edges,
-        // boarding walkways, and cockpit canopy rails/sills.
+        // boarding walkways, and subtle cockpit rail edge wear.
         float erode=0.;
         if(material==WING||material==TAIL||material==FIN||material==FINLET||material==SPINNER){
             erode=max(erode,pow(max(0.,localN.y),2.8)*1.15);
         }
         if(walkway>.05)erode=max(erode,walkway*.85);
-        if(material==RAIL)erode=max(erode,.68*smoothstep(.25,.92,abs(localN.x)+abs(localN.z)*.5));
+        if(material==RAIL)erode=max(erode,.20*smoothstep(.55,.96,abs(localN.x)+abs(localN.z)*.35));
         if(erode>.01){
             float chip=erode*ew.edgeChip;
             float chipAlloy=smoothstep(.24,.70,chip);

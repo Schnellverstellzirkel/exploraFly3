@@ -97,193 +97,190 @@ struct AcrylicImperfection {
     vec3 normalPerturb; // Subtle tangent-plane perturbation from micro-grooves
 };
 
-// Aperiodic razor-thin circular chamois wipe hairlines (hash-jittered irregular radii,
-// energy-conserving AA width ~0.18 mm — ZERO thick sine zebra rings!).
-void weatherSwirlHairlines(vec2 sp, float fpCell, vec2 hTan,
-                           inout float glintSum, inout float grooveSum, inout float phaseSum){
-    vec2 cell = floor(sp);
-    vec2 rnd = weatherHash2(cell * 1.37 + 5.7);
-    vec2 rel = fract(sp) - (vec2(0.5) + (rnd - 0.5) * 0.24);
-    float r2 = dot(rel, rel);
-    if(r2 > 0.0014 && r2 < 0.235){
-        float invR = inversesqrt(r2);
-        float r = r2 * invR;
-        float radialEnv = smoothstep(0.04, 0.11, r) * (1.0 - smoothstep(0.35, 0.48, r));
-        vec2 rad = rel * invR;
-        vec2 tan2 = vec2(-rad.y, rad.x);
-        // Quantize radius into fine ~8 mm bands; each band has a random jittered hairline radius.
-        const float ringFreq = 38.0;
-        float rScaled = r * ringFreq;
-        float rIdx = floor(rScaled);
-        vec3 rRnd = weatherHash23(cell * 3.17 + vec2(rIdx * 1.91, rIdx * 0.73 + rnd.x * 11.0));
-        if(rRnd.z > 0.34){
-            float dRing = fract(rScaled) - (0.18 + 0.64 * rRnd.x);
-            float wPhys = 0.022 + 0.016 * rRnd.y; // ~0.2 mm physical groove width
-            float wEff = max(wPhys, fpCell * ringFreq * 0.90);
-            if(abs(dRing) < wEff * 1.5){
-                // Aperiodic broken cloth-stroke angular window (different start/end per ring).
-                vec2 arcAxis = normalize(rRnd.xy - 0.5 + vec2(1e-4, 0.0));
-                float arcSpan = smoothstep(0.10, 0.58, dot(rad, arcAxis) + (rRnd.y - 0.5) * 0.55);
-                float g = (1.0 - smoothstep(0.0, wEff * 1.5, abs(dRing))) * (wPhys / wEff)
-                        * radialEnv * arcSpan;
-                float tAlign = dot(hTan, tan2);
-                // Velinov/Werner anisotropic diffraction lobe where (v+l) _|_ arc tangent.
-                float align = 1.0 / (1.0 + 34.0 * tAlign * tAlign);
-                glintSum += g * align;
-                grooveSum += g;
-                phaseSum += g * align * (rIdx * 2.3 + rRnd.x * 6.28);
-            }
-        }
-    }
-}
-
 // Single-cell loop-free curved hairline micro-scratch sheet (energy-conserving AA).
+// Orientation is anchored around `baseAngle` with half-spread `angleSpread` so
+// high-speed canopy scratches follow the real aerodynamic slipstream (+v / localPos.y)
+// rather than chaotic random ruler slashes.
 void weatherScratchHair(vec2 hp, float fpCell, vec2 hTanR, float densityCut, float wScale,
+                        float curveAmt, float lobeSharp, float baseAngle, float angleSpread,
                         inout float glintSum, inout float grooveSum, inout float phaseSum){
     vec3 hRnd = weatherHash23(floor(hp) * 1.73 + 13.1);
     if(hRnd.z > densityCut){
-        vec2 segDir = hRnd.xy - 0.5 + vec2(1e-4, 0.0);
-        vec2 segT = segDir * inversesqrt(dot(segDir, segDir));
+        float ang = baseAngle + (hRnd.x - 0.5) * 2.0 * angleSpread;
+        vec2 segT = vec2(cos(ang), sin(ang));
         vec2 segN = vec2(-segT.y, segT.x);
-        vec2 hRel = fract(hp) - (vec2(0.5) + (hRnd.yz - 0.5) * 0.24);
+        vec2 hRel = fract(hp) - (vec2(0.5) + (hRnd.yz - 0.5) * 0.28);
         float along = dot(hRel, segT);
-        float perp = dot(hRel, segN) - (hRnd.x - 0.5) * 0.34 * along * along;
-        float wPhys = wScale * (0.65 + 0.70 * hRnd.x);
-        float wEff = max(wPhys, fpCell * 0.88);
+        float perp = dot(hRel, segN) - (hRnd.y - 0.5) * curveAmt * along * along;
+        float wPhys = wScale * (0.55 + 0.85 * fract(hRnd.x * 17.3));
+        float wEff = max(wPhys, fpCell * 0.92);
         if(abs(perp) < wEff * 1.45){
-            float halfLen = 0.22 + 0.17 * hRnd.y;
-            float endFade = (1.0 - smoothstep(halfLen * 0.45, halfLen, abs(along)))
-                          * (1.0 - smoothstep(0.36, 0.46, max(abs(hRel.x), abs(hRel.y))));
+            float halfLen = 0.20 + 0.16 * fract(hRnd.y * 13.7);
+            float endFade = (1.0 - smoothstep(halfLen * 0.30, halfLen, abs(along)))
+                          * (1.0 - smoothstep(0.34, 0.46, max(abs(hRel.x), abs(hRel.y))));
             float g = (1.0 - smoothstep(0.0, wEff * 1.45, abs(perp))) * (wPhys / wEff) * endFade;
             float hAlignT = dot(hTanR, segT);
-            float align = 1.0 / (1.0 + 32.0 * hAlignT * hAlignT);
+            // Tight Werner/Velinov anisotropic micro-groove diffraction lobe (q_parallel _|_ tangent).
+            float align = 1.0 / (1.0 + lobeSharp * hAlignT * hAlignT);
             glintSum += g * align;
             grooveSum += g;
-            phaseSum += g * align * (hRnd.x * 12.0 + along * 9.0);
+            phaseSum += g * align * (hRnd.x * 14.0 + along * 8.0);
         }
     }
 }
 
-// Physically grounded plexiglass micro-scratches, razor-fine circular chamois
-// wiping swirls, subtle Velinov RGB wave-optical diffraction, sparkling backlit
-// micro-dust motes, and aperiodic subsurface edge stress crazing.
-AcrylicImperfection acrylicScratches(vec2 uv, vec3 v, vec3 l, vec3 n,
+// Physically grounded plexiglass micro-scratches: aerodynamic slipstream micro-sleeks
+// along +v (airflow direction), short subtle chamois maintenance hairlines, Cornette-Shanks
+// Perspex forward micro-haze around the sun, microscopic sunlit dust motes, and subtle
+// 1-cm rubber-gasket edge crazing (zero white frosting or frame bleed).
+AcrylicImperfection acrylicScratches(vec2 uv, vec3 v, vec3 l, vec3 n, vec3 T, vec3 B,
                                      float edgeDist, float swirlWeight){
     AcrylicImperfection outA;
     float fp = max(1e-5, length(fwidth(uv)));
-    vec3 T, B;
-    weatherBasis(n, T, B);
 
-    // Diffraction / scattering vector (v+l) projected onto canopy tangent plane.
+    // Wave-optical momentum-transfer vector q = v + l projected onto the UV-aligned
+    // canopy tangent plane (T along +u cross-flow, B along +v airflow).
     vec3 scatter = v + l;
     vec2 hProj = vec2(dot(scatter, T), dot(scatter, B));
-    vec2 hTan = hProj * inversesqrt(max(1e-5, dot(hProj, hProj)));
-    float sunForward = max(0.0, dot(-v, l));
-    float sunFront = max(0.0, dot(n, l));
-    float nv = clamp(dot(n, v), 0.0, 1.0);
+    float hLen2 = dot(hProj, hProj);
+    vec2 hTan = hLen2 > 1e-6 ? hProj * inversesqrt(hLen2) : vec2(1.0, 0.0);
+
+    float mu = clamp(dot(-v, l), -1.0, 1.0);
+    float sunForward = max(0.0, mu);
+    // Thin two-sided transmissive sheet receives sunlight on whichever face points sunward.
+    float sunIncidence = abs(dot(n, l));
+    float nv = clamp(abs(dot(n, v)), 0.0, 1.0);
     float grazing = (1.0 - nv) * (1.0 - nv);
 
     float f2 = sunForward * sunForward;
-    float forwardCone = f2 * f2 * 1.30 + f2 * 0.34;
-    float specCone = (0.32 + 0.68 * grazing) * (0.28 + 0.72 * sunFront);
-    float sunDrive = specCone + forwardCone * 1.75;
-    float sunGate = smoothstep(0.08, 0.22, sunDrive);
+    float f4 = f2 * f2;
+    float f8 = f4 * f4;
+    float f16 = f8 * f8;
+    // Forward transmission diffraction peaks sharply in a realistic ~2-32 deg cone around the sun.
+    float forwardCone = f4 * 0.45 + f8 * 1.35 + f16 * 2.20;
+    // Away from the sun, micro-scratches stay whisper-faint (never bright white lines in blue sky).
+    float specCone = (0.012 + 0.055 * grazing) * (0.25 + 0.75 * sunIncidence);
+    float sunDrive = specCone + forwardCone * (0.55 + 0.55 * swirlWeight);
+    float sunGate = smoothstep(0.015, 0.10, sunDrive);
 
-    float swirlGlint = 0.0, swirlGroove = 0.0, diffPhase = 0.0;
-    float hairGlint = 0.0, hairGroove = 0.0;
+    // Fade scratches cleanly right before the frame gasket so nothing blooms over dark columns/rails.
+    float clearFrame = smoothstep(0.008, 0.045, edgeDist);
+
+    float hairGlint = 0.0, hairGroove = 0.0, diffPhase = 0.0;
     float dustSpecks = 0.0;
 
     if(sunGate > 0.0){
-        // Layer 1: Two staggered overlapping sheets of razor-thin circular chamois wipe hairlines.
-        if(swirlWeight > 0.01){
-            vec2 sp1 = uv * 2.15;
-            vec2 sp2 = weatherRot37 * (uv * 3.55) + vec2(3.7, -1.9);
-            weatherSwirlHairlines(sp1, fp * 2.15, hTan, swirlGlint, swirlGroove, diffPhase);
-            weatherSwirlHairlines(sp2, fp * 3.55, weatherRot37 * hTan, swirlGlint, swirlGroove, diffPhase);
-            swirlGlint *= swirlWeight * sunGate;
-            swirlGroove *= swirlWeight * sunGate;
-        }
+        // Primary families (75%): Aerodynamic slipstream micro-sleeks aligned along +v (pi/2 +/- 11 deg).
+        // Stretched slightly in v (uv * vec2(cross, along)) for authentic slender 2-6 cm airflow streaks.
+        const float halfPi = 1.5707963;
+        vec2 ap1 = vec2(uv.x * 26.0, uv.y * 13.5) + vec2( 2.1, -4.7);
+        vec2 ap2 = vec2(uv.x * 48.0, uv.y * 24.0) + vec2(-9.3,  6.1);
+        vec2 ap3 = vec2(uv.x * 84.0, uv.y * 42.0) + vec2(14.7, 11.2);
+        // Scale hTan by cell aspect ratio so diffraction alignment stays physically exact in metric space!
+        vec2 hTanAero = normalize(vec2(hTan.x * 2.0, hTan.y) + vec2(1e-5, 0.0));
+        weatherScratchHair(ap1, fp * 22.0, hTanAero, 0.34, 0.00068, 0.14, 78.0, halfPi, 0.18, hairGlint, hairGroove, diffPhase);
+        weatherScratchHair(ap2, fp * 40.0, hTanAero, 0.30, 0.00090, 0.16, 66.0, halfPi, 0.22, hairGlint, hairGroove, diffPhase);
+        weatherScratchHair(ap3, fp * 68.0, hTanAero, 0.34, 0.00125, 0.18, 52.0, halfPi, 0.26, hairGlint, hairGroove, diffPhase);
 
-        // Layer 2: Three rotated aperiodic sheets of millimeter-to-centimeter hairline scratches.
-        vec2 hp1 = weatherRot37  * (uv * 7.6);
-        vec2 hp2 = weatherRotN41 * (uv * 15.8) + vec2(6.3, -4.1);
-        vec2 hp3 = weatherRot67  * (uv * 29.5) + vec2(-11.7, 8.2);
-        weatherScratchHair(hp1, fp * 7.6,  weatherRot37  * hTan, 0.24, 0.0022, hairGlint, hairGroove, diffPhase);
-        weatherScratchHair(hp2, fp * 15.8, weatherRotN41 * hTan, 0.28, 0.0022, hairGlint, hairGroove, diffPhase);
-        weatherScratchHair(hp3, fp * 29.5, weatherRot67  * hTan, 0.32, 0.0024, hairGlint, hairGroove, diffPhase);
-        hairGlint *= sunGate;
-        hairGroove *= sunGate;
+        // Secondary families (25%): Short 1.5-3.5 cm fore-and-aft chamois wipe sleeks (gentle +/- 32 deg curve)
+        // plus ultra-fine short random handling micro-hairlines (ZERO 20-cm ruler slashes!).
+        if(swirlWeight > 0.05){
+            vec2 wp1 = weatherRot37  * (uv * 22.0) + vec2( 5.3, -2.9);
+            vec2 wp2 = weatherRotN41 * (uv * 38.0) + vec2(-8.1,  9.4);
+            weatherScratchHair(wp1, fp * 22.0, weatherRot37  * hTan, 0.42, 0.00085, 0.48, 82.0, halfPi - 0.64, 0.55, hairGlint, hairGroove, diffPhase);
+            weatherScratchHair(wp2, fp * 38.0, weatherRotN41 * hTan, 0.46, 0.00110, 0.42, 70.0, 0.0, 3.14159, hairGlint, hairGroove, diffPhase);
+        }
+        hairGlint *= sunGate * clearFrame;
+        hairGroove *= sunGate * clearFrame;
 
-        // Layer 3: Multi-scale aperiodic microscopic sunlit dust motes (2 scales, zero grid!).
-        vec2 dp1 = weatherRot67 * (uv * 54.0);
-        vec3 dR1 = weatherHash23(floor(dp1) * 2.17 + 7.9);
-        if(dR1.z > 0.56){
-            vec2 dRel = fract(dp1) - (0.16 + 0.68 * dR1.xy);
-            float dRadPhys = 0.036 + 0.030 * dR1.x;
-            float dRadEff = max(dRadPhys, fp * 54.0 * 0.9);
-            float d2 = dot(dRel, dRel);
-            float dCut = dRadEff * 1.45;
-            if(d2 < dCut * dCut){
-                float dArea = (dRadPhys * dRadPhys) / (dRadEff * dRadEff);
-                dustSpecks += (1.0 - smoothstep(0.0, dCut, sqrt(d2)))
-                            * min(1.0, dArea * 1.7) * (0.45 + 0.55 * dR1.y);
+        // Microscopic backlit dust motes (pinpoint ~0.25-0.6 mm, strictly near the solar cone!).
+        float dustGate = smoothstep(0.22, 0.65, forwardCone + grazing * 0.12) * clearFrame;
+        if(dustGate > 0.005){
+            vec2 dp1 = weatherRot67 * (uv * 78.0);
+            vec3 dR1 = weatherHash23(floor(dp1) * 2.17 + 7.9);
+            if(dR1.z > 0.68){
+                vec2 dRel = fract(dp1) - (0.16 + 0.68 * dR1.xy);
+                float dRadPhys = 0.013 + 0.012 * dR1.x;
+                float dRadEff = max(dRadPhys, fp * 78.0 * 0.9);
+                float d2 = dot(dRel, dRel);
+                float dCut = dRadEff * 1.45;
+                if(d2 < dCut * dCut){
+                    float dArea = (dRadPhys * dRadPhys) / (dRadEff * dRadEff);
+                    dustSpecks += (1.0 - smoothstep(0.0, dCut, sqrt(d2)))
+                                * min(1.0, dArea * 1.3) * (0.40 + 0.60 * dR1.y);
+                }
             }
-        }
-        vec2 dp2 = weatherRot37 * (uv * 116.0) + vec2(19.2, -11.4);
-        vec3 dR2 = weatherHash23(floor(dp2) * 3.11 + 14.3);
-        if(dR2.z > 0.60){
-            vec2 dRel = fract(dp2) - (0.18 + 0.64 * dR2.xy);
-            float dRadPhys = 0.048 + 0.036 * dR2.x;
-            float dRadEff = max(dRadPhys, fp * 116.0 * 0.9);
-            float d2 = dot(dRel, dRel);
-            float dCut = dRadEff * 1.45;
-            if(d2 < dCut * dCut){
-                float dArea = (dRadPhys * dRadPhys) / (dRadEff * dRadEff);
-                dustSpecks += (1.0 - smoothstep(0.0, dCut, sqrt(d2)))
-                            * min(1.0, dArea * 1.7) * (0.40 + 0.60 * dR2.y) * 0.85;
+            vec2 dp2 = weatherRot37 * (uv * 155.0) + vec2(19.2, -11.4);
+            vec3 dR2 = weatherHash23(floor(dp2) * 3.11 + 14.3);
+            if(dR2.z > 0.70){
+                vec2 dRel = fract(dp2) - (0.18 + 0.64 * dR2.xy);
+                float dRadPhys = 0.018 + 0.014 * dR2.x;
+                float dRadEff = max(dRadPhys, fp * 155.0 * 0.9);
+                float d2 = dot(dRel, dRel);
+                float dCut = dRadEff * 1.45;
+                if(d2 < dCut * dCut){
+                    float dArea = (dRadPhys * dRadPhys) / (dRadEff * dRadEff);
+                    dustSpecks += (1.0 - smoothstep(0.0, dCut, sqrt(d2)))
+                                * min(1.0, dArea * 1.3) * (0.35 + 0.65 * dR2.y) * 0.75;
+                }
             }
+            dustSpecks *= dustGate;
         }
-        dustSpecks *= sunGate;
     }
 
-    // Layer 4: Sill/frame perimeter dust patina + aperiodic edge stress-crazing hairlines.
+    // Subtle tight 1-cm rubber-seal gasket micro-crazing ONLY (zero bright white smoke/frosting!).
     float edgePatina = 0.0;
     float crazing = 0.0;
-    if(edgeDist < 0.20){
-        float edgeWarp = 0.022 * weatherNoise2(uv * 12.0 + 3.1);
-        float sillBand = 1.0 - smoothstep(0.0, 0.155, max(0.0, edgeDist + edgeWarp));
-        float grimeTex = 0.68 + 0.32 * weatherNoise2(uv * 28.0 - 4.7) * weatherFilter(fp * 28.0);
-        edgePatina = sillBand * sillBand * clamp(grimeTex, 0.32, 1.0);
+    if(edgeDist < 0.026){
+        float edgeWarp = 0.004 * weatherNoise2(uv * 24.0 + 3.1);
+        float sillBand = 1.0 - smoothstep(0.0, 0.020, max(0.0, edgeDist + edgeWarp));
+        float grimeTex = 0.60 + 0.40 * weatherNoise2(uv * 48.0 - 4.7) * weatherFilter(fp * 48.0);
+        edgePatina = sillBand * sillBand * clamp(grimeTex, 0.20, 1.0) * 0.35;
 
-        // True aperiodic sub-millimeter edge crazing fissures (ZERO sine stripes!).
-        if(edgeDist < 0.13){
-            float crazeBand = 1.0 - smoothstep(0.0, 0.115, max(0.0, edgeDist + edgeWarp * 0.65));
+        if(edgeDist < 0.020){
+            float crazeBand = 1.0 - smoothstep(0.0, 0.018, max(0.0, edgeDist + edgeWarp * 0.5));
             float cGlint = 0.0, cGroove = 0.0, cPhase = 0.0;
-            vec2 cp = weatherRot37 * (uv * 46.0);
-            weatherScratchHair(cp, fp * 46.0, weatherRot37 * hTan, 0.22, 0.012, cGlint, cGroove, cPhase);
-            crazing = crazeBand * crazeBand * (cGroove * 0.85 + 0.18 * sillBand);
+            vec2 cp = weatherRot37 * (uv * 72.0);
+            weatherScratchHair(cp, fp * 72.0, weatherRot37 * hTan, 0.32, 0.004, 0.20, 36.0, 0.0, 3.14159, cGlint, cGroove, cPhase);
+            crazing = crazeBand * crazeBand * (cGroove * 0.55 + 0.08 * sillBand) * 0.45;
         }
     }
 
-    // Subtle broad chamois wiping-cloth sheen mottle visible under strong forward sun scatter.
-    float filmSheen = (0.55 + 0.45 * sin(dot(uv, vec2(8.6, -6.9)) + 1.4 * sin(dot(uv, vec2(3.9, 6.4)))))
-                    * forwardCone * 0.10;
+    // Smooth two-lobe Cornette-Shanks Perspex forward Mie micro-haze veil around the sun,
+    // modulated by subtle organic chamois film variance (gives unmistakable real acrylic
+    // presence around the sun while staying crisp & clear over dark mountains/rails).
+    const float g1 = 0.945, g2 = 0.80;
+    float d1 = max(1e-4, 1.0 + g1 * g1 - 2.0 * g1 * mu);
+    float d2 = max(1e-4, 1.0 + g2 * g2 - 2.0 * g2 * mu);
+    float cs1 = 1.5 * (1.0 - g1 * g1) / (2.0 + g1 * g1) * (1.0 + mu * mu) / (d1 * sqrt(d1));
+    float cs2 = 1.5 * (1.0 - g2 * g2) / (2.0 + g2 * g2) * (1.0 + mu * mu) / (d2 * sqrt(d2));
+    float filmNoise = 0.80 + 0.20 * weatherNoise2(vec2(uv.x * 9.5, uv.y * 4.8) + vec2(2.3, -4.1))
+                    + 0.09 * weatherNoise2(weatherRotN41 * (uv * 22.0));
+    float mieVeil = (min(cs1 * 0.0062, 0.32) + cs2 * 0.013) * clamp(filmNoise, 0.52, 1.20)
+                  * (0.72 + 0.55 * grazing) * (0.50 + 0.50 * swirlWeight) * clearFrame;
 
-    // Subtle Werner/Velinov RGB chromatic wave-optical diffraction tint (~24% iridescence).
-    vec3 spectral = 0.80 + 0.24 * cos(diffPhase * vec3(0.84, 1.0, 1.18) + vec3(0.1, 0.9, 1.8));
-    float rawGlint = clamp((swirlGlint * 1.45 + hairGlint * 1.05 + crazing * 0.35 * sunDrive) * sunDrive, 0.0, 2.0);
+    // Subtle Werner/Velinov RGB chromatic wave-optical diffraction tint (~20% iridescence).
+    vec3 spectral = 0.86 + 0.20 * cos(diffPhase * vec3(0.84, 1.0, 1.18) + vec3(0.1, 0.9, 1.8));
+    float rawGlint = clamp((hairGlint * 1.10 + crazing * 0.18 * sunDrive) * sunDrive, 0.0, 2.0);
 
     outA.glintRGB = spectral * rawGlint;
     outA.glint = rawGlint;
-    outA.forwardHaze = clamp((swirlGroove * 0.24 + hairGroove * 0.22 + dustSpecks * 0.30
-                            + edgePatina * 0.44 + crazing * 0.40) * forwardCone + filmSheen, 0.0, 0.88);
-    outA.dust = clamp(dustSpecks * (0.24 + 0.90 * forwardCone + 0.35 * grazing), 0.0, 1.2);
+    outA.forwardHaze = clamp((hairGroove * 0.14 + dustSpecks * 0.18
+                            + edgePatina * 0.12 + crazing * 0.16) * min(1.8, forwardCone) + mieVeil, 0.0, 0.80);
+    outA.dust = clamp(dustSpecks * (0.08 + 0.95 * min(2.0, forwardCone) + 0.15 * grazing), 0.0, 1.1);
     outA.edgePatina = clamp(edgePatina, 0.0, 1.0);
     outA.crazing = clamp(crazing, 0.0, 1.0);
-    outA.roughDelta = clamp(swirlGroove * 0.032 + hairGroove * 0.042 + dustSpecks * 0.025
-                          + edgePatina * 0.11 + crazing * 0.08, 0.0, 0.19);
+    outA.roughDelta = clamp(hairGroove * 0.025 + dustSpecks * 0.015
+                          + edgePatina * 0.05 + crazing * 0.04 + mieVeil * 0.07, 0.0, 0.14);
     outA.normalPerturb = vec3(0.0);
     return outA;
+}
+
+AcrylicImperfection acrylicScratches(vec2 uv, vec3 v, vec3 l, vec3 n,
+                                     float edgeDist, float swirlWeight){
+    vec3 T, B;
+    weatherBasis(n, T, B);
+    return acrylicScratches(uv, v, l, n, T, B, edgeDist, swirlWeight);
 }
 
 AcrylicImperfection acrylicScratches(vec2 uv, vec3 v, vec3 l, vec3 n){
