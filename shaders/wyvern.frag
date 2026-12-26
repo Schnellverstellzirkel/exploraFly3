@@ -94,7 +94,96 @@ void main(){
         ao=1.;
     }
     vec3 sheen=image*mix(f0,vec3(1.-rough),pow5(1.-nv));
+    vec3 aeroFx=vec3(0.);
+    // Physically grounded transonic/Mach 3 aerodynamic effects driven by real
+    // boost deployment (craft.instruments.x), altitude, G-load and airspeed.
+    float boost=clamp(craft.instruments.x,0.,1.);
+    float drive=boost*boost*(3.-2.*boost);
+    float alt=max(0.,craft.instruments.y);
+    float tempRatio=clamp(1.-2.25577e-5*alt,.75,1.);
+    float casMach=craft.engine.x*(.514444/(340.294*sqrt(tempRatio)));
+    float mach=max(casMach,mix(.37,3.,drive));
+    if(mach>.72&&!rearPass){
+        float rho=clamp(exp(-alt/8500.),.18,1.);
+        float t=options.x;
+        float rim=pow5(1.-nv);
+        float forwardFace=max(0.,localN.y);
+        float noseZone=smoothstep(2.9,5.35,p.y);
+        float leadingEdge=pow(forwardFace,2.6);
+        float wingSpan=abs(p.x);
+        float isWing=float(material==WING);
+        float isEmpennage=float(material==TAIL||material==FIN||material==FINLET);
+        float isNose=float(material==SPINNER||material==BODY||material==HOOD||material==RAIL);
+
+        // 1. Transonic Prandtl-Glauert condensation filaments (peaks near M 1.02)
+        //    plus high-G wingtip/suction condensation. Kept translucent so livery
+        //    roundels and panel seams remain crisp underneath.
+        float pg=exp(-pow((mach-1.02)/.24,2.))*rho;
+        float highG=clamp(abs(craft.instruments.z)-1.3,0.,3.)*.10*smoothstep(.75,1.15,mach);
+        float vaporBand=clamp(pg+.6*highG,0.,1.);
+        if(vaporBand>.005){
+            // Smooth aerodynamic suction condensation sheet warped by gentle
+            // organic turbulence rather than periodic spanwise stripes.
+            vec2 flowUv=vec2(wingSpan*1.9,p.y*2.4-t*26.);
+            float n1=.5+.5*sin(flowUv.x*1.7+sin(flowUv.y*.9+flowUv.x*.6));
+            float n2=.5+.5*cos(flowUv.x*3.3-flowUv.y*1.4+1.7*n1);
+            float wisp=.58+.42*(n1*.62+n2*.38);
+            float chordMask=smoothstep(.06,.34,details.x)*smoothstep(1.02,.32,details.x);
+            float spanMask=smoothstep(.75,2.4,wingSpan)*smoothstep(6.8,3.6,wingSpan);
+            float suction=max(0.,localN.z)*isWing*spanMask*chordMask;
+            float fuselageCone=float(material==BODY||material==HOOD)*smoothstep(-.9,.35,p.y)
+                              *smoothstep(1.8,.6,p.y)*max(0.,localN.z+.2*abs(localN.x));
+            float tipVortex=isWing*smoothstep(4.8,6.5,wingSpan)*smoothstep(.15,.75,1.-abs(localN.z));
+            float vapor=vaporBand*(suction*.52+fuselageCone*.28+tipVortex*.58)*wisp;
+            vec3 mistTint=mix(vec3(.70,.81,.97),vec3(.90,.94,.98),.45);
+            aeroFx+=mistTint*(vapor*(.18+.32*rim));
+        }
+
+        // 2. Supersonic aerodynamic stagnation heating (T0 ~ T * (1 + 0.2*M^2)).
+        float heat=smoothstep(1.22,3.,mach)*(.38+.62*rho);
+        if(heat>.005){
+            float lip=leadingEdge*(isWing*1.35+isEmpennage*1.10+isNose*(.42+.95*noseZone));
+            // Keep the painted white spinner cap from clipping flat white by
+            // concentrating incandescence in the stagnation collar and tip ring.
+            float noseTip=float(material==SPINNER)*smoothstep(4.4,5.42,p.y)*smoothstep(5.85,5.32,p.y);
+            float rootFillet=isWing*smoothstep(2.0,.72,wingSpan)*smoothstep(.05,.72,forwardFace);
+            float micro=.94+.06*sin(p.y*19.-t*68.+wingSpan*11.)*cos(t*41.-wingSpan*6.);
+            float intensity=clamp(lip+noseTip*.82+rootFillet*.38,0.,1.35)*heat*micro;
+            // Blackbody progression: deep cherry -> glowing burnt orange -> amber core.
+            float temp=clamp(intensity*.72+heat*.20,0.,1.);
+            vec3 glow=mix(vec3(.78,.08,.01),vec3(1.55,.36,.04),smoothstep(.15,.62,temp));
+            glow=mix(glow,vec3(2.2,.95,.26),smoothstep(.65,1.,temp));
+            // Slightly dim underlying white enamel right on scorching stagnation lips.
+            float scorch=clamp(intensity*.45,0.,1.);
+            base=mix(base,base*vec3(.32,.18,.12),scorch);
+            diffuse=base*((1.-metal)*.96);
+            aeroFx+=glow*pow(intensity,1.35)*.58;
+        }
+
+        // 3. Mach-cone shock boundary sheath: smooth oblique rim Fresnel with
+        //    fine boundary-layer shimmer (no coarse stripes across flat wings).
+        float shock=smoothstep(1.12,2.95,mach)*(.45+.55*rho);
+        if(shock>.005){
+            float coneAngle=smoothstep(-.05,.85,forwardFace+.35*abs(localN.x));
+            float fine=.86+.14*sin(p.y*28.-t*92.+wingSpan*19.);
+            float flank=smoothstep(-4.2,4.8,p.y);
+            float sheath=shock*rim*(.35+.65*coneAngle)*fine*flank;
+            vec3 ionTint=mix(vec3(.28,.55,1.05),vec3(1.15,.58,.18),smoothstep(1.65,3.,mach));
+            aeroFx+=ionTint*sheath*.48;
+        }
+
+        // 4. Supersonic exhaust nozzle glow (rich fiery amber-orange, never flat white).
+        if(material==EXHAUST&&mach>1.2){
+            float plume=smoothstep(1.2,2.9,mach)*(.90+.10*sin(t*71.+p.x*13.));
+            float inner=smoothstep(.8,1.8,details.w)*(.5+.5*clamp(1.-nv,.2,1.));
+            float lipEdge=smoothstep(.1,.8,details.y);
+            base=mix(base,vec3(.08,.03,.02),plume*.65);
+            diffuse=base*((1.-metal)*.96);
+            aeroFx+=mix(vec3(.95,.18,.02),vec3(1.85,.62,.10),clamp(lipEdge*.6+inner*.4,0.,1.))
+                  *plume*(.38+.36*inner);
+        }
+    }
     // Signed axial distance marks opaque aircraft pixels for temporal resolve.
-    color=vec4(emitted+beam+(skyIrradiance*diffuse+sheen)*ao,material==PROP?-65504.:-1./gl_FragCoord.w);
+    color=vec4(emitted+beam+(skyIrradiance*diffuse+sheen)*ao+aeroFx,material==PROP?-65504.:-1./gl_FragCoord.w);
     if(rearPass)color.a=1.;
 }

@@ -108,6 +108,443 @@ double clearance(std::span<const uint32_t> words, int region, double x, double y
     }
     return gap * (1. / 32.);
 }
+
+namespace {
+// Self-contained lake flood mask matching engine/lakes.cpp so targets that link
+// lanes.o without lakes.o or terrain.o remain self-contained.
+struct TileWater {
+    const uint16_t *values{};
+    int stride{};
+    int ox{}, oy{}; // atlas sample offset of this 4096x4096 tile
+    std::vector<uint64_t> lake;
+    bool present{};
+
+    static bool bit(const std::vector<uint64_t> &bits, int x, int y) {
+        size_t id = size_t(y) * gridSide + x;
+        return (bits[id >> 6] >> (id & 63)) & 1;
+    }
+
+    static void setBit(std::vector<uint64_t> &bits, int x, int y) {
+        size_t id = size_t(y) * gridSide + x;
+        bits[id >> 6] |= uint64_t(1) << (id & 63);
+    }
+
+    uint16_t code(int x, int y) const { return values[(oy + y) * stride + (ox + x)]; }
+
+    void build(const Terrain &field, int tileX, int tileY) {
+        values = field.values.data();
+        stride = field.width;
+        ox = tileX * gridSide;
+        oy = tileY * gridSide;
+        present = true;
+
+        constexpr size_t words = (size_t(gridSide) * gridSide + 63) / 64;
+        std::vector<uint64_t> seen(words, 0);
+        lake.assign(words, 0);
+
+        struct Span {
+            int y, l, r;
+        };
+        std::vector<Span> runs;
+        runs.reserve(4096);
+
+        auto marked = [&](int x, int y) { return bit(seen, x, y); };
+        auto markRun = [&](int y, int l, int r) {
+            size_t base = size_t(y) * gridSide;
+            int a = l;
+            while (a < r) {
+                size_t id = base + a;
+                int n = std::min(64 - int(id & 63), r - a);
+                seen[id >> 6] |= (~uint64_t(0) >> (64 - n)) << (id & 63);
+                a += n;
+            }
+        };
+
+        auto grow = [&](int sx, int sy) {
+            if (marked(sx, sy)) {
+                return;
+            }
+            const int seedCode = code(sx, sy);
+            int cells = 0, x0 = sx, x1 = sx, y0 = sy, y1 = sy;
+            auto isFree = [&](int x, int y) {
+                return unsigned(int(code(x, y)) - seedCode + 3) <= 6 && !marked(x, y);
+            };
+            runs.clear();
+            auto expand = [&](int row, int a, int end) {
+                while (a < end) {
+                    if (!isFree(a, row)) {
+                        ++a;
+                        continue;
+                    }
+                    int l = a;
+                    while (l > 0 && isFree(l - 1, row)) {
+                        --l;
+                    }
+                    ++a;
+                    while (a < gridSide && isFree(a, row)) {
+                        ++a;
+                    }
+                    markRun(row, l, a);
+                    cells += a - l;
+                    x0 = std::min(x0, l);
+                    x1 = std::max(x1, a - 1);
+                    y0 = std::min(y0, row);
+                    y1 = std::max(y1, row);
+                    runs.push_back({row, l, a});
+                }
+            };
+            expand(sy, sx, sx + 1);
+            for (size_t i = 0; i < runs.size(); ++i) {
+                Span s = runs[i];
+                if (s.y > 0) {
+                    expand(s.y - 1, s.l, s.r);
+                }
+                if (s.y + 1 < gridSide) {
+                    expand(s.y + 1, s.l, s.r);
+                }
+            }
+            if (cells < 256 || x1 - x0 < 5 || y1 - y0 < 5) {
+                return;
+            }
+            bool flat = false;
+            for (const Span &s : runs) {
+                if (s.y <= 0 || s.y + 1 >= gridSide) {
+                    continue;
+                }
+                int lo = std::max(1, s.l), hi = std::min(gridSide - 1, s.r);
+                for (int x = lo; x < hi; ++x) {
+                    uint16_t c = code(x, s.y);
+                    if (c == code(x - 1, s.y) && c == code(x + 1, s.y) && c == code(x, s.y - 1) &&
+                        c == code(x, s.y + 1) && c == code(x - 1, s.y - 1) &&
+                        c == code(x + 1, s.y - 1) && c == code(x - 1, s.y + 1) &&
+                        c == code(x + 1, s.y + 1)) {
+                        flat = true;
+                        break;
+                    }
+                }
+                if (flat) {
+                    break;
+                }
+            }
+            if (!flat) {
+                return;
+            }
+            for (const Span &s : runs) {
+                size_t base = size_t(s.y) * gridSide;
+                int a = s.l;
+                while (a < s.r) {
+                    size_t id = base + a;
+                    int n = std::min(64 - int(id & 63), s.r - a);
+                    lake[id >> 6] |= (~uint64_t(0) >> (64 - n)) << (id & 63);
+                    a += n;
+                }
+            }
+        };
+
+        for (int y = 2; y < gridSide - 2; ++y) {
+            for (int x = 2; x < gridSide - 2; ++x) {
+                uint16_t c = code(x, y);
+                if (c > 2048 && code(x - 1, y) == c && code(x + 1, y) == c && code(x, y - 1) == c &&
+                    code(x, y + 1) == c && code(x, y - 2) == c && code(x, y + 2) == c) {
+                    grow(x, y);
+                }
+            }
+        }
+    }
+
+    int binomialCell(int cx, int cy) const {
+        static constexpr int k[5]{1, 4, 6, 4, 1};
+        int sum = 0;
+        for (int dy = -2; dy <= 2; ++dy) {
+            int y = cy + dy;
+            if (unsigned(y) >= unsigned(gridSide)) {
+                continue;
+            }
+            int wy = k[dy + 2];
+            for (int dx = -2; dx <= 2; ++dx) {
+                int x = cx + dx;
+                if (unsigned(x) >= unsigned(gridSide)) {
+                    continue;
+                }
+                if (bit(lake, x, y)) {
+                    sum += wy * k[dx + 2];
+                }
+            }
+        }
+        if (unsigned(cx) < unsigned(gridSide) && unsigned(cy) < unsigned(gridSide) &&
+            bit(lake, cx, cy)) {
+            sum -= 1;
+        }
+        return sum;
+    }
+
+    bool boxMayBeWet(double x0, double y0, double x1, double y1) const {
+        int gx0 = std::max(0, int(std::floor(x0 / gridStep)) - 2);
+        int gy0 = std::max(0, int(std::floor(y0 / gridStep)) - 2);
+        int gx1 = std::min(gridSide - 1, int(std::ceil(x1 / gridStep)) + 2);
+        int gy1 = std::min(gridSide - 1, int(std::ceil(y1 / gridStep)) + 2);
+        for (int y = gy0; y <= gy1; ++y) {
+            for (int x = gx0; x <= gx1; ++x) {
+                // Sea / Oldevatnet threshold slightly above 0 m (2048 -> 0 m, 2050 -> +0.125 m).
+                if (code(x, y) <= 2050 && x >= int(std::floor(x0 / gridStep)) &&
+                    x <= int(std::ceil(x1 / gridStep)) && y >= int(std::floor(y0 / gridStep)) &&
+                    y <= int(std::ceil(y1 / gridStep))) {
+                    return true;
+                }
+                if (bit(lake, x, y)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool isWet(double x, double y) const {
+        double gx = std::clamp(x / gridStep, 0., double(gridSide - 1));
+        double gy = std::clamp(y / gridStep, 0., double(gridSide - 1));
+        int ix = std::min(int(gx), gridSide - 2);
+        int iy = std::min(int(gy), gridSide - 2);
+        double fx = gx - ix, fy = gy - iy;
+        // Bilinear terrain elevation relative to sea level (code 2048 = 0 m).
+        double c00 = altitude(code(ix, iy));
+        double c10 = altitude(code(ix + 1, iy));
+        double c01 = altitude(code(ix, iy + 1));
+        double c11 = altitude(code(ix + 1, iy + 1));
+        double elev = (c00 * (1. - fx) + c10 * fx) * (1. - fy) +
+                      (c01 * (1. - fx) + c11 * fx) * fy;
+        if (elev <= 0.05) {
+            return true;
+        }
+        // Binomial 5x5 lake mask matching engine/lakes.cpp, trimmed slightly dry of 0.448.
+        int b00 = binomialCell(ix, iy);
+        int b10 = binomialCell(ix + 1, iy);
+        int b01 = binomialCell(ix, iy + 1);
+        int b11 = binomialCell(ix + 1, iy + 1);
+        if ((b00 | b10 | b01 | b11) == 0) {
+            return false;
+        }
+        double lm = ((b00 * (1. - fx) + b10 * fx) * (1. - fy) +
+                     (b01 * (1. - fx) + b11 * fx) * fy) *
+                    (1. / 255.);
+        return lm > 0.42;
+    }
+};
+
+uint32_t encodeCoord(double local) {
+    long q = std::lround((local + 16.) * 32.);
+    return uint32_t(std::clamp(q, 0L, 2047L));
+}
+
+void emitClipped(const TileWater &water, unsigned cx, unsigned cy, uint32_t aWord, uint32_t bWord,
+                 std::vector<std::pair<uint32_t, uint32_t>> &out, WaterClipStats &stats) {
+    unsigned kind = (aWord >> 30) | ((bWord >> 29) & 4);
+    if (kind >= 6) {
+        out.emplace_back(aWord, bWord);
+        ++stats.streamsKept;
+        return;
+    }
+    double lax = (aWord & 2047) * (1. / 32.) - 16.;
+    double lay = ((aWord >> 11) & 2047) * (1. / 32.) - 16.;
+    double lbx = (bWord & 2047) * (1. / 32.) - 16.;
+    double lby = ((bWord >> 11) & 2047) * (1. / 32.) - 16.;
+    double ax = cx * 32. + lax, ay = cy * 32. + lay;
+    double bx = cx * 32. + lbx, by = cy * 32. + lby;
+    if (!water.boxMayBeWet(std::min(ax, bx), std::min(ay, by), std::max(ax, bx),
+                           std::max(ay, by))) {
+        out.emplace_back(aWord, bWord);
+        return;
+    }
+    double dx = bx - ax, dy = by - ay;
+    double len = std::hypot(dx, dy);
+    int steps = std::clamp(int(std::ceil(len * 2.)), 4, 128);
+    auto wetAt = [&](double t) { return water.isWet(ax + dx * t, ay + dy * t); };
+    auto refine = [&](double dryT, double wetT) {
+        for (int i = 0; i < 8; ++i) {
+            double mid = .5 * (dryT + wetT);
+            if (wetAt(mid)) {
+                wetT = mid;
+            } else {
+                dryT = mid;
+            }
+        }
+        return dryT;
+    };
+
+    double period = kind == 5 ? 12. : 6.;
+    unsigned widthBits = aWord & (255u << 22);
+    unsigned kindLow = aWord & (3u << 30);
+    unsigned kindHigh = bWord & (1u << 31);
+    unsigned paintBits = bWord & (3u << 29);
+    double oldPhase = ((bWord >> 22) & 127u) * (period / 128.);
+
+    auto pushSub = [&](double t0, double t1) {
+        if (out.size() >= 255) {
+            return;
+        }
+        double px = lax + (lbx - lax) * t0;
+        double py = lay + (lby - lay) * t0;
+        double qx = lax + (lbx - lax) * t1;
+        double qy = lay + (lby - lay) * t1;
+        uint32_t p = encodeCoord(px) | (encodeCoord(py) << 11);
+        uint32_t q = encodeCoord(qx) | (encodeCoord(qy) << 11);
+        if (p == q) {
+            return;
+        }
+        unsigned arc = uint32_t(std::llround((oldPhase + t0 * len) * (128. / period))) & 127u;
+        out.emplace_back(p | widthBits | kindLow, q | (arc << 22) | paintBits | kindHigh);
+    };
+
+    bool anyWet = false, anyDry = false;
+    bool inDry = !wetAt(0.);
+    double start = 0.;
+    double prevT = 0.;
+    bool prevWet = !inDry;
+    anyWet |= prevWet;
+    anyDry |= inDry;
+    for (int i = 1; i <= steps; ++i) {
+        double t = double(i) / double(steps);
+        bool w = wetAt(t);
+        anyWet |= w;
+        anyDry |= !w;
+        if (w != prevWet) {
+            if (inDry) {
+                double cut = refine(prevT, t);
+                pushSub(start, cut);
+                inDry = false;
+            } else {
+                start = refine(t, prevT);
+                inDry = true;
+            }
+        }
+        prevT = t;
+        prevWet = w;
+    }
+    if (!anyWet) {
+        out.emplace_back(aWord, bWord);
+        return;
+    }
+    if (!anyDry) {
+        ++stats.droppedSubmerged;
+        return;
+    }
+    if (inDry) {
+        pushSub(start, 1.);
+    }
+    ++stats.clippedSegments;
+}
+} // namespace
+
+std::vector<uint32_t> clipSubmerged(std::span<const uint32_t> words, const Terrain &field,
+                                    WaterClipStats *statsOut) {
+    validate(words);
+    WaterClipStats stats;
+    TileWater water[2];
+    if (field.width >= gridSide && field.height >= gridSide &&
+        field.values.size() == size_t(field.width) * size_t(field.height)) {
+        for (int ty = 0; ty < field.height / gridSide; ++ty) {
+            for (int tx = 0; tx < field.width / gridSide; ++tx) {
+                Region r = field.regions.at(tx, ty);
+                if (r == Region::fjord || r == Region::olden) {
+                    water[unsigned(r)].build(field, tx, ty);
+                }
+            }
+        }
+    }
+    if (!water[0].present && !water[1].present) {
+        if (statsOut) {
+            *statsOut = stats;
+        }
+        return std::vector<uint32_t>(words.begin(), words.end());
+    }
+
+    // Build filtered page headers and dense segments first, then pack canonically.
+    struct Cell {
+        std::vector<std::pair<uint32_t, uint32_t>> segs;
+    };
+    struct Page {
+        uint32_t rootIndex;
+        uint32_t mask{};
+        Cell cells[16];
+    };
+    std::vector<Page> pages;
+    pages.reserve(12000);
+    std::vector<std::pair<uint32_t, uint32_t>> cellSegs;
+    cellSegs.reserve(64);
+    for (uint32_t region = 0; region < 2; ++region) {
+        for (uint32_t py = 0; py < rootSide; ++py) {
+            for (uint32_t px = 0; px < rootSide; ++px) {
+                uint32_t rootIdx = (region * rootSide + py) * rootSide + px;
+                uint32_t entry = words[rootIdx];
+                if (!entry) {
+                    continue;
+                }
+                unsigned oldMask = entry >> 16;
+                uint32_t oldPage = entry & 65535u;
+                Page outPage{rootIdx};
+                for (int slot = 0; slot < 16; ++slot) {
+                    if (!((oldMask >> slot) & 1u)) {
+                        continue;
+                    }
+                    uint32_t header = words[roots + oldPage * 16 + slot];
+                    uint32_t count = header & 255u;
+                    auto links = words.subspan((header >> 8) * 2, count * 2);
+                    stats.inputSegments += count;
+                    cellSegs.clear();
+                    if (!water[region].present) {
+                        for (uint32_t k = 0; k < count; ++k) {
+                            cellSegs.emplace_back(links[2 * k], links[2 * k + 1]);
+                        }
+                    } else {
+                        unsigned cx = px * 4 + (slot & 3);
+                        unsigned cy = py * 4 + (slot >> 2);
+                        for (uint32_t k = 0; k < count; ++k) {
+                            emitClipped(water[region], cx, cy, links[2 * k], links[2 * k + 1],
+                                        cellSegs, stats);
+                        }
+                    }
+                    if (!cellSegs.empty()) {
+                        outPage.mask |= 1u << slot;
+                        outPage.cells[slot].segs = cellSegs;
+                        stats.outputSegments += cellSegs.size();
+                    }
+                }
+                if (outPage.mask) {
+                    pages.push_back(std::move(outPage));
+                }
+            }
+        }
+    }
+
+    size_t totalSegPairs = 0;
+    for (const auto &p : pages) {
+        for (int s = 0; s < 16; ++s) {
+            totalSegPairs += p.cells[s].segs.size();
+        }
+    }
+    std::vector<uint32_t> out(roots + pages.size() * 16 + totalSegPairs * 2, 0);
+    size_t cursor = roots + pages.size() * 16;
+    for (size_t pi = 0; pi < pages.size(); ++pi) {
+        const Page &p = pages[pi];
+        out[p.rootIndex] = (p.mask << 16) | uint32_t(pi);
+        size_t tile = roots + pi * 16;
+        for (int slot = 0; slot < 16; ++slot) {
+            const auto &segs = p.cells[slot].segs;
+            if (segs.empty()) {
+                continue;
+            }
+            out[tile + slot] = (uint32_t(cursor / 2) << 8) | uint32_t(segs.size());
+            for (const auto &seg : segs) {
+                out[cursor++] = seg.first;
+                out[cursor++] = seg.second;
+            }
+        }
+    }
+    validate(out);
+    if (statsOut) {
+        *statsOut = stats;
+    }
+    return out;
+}
 } // namespace lanes
 
 void loadLanes(const Gpu &gpu, Buffer &table, const Terrain &field, const char *path) {
@@ -122,7 +559,7 @@ void loadLanes(const Gpu &gpu, Buffer &table, const Terrain &field, const char *
     for (int j = 0; j < field.height / gridSide; ++j) {
         for (int i = 0; i < field.width / gridSide; ++i) {
             if (field.regions.at(i, j) <= Region::olden) {
-                auto words = lanes::read(path);
+                auto words = lanes::clipSubmerged(lanes::read(path), field);
                 table.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, words.data(),
                              words.size() * sizeof(uint32_t));
                 return;

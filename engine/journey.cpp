@@ -11,6 +11,27 @@ using itinerary::routes;
 constexpr std::array layout{Region::skye,   Region::olden, Region::canyon,
                             Region::tundra, Region::fjord, Region::dunes};
 
+struct CloudPreset {
+    double base, cover;
+};
+
+// Richer volumetric cloud presets across playable routes so launches open with
+// sculptural, sunlit cloudscapes while preserving regional climate character.
+constexpr std::array<CloudPreset, routes.size()> routeClouds{{
+    {2150, .38}, // Oldedalen (was cover 0.00)
+    {2100, .38}, // Geiranger bend (was .18)
+    {1520, .34}, // Storr coast (was .18)
+    {2650, .24}, // Namib dawn (was .06)
+    {2450, .34}, // Green River (was .15)
+    {2150, .38}, // Morsardalur (was .14)
+    {2200, .38}, // Oldevatnet (was .18)
+    {2220, .44}, // Vatnedalsvatnet (was .40)
+    {1780, .36}, // Quiraing (was .25)
+    {2650, .26}, // Sossusvlei (was .08)
+    {2550, .32}, // White Rim (was .07)
+    {1960, .40}, // Icefall (was .27)
+}};
+
 std::string path(Region region) {
     return "assets/" + std::string(filenames.at(unsigned(region)));
 }
@@ -137,8 +158,9 @@ void Journey::launchAt(uint32_t chosen) {
     scene.light.sun = wind.sun = start.sun();
     scene.wind = wind.breeze;
     scene.weather.wind = wind.aloft();
-    scene.weather.base = start.base;
-    scene.weather.cover = start.cover;
+    const auto weather = chosen < routeClouds.size() ? routeClouds[chosen] : CloudPreset{start.base, start.cover};
+    scene.weather.base = weather.base;
+    scene.weather.cover = weather.cover;
     startFlight(*point, start.bearing, start.slope, start.bank);
 }
 

@@ -83,6 +83,16 @@ float laneSurface(int region,vec2 p,vec3 point,vec3 macro,float pixelScale,float
         radius=laneTaper(header,q,t,radius);
     }
     float contribution=(1.-smoothstep(8.,20.,spans.x+spans.y))*(1.-snow);
+    if(kind<6u) {
+#ifdef MIRRORED
+        float groundH=point.z+2.*options.z-grid.eye.z+dropAt(point.xy);
+#else
+        float groundH=grid.eye.z+point.z+dropAt(point.xy);
+#endif
+        // Clean shoreline fade so downhill road verges never paint underwater.
+        contribution*=smoothstep(-.02,.25,groundH);
+        if(contribution<=.001)return 0.;
+    }
     float jagged=0.;
     float gravel=1.;
     float variation=0.;

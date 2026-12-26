@@ -21,6 +21,19 @@ inline constexpr uint32_t maxBytes = 32 * 1024 * 1024;
 void validate(std::span<const uint32_t> words);
 std::vector<uint32_t> read(const char *path);
 
+struct WaterClipStats {
+    size_t inputSegments{};
+    size_t outputSegments{};
+    size_t droppedSubmerged{};
+    size_t clippedSegments{};
+    size_t streamsKept{};
+};
+
+// Clip dry road segments (kinds 0..5) against sea level and flooded lakes in
+// the loaded atlas, returning a canonically packed EFL table. Streams stay intact.
+std::vector<uint32_t> clipSubmerged(std::span<const uint32_t> words, const Terrain &field,
+                                    WaterClipStats *stats = nullptr);
+
 // For offline vegetation placement. Use the validated table from read() and
 // the same island-local, SW-origin metres as GLSL laneClearance. The signed
 // distance to any dry road footprint is capped at six metres outside it.
