@@ -68,12 +68,21 @@ void main(){
     vec3 signal=.25*(textureLod(history,q+a0,0.).rgb+textureLod(history,q-a0,0.).rgb
                     +textureLod(history,q+a1,0.).rgb+textureLod(history,q-a1,0.).rgb);
     vec3 light=expandColor(signal)*(1.-.135*d);
-    vec3 rgb=displayRGB(light,taps.w,p,sensor.x);
+    // Raise the low end of the small camera's response independently
+    // of shutter priority. Use a single luminance slope for all channels.
+    // The toe reaches true black and the gain tends to one in highlights.
+    float level=max(0.,dot(light,weights)*taps.w);
+    float range=.718+.092*sensor.x;
+    float toe=exp2(.5*range*log2(1.+.018/(level*level+9.e-9)));
+    vec3 rgb=displayRGB(light*toe,taps.w,p);
     float y=dot(weights,rgb);
     // Exposure latitude, low-light grain and chroma are in delivered code
     // values. Film noise advances at the source cadence, never the pose.
     float frame=floor((-1.-sensor.w)*30.);
-    float grain=(dither(centre+vec2(frame*7.,frame*3.))-.5)*(.005+.022*max(0.,.5-y));
+    uvec2 site=uvec2(p);
+    uint seed=site.x*1597334677u+site.y*3812015801u+uint(frame)*747796405u;
+    seed=(seed^(seed>>16))*2246822519u;
+    float grain=(float(seed>>16)*(1./65536.)-.5)*(.006+.027*max(0.,.5-y));
     float luma=clamp(1.035*y-.012+grain,0.,1.);
     int i=int(gl_LocalInvocationIndex);
     int x=i&3, z=(i>>3)&3;
@@ -111,7 +120,7 @@ void main(){
     b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),inverseBasis[z]);
     barrier();
     float Y=prediction+dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
-    vec2 uv709=round(cbcr*78.)/78.;
+    vec2 uv709=round(cbcr*112.)/112.;
     vec3 code=vec3(Y+1.5748*uv709.y,Y-dot(uv709,vec2(.187324,.468124)),Y+1.8556*uv709.x);
     if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));
 }

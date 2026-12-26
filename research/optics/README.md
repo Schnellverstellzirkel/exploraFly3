@@ -1175,3 +1175,12 @@ simulates coding loss without constructing a bitstream or dropping
 control updates. Motion remains at the display rate.
 The HUD bypasses it. A history-only shader avoids a second writer to the
 presentation target and the clean mode skips the footage dispatch.
+The glasses processing also has its own shadow curve. In a sunlit
+Olden capture at 1600 × 900 the dashboard crop x 699–920, y 682–843
+had a median of zero in the first 480p pass. A smooth luminance toe
+ahead of the sensor response increased that to 25.5 of 255 at t=8.7 s,
+while a sky crop (x 450–1179, y 0–211) moved from 129 to 140. This is
+a tuning check on an in-game shot. The reference video in section 9
+motivates the presence of shadow detail and does not establish a universal
+exposure. A hash of position and capture time decorrelates the grain
+from the luma transform, including on large areas of clear sky.
