@@ -143,6 +143,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     deposit+=.34*(wall.relief-.5);
 #endif
     vec3 spark=vec3(0.);
+    float talus=0.;
 #ifndef MIRRORED
     // Where the snowpack buries all debris, skip the exposed field.
     float visible=1.-smoothstep(.85,.96,survey.g);
@@ -172,6 +173,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
         vec4 a=textureLod(geologyBlocks,uv,level);
         float flake=a.b*(255./128.);
         loose*=visible*(1.-smoothstep(.5,4.,footprint));
+        talus=loose;
         float nearView=1.-smoothstep(.08,1.3,footprint);
         float fragments=1.-smoothstep(.25,1.4,footprint);
         grad=mix(grad,vec3(a.rg*2.-1.,0.),loose*(.27+.54*fragments));
@@ -179,20 +181,20 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
         float mixAmount=loose*0.73;
         ratio*=mix(1.,flake*flake,mixAmount);
         ratio=mix(ratio,flake*flake,mixAmount*nearView*.90);
-        if(footprint<.25) {
-            // At ground scale, add fine broken gravel between blocks.
-            // One common world plane keeps the chips upright on shelves.
+        if(footprint<.55) {
+            // At 20-150 m AGL and ground scale, keep broken gravel and
+            // mineral seams resolved before handing off to coarse talus.
             vec2 stones=(p.xy+deform.xy*.36+.052*a.rg+.081*small.slope.xy)/5.63;
-            float microLevel=log2(max(.01,1024.*footprint/5.63))+.02;
+            float microLevel=log2(max(.01,1024.*footprint/5.63))+.08;
             vec4 fleck=textureLod(geologyBlocks,stones,microLevel);
-            float coarse=visible*(1.-smoothstep(.016,.25,footprint));
+            float coarse=visible*(1.-smoothstep(.02,.55,footprint));
             float sand=coarse*mix(.17,.95,loose);
             grad+=vec3(fleck.rg*2.-1.,0.)*sand;
             float grain=fleck.b*(255./128.);
             ratio*=mix(1.,grain*grain,sand*.90);
             // Mineral seams and small crystals on weathered bedrock.
             vec3 fine=(q+deform*3.6+facies.slope*.048)/5.7;
-            vec3 fineLod=lod+log2(span/5.7);
+            vec3 fineLod=lod+log2(span/5.7)+.06;
             Rock chips=foliation(fine,N,fineLod,0.,0.);
             float fraction=coarse*(1.-.88*loose);
             grad+=R*chips.slope*(.67*fraction);
@@ -244,7 +246,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     float ao=mix(.91746,1.14804,smoothstep(.13,.79,shape.a));
     color*=ao;
     color*=1.+.78*(n.z-macro.z)/(1.+macro.z);
-    float snow=0.,wet=0.;
+    float snow=0.,wet=0.,iceMask=0.;
     if(survey.g>0.) {
         // Estimate seasonal survival 23 days after the 8 June survey.
         // Interpolate to mid-June, then sort drifts into hollows and shelves.
@@ -283,10 +285,38 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
         }
 #endif
         color=mix(color,grain,snow);
+        iceMask=blueIce*snow;
         wet=max(blueIce,rim*(1.-snow));
     }
+    // Concave seepage gullies darken bare rock subtly and lift its sheen.
+    float damp=(1.-smoothstep(.24,.44,shape.a))*(1.-coverage)*(1.-snow)*.34;
+    color*=1.-.18*damp;
+    wet=max(wet,damp*.72);
     color=clamp(color,vec3(.008),vec3(.96));
     vec3 glitter=normalize(n+spark*.69);
-    float specular=geologyShine(n,V,sun.xyz,glitter,footprint,wet,snow,coverage*(1.-snow));
+    float plant=coverage*(1.-snow);
+    float rockVar=(facies.relief-.5)*.10;
+    float dryAlpha=clamp(mix(.47,.59,1.-rockiness)+rockVar,.36,.68);
+    float F0=mix(.042,.038,talus);
+    float alpha=mix(dryAlpha,.62,talus);
+    float glint=mix(.085,.115,talus);
+    float gAlpha=mix(.085,.095,talus);
+    // Snow/firn keeps a soft diffuse lobe plus crisp ice-crystal sparkle.
+    F0=mix(F0,.018,snow);
+    alpha=mix(alpha,.46,snow);
+    glint=mix(glint,.16,snow);
+    gAlpha=mix(gAlpha,.065,snow);
+    // Wet rock and blue glacial ice show crisp low-roughness dielectric coats.
+    float wetFilm=max(wet,iceMask);
+    F0=mix(F0,mix(.024,.020,iceMask),wetFilm);
+    alpha=mix(alpha,mix(.18,.13,iceMask),wetFilm);
+    glint=mix(glint,.16,max(wet*.55,iceMask));
+    gAlpha=mix(gAlpha,.06,wetFilm);
+    // Alpine grass, moss and peat stay velvety matte rather than waxy.
+    F0=mix(F0,.024,plant);
+    alpha=mix(alpha,.80,plant);
+    glint*=1.-plant;
+    float specular=geologySurfaceShine(n,V,sun.xyz,glitter,footprint,F0,alpha,glint,gAlpha)
+                  *mix(1.,.14,plant);
     return Geology(color,n,snow,coverage,specular);
 }
