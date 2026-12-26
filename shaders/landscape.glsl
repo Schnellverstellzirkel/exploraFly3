@@ -8,7 +8,10 @@
 #define CLOUD_LIGHT_BINDING 20
 #endif
 #include "cloudlight.glsl"
-#ifndef MIRRORED
+#ifdef MIRRORED
+#define GRADE_BINDING 30
+#include "erosion.glsl"
+#else
 #include "caster.glsl"
 #include "grove.glsl"
 #include "erosion_cache.glsl"
@@ -26,6 +29,10 @@ layout(binding=3) uniform sampler2D heights;
 layout(binding=4,rgba16f) uniform writeonly image2D result;
 layout(binding=5) uniform sampler2D occlusion;
 layout(binding=6) uniform sampler2D climate;
+
+#ifdef GRADE_BINDING
+#include "subfacet.glsl"
+#endif
 
 vec3 skyAt(vec3 ray) {
 #if defined(MIRRORED) && !defined(PANORAMA)
@@ -51,8 +58,13 @@ vec3 terrainNormal(vec2 enc) {
 vec3 landscape(vec3 point,float h,float rawFootprint) {
     vec2 cell=gridPoint(grid,point.xy);
     vec4 shape=textureLod(climate,gridUv(grid,cell),0.);
-    vec3 macro=terrainNormal(shape.rg);
+    vec3 broad=terrainNormal(shape.rg);
     int region=regionAt(cell);
+    vec4 host=vec4(broad,0.);
+#ifdef GRADE_BINDING
+    if(region<=OLDEN)host=subfacet(cell,broad,rawFootprint);
+#endif
+    vec3 macro=host.xyz;
     vec3 view=-normalize(point);
     vec3 p=vec3(mod(cell,4096.)*grid.eye.w,h);
     float cosine=max(.18,dot(macro,view));
@@ -102,11 +114,12 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         g=regionalGeology(region,p,macro,shape,view,footprint,response);
     }
 #ifndef MIRRORED
-    // Keep ecological masks and optical response anchored to the survey.
-    // The local displacement only transports the material normal.
-    if(dot(point,point)<320.*320.) {
+    // The ring cache also carries the surveyed displacement at short
+    // range. Transport only the remaining procedural part of the slope.
+    if(dot(point,point)<320.*320. && host.w<1.) {
         float pitch2=erosionPitch2(macro,view,lens.forward.xyz,rawFootprint);
-        g.normal=erosionCached(erosionAtlas,grid,point,shape.rg,macro,g.normal,pitch2);
+        vec3 ledge=erosionCached(erosionAtlas,grid,point,shape.rg,broad,g.normal,pitch2);
+        g.normal=normalize(mix(ledge,g.normal,host.w));
     }
 #endif
     vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);

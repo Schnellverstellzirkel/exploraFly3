@@ -120,7 +120,8 @@ int main() try {
                         coast,
                         slot(23, black),
                         optics,
-                        slot(28, storage(lanes))});
+                        slot(28, storage(lanes)),
+                        slot(30, storage(lanes))});
     shade.compute(gpu, "land.comp",
                   {inputs,
                    black,

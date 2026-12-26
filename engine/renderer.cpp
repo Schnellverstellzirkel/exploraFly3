@@ -127,7 +127,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       slot(23, texture(plots, gpu.linear)),
                       slot(22, texture(basins.coast, gpu.linear)),
                       slot(24, texture(basins.optics, gpu.linear)),
-                      slot(28, storage(villages.cover))},
+                      slot(28, storage(villages.cover)),
+                      slot(30, storage(relief.grades))},
                      rear ? sizeof(RearFrame) : 0);
     };
     illumination(reflection, "mirror.comp", texture(mirrorZ, gpu.nearest), mirror, mirrorMips);
