@@ -6,7 +6,7 @@ namespace fly {
 namespace {
 struct alignas(256) ExposureSample {
     Lens lens;
-    F4 observer, bodyX, bodyY, bodyZ, sunlight;
+    F4 observer, bodyX, bodyY, bodyZ, sunlight, rotor;
 };
 
 static_assert(sizeof(ExposureSample) == 256);
@@ -51,15 +51,18 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
                  pack(light.sun),
                  {},
                  pack({}, light.exposure)};
-    sensor.expose(slot, sky, {false, 0, .00062, 0, recording}, seconds, true);
+    sensor.expose(slot, sky, {false, 0, .00031, 0, recording}, seconds, true);
     const auto &axis = craft.axes;
     V3 offset = axis.local(view.camera.eye - craft.centre);
-    ExposureSample sampleData{sky.lens,
-                              pack(view.camera.eye - Point{}, seconds),
-                              pack(axis.right, offset.x),
-                              pack(axis.forward, offset.y),
-                              pack(axis.up, offset.z),
-                              sky.sun};
+    ExposureSample sampleData{
+        sky.lens,
+        pack(view.camera.eye - Point{}, seconds),
+        pack(axis.right, offset.x),
+        pack(axis.forward, offset.y),
+        pack(axis.up, offset.z),
+        sky.sun,
+        pack({view.phase, recording ? view.sweepX : 0., recording ? view.sweepY : 0.},
+             view.radiansPerSecond * sky.lens.offset.z)};
     std::memcpy(static_cast<char *>(parameters.ptr) + slot * sizeof(sampleData), &sampleData,
                 sizeof(sampleData));
     imager.hdr.transition(cmd, storeOnly);

@@ -5,6 +5,7 @@ layout(binding=0,std140) uniform Sample {
     vec4 observer; // runway frame, seconds
     vec4 bodyX,bodyY,bodyZ; // camera position in cabin space in W
     vec4 sunlight;
+    vec4 rotor; // centre phase, scan over X and Y, exposure sweep in radians
 };
 
 vec3 pilot(){

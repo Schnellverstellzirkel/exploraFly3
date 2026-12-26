@@ -83,6 +83,47 @@ struct Mesh {
         });
     }
 
+    // Raised spine of the engine cover and its joint to the windscreen.
+    void nose() {
+        static constexpr V3 crest[]{
+            station(452, 1411, 1.31), station(634, 1080, 1.53),  station(740, 978, 1.69),
+            station(806, 927, 1.79),  station(901, 890, 1.87),   station(1008, 859, 1.94),
+            station(1070, 850, 1.98), station(1111, 844, 2.01),  station(1168, 844, 2.01),
+            station(1272, 857, 1.93), station(1402, 878, 1.77),  station(1551, 904, 1.62),
+            station(1680, 936, 1.47), station(1824, 1046, 1.34), station(2070, 1431, 1.14)};
+        static constexpr V3 base[]{
+            station(145, 1710, .845),  station(397, 1414, .921),  station(703, 1251, .987),
+            station(884, 1137, 1.05),  station(1010, 1038, 1.09), station(1169, 993, 1.11),
+            station(1330, 965, 1.13),  station(1525, 936, 1.13),  station(1768, 991, 1.09),
+            station(1993, 1138, 1.02), station(2210, 1390, .98),  station(2505, 1732, .826)};
+        loft(Cowling, crest, base, 6, .019);
+
+        static constexpr V3 seam[]{
+            station(354, 1376, .487), station(514, 1212, .532), station(732, 1069, .58),
+            station(881, 1013, .628), station(979, 987, .641),  station(1090, 959, .656),
+            station(1164, 946, .664), station(1295, 926, .677), station(1403, 919, .68),
+            station(1493, 918, .678), station(1606, 921, .675), station(1705, 929, .668),
+            station(1857, 949, .654), station(2040, 981, .629), station(2270, 1030, .589),
+            station(2618, 1254, .493)};
+        static constexpr V3 eyebrow[]{
+            station(214, 1655, .372),  station(457, 1513, .384),  station(735, 1338, .421),
+            station(945, 1209, .448),  station(1143, 1118, .475), station(1315, 1064, .496),
+            station(1428, 1040, .503), station(1576, 1029, .514), station(1707, 1010, .518),
+            station(1844, 990, .516),  station(1954, 976, .514),  station(2080, 975, .511),
+            station(2224, 991, .501),  station(2457, 1011, .487), station(2680, 1053, .44),
+            station(2968, 1274, .361)};
+        std::array<V3, std::size(seam)> gasket{}, lip{}, front{};
+        for (size_t i = 0; i < gasket.size(); ++i) {
+            gasket[i] = seam[i] - .004 * zenith;
+            lip[i] = eyebrow[i] - .005 * zenith - .002 * north;
+            front[i] = lip[i] - .23 * zenith - .028 * north;
+        }
+        loft(CowlGasket, seam, gasket);
+        loft(Felt, gasket, eyebrow, 6, .004);
+        loft(PanelLip, eyebrow, lip);
+        loft(Panel, lip, front);
+    }
+
     void bow() {
         // Inner edge, retaining flange and moulding around the side light.
         static constexpr V3 seal[]{
@@ -160,6 +201,7 @@ struct Mesh {
 std::vector<Vertex> interior() {
     Mesh m;
     m.bow();
+    m.nose();
     return std::move(m.vertices);
 }
 } // namespace fly::traveler

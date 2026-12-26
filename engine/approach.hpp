@@ -6,6 +6,8 @@ struct ApproachView {
     Camera camera;
     AirView cabin;
     double exposure = 12.;
+    double phase = 1.592, sweepX = -3.30, sweepY = .188;
+    double radiansPerSecond = 212.;
 };
 
 struct Approach {

@@ -2,15 +2,49 @@
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
 #include "traveler.inc"
+#include "blade.glsl"
 layout(location=0) in vec3 local;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
 layout(location=3) flat in int part;
+layout(location=4) noperspective in vec2 scan;
 layout(location=0) out vec4 hdr;
+
+float fibre(vec2 xy){
+    vec3 hash=fract(xy.xyx*vec3(.1031,.1030,.0973));
+    hash+=dot(hash,hash.yzx+33.33);
+    return fract((hash.x+hash.y)*hash.z);
+}
 
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
     float facing=abs(dot(v,n));
     float high=smoothstep(-.13,.14,local.z);
+    if(part==Cowling){
+        float occlusion=blade(local,light,scan);
+        float sky=.90+.10*max(0.,n.z);
+        vec3 ambient=vec3(.146,.219,.307)*sky;
+        float direct=1.-occlusion*.9;
+        vec3 enamel=vec3(.38,.655,.661)*direct;
+        float edge=1.-smoothstep(.0,.045,tex.y);
+        return (ambient+enamel)*(.935+.146*tex.x)+vec3(.25)*edge*direct;
+    }
+    if(part==CowlGasket){
+        return mix(vec3(1.38,1.69,2.),vec3(.006,.009,.021),smoothstep(.0,.27,tex.y));
+    }
+    if(part==Felt){
+        // Resolve fibres by their physical spacing on the cover.
+        vec2 st=local.xy*1024.;
+        vec2 dx=dFdx(st),dy=dFdy(st);
+        float frequency=max(dot(dx,dx),dot(dy,dy));
+        float fuzz=(fibre(floor(st))-.5)*inversesqrt(1.+frequency*.35);
+        float knots=fibre(floor(st*.26))-.5;
+        float hem=smoothstep(.0,.08,min(tex.y,1.-tex.y)+.04*fuzz);
+        return vec3(.226,.255,.279)*(.958+fuzz*.58+knots*.12)*(.049+.951*hem);
+    }
+    if(part==PanelLip){
+        return mix(vec3(.514,.604,.712),vec3(.097,.104,.299),smoothstep(.48,.97,tex.y));
+    }
+    if(part==Panel)return vec3(.002,.003,.006);
     if(part==Gasket){
         float bevel=1.-tex.y;
         float ridge=exp2(-abs(tex.y-.31)*37.);

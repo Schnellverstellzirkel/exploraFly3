@@ -36,6 +36,8 @@ vec3 landscape(vec3 ray,vec2 pitch,out float z){
     return mix(vec3(.224,.353,.437),base,exp2(-.00123*z));
 }
 
+#include "blade.glsl"
+
 void main(){
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
     ivec2 dims=imageSize(target);
@@ -46,6 +48,9 @@ void main(){
                                -lens.up.xyz*(screen.y*lens.up.w);
     float z;
     vec3 light=landscape(r,pitch,z);
+    float coverage=blade(pilot(),r*cabinAxes(),screen*.5);
+    light=mix(light,vec3(.053,.068,.092),coverage);
+    if(coverage>0.) z=0.;
     float mu=dot(normalize(r),sunlight.xyz);
     float veil=.015/(.045+max(0.,1.-mu));
     light+=vec3(.95,1.2,1.42)*veil;
