@@ -234,6 +234,25 @@ coverage and checked 116,928 mixed-level boundaries. At K=160 on a
 1,600-view CPU sweep the mean was 337 visible patches and 8.7 µs for
 clearance and selection, on CPU 14. Building the hierarchy took 20 ms.
 
+### Lens-aware selection
+
+[Cesium's screen-space error criterion](https://cesium.com/learn/cesium-native/ref-doc/selection-algorithm-details.html)
+motivates using projected size for refinement. Here the quantity is the
+horizontal sampling interval. A render target of height H and vertical
+field θ requests K = H / (8 tan(θ/2)), bounded below by the scene's
+existing pitch and above by 2048. Each of the main view, water reflection
+and rear mirror uses its own projection. If a grazing view exhausts its
+buffer, selection restarts with a smaller K for the whole view. Shorelines
+and house foundations receive the actual K so their facet queries agree.
+
+Run `build/inspection PREFIX 28 1280 relief` with the forest lab makefile.
+At 2 km from a western cliff in Olden the old 168 setting submitted 9
+patches through a 10° vertical field and one through 2°. The same views
+now submit 132 and 13, with 2.5 m intervals at the target. On a 780M the
+median terrain depth pass was 0.149 and 0.059 ms respectively. Counts
+include terrain behind the visible wall. Finer sampling alone does little
+for streaking in the rock material or missing surveyed detail.
+
 ## 14 · Does rasterization keep the seams closed?
 
 One depth-only draw uses [reversed floating-point depth](https://docs.vulkan.org/guide/latest/depth.html).

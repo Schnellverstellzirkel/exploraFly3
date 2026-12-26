@@ -14,6 +14,22 @@ constexpr double smallestSpan = gridStep * patchSide;
 constexpr double morphStart = .75;
 constexpr double minDensity = 96;
 constexpr int maxPatches = 32768;
+constexpr double maxViewDensity = 2048;
+
+// A dyadic interval of length s survives until its distance reaches s*density.
+// Project it through this lens, including zoom, at this render target's pitch.
+inline double viewDensity(const Camera &camera, unsigned height, double floor) {
+    double focal = .5 * height / std::tan(.5 * camera.verticalFov);
+    // The projected edge at the split is four pixels. At the near end of
+    // the same band it is twice that, before projection onto a slope.
+    return std::max(floor, std::min(maxViewDensity, focal * .25));
+}
+
+struct MeshLimits {
+    float density, clearanceSquared;
+};
+
+static_assert(sizeof(MeshLimits) == 2 * sizeof(float));
 
 struct Patch {
     float x, y, step, range; // atlas sample coordinates and morph end radius (m)
@@ -49,6 +65,7 @@ struct Tiles {
     double clearance2(const Terrain &field, Point eye) const;
     // Projection and selection use a shared clearance lower bound.
     int select(const Terrain &field, const Camera &camera, double aspect, double density,
-               double clearance2, std::span<Patch> result, bool cull = true) const;
+               double clearance2, std::span<Patch> result, bool cull = true,
+               MeshLimits *selected = nullptr) const;
 };
 } // namespace fly

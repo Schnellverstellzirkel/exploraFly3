@@ -90,6 +90,27 @@ int main() try {
         }
         require(std::abs(trueClosest - lower) < 1e-4, "Invalid clearance lower bound");
     }
+    // The limit applies to a whole frustum. Exhausting a short test buffer
+    // must produce exactly the same cover as selecting the coarser view directly.
+    Camera zoom{{-6975., -5372., 1597.}, orientation(rad(-2.), rad(-33.))};
+    const double lower = tiles.clearance2(field, zoom.eye);
+    double wide = viewDensity(zoom, 1080, 168.);
+    zoom.verticalFov = rad(8.);
+    double close = viewDensity(zoom, 1080, 168.);
+    require(close > 6. * wide, "Focal length does not control terrain spacing");
+    MeshLimits limits;
+    int zoomCount = tiles.select(field, zoom, 16. / 9, close, lower, result, true, &limits);
+    require(zoomCount > 2, "No terrain in zoom test");
+    std::vector<Patch> shortBuffer(zoomCount / 2);
+    int m = tiles.select(field, zoom, 16. / 9, close, lower, shortBuffer, true, &limits);
+    require(m > 0 && limits.density < close && limits.density >= minDensity, "No density fallback");
+    require(tiles.select(field, zoom, 16. / 9, limits.density, lower, result) == m,
+            "Truncated fallback");
+    for (int i = 0; i < m; ++i) {
+        auto a = result[i], b = shortBuffer[i];
+        require(a.x == b.x && a.y == b.y && a.step == b.step && a.range == b.range,
+                "Inconsistent patch collapse");
+    }
     start = Clock::now();
     constexpr int frames = 1600;
     int total = 0, maxCount = 0;

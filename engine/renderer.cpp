@@ -275,20 +275,23 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         crestZ.transition(cmd, sampled);
     }
     measure(timer, "waves");
-    relief.draw(cmd, frame, field, mirrorZ, reflected, std::max(minDensity, .70 * state.density),
-                true, plane.level);
+    relief.draw(
+        cmd, frame, field, mirrorZ, reflected,
+        viewDensity(reflected, mirrorZ.extent.height, std::max(minDensity, .70 * state.density)),
+        true, plane.level);
     mirrorZ.transition(cmd, sampled);
     mirror.transition(cmd, storeOnly);
     reflection.bind(cmd, frame);
     run(cmd, mirror.extent);
     mirror.transition(cmd, sampled);
     measure(timer, "mirror");
-    float meshLimits[2]{float(state.density), 0.f};
-    int n = relief.draw(cmd, frame, field, depth, camera, state.density, false, 0., &meshLimits[1]);
+    MeshLimits mesh{};
+    int n = relief.draw(cmd, frame, field, depth, camera,
+                        viewDensity(camera, size.height, state.density), false, 0., &mesh);
     measure(timer, "depth");
     depth.transition(cmd, sampled);
     bool stones = !state.surfaceMask &&
-                  shore.prepare(cmd, frame, field, relief.tiles, camera, size, state.density);
+                  shore.prepare(cmd, frame, field, relief.tiles, camera, size, mesh.density);
     if (stones) {
         measure(timer, "scree");
     }
@@ -296,9 +299,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (nearGrass) {
         measure(timer, "roots");
     }
-    erosionCache.update(cmd, data.grid, meshLimits[1]);
+    erosionCache.update(cmd, data.grid, mesh.clearanceSquared);
     hdr.transition(cmd, storeOnly);
-    shade.bind(cmd, frame, meshLimits);
+    shade.bind(cmd, frame, &mesh);
     run(cmd, size);
     measure(timer, "land");
     if (stones) {
@@ -310,7 +313,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "blades");
     }
     if (!state.surfaceMask &&
-        villages.draw(cmd, frame, camera, hdr, depth, meshLimits[0], meshLimits[1])) {
+        villages.draw(cmd, frame, camera, hdr, depth, mesh.density, mesh.clearanceSquared)) {
         measure(timer, "villages");
     }
     if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth, contactLakes)) {
@@ -327,7 +330,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
                 {1.f / rect.width, 1.f / rect.height, 2.f * lens.up.w / rect.height, 0}};
             // Select ground by reflected angular sample density, independently of
             // the main field of view. The source survey bounds useful refinement.
-            double detail = std::clamp(.24 / rearData.image.z, minDensity, 320.);
+            double detail = viewDensity(rear.camera, rect.height, minDensity);
             relief.draw(cmd, frame, field, aircraft.rearDepth, rear.camera, detail, false, 0.,
                         nullptr, rect);
             aircraft.rearDepth.transition(cmd, sampled);
@@ -345,7 +348,8 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     const bool capture = temporal && state.sensor.glasses;
     if (!capture) {
-        prepareDisplay(cmd, frame, temporal ? optics.target() : display, temporal ? 3 : 2, final, timer);
+        prepareDisplay(cmd, frame, temporal ? optics.target() : display, temporal ? 3 : 2, final,
+                       timer);
     }
     if (temporal) {
         const auto index = optics.write;

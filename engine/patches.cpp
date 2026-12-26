@@ -66,6 +66,7 @@ struct Selector {
     std::span<Patch> result;
     bool cull;
     int count{};
+    bool full{};
 
     bool visible(V3 p, double x, double y, double span, Range h) const {
         if (h.hi <= 2048) {
@@ -99,13 +100,14 @@ struct Selector {
         double end = step * gridStep * density;
         if (level > 0 && std::max(clearance, horizontal2(p, i, j, span)) < sq(end * .5)) {
             int first = (p.x > (i + .5) * span) | (int(p.y > (j + .5) * span) << 1);
-            for (int k = 0; k < 4; k++) {
+            for (int k = 0; k < 4 && !full; k++) {
                 int q = k ^ first;
                 visit(tree, p, level - 1, 2 * i + (q & 1), 2 * j + (q >> 1));
             }
         } else {
             if (size_t(count) >= result.size()) {
-                throw std::runtime_error("Terrain patch buffer full");
+                full = true;
+                return;
             }
             result[count++] = {float(tree.x + i * cells), float(tree.y + j * cells), float(step),
                                float(end)};
@@ -166,11 +168,12 @@ double Tiles::clearance2(const Terrain &field, Point eye) const {
 }
 
 int Tiles::select(const Terrain &field, const Camera &camera, double aspect, double density,
-                  double distance2, std::span<Patch> result, bool cull) const {
-    if (!(density >= minDensity && density <= 320)) {
+                  double distance2, std::span<Patch> result, bool cull,
+                  MeshLimits *selected) const {
+    if (!(density >= minDensity && density <= (cull ? maxViewDensity : 320.))) {
         throw std::runtime_error("Terrain density outside supported range");
     }
-    Selector s{{}, density, distance2, result, cull};
+    Selector s{{}, float(density), distance2, result, cull};
     auto axes = camera.axes;
     double y = std::tan(camera.verticalFov * .5);
     // A subpixel sample at the screen boundary must survive frustum culling.
@@ -181,10 +184,29 @@ int Tiles::select(const Terrain &field, const Camera &camera, double aspect, dou
     s.planes[2].set(axes.forward * x - axes.right);
     s.planes[3].set(axes.forward * y + axes.up);
     s.planes[4].set(axes.forward * y - axes.up);
-    for (auto &t : trees) {
-        auto p = camera.eye - field.origin - V3{t.x * gridStep, t.y * gridStep, 0};
-        s.visit(t, p, rootLevel, 0, 0);
+    // A very long grazing view can intersect more patches than fit. Keep
+    // the radial morph shared by all tiles, including edge reconstruction.
+    // Retry the whole view at a coarser pitch instead of truncating a draw.
+    for (;;) {
+        for (auto &t : trees) {
+            auto p = camera.eye - field.origin - V3{t.x * gridStep, t.y * gridStep, 0};
+            s.visit(t, p, rootLevel, 0, 0);
+            if (s.full) {
+                break;
+            }
+        }
+        if (!s.full) {
+            if (selected) {
+                *selected = {float(s.density), float(distance2)};
+            }
+            return s.count;
+        }
+        if (!selected || s.density <= minDensity) {
+            throw std::runtime_error("Terrain patch buffer full");
+        }
+        s.density = float(std::max(minDensity, .625 * s.density));
+        s.full = false;
+        s.count = 0;
     }
-    return s.count;
 }
 } // namespace fly

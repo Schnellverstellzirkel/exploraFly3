@@ -46,7 +46,7 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
 
 int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
                  const Camera &camera, double density, bool reflection, double level,
-                 float *clearanceSquared, VkExtent2D rear) {
+                 MeshLimits *selected, VkExtent2D rear) {
     auto extent = rear.width ? rear : depth.extent;
     double aspect = double(extent.width) / extent.height;
     double clearance = reflection ? (camera.eye.z - level) * (camera.eye.z - level)
@@ -54,13 +54,12 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     // Separate mapped ranges for all three frusta until this slot's fence signals.
     int offset = (rear.width ? 2 : int(reflection)) * maxPatches;
     auto data = static_cast<Patch *>(instances.ptr) + frame * 3 * maxPatches + offset;
-    int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches});
+    MeshLimits limits;
+    int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches}, true,
+                             selected ? selected : &limits);
     Params params{camera.lens(aspect),
                   relativeGrid(field, camera.eye),
                   {float(clearance), float(level), hasWater ? 1.f : 0.f}};
-    if (clearanceSquared) {
-        *clearanceSquared = params.limits.x;
-    }
     beginDrawing(cmd, nullptr, &depth, true, extent);
     pipeline.bind(cmd, frame, &params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
