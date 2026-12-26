@@ -163,21 +163,32 @@ pose at every sample. The actual eye-to-pivot distance is preserved.
 The separate 0.45° electronic correction leaves lens position unchanged.
 ## F4 in flight
 
-An optional pose is composed after the pilot rig, about the neck pivot.
-The seat displacement is expressed in body space. The view leans into the
-filtered turn and the vertical support changes with load. The low-frequency
-scan uses successive smooth, aperiodic targets. Smaller movements respond
-to boost and clearance. The final angular term follows the propeller shaft.
-External mounts use only a reduced angular response. Magnification reduces
-the residual in every view. Time is simulation time and the pose has no
-per-frame mutable state. A seek or a pause cannot accumulate offset.
+See [pilot glances](GLANCES.md) for measurements and the flight replay.
+The mouse and stick aim a target. [HeadMotion](../../engine/head.hpp)
+runs at 240 Hz and takes a fractional prediction on a copy. For angular
+error *e* and velocity *v*, reach in degrees is the length of the vector
+(*e*, 0.18 s × *v*). Pan and tilt share the angular frequency
+3 + 1/(0.012 + 0.007 × reach) in rad/s for a critically damped step.
+The momentum term keeps bandwidth continuous in a reversal. At 41°, 73°
+and 96° the measured 10–90% times for instantaneous targets are 0.412,
+0.538 and 0.600 s. A quarter degree adjustment takes 54 ms.
+
+The shoulder follows with a separate time constant. Compute specific force
+at the seat from the linear change in velocity, gravity, tangential and
+centripetal acceleration. Limit the response independently per axis to
+accommodate the fictional drive. Gaze speed couples to head roll and pitch,
+and projecting earth-up on the current horizontal right axis provides a
+partial counter-bank. A panel check moves the lens forward. The physical
+lens follows this displacement before the residual shaft vibration.
+Magnification reduces off-target motion. The exterior views use the
+angular pursuit and reduced shake without the pilot's seat dynamics.
 
 For a stationary pilot test at the reference focal length, take the same
 hardware landmark as `glasses_flight.cpp` 60 cm ahead. Use a level aircraft
 at 180 m clearance, unit load, power 0.75, 965 rpm and 90 seconds at 30 Hz.
-The same 1 Hz high-pass as above gives 2.45 × 2.20 px RMS for the landmark
-and 0.45 px vertical RMS at infinity. At 2 Hz the corresponding values are
-1.02 × 1.09 px and 0.34 px. The simulated peak lens displacement was 15.6 mm.
+The same 1 Hz high-pass as above gives 3.70 × 2.76 px RMS for the landmark
+and 0.50 px vertical RMS at infinity. At 2 Hz the corresponding values are
+1.54 × 1.36 px and 0.38 px. The simulated peak lens displacement was 12.9 mm.
 This test isolates the effect added by F4. The source aircraft was moving
 and the distance to its fasteners is unknown. The game uses a wider default
 field, so the movements occupy fewer pixels at the same display width.

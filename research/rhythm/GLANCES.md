@@ -82,3 +82,28 @@ reviews the task dependence of voluntary turns.
 discusses separate gaze and head trajectories. A glasses camera rides
 on the latter. The timing ranges here constrain large looks, with faster
 response reserved for small player corrections.
+
+## Repeatable in-game flight
+
+[pilot.cpp](pilot.cpp) applies integer relative mouse counts, recenter
+events and stick inputs to the normal flight code. It writes the actual
+flight to a replay and reports lens position in aircraft axes. A second
+file uses the same inputs with the clean camera. The driven trajectory
+contains no captured camera poses from the references.
+
+```sh
+make -f Makefile -f research/trace/lab.mk build/pilot-glances build/fly
+build/pilot-glances /tmp/glasses.eft
+build/pilot-glances /tmp/clean.eft clean
+for mode in glasses clean
+do
+    build/fly --single --route 1 --replay /tmp/$mode.eft --size 1600x900 \
+        --fps 30 --seconds 14 --film /tmp/$mode.mp4
+done
+```
+
+Compare the port wing check at 1–2 s, instrument glance near 3.5 s,
+sustained bank from 5 to 8 s and reversals at 10–12 s. The same angles
+occupy fewer pixels in the game at its default 124° horizontal field
+than in the cropped glasses video. [GLASSES.md](GLASSES.md) details
+the projection, motion and steady-flight comparison.

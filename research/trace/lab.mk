@@ -13,3 +13,6 @@ $(TRACE_JOURNEY): $(BUILD)/research/trace/%.o: engine/%.cpp
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -ffunction-sections -fdata-sections -MMD -MP -c $< -o $@
 $(BUILD)/trace-journey: $(BUILD)/tests/trace-journey.o $(TRACE_JOURNEY) $(TRACE_FLIGHT) $(WIND) $(GROUND) $(CONTACT) $(PLANE)
 	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ -lzstd -o $@
+$(BUILD)/pilot-glances: $(BUILD)/research/rhythm/pilot.o $(TRACE_JOURNEY) $(TRACE_FLIGHT) $(WIND) $(GROUND) $(CONTACT) $(PLANE)
+	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ -lzstd -o $@
+-include $(BUILD)/research/rhythm/pilot.d
