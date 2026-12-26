@@ -45,8 +45,36 @@ struct Villages {
         float maxPixelMetres{};
     };
 
+    struct Prop {
+        Point anchor;
+        uint32_t axis{};
+        uint16_t mesh{};
+        float slope{}, maxDist2{};
+    };
+
+    struct PropCluster {
+        Point centre;
+        float radius{};
+        float maxDist2{};
+        uint32_t first{}, count{};
+    };
+
+    struct RoofCluster {
+        Point centre;
+        float radius{};
+        uint32_t first{}, count{};
+    };
+
+    static constexpr unsigned propMeshes = 6;
+    std::array<Range, propMeshes> propRanges{};
+    std::array<int32_t, propMeshes> propVertexOffsets{};
+    std::array<Batch, propMeshes> propBatches{};
+
     std::vector<Extension> extensions;
     std::vector<Building> roofs;
+    std::vector<RoofCluster> roofClusters;
+    std::vector<Prop> props;
+    std::vector<PropCluster> propClusters;
     std::vector<village::TreadCurve> stairs;
     VkDeviceSize indexOffset{}, stride{};
     Buffer geometry, instances, cover;

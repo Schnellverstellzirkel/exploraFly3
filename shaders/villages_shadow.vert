@@ -38,6 +38,10 @@ void main(){
     float upper=m.z+rise.x+max(m.w,rise.y);
     float along=max(.001,1.+dot(grade,slope));
     float pixel=pixelScale.z*max(0.,dot(lens.forward.xyz,base));
+    if(pixel>5.0){
+        gl_Position=vec4(0.,0.,0.,-1.);
+        return;
+    }
     float margin=.22+min(3.,pixel);
     float extent=max(.001,length(slope));
     float pad=margin,shiftLength=0.;

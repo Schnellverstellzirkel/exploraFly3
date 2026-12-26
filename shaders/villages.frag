@@ -40,7 +40,24 @@ float mottling(vec2 tile){
     return mix(mix(random01(t),random01(t+vec2(1.,0.)),f.x),
                mix(random01(t+vec2(0.,1.)),random01(t+1.),f.x),f.y)-.5;
 }
-vec3 wallPigment(uint use,uint variant){
+vec3 wallPigment(uint use,uint style,uint variant){
+    if(style==STYLE_SKYE){
+        uint v=variant&15u;
+        if(use==HOME||use==CABIN){
+            // Hebridean lime-washed whitehouses and warm harled stone cottages.
+            return v<10u?vec3(.59,.58,.54):v<14u?vec3(.50,.485,.44):vec3(.34,.325,.295);
+        }
+        // Raw Highland basaltic dry-stone byres and sheds.
+        return v<6u?vec3(.195,.190,.175):v<12u?vec3(.155,.152,.144):vec3(.235,.218,.192);
+    }
+    if(style==STYLE_ICELAND){
+        uint v=variant&15u;
+        if(use==HOME||use==CABIN){
+            // Bright painted corrugated-iron clad Icelandic farmhouses.
+            return v<9u?vec3(.58,.585,.565):v<13u?vec3(.45,.475,.485):vec3(.53,.49,.41);
+        }
+        return v<8u?vec3(.34,.355,.365):vec3(.225,.068,.045);
+    }
     vec3 red=vec3(.198,.036,.025)*(.85+.046*float((variant>>3)&7u));
     vec3 tar=vec3(.076,.043,.027);
     if(use==HOME){
@@ -78,14 +95,24 @@ float stackVisibility(vec3 p,vec3 sunLocal,vec4 m,float width){
     return smoothstep(-width,width,d);
 }
 
-Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 beam,inout vec3 n,out vec2 ripple) {
-    // Corrugated sheet roofs on service buildings. Half-lapped slate or clay courses
-    // on dwellings. Variance falls off independently in the two surface directions.
-    bool sheet=use==BARN || use==BOAT || use==STORE;
-    bool clay=!sheet && use==HOME && ((variant>>3u)&7u)==3u;
-    vec3 paint=sheet?vec3(.19,.198,.205):clay?vec3(.29,.084,.042):vec3(.091,.103,.119);
+Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 beam,inout vec3 n,out vec2 ripple) {
+    // Corrugated sheet roofs on service buildings and Icelandic farmsteads.
+    // Half-lapped slate or clay courses on Norwegian and Scottish dwellings.
+    bool sheet=style==STYLE_ICELAND || use==BARN || use==BOAT || use==STORE;
+    bool clay=!sheet && style==STYLE_NORWAY && use==HOME && ((variant>>3u)&7u)==3u;
+    vec3 paint;
+    if(style==STYLE_ICELAND){
+        uint c=(variant>>3u)&7u;
+        // Iconic painted Icelandic corrugated iron: red, moss green, Nordic blue, charcoal.
+        paint=c<3u?vec3(.30,.052,.036):c<5u?vec3(.058,.150,.082):c<7u?vec3(.058,.112,.175):vec3(.105,.112,.118);
+    }else if(style==STYLE_SKYE){
+        paint=sheet?((variant&3u)==0u?vec3(.21,.105,.068):vec3(.165,.170,.174)):vec3(.072,.080,.095);
+    }else{
+        paint=sheet?vec3(.19,.198,.205):clay?vec3(.29,.084,.042):vec3(.091,.103,.119);
+    }
     float v=.65+.047*float((variant>>4)&15u);
-    if(sheet && (variant&3u)==1u)v*=.48;
+    if(sheet && style==STYLE_NORWAY && (variant&3u)==1u)v*=.48;
+    if(style==STYLE_ICELAND)v=.82+.028*float((variant>>4)&15u);
     Material mat=Material(paint*v,sheet?.42:.625,1.,1.,0.);
     float d=max(pixel.x,pixel.y);
     float roll=sheet?.23:clay?.26:.045;
@@ -131,7 +158,7 @@ Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 beam,inout vec
     return mat;
 }
 
-Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,vec3 beam,inout vec3 n) {
+Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 viewLocal,vec3 beam,inout vec3 n) {
     bool end=abs(n.x)>.5;
     bool home=use==HOME || use==CABIN;
     bool barn=!home;
@@ -143,23 +170,44 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
     float canopy=.29*max(beam.z,0.)/max(facing,.035);
     float light=facing<=0.?0.:
         smoothstep(canopy-.03-max(pixel.z,.018),canopy+.03+max(pixel.z,.018),upper);
-    vec3 tint=wallPigment(use,variant);
+    vec3 tint=wallPigment(use,style,variant);
     float ao=.55+.45*smoothstep(-.15,.85,upper);
     ao*=mix(.67,1.,smoothstep(-.25,.84,p.z));
-    Material mat=Material(tint,.61,ao,light,0.);
-    bool vertical=use==BARN || use==BOAT || use==STORE;
-    float board=vertical?x:p.z;
-    float pitch=vertical?.16:.148;
-    float band=(vertical?w:pixel.z)/pitch;
-    if(band<1.6){
-        float t=board/pitch;
-        float line=lineRepeat(t,.082,band);
-        float shade=random01(vec2(floor(t),0.));
-        float fine=1.-smoothstep(.19,1.35,band);
-        mat.albedo*=(1.-.33*line)*mix(1.,.89+.19*shade,fine);
-        vec3 slope=vertical?abs(n.yxz):vec3(0.,0.,1.);
-        n=normalize(n+slope*((vertical?.147*sin(6.283185*t):.032-.18*line)*fine));
-    }else mat.albedo*=.962;
+    float baseRough=style==STYLE_SKYE?(home?.78:.86):style==STYLE_ICELAND?.48:.61;
+    Material mat=Material(tint,baseRough,ao,light,0.);
+    vec3 face=end?vec3(sign(n.x),0.,0.):vec3(0.,sign(n.y),0.);
+    if(style==STYLE_SKYE){
+        if(!home){
+            // Coursed Highland dry-stone byre masonry across the full facade.
+            vec2 uv=vec2(x/.54,p.z/.23);
+            uv.x+=.5*mod(floor(uv.y),2.);
+            float detail=1.-smoothstep(.08,.44,max(w,pixel.z));
+            float stoneVar=(random01(uv)-.5)*detail;
+            float joint=max(lineRepeat(uv.x,.045,w/.54),lineRepeat(uv.y,.08,pixel.z/.23));
+            mat.albedo*=1.+.42*stoneVar-.32*joint;
+            n=normalize(n+vec3(0.,0.,(.11*sin(6.283185*uv.y))*detail));
+        }else if(max(w,pixel.z)<.89){
+            // Lime-harled whitehouse plaster with gentle rendered stone grain.
+            float harl=mottling(vec2(x*1.6,p.z*1.6));
+            float fine=1.-smoothstep(.12,.89,max(w,pixel.z));
+            mat.albedo*=1.+.085*harl*fine;
+            mat.rough+=.05*harl*fine;
+        }
+    }else{
+        bool vertical=style==STYLE_ICELAND || use==BARN || use==BOAT || use==STORE;
+        float board=vertical?x:p.z;
+        float pitch=style==STYLE_ICELAND?.095:(vertical?.16:.148);
+        float band=(vertical?w:pixel.z)/pitch;
+        if(band<1.6){
+            float t=board/pitch;
+            float line=lineRepeat(t,style==STYLE_ICELAND?.11:.082,band);
+            float shade=random01(vec2(floor(t),0.));
+            float fine=1.-smoothstep(.19,1.35,band);
+            mat.albedo*=(1.-(style==STYLE_ICELAND?.18:.33)*line)*mix(1.,.89+.19*shade,fine);
+            vec3 slope=vertical?abs(n.yxz):vec3(0.,0.,1.);
+            n=normalize(n+slope*((vertical?(style==STYLE_ICELAND?.18:.147)*sin(6.283185*t):.032-.18*line)*fine));
+        }else mat.albedo*=.962;
+    }
     if(max(w,pixel.z)<.89){
         // Runoff marks are tied to the boards and elongated down the wall.
         float rain=mottling(vec2(x*1.23,p.z*.26));
@@ -167,9 +215,9 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
         mat.albedo*=1.+.117*rain*width;
         mat.rough+=.047*rain*width;
     }
-    vec3 face=end?vec3(sign(n.x),0.,0.):vec3(0.,sign(n.y),0.);
+    vec3 cornerTrim=style==STYLE_SKYE?(home?vec3(.13,.135,.14):vec3(.17,.165,.155)):trim;
     float edge=rect(halfWidth-abs(x),.13,w);
-    mat.albedo=mix(mat.albedo,trim,.91*edge);
+    mat.albedo=mix(mat.albedo,cornerTrim,(style==STYLE_SKYE?.55:.91)*edge);
     float plinth=home?localPos.w+.085:.26;
     float stone=1.-smoothstep(plinth-.5*pixel.z-.006,plinth+.5*pixel.z+.006,p.z);
     if(stone>0.){
@@ -316,7 +364,7 @@ void main(){
     vec3 p=localPos.xyz;
     vec3 pixel=max(fwidth(localPos.xyz),vec3(.0002));
     vec4 m=villageMeasures(info.y);
-    uint use=info.z&255u,variant=(info.z>>8)&255u;
+    uint use=info.z&15u,style=(info.z>>4u)&7u,variant=(info.z>>8)&255u;
     uint face=(rule>>4)&15u,material=rule&15u;
     mat2 axes=villageAxes(info.x);
     vec3 n=faceNormal(face,m);
@@ -345,11 +393,11 @@ void main(){
                    .38*grain*(1.-smoothstep(.01,.038,w)));
             mat.rough+=.09*coarse;
         }
-    }else if(material<=GABLE)mat=facade(p,pixel,m,use,variant,viewLocal,beam,n);
-    else if(material==TILES)mat=roof(p,pixel,m,use,variant,beam,n,ripple);
+    }else if(material<=GABLE)mat=facade(p,pixel,m,use,style,variant,viewLocal,beam,n);
+    else if(material==TILES)mat=roof(p,pixel,m,use,style,variant,beam,n,ripple);
     else if(material==SOFFIT){mat.albedo=vec3(.201,.159,.112);mat.ao=.51;}
     else if(material==FASCIA || material==TIMBER){
-        mat.albedo=use==CABIN?vec3(.212,.153,.102):trim;
+        mat.albedo=style==STYLE_SKYE?vec3(.125,.130,.136):use==CABIN?vec3(.212,.153,.102):trim;
         if(material==FASCIA && face>=2u)mat.albedo*=.5;
         if(material==TIMBER){
             float along=abs(p.x)-1.14;

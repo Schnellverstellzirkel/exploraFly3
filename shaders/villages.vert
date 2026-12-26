@@ -15,9 +15,15 @@ void main(){
     rule=data.x;
     if((rule&15u)==STRUCTURE){
         vec3 p=vec3(unpackSnorm2x16(data.y)*64.,uintBitsToFloat(data.w));
-        info=uvec4(0x7fffu,data.z,0u,0u);
+        bool instanced=(house.info.z&255u)==PROP;
+        vec3 worldP=p;
+        if(instanced){
+            worldP.z+=p.x*house.origin.w;
+            worldP.xy=villageAxes(house.info.x)*worldP.xy;
+        }
+        info=uvec4(instanced?house.info.x:0x7fffu,data.z,instanced?PROP:0u,0u);
         localPos=vec4(p,unpackUnorm4x8(data.z).w);
-        relative=house.origin.xyz+p;
+        relative=house.origin.xyz+worldP;
         gl_ClipDistance[0]=grid.eye.z+relative.z;
         relative.z-=dropAt(relative.xy);
         gl_Position=project(lens,relative);
@@ -25,7 +31,7 @@ void main(){
     }
     vec4 m=villageMeasures(info.y);
     uint part=(rule>>8)&15u;
-    uint use=info.z&255u;
+    uint use=info.z&15u;
     vec4 seat=villageFooting(house.origin.w);
     uint treads=1u+(floatBitsToUint(house.origin.w)>>29);
     float crossSlope=0.;

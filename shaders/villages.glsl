@@ -2,6 +2,8 @@
 
 layout(push_constant) uniform VillageFrame { vec4 pixelScale; };
 const uint HOME=0u,BARN=1u,CABIN=2u,STORE=3u,BOAT=4u;
+const uint STYLE_NORWAY=0u,STYLE_SKYE=1u,STYLE_ICELAND=2u;
+const uint PROP=254u,DECK=255u;
 const uint SIDE=0u,GABLE=1u,TILES=2u,SOFFIT=3u,FASCIA=4u,BRICK=5u,
            CAP=6u,GUTTER=7u,TIMBER=8u,FOOTING=9u,STRUCTURE=10u,BOARDS=11u;
 vec4 villageMeasures(uint q){

@@ -195,9 +195,46 @@ int main(int argc, char **) try {
     town.place(field);
     require(town.roofs.empty(), "Leaked buildings into independent survey");
     field.surveyPath.clear();
-    field.regions.set(0, 0, Region::skye);
+    field.regions.set(0, 0, Region::dunes);
     town.place(field);
-    require(town.roofs.empty(), "Leaked buildings into other region");
+    require(town.roofs.empty(), "Leaked buildings into wild desert region");
+    // Verify fjord (Geiranger) generates procedural civilization with valid footing & envelopes.
+    {
+        Terrain fjordField;
+        fjordField.loadFjord();
+        Villages fjordTown;
+        ready(fjordField, fjordTown);
+        require(fjordTown.roofs.size() >= 400, "Expected rich procedural fjord civilization");
+        envelopes(fjordField, fjordTown);
+        if (argc > 1) {
+            for (const auto &r : fjordTown.roofs) {
+                if ((r.finish & 15u) == 4u) {
+                    printf("fjord boat example: %.1f %.1f %.1f\n", r.anchor.x, r.anchor.y,
+                           r.anchor.z);
+                    break;
+                }
+            }
+        }
+    }
+    // Verify Skye and Tundra generate region-styled settlements (style 1 and 2).
+    for (auto [path, expectedStyle] :
+         {std::pair{"assets/skye.efh", 1u}, std::pair{"assets/tundra.efh", 2u}}) {
+        Terrain regField;
+        const char *p = path;
+        regField.load({&p, 1}, 1);
+        Villages regTown;
+        ready(regField, regTown);
+        require(regTown.roofs.size() >= 40, "Expected regional settlements");
+        envelopes(regField, regTown);
+        for (const auto &r : regTown.roofs) {
+            require(((r.finish >> 4) & 7u) == expectedStyle, "Regional style tag mismatch");
+        }
+        if (argc > 1 && !regTown.roofs.empty()) {
+            const auto &r = regTown.roofs[regTown.roofs.size() / 2];
+            printf("%s example: %.1f %.1f %.1f (count=%zu)\n", path, r.anchor.x, r.anchor.y,
+                   r.anchor.z, regTown.roofs.size());
+        }
+    }
     puts("Village reprojection and placement passed");
 } catch (const std::exception &e) {
 

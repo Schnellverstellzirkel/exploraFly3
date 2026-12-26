@@ -56,7 +56,7 @@ void main(){
     float width=aa+sunRadius;
     float blocker=deck?deckGap(p,m,slope):houseGap(p,m,slope);
     float porchAO=0.;
-    if(!deck && hasLanding(info.z&255u,m)){
+    if(!deck && hasLanding(info.z&15u,m)){
         float trim=trimScale(dot(lens.forward.xyz,base)*pixelScale.z);
         if(trim>.02 && abs(p.x)<4.+abs(slope.x)*(3.-p.z)){
             vec3 q=p+vec3(0.,m.y-.33+.69*trim,.075-footing.x);
@@ -77,7 +77,7 @@ void main(){
             vec2 edge=max(abs(stair.xy)-vec2(.71,.71*trim),vec2(0.));
             float support=.46*(1.-smoothstep(.0,.37,length(edge)))*trim;
             porchAO=max(porchAO,support*(1.-smoothstep(.04,.31,stair.z)));
-            if(hasAwning(info.z&255u,m,footing.x)){
+            if(hasAwning(info.z&15u,m,footing.x)){
                 vec4 canopy=vec4(1.43,.73*trim,.18,0.);
                 blocker=min(blocker,deckGap(q-vec3(0.,0.,2.2),canopy,slope));
             }
