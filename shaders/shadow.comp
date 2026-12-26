@@ -53,9 +53,15 @@ void main(){
         vec2 p=swapped?vec2(b,a):vec2(a,b);
         bool valid=i<shape.x && uint(shifted(row,i))<uint(shape.y);
         float h=textureLod(heights,(p+.5)*invSize,0.).r*(65535./16.)-128.;
+        // Capture narrow ridge crests crossing between integer ray steps by
+        // evaluating the midpoint 0.5 step upwind along the same sheared ray.
+        bool validHalf=valid && i>0 && uint(shifted(row,i-1))<uint(shape.y);
+        vec2 pHalf=p-.5*(swapped?vec2(axis.z,axis.y):vec2(axis.y,axis.z));
+        float hHalf=validHalf?textureLod(heights,(pHalf+.5)*invSize,0.).r*(65535./16.)-128.:-4096.;
+        vec2 halfCast=validHalf?hHalf+rise-.5*slopes.xy:vec2(-4096.);
         // The sea is a receiver. Raising the submerged surface to sea
         // level as a caster would clip distant mountain penumbrae.
-        vec2 best=valid?h+rise:vec2(-4096.);
+        vec2 best=valid?max(h+rise,halfCast):vec2(-4096.);
         prefix[0][lane]=best;
         barrier();
         // After three radix-4 steps each lane has the maximum of the
@@ -71,7 +77,7 @@ void main(){
         }
         // Two windows cover the exclusive prefix. The next block writes
         // bank 0 and synchronizes before bank 1 can be reused.
-        vec2 prev=carry;
+        vec2 prev=max(carry,halfCast);
         if(lane>0)prev=max(prev,prefix[1][lane-1]);
         if(lane>64)prev=max(prev,prefix[1][lane-65]);
         carry=max(carry,max(prefix[1][127],prefix[1][63]))-128.*slopes.xy;

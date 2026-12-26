@@ -13,32 +13,52 @@ shared vec3 beam[64];
 
 void main(){
     ivec2 at=ivec2(gl_GlobalInvocationID.xy);
-    vec2 origin=(vec2(at)+.5)/vec2(imageSize(result));
+    vec2 dims=vec2(imageSize(result));
+    vec2 invDims=1./dims;
+    vec2 origin=(vec2(at)+.5)*invDims;
     vec2 slope=cloudSlope(direction.xyz)*(cloudDepth/cloudPeriod);
     int count=int(direction.w);
     float mu=max(direction.z,.06);
     float dt=1./float(count);
     float depth=cloudDepth*dt*cloudExtinction;
-    float T=1.,tau=0.;
-    vec2 m=vec2(0.);
-    float footprint=cloudPeriod/float(imageSize(result).x);
-    for(int i=0;i<count;i++){
-        float z=1.-(float(i)+.5)*dt;
-        vec3 p=vec3(origin+slope*z,z);
-        float density=cloudDensity(textureLod(body,p,0.).g);
-        if(density>0.)density=cloudDetail(p,density,footprint);
-        tau+=density*depth;
-        float next=exp(-tau/mu);
-        m+=(T-next)*vec2(z,z*z);
-        T=next;
+    float footprint=cloudPeriod*invDims.x;
+
+    // 4x Rotated-Grid Supersampling (RGSS) across the 42.67 m texel footprint
+    // eliminates Nyquist foldover from sub-texel eddies and 1-texel Beer-Lambert
+    // stair-stepping along diagonal cloud boundaries at zero per-frame flight cost.
+    const vec2 rgss[4]=vec2[4](
+        vec2(-.15,-.36), vec2(.36,-.15),
+        vec2(-.36, .15), vec2(.15, .36)
+    );
+    float Tsum=0.,totalSum=0.,opacitySum=0.;
+    vec2 mSum=vec2(0.);
+    for(int s=0;s<4;++s){
+        vec2 rayOrigin=origin+rgss[s]*invDims;
+        float T=1.,tau=0.;
+        vec2 m=vec2(0.);
+        for(int i=0;i<count;i++){
+            float z=1.-(float(i)+.5)*dt;
+            vec3 p=vec3(rayOrigin+slope*z,z);
+            float density=cloudDensity(textureLod(body,p,0.).g);
+            if(density>0.)density=cloudDetail(p,density,footprint);
+            tau+=density*depth;
+            float next=exp(-tau/mu);
+            m+=(T-next)*vec2(z,z*z);
+            T=next;
+        }
+        Tsum+=T;
+        opacitySum+=1.-T;
+        mSum+=m;
+        totalSum+=clamp(cloudFlux(slabs,tau,mu).x,T,1.);
     }
+    float T=.25*Tsum;
+    float opacity=.25*opacitySum;
+    float total=.25*totalSum;
     // Approximate the visibility curve within the cloud by fitting a
     // smoothstep to the height moments of light removed by each slice.
-    float opacity=1.-T;
-    m/=max(.0001,opacity);
+    vec2 m=(.25*mSum)/max(.0001,opacity);
     float halfWidth=sqrt(5.*max(.0001,m.y-m.x*m.x+dt*dt/12.));
     vec2 bounds=clamp(m.x+vec2(-halfWidth,halfWidth),0.,1.);
-    float total=clamp(cloudFlux(slabs,tau,mu).x,T,1.);
     imageStore(result,at,vec4(T,opacity*bounds,1.-total));
 
     // Each column partitions sunlight into three nonnegative fractions.

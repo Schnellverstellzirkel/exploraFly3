@@ -110,7 +110,8 @@ vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,vec3 skyFallba
 vec3 water(vec3 p,vec3 ray,float footprint,float level){
     vec2 cell=gridPoint(grid,p.xy);
     // Evaluate terrain occlusion before wave intermediates are live.
-    float sunlight=airLight(occlusion,cell,level);
+    float axial=max(.1,dot(lens.forward.xyz,ray));
+    float sunlight=waterLight(occlusion,cell,level,ray,footprint*axial*sqrt(axial));
     float mpp=footprint*inversesqrt(max(.18,-ray.z));
     WaterSite site=basinAt(cell);
     Ripples ripple=ripples(p.xy,mpp,waveGain(cell,site,true));
