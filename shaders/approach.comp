@@ -35,22 +35,361 @@ vec3 groundNormal(vec2 p,float z){
 vec3 skyLight(vec3 ray){
     vec3 dir=normalize(ray);
     float elev=max(0.,dir.z);
-    vec3 zenith=vec3(.112,.418,.748);
-    vec3 horizon=vec3(.328,.692,.852);
-    vec3 sky=mix(zenith,horizon,exp2(-elev*11.));
+    vec3 zenith=vec3(.062,.315,.675);
+    vec3 horizon=vec3(.258,.585,.768);
+    vec3 sky=mix(zenith,horizon,exp2(-elev*10.5));
     float mu=max(0.,dot(dir,sunlight.xyz));
-    return sky+vec3(.24,.28,.26)*pow(mu,10.)*exp2(-elev*6.);
+    return sky+vec3(.26,.34,.36)*pow(mu,10.)*exp2(-elev*4.8);
 }
 
 vec3 aerialPerspective(vec3 color,vec3 ray,float z){
     vec3 dir=normalize(ray);
     float mu=max(0.,dot(dir,sunlight.xyz));
     // Cool Texas Hill Country haze slightly warmer and brighter toward the sun.
-    vec3 haze=mix(vec3(.215,.365,.495),vec3(.415,.625,.768),pow(mu,4.)*.55+.15);
+    vec3 haze=mix(vec3(.188,.322,.448),vec3(.395,.608,.752),pow(mu,4.)*.58+.14);
     float trans=exp2(-z*.000095);
-    float nearMist=exp2(-z*.00095);
-    vec3 blended=mix(haze*.82,color,mix(.52,1.,nearMist));
+    float nearMist=exp2(-z*.00092);
+    vec3 blended=mix(haze*.84,color,mix(.56,1.,nearMist));
     return mix(haze,blended,trans);
+}
+
+// Fast trig-free 2D hashes for non-periodic procedural micro-surfaces.
+float hash21(vec2 p){
+    vec3 q=fract(vec3(p.xyx)*.1031);
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+
+vec2 hash22(vec2 p){
+    vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.xx+q.yz)*q.zy);
+}
+
+// Smooth value noise returning value in [0,1] (centered helpers subtract 0.5).
+float vnoise(vec2 p){
+    vec2 i=floor(p);
+    vec2 f=fract(p);
+    vec2 u=f*f*(3.-2.*f);
+    float a=hash21(i);
+    float b=hash21(i+vec2(1.,0.));
+    float c=hash21(i+vec2(0.,1.));
+    float d=hash21(i+vec2(1.,1.));
+    return mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
+}
+
+// Value noise with analytic gradient for micro-slope normal perturbation.
+vec3 vnoiseGrad(vec2 p){
+    vec2 i=floor(p);
+    vec2 f=fract(p);
+    vec2 u=f*f*(3.-2.*f);
+    vec2 du=6.*f*(1.-f);
+    float a=hash21(i);
+    float b=hash21(i+vec2(1.,0.));
+    float c=hash21(i+vec2(0.,1.));
+    float d=hash21(i+vec2(1.,1.));
+    float k0=a,k1=b-a,k2=c-a,k3=a-b-c+d;
+    return vec3(k0+k1*u.x+k2*u.y+k3*u.x*u.y,
+                du.x*(k1+k3*u.y),
+                du.y*(k2+k3*u.x));
+}
+
+// Analytical variance attenuation for a noise layer given its projected cell footprint.
+float bandAtten(float footprintCells){
+    return inversesqrt(1.+2.8*footprintCells*footprintCells);
+}
+
+// Non-axis-aligned rotations eliminate visible lattice alignment / tiling grids.
+const mat2 rot37=mat2(.798636,.601815,-.601815,.798636);
+const mat2 rotN41=mat2(.754710,-.656059,.656059,.754710);
+const mat2 rot67=mat2(.390731,.920505,-.920505,.390731);
+
+// Analytically anti-aliased GGX microfacet specular (clamped for grazing stability).
+float ggxD(float ndh,float alpha){
+    float a2=alpha*alpha;
+    float d=ndh*ndh*(a2-1.)+1.;
+    return a2/(3.14159265*max(1e-5,d*d));
+}
+
+vec3 fresnelSchlickRough(float cosTheta,vec3 f0,float rough){
+    float f=pow(max(0.,1.-cosTheta),5.);
+    return f0+(max(vec3(1.-rough),f0)-f0)*f;
+}
+
+// Analytically footprint-filtered procedural worn asphalt with paver mats,
+// touchdown-zone rubber tracks, aggregate mineral chips, hairline crack-seal
+// seams, weathered paint scuffing, and grazing GGX + sky Fresnel sheen.
+vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape){
+    float footMin=min(span.x,span.y);
+    float footMax=max(span.x,span.y);
+    float footIso=sqrt(max(1e-6,footMin*footMax));
+
+    // 1. Longitudinal asphalt paver lanes (~3.048 m / 10 ft wide, 10 lanes across 30.48 m).
+    const float laneW=3.048;
+    float lanePos=(p.x+15.24)/laneW;
+    float laneIdx=floor(lanePos);
+    float laneFrac=lanePos-laneIdx;
+    float laneRand=hash21(vec2(laneIdx,17.3));
+    float laneAlong=vnoise(vec2(laneIdx*3.7,p.y*.018))-0.5;
+    float laneTone=(laneRand-.5)*.085+laneAlong*.055;
+
+    // Footprint-filtered dark tar longitudinal paver seam (~6 cm wide).
+    float seamX=(min(laneFrac,1.-laneFrac)*laneW);
+    float insideLane=step(0.5,laneIdx+0.5)*step(laneIdx,9.5);
+    float seamMask=(1.-smoothstep(0.,max(.025,span.x*.95),seamX-.032))*insideLane;
+    // Attenuate seam opacity smoothly when far below pixel Nyquist so no Moire forms.
+    float seamAtten=clamp(.16/max(.02,span.x),0.,1.);
+    seamMask*=seamAtten*smoothstep(.20,.72,vnoise(vec2(p.y*.09,laneIdx*11.1))+.25);
+
+    // Subtle transverse construction/repaving joints on a jittered ~32 m pitch.
+    float slabIdx=floor(p.y/32.);
+    float slabOff=(hash21(vec2(slabIdx,4.7))-.5)*8.;
+    float tJoint=abs(p.y-(slabIdx+.5)*32.-slabOff);
+    float tJointMask=band(tJoint,.045,span.y)*clamp(.08/max(.02,span.y),0.,1.)*.42;
+
+    // 2. Weathering / oxidation patches + multi-scale aggregate mineral chips.
+    float aCoarse=bandAtten(.16*footIso);
+    float wCoarse=aCoarse>0.03?(vnoise(rot37*p*.16)-.5)*aCoarse:0.;
+
+    float aMed=bandAtten(1.15*footIso);
+    float wMed=aMed>0.03?(vnoise(rotN41*p*1.15+13.7)-.5)*aMed:0.;
+
+    float aChip=bandAtten(6.8*footMin);
+    float chip=0.;
+    float chipHue=0.;
+    if(aChip>0.03){
+        vec2 cp=rot67*p*6.8+vec2(29.1,7.4);
+        chip=(vnoise(cp)-.5)*aChip;
+        // High-frequency crushed granite/limestone sparkle at rollout distance.
+        float aFine=bandAtten(19.*footMin);
+        if(aFine>0.04){
+            vec2 fp=rot37*p*19.+vec2(5.3,41.9);
+            float grit=vnoise(fp)-.5;
+            chip+=grit*.75*aFine;
+            chipHue=(hash21(floor(fp))-.5)*aFine;
+        }
+    }
+
+    // 3. Touchdown-zone rubber darkening & longitudinal rollout tire streaks.
+    float tdz=smoothstep(205.,295.,p.y)*(1.-.58*smoothstep(680.,1550.,p.y));
+    float gearMain=exp2(-pow((abs(p.x)-2.65)/1.75,2.));
+    float gearWide=exp2(-pow(p.x/5.2,2.));
+    float gearNose=exp2(-pow(p.x/0.95,2.))*.65;
+    float trackEnv=clamp(gearMain*.82+gearWide*.38+gearNose*.45,0.,1.)*(.28+.72*tdz);
+
+    // Anisotropic longitudinal skid streaks filtered across lateral pixel span.
+    float aStreak1=bandAtten(2.9*span.x);
+    float aStreak2=bandAtten(7.5*span.x);
+    float streak=0.;
+    if(aStreak1>0.03){
+        streak+=(vnoise(vec2(p.x*2.9,p.y*.065))-.42)*aStreak1;
+        if(aStreak2>0.03){
+            streak+=(vnoise(vec2(p.x*7.5+11.,p.y*.13))-.46)*.65*aStreak2;
+        }
+    }
+    float rubber=clamp(trackEnv*(.58+.72*streak),0.,1.);
+    // Extra subtle scattered rollout scuffs across wider centre band in 137/142.
+    float scuffBand=exp2(-pow(p.x/9.5,2.))*max(0.,vnoise(vec2(p.x*5.2+3.,p.y*.045))-.42)*aStreak1;
+    rubber=clamp(rubber+scuffBand*.58,0.,1.);
+
+    // 4. Subtle meandering hairline cracks / crack-seal tar seams (near field only).
+    float crack=0.;
+    if(span.x<.45){
+        vec2 wp=p*vec2(.42,.11);
+        float warp=(vnoise(wp*1.9)-.5)*1.4;
+        float r1=abs(vnoise(wp+vec2(warp,warp*.35))-.5);
+        float crackW=max(.016,footIso*.18);
+        float c1=(1.-smoothstep(0.,crackW,r1))*smoothstep(.45,.05,span.x);
+        float region=smoothstep(.48,.76,vnoise(rotN41*p*.09+31.));
+        crack=c1*region*.75;
+    }
+
+    // 5. Base weathered neutral charcoal-slate asphalt albedo + roughness.
+    // Dry Texas asphalt reads neutral dark slate-gray (not wet sky-blue).
+    vec3 baseCol=vec3(.096,.106,.116);
+    baseCol*=(1.+laneTone*1.65+wCoarse*.14+wMed*.09+chip*.30);
+    // Warm limestone vs cool quartz micro-chip tint.
+    baseCol+=vec3(.014,.011,.005)*chipHue;
+    // Slight lighter dusty shoulder weathering outside active wheel lanes.
+    float edgeWear=smoothstep(9.5,15.0,abs(p.x));
+    baseCol=mix(baseCol,baseCol*vec3(1.09,1.06,1.01)+vec3(.011,.009,.007),edgeWear*.48);
+    // Rubber buildup & dark tar seams / cracks.
+    baseCol*=(1.-rubber*.44);
+    float tar=clamp(seamMask*.95+tJointMask+crack,0.,1.);
+    baseCol=mix(baseCol,vec3(.028,.032,.036),tar*.80);
+
+    // Dry weathered asphalt roughness: aggregate ~0.68, polished rubber ~0.35, tar ~0.22.
+    float rough=clamp(.68-laneTone*.75+wCoarse*.07+wMed*.05-rubber*.28+chip*.08,0.30,0.84);
+    rough=mix(rough,.22,tar*.85);
+
+    // Very subtle micro-normal perturbation (keeps asphalt taut & flat, gives crisp sun sparkle).
+    vec3 mn=n;
+    if(aChip>0.06){
+        vec3 gc=vnoiseGrad(rot67*p*6.8+vec2(29.1,7.4));
+        vec2 gxy=gc.yz*.022*aChip;
+        mn=normalize(n+vec3(-gxy.x,-gxy.y,0.));
+    }
+
+    // 6. Weathered FAA runway paint (subtle tire scuffs crossing paint bars/centerline).
+    float paintWear=clamp(1.-rubber*.24-max(0.,wMed)*.06-tar*.20,0.62,1.);
+    float pMask=clamp(tape*paintWear,0.,1.);
+    vec3 paintCol=vec3(.64,.69,.71)*(.96+.04*wMed+.03*chip);
+    vec3 albedo=mix(baseCol,paintCol,pMask);
+    rough=mix(rough,.62,pMask*.78);
+
+    // 7. Physical diffuse + GGX grazing sun specular + subtle desaturated Fresnel sky sheen.
+    vec3 v=-dir;
+    vec3 l=sunlight.xyz;
+    vec3 h=normalize(v+l);
+    float ndl=max(0.,dot(mn,l));
+    float ndv=max(1e-3,dot(mn,v));
+    float ndh=max(0.,dot(mn,h));
+    float vdh=max(0.,dot(v,h));
+
+    // Diffuse illumination: balanced daylight sky hemisphere + low directional sun.
+    vec3 diff=albedo*(vec3(.50,.56,.62)+vec3(.62,.64,.62)*ndl);
+
+    // Specular: low-angle Schlick Fresnel over dry mineral asphalt (f0 ~ 0.028).
+    vec3 f0=mix(vec3(.028,.029,.031),vec3(.036,.037,.038),pMask);
+    float alpha=max(.14,rough*rough);
+    float D=ggxD(ndh,alpha);
+    float k=(alpha+.125);
+    float G=(ndv/(ndv*(1.-k)+k))*(ndl/(ndl*(1.-k)+k));
+    vec3 Fs=fresnelSchlickRough(vdh,f0,rough);
+    // Warm-neutral grazing sun sheen catches the left half of the runway naturally.
+    vec3 specSun=min(vec3(2.2),D*G*Fs/(4.*ndv+.03))*vec3(1.12,1.15,1.12)*ndl*.52;
+
+    // Subtle desaturated grazing sky reflection (avoids wet sky-blue concrete look).
+    vec3 reflDir=reflect(dir,mn);
+    vec3 Fv=fresnelSchlickRough(ndv,f0,rough);
+    vec3 skySample=skyLight(reflDir);
+    float skyLum=dot(skySample,vec3(.2126,.7152,.0722));
+    vec3 dryReflCol=mix(vec3(skyLum),skySample,.32);
+    vec3 skyRefl=dryReflCol*Fv*(1.-rough*.72)*.36;
+
+    return diff+specSun+skyRefl;
+}
+
+// Analytically anti-aliased dry Texas Hill Country pasture grass micro-relief
+// blended into the NAIP airfield ortho at low altitude (< 85 m AGL) to eliminate
+// grazing ortho blur without tiling grids or shimmer.
+void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
+                             float wAir,float runway,float canopy,inout vec3 base,inout vec3 n){
+    float wAlt=1.-smoothstep(38.,92.,agl);
+    float wDist=1.-smoothstep(130.,470.,dist);
+    float wMask=wAlt*wDist*(1.-runway)*(1.-smoothstep(.16,.46,canopy));
+    if(wMask<=0.004)return;
+
+    // Keep concrete aprons, taxiways and white markings crisp: gate by grass chroma.
+    float lum=dot(base,vec3(.2126,.7152,.0722));
+    float greenness=base.g-base.b;
+    float chromaGate=wAir>0.1
+        ?smoothstep(-.008,.045,greenness)*smoothstep(.02,.08,base.g)*(1.-smoothstep(.46,.68,lum))
+        :1.;
+    float w=wMask*chromaGate;
+    if(w<=0.004)return;
+
+    float footMin=min(span.x,span.y);
+    float footMax=max(span.x,span.y);
+    float footIso=sqrt(max(1e-6,footMin*footMax));
+
+    // 1. Coarse dry-pasture patchiness (warm ochre thatch vs sage-olive grass).
+    float aPatch=bandAtten(.15*footIso);
+    float patchN=aPatch>0.03?(vnoise(rot37*p*.15+vec2(4.1,19.7))-.5)*aPatch:0.;
+
+    // 2. Medium grass-tuft clumps with analytic gradient for micro-slope shading.
+    float aTuft=bandAtten(.95*footIso);
+    vec3 gTuft=vec3(.5,0.,0.);
+    float tuft=0.;
+    if(aTuft>0.03){
+        gTuft=vnoiseGrad(rotN41*p*.95+vec2(31.2,8.4));
+        tuft=(gTuft.x-.5)*aTuft;
+    }
+
+    // 3. Fine dry blade / calcareous dirt micro-grain (only close to the runway).
+    float aBlade=bandAtten(4.6*footMin);
+    float bladeG=0.;
+    if(aBlade>0.04){
+        bladeG=(vnoise(rot67*p*4.6+vec2(12.9,53.1))-.5)*aBlade;
+        float aUltra=bandAtten(13.5*footMin);
+        if(aUltra>0.05){
+            bladeG+=(vnoise(rot37*p*13.5+vec2(71.3,3.7))-.5)*.6*aUltra;
+        }
+    }
+
+    // 4. Subtle organic mowing swaths parallel to the runway shoulders (irregularly warped).
+    float shoulderEnv=smoothstep(15.2,22.,abs(p.x))*(1.-smoothstep(65.,145.,abs(p.x)))
+                      *smoothstep(-40.,80.,p.y)*(1.-smoothstep(1780.,1920.,p.y));
+    float mowWarp=(vnoise(vec2(p.x*.04,p.y*.018))-.5)*1.15;
+    float mowPhase=(p.x+mowWarp)*.54; // ~5.8 m swath half-period
+    float mowAtten=clamp(.95/max(.4,span.x),0.,1.);
+    float mow=sin(mowPhase*3.14159265)*shoulderEnv*mowAtten*.038;
+
+    // 5. Gentle non-periodic wind gust modulation across the pasture (zero diagonal stripes).
+    float windGust=(vnoise(rot37*p*.055+vec2(-time*.28,time*.11))-.5)*bandAtten(.055*footIso)*.055;
+
+    // Combine warm Texas olive/straw albedo modulation (mean-preserving so macro NAIP color holds).
+    vec3 warmThatch=vec3(1.12,1.04,.84);
+    vec3 coolOlive=vec3(.88,.97,.84);
+    vec3 patchTint=mix(coolOlive,warmThatch,clamp(.5+patchN*1.35+mow*2.4+windGust*1.8,0.,1.));
+    float lumaMod=clamp(1.+tuft*.34+bladeG*.32+mow+windGust,0.58,1.42);
+    vec3 detailed=mix(base,base*patchTint*lumaMod,w);
+
+    // Subtle olive-ochre dry-pasture lift matching shoulder grass in 131/137/142.
+    detailed=mix(detailed,detailed*vec3(1.03,1.03,.93),w*.45);
+    base=detailed;
+
+    // Perturb terrain normal subtly with irregular tuft gradient for grazing sunlight catch.
+    vec2 ng=gTuft.yz*.11*aTuft;
+    n=normalize(n+vec3(-ng.x,-ng.y,0.)*w);
+}
+
+// Physically calibrated curved-plexiglass Mie forward scatter + upper-left
+// halation/glare wash matching the Grumman Traveler canopy optics in 118-142 s.
+vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 sceneLight){
+    vec3 wr=normalize(worldRay);
+    vec3 cr=normalize(cabinRay);
+    float mu=clamp(dot(wr,sunlight.xyz),-1.,1.);
+
+    // Dual-lobe Cornette-Shanks Mie forward phase function.
+    // Tight solar aureole behind the upper-left arch + focused forward scatter lobe.
+    const float g1=.87, g2=.66;
+    float cs1=1.5*(1.-g1*g1)/(2.+g1*g1)*(1.+mu*mu)/pow(max(1e-4,1.+g1*g1-2.*g1*mu),1.5);
+    float cs2=1.5*(1.-g2*g2)/(2.+g2*g2)*(1.+mu*mu)/pow(max(1e-4,1.+g2*g2-2.*g2*mu),1.5);
+
+    // Curved Grumman Traveler canopy path-length/grazing-incidence factor in cabin space.
+    vec3 canopyN=normalize(vec3(cr.x*.62,1.,cr.z*.52-.10));
+    float oblique=1./max(.42,dot(cr,canopyN));
+    float fresnelPlex=.04+.96*pow(max(0.,1.-max(0.,dot(cr,canopyN))),3.2);
+    float curveGain=clamp((oblique-.95)*.58+.28+fresnelPlex*1.35,0.38,1.90);
+
+    // Upper-left plexiglass halation washing across the left blade and left runway,
+    // fading quickly across centre so the upper-right sky stays deep crisp azure.
+    float leftBias=smoothstep(.16,-.48,cr.x);
+    float upBias=smoothstep(-.34,.28,cr.z);
+    float edgeHalation=pow(max(0.,mu*.5+.5),4.0)*leftBias*(.48+.52*upBias);
+
+    // Subtle internal acrylic streak/arc scatter right inside the curved upper-left arch.
+    float arcDist=length(vec2(cr.x+.21,cr.z-.18));
+    float streakArc=exp2(-arcDist*arcDist*10.)*smoothstep(-.58,-.05,cr.x)*(.62+.38*smoothstep(.02,.28,cr.z));
+
+    // Broad milky ground-horizon glare wash across the sunward left half of the runway (131-142 s).
+    // Tightened vertically so high-AGL woods on the lower-left of 118/124 stay rich and crisp.
+    float leftRunwayWash=smoothstep(.12,-.42,cr.x)*smoothstep(.30,-.04,cr.z)*smoothstep(-.34,-.06,cr.z)
+                         *pow(max(0.,mu*.5+.5),2.8);
+
+    // Spectral tint: bright cyan-white upper-left Mie bloom, crisp low-glare right sky.
+    vec3 aureole=vec3(.92,1.08,1.18)*min(cs1*.014,1.25);
+    vec3 broadMie=vec3(.64,.90,1.08)*(cs2*.040)*curveGain;
+    vec3 wash=vec3(.62,.82,.96)*edgeHalation*.175*curveGain;
+    vec3 arc=vec3(.82,1.00,1.12)*streakArc*.21;
+    vec3 rwWash=vec3(.74,.84,.90)*leftRunwayWash*.068;
+
+    // Soft veil contrast compression where strong glare crosses upper-left sky & left blade
+    // while keeping the left propeller blade clearly legible like f131/f137.
+    float glareStrength=clamp(edgeHalation*.24+streakArc*.20+leftRunwayWash*.18,0.,0.28);
+    vec3 outLight=mix(sceneLight,sceneLight*.82+vec3(.24,.30,.34),glareStrength*.28);
+    return outLight+aureole+broadMie+wash+arc+rwWash;
 }
 
 vec3 landscape(vec3 ray,vec2 pitch,out float z){
@@ -118,6 +457,12 @@ vec3 landscape(vec3 ray,vec2 pitch,out float z){
         base=mix(valley,ortho.rgb,wAir);
     }
 
+    float runway=runwayCoverage(p,span);
+    if(runway<1.){
+        float agl=max(0.,eye.z-pos.z);
+        applyPastureMicroRelief(p,span,agl,t,observer.w,wAir,runway,canopy,base,n);
+    }
+
     // Subtle directional sun + sky hemisphere shading with woodland crown contrast.
     float ndl=max(0.,dot(n,sunlight.xyz));
     float lit=.66+.58*ndl;
@@ -128,11 +473,10 @@ vec3 landscape(vec3 ray,vec2 pitch,out float z){
     }
     base*=lit;
 
-    float runway=runwayCoverage(p,span);
     if(runway>0.){
         float tape=paint(p,J,span);
-        vec3 asphalt=vec3(.175,.224,.266);
-        base=mix(base,asphalt+vec3(.36,.465,.517)*tape,runway);
+        vec3 road=shadeRunway(p,J,span,n,dir,tape);
+        base=mix(base,road,runway);
     }
     return aerialPerspective(base,dir,t);
 }
@@ -149,11 +493,10 @@ void main(){
                                -lens.up.xyz*(screen.y*lens.up.w);
     float z;
     vec3 light=landscape(r,pitch,z);
-    float coverage=blade(pilot(),r*cabinAxes(),screen*.5);
+    vec3 cabinRay=r*cabinAxes();
+    float coverage=blade(pilot(),cabinRay,screen*.5);
     light=mix(light,vec3(.053,.068,.092),coverage);
     if(coverage>0.) z=0.;
-    float mu=dot(normalize(r),sunlight.xyz);
-    float veil=.015/(.045+max(0.,1.-mu));
-    light+=vec3(.95,1.2,1.42)*veil;
+    light=windshieldScatter(r,cabinRay,light);
     imageStore(target,pixel,vec4(light*sceneScale,z));
 }
