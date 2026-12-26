@@ -73,8 +73,37 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     count = vertices.size();
     cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
                    vertices.size() * sizeof(vertices.front()));
+    std::ifstream propFile("assets/kerrville.props.zst", std::ios::binary | std::ios::ate);
+    if (propFile) {
+        auto compBytes = size_t(propFile.tellg());
+        propFile.seekg(0);
+        std::vector<uint8_t> comp(compBytes);
+        if (propFile.read(reinterpret_cast<char *>(comp.data()), std::streamsize(compBytes))) {
+            unsigned long long rawSize = ZSTD_getFrameContentSize(comp.data(), compBytes);
+            if (rawSize != ZSTD_CONTENTSIZE_ERROR && rawSize != ZSTD_CONTENTSIZE_UNKNOWN &&
+                rawSize >= 12) {
+                std::vector<uint8_t> propRaw(static_cast<size_t>(rawSize));
+                if (ZSTD_decompress(propRaw.data(), propRaw.size(), comp.data(), compBytes) ==
+                        rawSize &&
+                    std::memcmp(propRaw.data(), "EFKPRP01", 8) == 0) {
+                    uint32_t nVerts = 0;
+                    std::memcpy(&nVerts, propRaw.data() + 8, sizeof(nVerts));
+                    if (nVerts > 0 && size_t(12) + size_t(nVerts) * 48 == propRaw.size()) {
+                        propCount = nVerts;
+                        props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, propRaw.data() + 12,
+                                     size_t(nVerts) * 48);
+                    }
+                }
+            }
+        }
+    }
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    if (propCount) {
+        worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
+                            {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
+                            {uniform(parameters, sizeof(ExposureSample)), storage(props)});
+    }
     cabin.graphics(gpu, "traveler.vert", "traveler.frag",
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
                    {uniform(parameters, sizeof(ExposureSample)), storage(cockpit)});
@@ -148,6 +177,13 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     runway.bind(cmd, slot);
     vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     frame.mark("airport");
+    if (propCount) {
+        beginDrawing(cmd, &imager.hdr, &depth, true);
+        worldProps.bind(cmd, slot);
+        vkCmdDraw(cmd, propCount, 1, 0, 0);
+        vkCmdEndRendering(cmd);
+        frame.mark("props");
+    }
     beginDrawing(cmd, &imager.hdr, &depth, true);
     cabin.bind(cmd, slot);
     vkCmdDraw(cmd, count, 1, 0, 0);

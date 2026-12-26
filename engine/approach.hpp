@@ -16,10 +16,11 @@ struct Approach {
     std::array<Key, samples> path;
     Buffer parameters;
     Buffer cockpit;
+    Buffer props;
     Image depth;
     Image nearDem, farDem, airfield;
-    uint32_t count{};
-    Pass runway, cabin;
+    uint32_t count{}, propCount{};
+    Pass runway, worldProps, cabin;
     void create(const Gpu &gpu, CameraPipeline &imager);
     ApproachView sample(double seconds) const;
     void record(Frame &frame, CameraPipeline &imager, const ApproachView &view, double seconds,
