@@ -15,7 +15,7 @@ constexpr std::array<std::string_view, 6> mounts{"cockpit",   "fin",   "port",
 
 struct Settings {
     VkExtent2D size{1440, 810};
-    uint32_t route = 0, mount = 1;
+    uint32_t route = 0, mount = 4;
     bool single{}, fullscreen{}, sync{}, mute{}, help{}, profile{}, instruments{}, nvenc{};
     bool glasses{}, hints{}, hideHints{};
     unsigned frames{}, rate = 60;

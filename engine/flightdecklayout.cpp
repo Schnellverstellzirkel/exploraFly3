@@ -446,7 +446,7 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
             input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw" : "W/S Pitch   A/D Roll   Q/E Yaw",
             "PgUp/Dn Throttle   Shift Boost   Space Brake",
             "G Glide   L Level   H Assist   R Reset   Tab Region",
-            "1-6 View   C Cycle   Right click Look",
+            "C Cockpit / Chase   1-6 Mounts   Right click Look",
             "Wheel Zoom   Middle click Center",
             "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
             "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",

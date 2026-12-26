@@ -8,7 +8,7 @@ A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland W
 
 ## First flight
 
-Extract the Linux package and run `./fly`. Press **F1** for controls, **1** for the cockpit, **2** for the fin, **Tab** to change air start, **R** to reset and **Esc** to exit.
+Run `./fly` from this checkout to start in chase view. Press **C** or gamepad **A** to switch between cockpit and chase. Keys **1–6** still select cockpit, fin, port, starboard, chase and orbit directly. Press **F1** for controls, **Tab** to change air start, **R** to reset and **Esc** to exit.
 
 Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In all six views, right-click to toggle free look and scroll to zoom. Right-click again to recenter at the same zoom. Middle-click resets the lens too. Crashes restart you near the impact. **F8** hides or restores the small controls guide. **F5** saves an unobstructed view. Use `--no-hints` to start with a clean display or `--hints` to include controls in an offline capture.
 

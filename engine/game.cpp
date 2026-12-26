@@ -21,7 +21,7 @@ using namespace std::string_view_literals;
 
 void usage() {
     puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4\n"
-         "./fly [--route 1] [--mount fin] [--size 1440x810] [--single] [--ev 0]\n"
+         "./fly [--route 1] [--mount chase] [--size 1440x810] [--single] [--ev 0]\n"
          "      [--fullscreen] [--vsync] [--mute] [--hud] [--stats] [--controls] [--glasses] [--hints | "
          "--no-hints]\n"
          "      [--record flight.eft | --replay flight.eft] [--frames n]\n"
@@ -297,10 +297,15 @@ void flyLive(Settings settings) {
         }
         if (!trip.player) {
             if (action.center || action.camera || action.mount >= 0) {
-                auto id = action.mount >= 0
-                              ? unsigned(action.mount)
-                              : (trip.rig.mount + unsigned(action.camera)) % mounts.size();
-                trip.select(uint32_t(id));
+                // The number keys select filming mounts explicitly. C and
+                // gamepad A always return to one of the two flying views.
+                unsigned id = trip.rig.mount;
+                if (action.mount >= 0) {
+                    id = unsigned(action.mount);
+                } else if (action.camera) {
+                    id = id == 0 ? 4 : 0;
+                }
+                trip.select(id);
             }
             if (action.forward) {
                 trip.recenter();

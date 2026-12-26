@@ -22,7 +22,7 @@ inline constexpr DeviceHint deviceHelp[] = {
     {"R", "Reset flight"},
     {"Tab", "Next region"},
     {"", "View"},
-    {"C", "Cycle camera"},
+    {"C", "Cockpit / chase"},
     {"1 - 6", "Select camera"},
     {"Right click", "Toggle free look"},
     {"Middle click", "Center view"},
@@ -43,7 +43,7 @@ inline constexpr DeviceHint deviceHelp[] = {
     {"LT / RT", "Yaw left / right"},
     {"LB / RB", "Throttle - / +"},
     {"B / X", "Airbrake / level"},
-    {"A / Y", "Camera / center"},
+    {"A / Y", "View / center"},
     {"Start / Back", "Pause / region"},
     {"D-pad up/dn", "Zoom"},
 };
