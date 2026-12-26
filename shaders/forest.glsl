@@ -1,10 +1,20 @@
 #include "scene.glsl"
 #include "pages.glsl"
-layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;vec4 lod;};
+layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;vec4 lod;vec4 meshLod;};
 
+uint forestMix(uint seed) {
+    uint z=seed*0x9e3779b1u;
+    return z^(z>>16);
+}
+float forestNearJitter(uint seed) {
+    return float(forestMix(seed)&255u)*(1./255.);
+}
+float forestFarJitter(uint seed) {
+    return float((forestMix(seed)>>8)&255u)*(1./255.);
+}
 // Shared zoom-aware LOD limit and transition band for 3D boughs and impostors.
 float forestLimit(uint seed) {
-    return (120.+float(seed>>27))*lod.x;
+    return (meshLod.w+48.*forestNearJitter(seed))*lod.x;
 }
 float forestFadeStart(float limit) {
     return max(0.,limit-max(lod.z,limit*lod.y));
@@ -12,9 +22,12 @@ float forestFadeStart(float limit) {
 float forestFadeFactor(float d,float limit) {
     return smoothstep(forestFadeStart(limit),limit,d);
 }
-// Interleaved gradient noise (Jimenez 2014) for clean screen-space cross-fading.
+// Temporally jittered Interleaved Gradient Noise (Jimenez 2014).
+// Deterministic when TAA is off (lod.w == 0), rotates across 64 low-discrepancy
+// phases when TAA is active so cross-fade dithering resolves invisibly.
 float forestDither(vec2 coord) {
-    return fract(52.9829189*fract(dot(floor(coord),vec2(0.06711056,0.00583715))));
+    vec2 p=floor(coord)+5.588238*lod.w;
+    return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));
 }
 
 #ifdef FOREST_VERTEX

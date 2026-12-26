@@ -24,8 +24,8 @@ struct Forest {
 
     struct Close {
         Group g;
-        float dist, normDist;
-        int baseModel, model;
+        float dist, normDist, baseLimit;
+        int baseModel;
     };
 
     struct VisiblePage {
@@ -35,8 +35,9 @@ struct Forest {
 
     struct Packet {
         PageEye relative;
-        F4 pixel; // {1/width, 1/height, 1/focal, range}
-        F4 lod;   // {scale, fadeFraction, minFadeMeters, rangeFadeStart}
+        F4 pixel;   // {1/width, 1/height, 1/focal, range}
+        F4 lod;     // {scale, fadeFraction, minFadeMeters, ditherPhase}
+        F4 meshLod; // {lod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}
     };
 
     struct Stats {
@@ -67,6 +68,7 @@ struct Forest {
     V3 lastSun{};
     int lastTier{-1};
     bool cached{};
+    uint32_t ditherFrame{};
     bool prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Uniforms &view,
                  bool enabled);
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,

@@ -6,12 +6,13 @@ void BoughAtlas::create(const Gpu &gpu, const branches::Library &library, const 
                         const Image &strips) {
     static_assert(branches::speciesCount == 3 && branches::variants == 4);
     constexpr VkExtent2D half{shape.width / 2, shape.height / 2};
-    // A species at a time. 2x2 subpixels are resolved before mip generation.
-    constexpr VkExtent2D size{shape.width * 2, shape.height * 2 / branches::speciesCount};
+    // One (species, variant) layer at a time: 8x8 octahedral views, 2x2 supersampled
+    // into 1024x1280 before resolving and building coverage-preserving mips.
+    constexpr VkExtent2D size{shape.width * 2, shape.height * 2};
     constexpr auto imageUse =
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    surface.create(gpu, shape, VK_FORMAT_R8G8B8A8_UNORM, imageUse, levels);
-    detail.create(gpu, half, VK_FORMAT_R8G8B8A8_UNORM, imageUse, levels - 1);
+    surface.create(gpu, shape, VK_FORMAT_R8G8B8A8_UNORM, imageUse, levels, 1, layers);
+    detail.create(gpu, half, VK_FORMAT_R8G8B8A8_UNORM, imageUse, levels - 1, 1, layers);
     Image capture, depth;
     capture.create(gpu, size, VK_FORMAT_R32G32_UINT,
                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -34,20 +35,20 @@ void BoughAtlas::create(const Gpu &gpu, const branches::Library &library, const 
     detail.transition(cmd, storeOnly);
     vkCmdBindIndexBuffer(cmd, geometry.handle, data.buffer.range, VK_INDEX_TYPE_UINT16);
     for (uint32_t s = 0; s < branches::speciesCount; ++s) {
-        beginDrawing(cmd, &capture, &depth, true);
-        VkClearAttachment clear{VK_IMAGE_ASPECT_COLOR_BIT};
-        VkClearRect full{{{}, size}, 0, 1};
-        vkCmdClearAttachments(cmd, 1, &clear, 1, &full);
-        project.bind(cmd, 0);
-        for (int variant = 0; variant < branches::variants; ++variant) {
+        for (uint32_t variant = 0; variant < branches::variants; ++variant) {
+            uint32_t layer = s * branches::variants + variant;
+            beginDrawing(cmd, &capture, &depth, true);
+            VkClearAttachment clear{VK_IMAGE_ASPECT_COLOR_BIT};
+            VkClearRect full{{{}, size}, 0, 1};
+            vkCmdClearAttachments(cmd, 1, &clear, 1, &full);
+            project.bind(cmd, 0);
             auto d = library.draw[s][variant][0];
-            vkCmdDrawIndexed(cmd, d.indexCount, views, d.firstIndex, int(d.firstVertex),
-                             variant * views);
+            vkCmdDrawIndexed(cmd, d.indexCount, views, d.firstIndex, int(d.firstVertex), 0);
+            vkCmdEndRendering(cmd);
+            capture.transition(cmd, sampled);
+            filter.bind(cmd, 0, &layer);
+            vkCmdDispatch(cmd, grid, grid, 1);
         }
-        vkCmdEndRendering(cmd);
-        capture.transition(cmd, sampled);
-        filter.bind(cmd, 0, &s);
-        vkCmdDispatch(cmd, 16, 8, 1);
     }
     surface.transition(cmd, sampled);
     detail.transition(cmd, sampled);

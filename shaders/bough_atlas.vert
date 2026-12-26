@@ -10,11 +10,11 @@ void main(){
     BranchVertex v=unpackBranch(vertices[gl_VertexIndex]);
     vec3 q=vec3(v.point.xy,v.point.z*2.-1.);
     uint i=uint(gl_InstanceIndex);
-    vec3 p=q*boughAxes(i&31u);
+    ivec2 cell=ivec2(i&7u,i>>3);
+    vec3 p=q*boughCellAxes(cell);
     location=p.xy;
-    vec2 cell=vec2(i&15u,i>>4);
-    vec2 center=cell+.5+p.xy*boughScale;
-    gl_Position=vec4(center*vec2(2./16.,2./8.)-1.,.5+p.z/boughDepthSpan,1.);
+    vec2 center=vec2(cell)+.5+p.xy*boughScale;
+    gl_Position=vec4(center*(2.*boughGridInv)-1.,.5+p.z/boughDepthSpan,1.);
     bool wood=v.tint<0.;
     details=vec3(v.uv,v.tint);
     gradient=vec4(wood?v.normal:v.slope*v.normal,v.sky);

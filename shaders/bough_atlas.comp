@@ -4,14 +4,14 @@
 // mean we can use the same local memory for all levels.
 layout(local_size_x=128) in;
 layout(binding=0) uniform usampler2D capture;
-layout(rgba8,binding=1) writeonly uniform image2D main0;
-layout(rgba8,binding=2) writeonly uniform image2D main1;
-layout(rgba8,binding=3) writeonly uniform image2D main2;
-layout(rgba8,binding=4) writeonly uniform image2D main3;
-layout(rgba8,binding=5) writeonly uniform image2D fine0;
-layout(rgba8,binding=6) writeonly uniform image2D fine1;
-layout(rgba8,binding=7) writeonly uniform image2D fine2;
-layout(push_constant) uniform Bake { uint species; };
+layout(rgba8,binding=1) writeonly uniform image2DArray main0;
+layout(rgba8,binding=2) writeonly uniform image2DArray main1;
+layout(rgba8,binding=3) writeonly uniform image2DArray main2;
+layout(rgba8,binding=4) writeonly uniform image2DArray main3;
+layout(rgba8,binding=5) writeonly uniform image2DArray fine0;
+layout(rgba8,binding=6) writeonly uniform image2DArray fine1;
+layout(rgba8,binding=7) writeonly uniform image2DArray fine2;
+layout(push_constant) uniform Bake { uint layer; };
 shared uint patch0[64*80],patch1[32*40];
 shared uint bins[256];
 shared uint area;
@@ -27,13 +27,21 @@ void resolve(ivec2 cell) {
             ivec2 xy=2*block+ivec2(p&1,p>>1);
             ivec2 src=2*(cell*ivec2(64,80)+xy);
             vec4 value=vec4(0.);
+            int stemHits=0;
             for(int q=0;q<4;++q) {
                 uvec2 hit=texelFetch(capture,src+ivec2(q&1,q>>1),0).xy;
-                value+=unpackUnorm4x8(hit.x);
-                aux+=unpackUnorm4x8(hit.y);
+                vec4 h0=unpackUnorm4x8(hit.x);
+                vec4 h1=unpackUnorm4x8(hit.y);
+                value+=h0;
+                aux+=h1;
+                if(h0.a>.5&&h1.z>.75)++stemHits;
             }
             occupied+=int(value.a);
-            vec4 stored=value.a>0.?vec4(value.rgb/value.a,value.a*.25):empty0;
+            float alpha=value.a*.25;
+            // Preserve thin continuous 1-texel main stems against crown-dominated
+            // CDF alpha pivots so tall pines and birches never lose their trunks.
+            if(stemHits>=2)alpha=max(alpha,.62);
+            vec4 stored=value.a>0.?vec4(value.rgb/value.a,alpha):empty0;
             patch0[xy.y*64+xy.x]=packUnorm4x8(stored);
         }
         patch1[i]=packUnorm4x8(occupied>0?aux/float(occupied):empty1);
@@ -54,7 +62,9 @@ void reduce(int lod,int w,int h) {
             sum+=vec4(t.rgb*t.a,t.a);
             if(lod>1)aux+=unpackUnorm4x8(patch1[detail+(dx+dy*32)*(step/2)])*t.a;
         }
-        patch0[offset]=packUnorm4x8(sum.a>0.?vec4(sum.rgb/sum.a,sum.a*.25):empty0);
+        float alpha=sum.a*.25;
+        if(lod==1&&sum.a>=.85&&unpackUnorm4x8(patch1[detail]).z>.72)alpha=max(alpha,.54);
+        patch0[offset]=packUnorm4x8(sum.a>0.?vec4(sum.rgb/sum.a,alpha):empty0);
         if(lod>1)patch1[detail]=packUnorm4x8(sum.a>0.?aux/sum.a:empty1);
     }
 }
@@ -97,7 +107,7 @@ void commit(ivec2 cell,int lod,int w,int h){
     int step=1<<lod;
     for(int i=int(gl_LocalInvocationIndex);i<w*h;i+=128) {
         ivec2 p=ivec2(i%w,i/w);
-        ivec2 dst=cell*ivec2(w,h)+p;
+        ivec3 dst=ivec3(cell*ivec2(w,h)+p,int(layer));
         int base=(p.x+p.y*64)*step;
         vec4 s=unpackUnorm4x8(patch0[base]);
         // An affine transform commutes with the bilinear filter.
@@ -119,7 +129,6 @@ void main() {
     barrier();
     ivec2 cell=ivec2(gl_WorkGroupID.xy);
     resolve(cell);
-    cell.y+=8*int(species);
     barrier();
     for(int lod=0;lod<4;++lod) {
         int w=64>>lod,h=80>>lod;

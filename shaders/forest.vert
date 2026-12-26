@@ -6,7 +6,7 @@
 #define BOUGH_ATLAS_VERTEX
 #include "bough_atlas.glsl"
 
-layout(location=5) flat out vec2 treeFade;
+layout(location=6) flat out vec2 treeFade;
 
 void main(){
     uvec2 group=groups[gl_InstanceIndex];
@@ -19,15 +19,19 @@ void main(){
     Stem t=rootAt(group.x+i,group.y);
     float limit=forestLimit(t.seed);
     float fadeStart=forestFadeStart(limit);
+    // Stagger each tree's far horizon fade organically across [0.62*range, range]
+    // so distant mountainsides dissolve tree-by-tree with zero marching pop-in wall.
+    float farEnd=pixel.w*mix(.76,1.,forestFarJitter(t.seed));
+    float farStart=farEnd-pixel.w*.14;
     float d2=dot(t.base,t.base);
-    if(d2<fadeStart*fadeStart||d2>pixel.w*pixel.w){
+    if(d2<fadeStart*fadeStart||d2>=farEnd*farEnd){
         gl_Position=vec4(0.,0.,-1.,1.);
         treeFade=vec2(0.);
         return;
     }
     float d=sqrt(d2);
     treeFade=vec2(d<limit?forestFadeFactor(d,limit):1.,
-                  1.-smoothstep(lod.w,pixel.w,d));
+                  d>farStart?(1.-smoothstep(farStart,farEnd,d)):1.);
     vec3 p=t.base;
     p.z-=dropAt(p.xy);
     vec3 toEye=-p-vec3(0.,0.,.5*t.height);
@@ -35,5 +39,5 @@ void main(){
     float radiusPixels=t.extent/max(d,1e-3)/pixel.z;
     vec3 relative=boughProject(p,t.extent,t.height,t.kind,t.seed,corner,toEye,radiusPixels);
     gl_Position=project(lens,relative);
-    gl_Position.z/=boughNearFactor(boughTile.w,boughView.w);
+    gl_Position.z/=uintBitsToFloat(boughPack.y);
 }

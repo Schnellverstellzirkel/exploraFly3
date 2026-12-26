@@ -15,7 +15,28 @@ layout(location=4) flat out float treeFade;
 void main() {
     uvec2 entry=groups[gl_InstanceIndex];
     Stem t=rootAt(entry.x&0x7fffffu,entry.y);
-    treeFade=forestFadeFactor(length(t.base),forestLimit(t.seed));
+    uint lodLevel=(entry.y>>29)&3u;
+    float d=length(t.base);
+    float limit=forestLimit(t.seed);
+    float l0End=limit*meshLod.x;
+    float l1End=limit*meshLod.y;
+    float l0Start=l0End*meshLod.z;
+    float l1Start=l1End*meshLod.z;
+    float fadeStart=forestFadeStart(limit);
+    // Signed complementary cross-fade factor:
+    //  0.0 = solid (skip dither), >0 = fading out (discard ign < fade),
+    //  <0 = fading in (discard ign >= -fade).
+    float fade=0.;
+    if(lodLevel==0u) {
+        if(d>l0Start)fade=max(1e-4,smoothstep(l0Start,l0End,d));
+    } else if(lodLevel==1u) {
+        if(d<l0End)fade=-max(1e-4,smoothstep(l0Start,l0End,d));
+        else if(d>l1Start)fade=max(1e-4,smoothstep(l1Start,l1End,d));
+    } else {
+        if(d<l1End)fade=-max(1e-4,smoothstep(l1Start,l1End,d));
+        else if(d>fadeStart)fade=max(1e-4,smoothstep(fadeStart,limit,d));
+    }
+    treeFade=fade;
     uint dz=(entry.x>>23)|((entry.y>>22)<<9);
     t.base.z+=float(bitfieldExtract(int(dz),0,16))*(1./256.);
     BranchVertex v=unpackBranch(vertices[gl_VertexIndex]);

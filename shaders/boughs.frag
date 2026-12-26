@@ -12,7 +12,10 @@ layout(location=4) flat in float treeFade;
 layout(location=0) out vec4 color;
 
 void main() {
-    if(treeFade>0.&&forestDither(gl_FragCoord.xy)<treeFade)discard;
+    if(treeFade!=0.) {
+        float ign=forestDither(gl_FragCoord.xy);
+        if(treeFade>0.?(ign<treeFade):(ign>=-treeFade))discard;
+    }
     vec4 texel=texture(strips,details.xy);
     if(texel.a<branchCut)discard;
     vec3 tint=branchTint(texel,details.z);

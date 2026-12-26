@@ -24,15 +24,27 @@ constexpr uint32_t key(int x, int y) {
     return uint32_t(x) | uint32_t(y) << 11;
 }
 
+constexpr uint32_t forestMix(uint32_t seed) {
+    uint32_t z = seed * 0x9e3779b1u;
+    return z ^ (z >> 16);
+}
+
+constexpr float forestNearJitter(uint32_t seed) {
+    return float(forestMix(seed) & 255u) * (1.f / 255.f);
+}
+
 constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float refFocal = 800.f;
-constexpr float baseLimitMin = 120.f;
-constexpr float pageNearCutoff = 155.f;
-constexpr float lod0Base = 39.f;
-constexpr float lod1Base = 80.f;
-constexpr float fadeFraction = 0.22f;
-constexpr float minFadeMeters = 24.f;
-constexpr float rangeFadeRatio = 0.88f;
+constexpr float baseLimitMin = 132.f;
+constexpr float baseLimitSpan = 48.f;
+constexpr float pageNearCutoff = 196.f;
+constexpr float lod0EndBase = 40.f;
+constexpr float lod1EndBase = 86.f;
+constexpr float lod0Ratio = lod0EndBase / baseLimitMin;
+constexpr float lod1Ratio = lod1EndBase / baseLimitMin;
+constexpr float lodFadeStartRatio = 0.84f;
+constexpr float fadeFraction = 0.28f;
+constexpr float minFadeMeters = 40.f;
 constexpr float maxScaleRatio = 0.86f;
 constexpr size_t closeScratchCap = Forest::liveLimit + Forest::liveLimit / 4;
 } // namespace
@@ -77,8 +89,10 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     auto align = gpu.properties.limits.minStorageBufferOffsetAlignment;
     static_assert(crown_stream::chunk % batch == 0);
-    stride =
-        ((ForestPages::capacity / batch + liveLimit) * sizeof(Group) + align - 1) & ~(align - 1);
+    // Reserve 2x liveLimit mesh slots so complementary LOD0<->1 and LOD1<->2
+    // cross-fade overlap pairs can never exceed the storage buffer.
+    stride = ((ForestPages::capacity / batch + 2 * liveLimit) * sizeof(Group) + align - 1) &
+             ~(align - 1);
     groups.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     auto vertices = storage(geometry);
     vertices.buffer.range = indexOffset;
@@ -283,7 +297,10 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     auto relative = pageEye(stream.origin, camera.eye);
     relative.dx -= .5f / 512.f;
     relative.dy -= .5f / 512.f;
-    Packet packet{relative, {}, {1.f, fadeFraction, minFadeMeters, float(ForestPages::range)}};
+    Packet packet{relative,
+                  {},
+                  {1.f, fadeFraction, minFadeMeters, 0.f},
+                  {lod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}};
     beginDrawing(cmd, nullptr, &grove, true);
     if (count) {
         projectShade.bind(cmd, frame, &packet);
@@ -314,7 +331,13 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
     // below the far impostor range fade-out band.
     const float maxScale = std::max(1.f, (range * maxScaleRatio) / pageNearCutoff);
     const float targetScale = std::clamp(focal / refFocal, 1.f, maxScale);
-    const float rangeFadeStart = range * rangeFadeRatio;
+    // Advance temporal IGN phase only when TAA sub-pixel jitter is active;
+    // reset to 0 for deterministic single-frame captures and camera cuts.
+    if (camera.offsetX != 0. || camera.offsetY != 0.) {
+        ditherFrame = (ditherFrame + 1u) & 63u;
+    } else {
+        ditherFrame = 0u;
+    }
     auto relative = pageEye(stream.origin, camera.eye);
     // Generation quantizes roots at exact multiples of 1/512 m.
     relative.dx -= .5f / 512.f;
@@ -428,31 +451,41 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
                 float sy = vp.ay + float(t.xy >> 16) * (1.f / 512);
                 float sz = float(t.size & 65535u) / 16.f - 128.f - float(camera.eye.z);
                 float d2 = sx * sx + sy * sy + sz * sz;
-                float baseLimit = baseLimitMin + float(seed >> 27);
+                float baseLimit = baseLimitMin + baseLimitSpan * forestNearJitter(seed);
                 float limit = baseLimit * effectiveScale;
                 if (d2 >= limit * limit) {
                     continue;
                 }
                 float d = std::sqrt(d2);
-                // The distant model uses the survey height. Match it before
-                // the LOD switch to keep the root fixed through that switch.
-                int offset = stream.rootOffset(x, y, p.source + j - p.first, t, lakes);
-                float blendSpan = std::max(32.f, 0.25f * limit);
-                float blend = std::clamp((limit - d) / blendSpan, 0.f, 1.f);
-                offset = int(std::round(offset * blend * blend * (3.f - 2.f * blend)));
+                // Blend rootOffset smoothly to exact 0.0 BEFORE fadeStart so the 3D
+                // tree and its octahedral impostor share millimeter-identical roots
+                // throughout the entire 3D <-> impostor cross-fade band.
+                float fadeSpan = std::max(minFadeMeters, limit * fadeFraction);
+                float fadeStart = std::max(0.f, limit - fadeSpan);
+                float rootStart = 0.55f * fadeStart;
+                int offset = 0;
+                if (d < fadeStart) {
+                    offset = stream.rootOffset(x, y, p.source + j - p.first, t, lakes);
+                    if (d > rootStart) {
+                        float blend =
+                            std::clamp((fadeStart - d) / std::max(1.f, fadeStart - rootStart), 0.f,
+                                       1.f);
+                        offset = int(std::round(offset * blend * blend * (3.f - 2.f * blend)));
+                    }
+                }
                 sz += float(offset) * (1.f / 256.f);
                 if (!intersects({sx, sy, sz}, t.size)) {
                     continue;
                 }
-                // 23 bits suffice for the pool address and 22 for the page.
-                // Keep the 16-bit height residual in the spare bits.
+                // 23 bits suffice for the pool address, 22 for the page, and 16 for
+                // the signed height residual. Bits 29..30 of key carry the LOD index.
                 static_assert(ForestPages::capacity <= (1u << 23));
                 uint32_t bits = uint16_t(offset);
                 close.push_back({{j | (bits << 23), page | ((bits >> 9) << 22)},
                                  d,
                                  d / baseLimit,
-                                 modelBase(seed, t.size),
-                                 0});
+                                 baseLimit,
+                                 modelBase(seed, t.size)});
                 if (close.size() >= closeScratchCap) {
                     clampBudget();
                 }
@@ -463,28 +496,55 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         }
     }
     clampBudget();
-    const float lod0 = lod0Base * effectiveScale;
-    const float lod1 = lod1Base * effectiveScale;
-    for (auto &c : close) {
-        int lod = c.dist < lod0 ? 0 : c.dist < lod1 ? 1 : 2;
-        c.model = c.baseModel + lod;
-        ++count[c.model];
+    uint32_t totalMeshInstances = 0;
+    for (const auto &c : close) {
+        float limit = c.baseLimit * effectiveScale;
+        float l0End = limit * lod0Ratio;
+        float l1End = limit * lod1Ratio;
+        float l0Start = l0End * lodFadeStartRatio;
+        float l1Start = l1End * lodFadeStartRatio;
+        if (c.dist < l0End) {
+            ++count[c.baseModel + 0];
+            ++totalMeshInstances;
+        }
+        if (c.dist > l0Start && c.dist < l1End) {
+            ++count[c.baseModel + 1];
+            ++totalMeshInstances;
+        }
+        if (c.dist > l1Start) {
+            ++count[c.baseModel + 2];
+            ++totalMeshInstances;
+        }
     }
     stats.lodScale = effectiveScale;
     stats.budgetClamped = budgetClamped;
     Packet packet{relative,
                   {1.f / size.width, 1.f / size.height, 1.f / focal, range},
-                  {effectiveScale, fadeFraction, minFadeMeters, rangeFadeStart}};
+                  {effectiveScale, fadeFraction, minFadeMeters, float(ditherFrame)},
+                  {lod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}};
     auto offset = stats.groups;
     for (int m = 0; m < models; ++m) {
         start[m] = offset;
         offset += count[m];
     }
     auto next = start;
-    for (auto &c : close) {
-        visible[next[c.model]++] = c.g;
+    for (const auto &c : close) {
+        float limit = c.baseLimit * effectiveScale;
+        float l0End = limit * lod0Ratio;
+        float l1End = limit * lod1Ratio;
+        float l0Start = l0End * lodFadeStartRatio;
+        float l1Start = l1End * lodFadeStartRatio;
+        if (c.dist < l0End) {
+            visible[next[c.baseModel + 0]++] = c.g;
+        }
+        if (c.dist > l0Start && c.dist < l1End) {
+            visible[next[c.baseModel + 1]++] = {c.g.first, c.g.key | (1u << 29)};
+        }
+        if (c.dist > l1Start) {
+            visible[next[c.baseModel + 2]++] = {c.g.first, c.g.key | (2u << 29)};
+        }
     }
-    stats.meshes = uint32_t(close.size());
+    stats.meshes = totalMeshInstances;
     beginDrawing(cmd, &hdr, &depth, false);
     if (stats.meshes) {
         boughs.bind(cmd, frame, &packet);
