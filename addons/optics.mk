@@ -1,4 +1,4 @@
-ADDON_OBJECTS += $(BUILD)/engine/optics.o
+ADDON_OBJECTS += $(BUILD)/engine/optics.o $(BUILD)/engine/camera_pipeline.o
 $(BUILD)/shaders/resolved.comp.spv: shaders/optics.comp
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DHISTORY_ONLY --depfile $@.d $< -o $@
