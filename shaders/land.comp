@@ -1,4 +1,5 @@
 #version 460
+#define GRADE_BINDING 30
 #extension GL_GOOGLE_include_directive : require
 #include "landscape.glsl"
 layout(binding=8) uniform sampler3D scatter;

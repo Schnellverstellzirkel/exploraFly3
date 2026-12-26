@@ -12,7 +12,7 @@ namespace {
 struct Case {
     F4 n, v, l, choice;
     F4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped, branchBeam,
-        branchSky, gradientSky, shellBeam, shellSky;
+        branchSky, gradientSky, shellBeam, shellSky, atlasBeam, atlasSky, coverage;
 };
 
 constexpr int count = 16384;
@@ -69,6 +69,36 @@ V3 shellResponse(V3 q, V3 v, V3 l, int species) {
                     .14113679 * g * c;
     double tr = std::lerp(access, limits[species], overlap(c));
     return phase(c, leaf[species]) * std::clamp(tr, 0., 1.);
+}
+
+V3 atlasResponse(double height, V3 v, V3 l, int species, V3 gradient, double access) {
+    double c = dot(v, l), d = std::sqrt(std::max(0., 2. - 2. * c));
+    double u = dot(gradient, l), t = dot(gradient, v), h = std::clamp(height, -1., 1.);
+    double attenuation = .0244312 + .544669 * access + .4025627 * dot(gradient, gradient) +
+                         .0418079 * c + u * (1.1436227 + .244906 * c) +
+                         t * (-.2722993 - 1.0883181 * c + .2616921 * v.z) +
+                         std::pow(l.z, 3) * (-.399727 + .0789957 * h + .6193438 * access) +
+                         .4648401 * (1. - access) / (1. + d / .27);
+    return phase(c, leaf[species]) *
+           std::clamp(std::lerp(attenuation, .9621816, overlap(c)), 0., 1.);
+}
+
+V3 opacityResponse(V3 q, V3 v, int species) {
+    constexpr double side[] = {.47619971, .55312225, .60796696};
+    constexpr double aspect[] = {6.8 / 2.35, 4.832 / 2.45, 2.};
+    constexpr double k[][4] = {{1.0080543, .74476502, -.12978745, -.37790595},
+                               {1.5042636, .79520293, 2.25860231, 1.93241567},
+                               {1.6854494, .96291972, 2.02240319, 2.08125042}};
+    V3 ref = unit({v.x, v.y, v.z * aspect[species]});
+    auto a = k[species];
+    double s = std::max(0., dot(q, v)), depth = 0.;
+    // Simpson is exact for the quadratic density along this chord.
+    for (int i = 0; i < 3; ++i) {
+        double z = q.z - s * i * v.z;
+        depth +=
+            (i == 1 ? 4. : 1.) * (a[0] + a[1] * ref.z * ref.z + a[2] * z + a[3] * (z * z - .2));
+    }
+    return {side[species] + .18295905 * v.z * v.z, 1 - std::exp(-s * depth / 6.), 0.};
 }
 
 V3 canopy(double u, double v, double c, Leaves a, Leaves unoccluded) {
@@ -145,7 +175,7 @@ struct Error {
 
 bool compare(const Case *cases) {
     Error directStand, directCrown, skyStand, skyCrown, directShade, skyShade, reciprocal, branch,
-        branchSky, gradientSky, shellBeam, shellSky;
+        branchSky, gradientSky, shellBeam, shellSky, atlasBeam, atlasSky, coverage;
     for (int i = 0; i < count; ++i) {
         const auto &q = cases[i];
         V3 n = unit(q.n.xyz()), v = unit(q.v.xyz()), l = unit(q.l.xyz());
@@ -158,6 +188,9 @@ bool compare(const Case *cases) {
         directCrown.add(q.crownBeam.xyz(), clump * q.choice.w);
         double conditional = q.choice.w + (1 - q.choice.w) * sharedPath(c);
         branch.add(q.branchBeam.xyz(), clump * conditional);
+        V3 atlasGradient{n.x * .35, n.y * .35, 0.};
+        atlasBeam.add(q.atlasBeam.xyz(), atlasResponse(shell.z, v, l, i % 3, atlasGradient, .5));
+        coverage.add(q.coverage.xyz(), opacityResponse(shell, v, i % 3));
         shellBeam.add(q.shellBeam.xyz(), shellResponse(shell, v, l, i % 3));
         reciprocal.add(q.swapped.xyz() * std::max(0., dot(n, l)), q.standBeam.xyz() * nv);
         directShade.add(q.shadeBeam.xyz(), shade(q.choice.xyz(), q.n.w, std::max(.0001, l.z)));
@@ -173,7 +206,7 @@ bool compare(const Case *cases) {
         if (i >= 96) {
             continue;
         }
-        V3 horizon{}, dome{}, joint{}, gradient{}, shellDome{};
+        V3 horizon{}, dome{}, joint{}, gradient{}, shellDome{}, atlasDome{};
         double access = (i % 7) / 6.;
         double slope = std::min(access, 1. - access);
         // Stand response is normalized to the terrain's local hemisphere.
@@ -187,6 +220,7 @@ bool compare(const Case *cases) {
                 horizon += canopy(z, nv, cosine, far, open);
                 V3 response = crown(dot(shell, d), sv, dot(v, d), near, 20);
                 dome += response;
+                atlasDome += atlasResponse(shell.z, v, d, i % 3, atlasGradient, .5);
                 shellDome += shellResponse(shell, v, d, i % 3);
                 double shared = sharedPath(dot(v, d));
                 joint += response * (access + (1 - access) * shared);
@@ -197,6 +231,7 @@ bool compare(const Case *cases) {
         }
         skyStand.add(q.standSky.xyz(), horizon * (2. / (row * col)));
         shellSky.add(q.shellSky.xyz(), shellDome * (2. / (row * col)));
+        atlasSky.add(q.atlasSky.xyz(), atlasDome * (2. / (row * col)));
         skyCrown.add(q.crownSky.xyz(), dome * (2. * q.choice.z / (row * col)));
         branchSky.add(q.branchSky.xyz(), joint * (2. / (row * col)));
         gradientSky.add(q.gradientSky.xyz(), gradient * (2. / (row * col)));
@@ -207,6 +242,9 @@ bool compare(const Case *cases) {
     result &= directCrown.check("crown beam", .018, .006);
     result &= shellBeam.check("shell beam", .004, .0005);
     result &= shellSky.check("shell sky ", .012, .0025);
+    result &= atlasBeam.check("atlas beam", .004, .0005);
+    result &= atlasSky.check("atlas sky ", .08, .01);
+    result &= coverage.check("coverage  ", .00001, .000003);
     result &= branch.check("branch sun", .018, .006);
     result &= branchSky.check("branch sky", .035, .005);
     result &= gradientSky.check("sloped sky", .04, .005);
@@ -298,7 +336,7 @@ void costs(const Gpu &gpu) {
     }
     Buffer result;
     result.create(gpu, 1024 * 1024 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
-    constexpr int stages = 6;
+    constexpr int stages = 8;
     Pass runs[stages];
 
     struct Push {
@@ -306,7 +344,8 @@ void costs(const Gpu &gpu) {
     };
 
     const char *names[] = {"botanicstime0.comp", "botanicstime1.comp", "botanicstime2.comp",
-                           "botanicstime3.comp", "botanicstime4.comp", "botanicstime5.comp"};
+                           "botanicstime3.comp", "botanicstime4.comp", "botanicstime5.comp",
+                           "botanicstime6.comp", "botanicstime7.comp"};
     for (int i = 0; i < stages; i++) {
         runs[i].compute(gpu, names[i], {storage(result)}, sizeof(Push));
     }

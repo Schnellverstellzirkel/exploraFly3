@@ -8,9 +8,20 @@ namespace fly::plots {
 // The only stored coordinates are survey XY. Reconstruct the supporting
 // terrain triangles once per load, including the active island's water guard.
 struct Farms {
-    enum Shape : unsigned { post, gate, bale };
+    enum Shape : unsigned { post, gate, bale, brace };
 
-    enum Batch : unsigned { wood, stake, rail, wrap, roll, thinPost, thinGate, bins };
+    enum Batch : unsigned {
+        wood,
+        stake,
+        rail,
+        wrap,
+        roll,
+        strut,
+        thinPost,
+        thinGate,
+        thinBrace,
+        bins
+    };
 
     struct Object {
         Point anchor;

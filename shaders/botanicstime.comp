@@ -28,6 +28,13 @@ void main() {
     Botanical r=botanicsBranch(n,v,l,sp,sv,bv,.5);
 #elif BOTANICS_STAGE == 5
     Botanical r=botanicsShell(n,v,l,sp);
+#elif BOTANICS_STAGE == 6
+    Botanical r=botanicsAtlas(n,v,l,sp,n.xy*.35,sv);
+#elif BOTANICS_STAGE == 7
+    Botanical r=botanicsShell(n,v,l,sp);
+    float coverage=botanicsOpacity(n,v,sp);
+    r.beam*=coverage;
+    r.sky*=coverage;
 #else
     vec3 soil=vec3(.032,.067,.027);
     Botanical r=Botanical(soil*max(0.,dot(n,l)),soil);

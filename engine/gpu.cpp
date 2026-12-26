@@ -391,7 +391,8 @@ Buffer::~Buffer() {
     vkFreeMemory(device, memory, nullptr);
 }
 
-void Buffer::create(const Gpu &gpu, VkDeviceSize bytes, VkBufferUsageFlags usage, bool host) {
+void Buffer::create(const Gpu &gpu, VkDeviceSize bytes, VkBufferUsageFlags usage, bool host,
+                    VkMemoryPropertyFlags preferred) {
     device = gpu.device;
     size = bytes;
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -406,8 +407,16 @@ void Buffer::create(const Gpu &gpu, VkDeviceSize bytes, VkBufferUsageFlags usage
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.allocationSize = req.size;
     alloc.memoryTypeIndex =
-        gpu.memoryType(req.memoryTypeBits, required, host ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
-    VK_TRY(vkAllocateMemory(device, &alloc, nullptr, &memory));
+        gpu.memoryType(req.memoryTypeBits, required, host ? preferred : 0);
+    auto result = vkAllocateMemory(device, &alloc, nullptr, &memory);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && host &&
+        preferred == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+        // Small CPU-visible device heaps can fill on discrete adapters.
+        auto other = req.memoryTypeBits & ~(1u << alloc.memoryTypeIndex);
+        alloc.memoryTypeIndex = gpu.memoryType(other, required, VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        result = vkAllocateMemory(device, &alloc, nullptr, &memory);
+    }
+    VK_TRY(result);
     VK_TRY(vkBindBufferMemory(device, handle, memory, 0));
     if (host) {
         VK_TRY(vkMapMemory(device, memory, 0, bytes, 0, &ptr));

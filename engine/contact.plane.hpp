@@ -44,7 +44,7 @@ struct Arc {
         // Test the earlier half before the later one. Only the curved
         // intervals still capable of contact require a new transform.
         double mid = (start + end) * .5;
-        double d = motion.at(mid)(p).z - height - bias;
+        double d = motion.at(mid)(motion.local(p, mid)).z - height - bias;
         double left = first(start, mid, a, d, limit);
         if (left <= 1. || mid >= limit) {
             return left;
@@ -65,13 +65,13 @@ inline void sweep(const Motion &m, const Segment &s, const Vertex *vertices, dou
     V3 vertex{};
     for (int i = 0; i < m.piece.count; ++i) {
         V3 p = vertices[i].position();
-        double begin = a + dot(u, p);
+        double begin = a + dot(u, m.local(p, s.start));
         if (begin <= 0.) {
             best = s.start;
             vertex = p;
             break;
         }
-        double end = b + dot(v, p);
+        double end = b + dot(v, m.local(p, s.end));
         if (std::min(begin, end) > pad) {
             continue;
         }
@@ -82,7 +82,7 @@ inline void sweep(const Motion &m, const Segment &s, const Vertex *vertices, dou
         }
     }
     if (best < hit.time) {
-        V3 point = (best == s.start ? s.a : m.at(best))(vertex);
+        V3 point = (best == s.start ? s.a : m.at(best))(m.local(vertex, best));
         point.z = height;
         hit = {best, point, zenith};
     }

@@ -1,4 +1,5 @@
 #version 460
+#define GRADE_BINDING 29
 #extension GL_GOOGLE_include_directive : require
 #define TUFT_PLACEMENT 1
 #include "tufts.glsl"
@@ -132,7 +133,7 @@ void main(){
         cover*=1.-smoothstep(.72,1.,d/limits.x);
         float vigor=mix(growth,1.,farm.w);
         vec2 bend=grassBend(metres-20480.,2.)*vigor;
-        float wet=1.-shape.a;
+        float wet=region==SKYE?smoothstep(-.05,.20,.5-shape.a):1.-shape.a;
         Pasture turf=pasture(vec3(metres,h),n,V,max(.025,mpp),vigor,wet);
         vec3 baseAlbedo=turf.albedo*(brightness*(1.-farm.w))+turf.ratio*farm.rgb;
         float directLight=cloudLight(xy,h)*groundLight(occlusion,cell)*planeShade(aircraftMap,root,n);
@@ -155,6 +156,9 @@ void main(){
         plant.root=vec4(root,lengthScale);
         plant.payload=uvec4(packSnorm4x8(crown),packSnorm4x8(force),
                             packHalf2x16(color.rg),packHalf2x16(vec2(color.b,share)));
+        // The visible solid angle normally keeps this well within the
+        // stream. Repeated folds or an extreme lens can exceed it. Every
+        // over-budget writer restores the count and never indexes a record.
         uint outIndex=atomicAdd(instanceCount,1u);
         if(outIndex<heads.length())heads[outIndex]=plant;
         else atomicExchange(instanceCount,heads.length());

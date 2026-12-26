@@ -9,6 +9,10 @@ using Column = std::array<Power, WaveBalance::width>;
 } // namespace
 
 void WaveBalance::build(Breeze base) {
+    if (base.speed == 0.) {
+        gains.fill(_Float16(0.));
+        return;
+    }
     std::array<Spectrum, width> lobes;
     Speeds velocity, alpha;
     for (int y = 0; y < speeds; y++) {

@@ -46,3 +46,5 @@ $(BUILD)/contact-recovery: $(BUILD)/research/wind/recovery.o $(CONTACT) $(WIND) 
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 $(BUILD)/contact-camera: $(BUILD)/research/wind/camera.o $(CONTACT) $(GROUND) $(BUILD)/engine/lakes.o $$(PLANE)
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+$(BUILD)/contact-prune: $(BUILD)/research/wind/prune.o
+	$(CXX) $(LDFLAGS) $^ -o $@

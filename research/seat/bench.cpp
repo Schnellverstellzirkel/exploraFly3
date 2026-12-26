@@ -1,3 +1,4 @@
+#include "seat_fabric.hpp"
 #include "aircraftlight.hpp"
 #include "cockpit.hpp"
 #include "frames.hpp"
@@ -8,10 +9,12 @@
 #include "mount.hpp"
 #include "png.hpp"
 #include "sky.hpp"
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 using namespace fly;
 using namespace fly::wyvern;
@@ -152,7 +155,8 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
     vertices.buffer.range = offset;
     capture.create(gpu, 4ull * extent.width * extent.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                    true);
-    Image hdr, depth, final, empty, letters, map, paint, neutral;
+    Image hdr, depth, final, empty, letters, map, paint, neutral, hides, focus, scales;
+    uploadSeatFinish(gpu, hides);
     hdr.create(gpu, extent, VK_FORMAT_R16G16B16A16_SFLOAT,
                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                    VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -161,6 +165,8 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     map.create(gpu, {1536, 1536}, VK_FORMAT_D16_UNORM,
                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    focus.create(gpu, {2048, 2048}, map.format,
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     uint32_t clear = 0;
     empty.upload(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, &clear, 4);
     loadMaterial(gpu, paint, "assets/enamel.mat.zst");
@@ -171,6 +177,9 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
     Lettering atlas;
     letters.upload(gpu, {atlas.width, atlas.width}, VK_FORMAT_R8G8B8A8_UNORM, atlas.atlas.data(),
                    atlas.atlas.size() * sizeof(Lettering::Ink), atlas.levels);
+    Faces faces(atlas);
+    scales.upload(gpu, {faces.width, faces.height}, VK_FORMAT_R8G8B8A8_UNORM, faces.atlas.data(),
+                  faces.atlas.size(), faces.levels);
     auto quiet = texture(empty, gpu.repeat);
     auto bindings = {scene,
                      vertices,
@@ -182,10 +191,11 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
                      texture(paint, gpu.repeat),
                      texture(neutral, gpu.linear),
                      slot(9, quiet),
-                     slot(10, quiet),
-                     slot(11, quiet),
+                     slot(10, texture(hides, gpu.repeat)),
+                     slot(11, texture(scales, gpu.linear)),
                      slot(12, scene),
-                     slot(13, quiet), slot(14, texture(empty,gpu.nearest))};
+                     slot(13, quiet),
+                     slot(14, texture(focus, gpu.nearest))};
     Pass seatPass, pilotPass, cast, print;
     cast.graphics(gpu, "wyvern.vert", nullptr, {.depth = map.format, .cull = VK_CULL_MODE_NONE},
                   {scene, vertices}, sizeof(State));
@@ -198,6 +208,9 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
         throw std::runtime_error("No GPU timer");
     }
     for (auto view : views) {
+        if (auto key = std::getenv("SEAT_VIEW"); key && std::string_view(key) != view.name) {
+            continue;
+        }
         if ((view.occupant != Occupant::none) != occupied) {
             continue;
         }
@@ -226,14 +239,22 @@ void study(Gpu &gpu, const std::string &path, bool benchmark, bool occupied) {
         auto cmd = gpu.begin();
         sky.draw(cmd, data.sky);
         auto shadow = [&](VkCommandBuffer c, bool present) {
-            state.engine.w = 1;
-            beginDrawing(c, nullptr, &map, true);
-            vkCmdBindIndexBuffer(c, geometry.handle, offset, VK_INDEX_TYPE_UINT32);
-            cast.bind(c, 0, &state);
-            uint32_t first = present ? 0 : count;
-            vkCmdDrawIndexed(c, end - first, 1, first, 0, 0);
-            vkCmdEndRendering(c);
-            map.transition(c, sampled);
+            auto caster = [&](Image &target, float projection) {
+                state.engine.w = projection;
+                beginDrawing(c, nullptr, &target, true);
+                vkCmdBindIndexBuffer(c, geometry.handle, offset, VK_INDEX_TYPE_UINT32);
+                cast.bind(c, 0, &state);
+                uint32_t first = present ? 0 : count;
+                vkCmdDrawIndexed(c, end - first, 1, first, 0, 0);
+                vkCmdEndRendering(c);
+                target.transition(c, sampled);
+            };
+            caster(map, 1);
+            if (seated) {
+                caster(focus, 3);
+            } else if (!focus.use.stage) {
+                focus.transition(c, sampled);
+            }
             state.engine.w = 0;
         };
         shadow(cmd, true);

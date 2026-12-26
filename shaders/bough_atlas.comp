@@ -1,0 +1,132 @@
+#version 460
+// One workgroup owns a complete view tile and all its mipmaps. The
+// previous level is reduced at even coordinates. Disjoint 2x2 footprints
+// mean we can use the same local memory for all levels.
+layout(local_size_x=128) in;
+layout(binding=0) uniform usampler2D capture;
+layout(rgba8,binding=1) writeonly uniform image2D main0;
+layout(rgba8,binding=2) writeonly uniform image2D main1;
+layout(rgba8,binding=3) writeonly uniform image2D main2;
+layout(rgba8,binding=4) writeonly uniform image2D main3;
+layout(rgba8,binding=5) writeonly uniform image2D fine0;
+layout(rgba8,binding=6) writeonly uniform image2D fine1;
+layout(rgba8,binding=7) writeonly uniform image2D fine2;
+layout(push_constant) uniform Bake { uint species; };
+shared uint patch0[64*80],patch1[32*40];
+shared uint bins[256];
+shared uint area;
+shared float pivot;
+const vec4 empty0=vec4(.5,.5,.5,0.);
+const vec4 empty1=vec4(.5,.5,0.,.5);
+void resolve(ivec2 cell) {
+    for(int i=int(gl_LocalInvocationIndex);i<32*40;i+=128){
+        ivec2 block=ivec2(i%32,i/32);
+        vec4 aux=vec4(0.);
+        int occupied=0;
+        for(int p=0;p<4;++p) {
+            ivec2 xy=2*block+ivec2(p&1,p>>1);
+            ivec2 src=2*(cell*ivec2(64,80)+xy);
+            vec4 value=vec4(0.);
+            for(int q=0;q<4;++q) {
+                uvec2 hit=texelFetch(capture,src+ivec2(q&1,q>>1),0).xy;
+                value+=unpackUnorm4x8(hit.x);
+                aux+=unpackUnorm4x8(hit.y);
+            }
+            occupied+=int(value.a);
+            vec4 stored=value.a>0.?vec4(value.rgb/value.a,value.a*.25):empty0;
+            patch0[xy.y*64+xy.x]=packUnorm4x8(stored);
+        }
+        patch1[i]=packUnorm4x8(occupied>0?aux/float(occupied):empty1);
+        if(occupied>0)atomicAdd(area,uint(occupied));
+    }
+}
+void reduce(int lod,int w,int h) {
+    int step=1<<(lod-1);
+    for(int i=int(gl_LocalInvocationIndex);i<w*h;i+=128){
+        ivec2 p=ivec2(i%w,i/w)*step;
+        int offset=2*(p.x+p.y*64);
+        int detail=p.x+p.y*32;
+        vec4 sum=vec4(0.);
+        vec4 aux=vec4(0.);
+        for(int k=0;k<4;++k) {
+            int dx=k&1,dy=k>>1;
+            vec4 t=unpackUnorm4x8(patch0[offset+(dx+dy*64)*step]);
+            sum+=vec4(t.rgb*t.a,t.a);
+            if(lod>1)aux+=unpackUnorm4x8(patch1[detail+(dx+dy*32)*(step/2)])*t.a;
+        }
+        patch0[offset]=packUnorm4x8(sum.a>0.?vec4(sum.rgb/sum.a,sum.a*.25):empty0);
+        if(lod>1)patch1[detail]=packUnorm4x8(sum.a>0.?aux/sum.a:empty1);
+    }
+}
+void threshold(int lod,int w,int h) {
+    int k=int(gl_LocalInvocationIndex);
+    bins[k]=0u;
+    bins[k+128]=0u;
+    barrier();
+    // Invert the mask's bilinear CDF for the desired occupied area.
+    int stride=1<<lod;
+    int n=lod<2?2:4;
+    for(int i=k;i<w*h;i+=128){
+        int x=i%w,y=i/w;
+        int p=(y*64+x)*stride;
+        if(x==w-1||y==h-1)continue;
+        float a=float(patch0[p]>>24),b=float(patch0[p+stride]>>24);
+        float c=float(patch0[p+stride*64]>>24),d=float(patch0[p+stride*65]>>24);
+        if(a+b+c+d==0.)continue;
+        for(int j=0;j<n;++j) {
+            vec2 pair=mix(vec2(a,b),vec2(c,d),(j+.5)/float(n));
+            for(int k2=0;k2<n;++k2){
+                int bin=int(mix(pair.x,pair.y,(k2+.5)/float(n))+.5);
+                atomicAdd(bins[bin],1u);
+            }
+        }
+    }
+    barrier();
+    if(k==0){
+        int want=int((float(area)*.25)*float(n*n)/float(stride*stride)+.5);
+        int i=255;
+        for(;i>0;--i) {
+            want-=int(bins[i]);
+            if(want<=0)break;
+        }
+        pivot=clamp(float(i)/255.,.02,.98);
+    }
+    barrier();
+}
+void commit(ivec2 cell,int lod,int w,int h){
+    int step=1<<lod;
+    for(int i=int(gl_LocalInvocationIndex);i<w*h;i+=128) {
+        ivec2 p=ivec2(i%w,i/w);
+        ivec2 dst=cell*ivec2(w,h)+p;
+        int base=(p.x+p.y*64)*step;
+        vec4 s=unpackUnorm4x8(patch0[base]);
+        // An affine transform commutes with the bilinear filter.
+        s.a=.5+.5*(s.a-pivot)/max(pivot,1.-pivot);
+        if(lod==0)imageStore(main0,dst,s);
+        if(lod==1)imageStore(main1,dst,s);
+        if(lod==2)imageStore(main2,dst,s);
+        if(lod==3)imageStore(main3,dst,s);
+        if(lod==0)continue;
+        int idx=(p.x+p.y*32)*(step/2);
+        vec4 a=unpackUnorm4x8(patch1[idx]);
+        if(lod==1)imageStore(fine0,dst,a);
+        if(lod==2)imageStore(fine1,dst,a);
+        if(lod==3)imageStore(fine2,dst,a);
+    }
+}
+void main() {
+    if(gl_LocalInvocationIndex==0u)area=0u;
+    barrier();
+    ivec2 cell=ivec2(gl_WorkGroupID.xy);
+    resolve(cell);
+    cell.y+=8*int(species);
+    barrier();
+    for(int lod=0;lod<4;++lod) {
+        int w=64>>lod,h=80>>lod;
+        if(lod>0)reduce(lod,w,h);
+        barrier();
+        threshold(lod,w,h);
+        commit(cell,lod,w,h);
+        barrier();
+    }
+}

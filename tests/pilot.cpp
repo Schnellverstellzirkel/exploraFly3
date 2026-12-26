@@ -1,8 +1,47 @@
 #include "loft.hpp"
+#include "aviator.hpp"
 #include <chrono>
 #include <cstdio>
 
+namespace {
+bool clothLevels() {
+    using fly::wyvern::Twill;
+    Twill tile;
+    constexpr int width = Twill::width;
+    if (tile.atlas.size() != 4 * (4 * width * width - 1) / 3) {
+        return false;
+    }
+    size_t i = 0;
+    double last = 1;
+    for (int n = width; n; n /= 2) {
+        double tint = 0, square = 0, energy = 0, gx = 0, gy = 0;
+        for (int p = 0; p < n * n; ++p, i += 4) {
+            const auto *v = tile.atlas.data() + i;
+            double x = (v[0] - 128.) / 127., y = (v[1] - 128.) / 127.;
+            gx += x;
+            gy += y;
+            energy += x * x + y * y;
+            tint += v[2] / 128.;
+            square += (v[3] - 1.) / 254.;
+        }
+        double norm = 1. / (n * n);
+        if (std::max(std::abs(gx), std::abs(gy)) * norm > .002 ||
+            std::abs(tint * norm - 1.) > 1. / 128. || std::abs(square * norm - .1245) > .004 ||
+            energy * norm > last + .00001) {
+            return false;
+        }
+        last = energy * norm;
+    }
+    std::printf("Twill · %zu bytes · %d mip levels, mean colour and slope moments preserved\n",
+                tile.atlas.size(), Twill::levels);
+    return i == tile.atlas.size() && last < .00001;
+}
+} // namespace
+
 int main() {
+    if (!clothLevels()) {
+        return 6;
+    }
     using namespace fly;
     using namespace fly::wyvern;
     Builder b;

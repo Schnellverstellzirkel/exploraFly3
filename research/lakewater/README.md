@@ -670,3 +670,77 @@ three unconditional neighbouring depth reads near and above the horizon
 for one bilinear height query at a reachable crossing and at most two
 depth reads on dry receivers. It adds no per-frame CPU work, image copy
 or allocation.
+
+## 8. Choosing a reflection plane at high magnification
+
+The renderer can shade a mirrored view of one water level. In a 1° horizontal
+view over Oldedalen, a small lake outside the image could take ownership from
+the sea-level glacial lake. In one low pass the selected level stayed at zero
+but its contribution fell to 3.4%. A different camera directed at the glacier
+picked a lake at 273.88 m. No increase in pixel density can recover a missing
+mountain reflection in either case.
+
+The earlier [selection study](../statecheck/README.md) measured the cosine of
+the angle to each lake. Its sea priority was proportional to the squared
+viewport height in focal lengths. Both the priority and the largest
+rejectable distance became poorly conditioned under high magnification.
+I used the [positive vertex test](https://www.cse.chalmers.se/~uffe/vfc.pdf)
+to bound each lake relative to the four side planes of the actual camera,
+including roll and aspect. For a normalized inward normal `n`, the maximum
+signed distance across the horizontal bounds is
+`dot(n, centre-eye) + dot(abs(n.xy), halfExtent)`.
+Computing the largest distance outside these planes gives a nonnegative
+gap. Clipping a rectangle exactly gave strong single-frame coverage in an
+initial experiment but 714 changes over 25% in a set of moving pairs.
+
+The [implementation](../../engine/lakes.cpp) therefore uses a continuous
+weight `(1 + (gap / (w × distance))²)⁻²`. It also adds `w²` to both
+squared viewport spans during selection. This keeps the angular tolerance
+equal in both directions. The actual projection remains unchanged. Among
+trial widths 1/16, 1/8, 1/4 and 1/2, a quarter focal length retained good
+coverage and eliminated abrupt changes in the normal motion test. The area
+and centre distance bounds reject most candidates before testing the four
+planes. The method is independent of frame time and previous poses.
+
+The [independent ray test](../../tests/statecheck-water.cpp) traverses the
+terrain on a 13 × 9 grid in each view. A water-majority view counts as missed
+when the selected plane supports less than half the water hits by weight
+within 0.75 m of their level. The measurements below compare adjacent
+versions of the production function with the same plateau classification.
+The `prior` column printed by the tool itself denotes an older historical
+implementation. Use `live` for current results.
+
+| Vertical field of view | Water-majority views | Missed before → after | Weighted support before → after | Moving pairs | Changes over 25% |
+|---|---:|---:|---:|---:|---:|
+| 0.3–18°, log uniform | 3,729 | 391 → 136 | 88.92% → 95.83% | 154,198 | 3 → 0 |
+| 30–104° | 2,829 | 49 → 41 | 95.30% → 95.60% | 153,463 | 0 → 0 |
+
+Motion advances at 156 m/s and 0.62 rad/s in 1/120 s intervals. The worst
+contribution change over those narrow pairs was 0.173. A separate stress
+test with full roll and greater height range produced five changes over
+0.25 among 154,358 pairs, all at the same chosen level, and a peak of
+0.444. Narrow stress support at aspect 9∶16, 16∶9 and 3.2 was 94.10%,
+93.94% and 93.92% respectively. The selector still approximates lake
+shapes by bounding boxes and lacks ridge occlusion. Other levels retain
+sky lighting. Exact first-hit support in each pixel would require more
+than one reflected view.
+
+On the Ryzen 7 7840HS, pinned to CPU 14, the six-tile proxy included 346
+bodies, 19,376 bytes of metadata and 17,280 recorded calls per version.
+The new four normals occupy 96 bytes of temporary CPU data. There is no
+new GPU resource, transfer or allocation.
+
+| Workload | Prior p50/p95/p99/p99.9 ns | Current p50/p95/p99/p99.9 ns |
+|---|---:|---:|
+| Narrow | 1,773 / 3,727 / 4,077 / 7,865 | 711 / 1,663 / 1,933 / 2,324 |
+| Standard held out | 541 / 902 / 1,132 / 1,453 | 571 / 992 / 1,242 / 1,643 |
+
+```sh
+make -f Makefile -f research/lakewater/lab.mk build/waterplane
+maps=(assets/{olden,fjord,skye}.efh)
+build/waterplane --holdout --narrow "${maps[@]}"
+build/waterplane --holdout "${maps[@]}"
+build/waterplane --extreme --narrow "${maps[@]}"
+taskset -c 14 build/waterplane --bench --narrow "${maps[@]}"
+taskset -c 14 build/waterplane --bench --holdout "${maps[@]}"
+```

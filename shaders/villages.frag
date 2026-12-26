@@ -170,7 +170,7 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
     vec3 face=end?vec3(sign(n.x),0.,0.):vec3(0.,sign(n.y),0.);
     float edge=rect(halfWidth-abs(x),.13,w);
     mat.albedo=mix(mat.albedo,trim,.91*edge);
-    float plinth=.26;
+    float plinth=home?localPos.w+.085:.26;
     float stone=1.-smoothstep(plinth-.5*pixel.z-.006,plinth+.5*pixel.z+.006,p.z);
     if(stone>0.){
         vec2 uv=vec2(x/.58,p.z/.24);
@@ -263,8 +263,8 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
     bool doubleDoor=barn && end && n.x>0.;
     if(entrance || doubleDoor){
         float doorX=entrance?.535:min(halfWidth*.78,2.1);
-        float doorZ=entrance?min(2.24,m.z-.05):min(m.z+.35,3.55);
-        float low=entrance?.17:-.13;
+        float low=localPos.w-.006;
+        float doorZ=entrance?min(low+2.071,m.z-.05):min(m.z+.35,low+3.68);
         float cy=p.z-(doorZ+low)*.5;
         float dh=(doorZ-low)*.5;
         float frame=rect(x,doorX+.099,w)*rect(cy,dh+.087,pixel.z);
@@ -290,16 +290,17 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint variant,vec3 viewLocal,ve
         mat.albedo=mix(mix(mat.albedo,trim,frame),pigment,door);
         mat.glass*=1.-frame;
         n=normalize(mix(n,face,frame));
-        if(entrance && hasPorch(use,m)){
-            float t=(2.48-p.z)/max(.045,beam.z-.18*beam.y);
+        if(entrance && hasAwning(use,m,localPos.w)){
+            float porchZ=p.z-localPos.w+.175;
+            float t=(2.48-porchZ)/max(.045,beam.z-.18*beam.y);
             float q=-t*beam.y;
             float covered=rect(p.x+t*beam.x,1.39,w+.08)*rect(q-.64,.69,pixel.y+.08);
             float pillar=1.16/max(.035,-beam.y);
             covered=max(covered,rect(abs(p.x+pillar*beam.x)-1.14,.065,w+.06)*
-                                    rect(p.z+pillar*beam.z-1.11,1.12,pixel.z+.09));
+                                    rect(porchZ+pillar*beam.z-1.11,1.12,pixel.z+.09));
             float trim=trimScale(dot(lens.forward.xyz,relative)*pixelScale.z);
             mat.lit*=1.-covered*step(0.,t)*trim;
-            mat.ao*=1.-.34*trim*rect(x,1.34,.42)*rect(p.z-1.27,1.14,.41);
+            mat.ao*=1.-.34*trim*rect(x,1.34,.42)*rect(porchZ-1.27,1.14,.41);
         }
     }
     // A small loft vent on tall gables.
@@ -352,16 +353,17 @@ void main(){
         if(material==FASCIA && face>=2u)mat.albedo*=.5;
         if(material==TIMBER){
             float along=abs(p.x)-1.14;
-            float upper=1.-smoothstep(.021,.19,2.18-p.z);
+            float porchZ=p.z-localPos.w+.175;
+            float upper=1.-smoothstep(.021,.19,2.18-porchZ);
             mat.ao*=.79-.22*upper;
             // Direct sun blocked by the broad wall behind the rail.
             vec2 wallHit=p.xz+beam.xz*((-m.y+.29-p.y)/max(.017,beam.y));
             if(beam.y>.0 && abs(wallHit.x)<m.x && wallHit.y<m.z)mat.lit=0.;
-            if(hasPorch(use,m)&&p.z<2.17){
-                vec2 hit=p.xy+beam.xy*((2.31-p.z)/max(.04,beam.z));
+            if(hasAwning(use,m,localPos.w)&&porchZ<2.17){
+                vec2 hit=p.xy+beam.xy*((2.135+localPos.w-p.z)/max(.04,beam.z));
                 mat.lit*=1.-rect(hit.x,1.41,.054+pixel.x)*rect(hit.y+m.y+.37,.73,.05+pixel.y);
             }
-            mat.albedo*=1.-.18*rect(along,.016,pixel.x)*rect(p.z-.47,.052,pixel.z);
+            mat.albedo*=1.-.18*rect(along,.016,pixel.x)*rect(porchZ-.47,.052,pixel.z);
         }
     }else if(material==BRICK){
         vec2 st=p.xy-stackAnchor*m.xy;
@@ -380,14 +382,15 @@ void main(){
         mat.rough=mix(.69,.41,flashing);
     }else if(material==FOOTING || material==BOARDS){
         bool plank=material==BOARDS;
+        if(((rule>>8)&15u)>=4u && n.z>.5)n=normalize(vec3(-localPos.w,0.,1.));
         float opening=1.-smoothstep(.04,.24,max(pixel.x,pixel.y));
         vec2 wallHit=p.xz+beam.xz*((-m.y+.29-p.y)/max(.017,beam.y));
         if(beam.y>.0 && abs(wallHit.x)<m.x && wallHit.y<m.z)mat.lit=0.;
         if(plank){
             float line=lineRepeat(p.y/.136,.073,pixel.y/.136);
             mat.albedo=vec3(.193,.126,.069)*(1.-.45*line+.21*(random01(vec2(floor(p.y/.136),1))-.5)*opening);
-            if(hasPorch(use,m)){
-                vec2 hit=p.xy+beam.xy*((2.31-p.z)/max(.04,beam.z));
+            if(hasAwning(use,m,localPos.w)){
+                vec2 hit=p.xy+beam.xy*((2.135+localPos.w-p.z)/max(.04,beam.z));
                 mat.lit*=1.-rect(hit.x,1.41,.05+pixel.x)*rect(hit.y+m.y+.37,.73,.05+pixel.y);
             }
         }else{

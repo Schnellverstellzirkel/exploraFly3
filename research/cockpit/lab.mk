@@ -41,3 +41,5 @@ $(BUILD)/shaders/dial-print.comp.spv: research/cockpit/print.comp shaders/cockpi
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders $< -o $@
 $(BUILD)/cockpit-print: $(BUILD)/research/cockpit/print.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o $(BUILD)/engine/lettering.o | $(BUILD)/shaders/dial-print.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(BUILD)/cockpit-metrics: $(BUILD)/research/cockpit/metrics.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o | $(BUILD)/shaders/panel.vert.spv $(BUILD)/shaders/panel.frag.spv
+	$(CXX) $(LDFLAGS) -Wl,--wrap=vkCreateDevice,--wrap=vkCreateGraphicsPipelines $^ $(LDLIBS) -o $@

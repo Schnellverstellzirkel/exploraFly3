@@ -42,7 +42,7 @@ for name,variant in [('pass','mirrorBaseline'),('shade','laneBaseline')]:
         base = replace(base,'"land.comp"', '"land-base.comp"')
     c = replace(c,block,block+'\n        '+base)
     c = replace(c,name+'.bind(cmd, frame',f'(noLanes?{variant}:{name}).bind(cmd, frame')
-c = replace(c,'lanes::bridges(field)', '(std::getenv("LANES_GUARDS")?lanes::structures(field):lanes::bridges(field))')
+c = replace(c,'lanes::structures(field)' if 'lanes::structures(field)' in c else 'lanes::bridges(field)', '(std::getenv("LANES_GUARDS")?lanes::structures(field):lanes::bridges(field))')
 (cache/'engine/renderer.cpp').write_text(c)
 
 l = Path('shaders/landscape.glsl').read_text()

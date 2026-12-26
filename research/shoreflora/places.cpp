@@ -26,7 +26,11 @@ struct Choice {
 int main(int argc, char **argv) {
     const char *file = argc > 1 ? argv[1] : "assets/fjord.efh";
     Terrain f;
-    f.load({&file, 1}, 1);
+    if (std::string_view(file).ends_with("tafjord.efh")) {
+        f.loadSurvey(file);
+    } else {
+        f.load({&file, 1}, 1);
+    }
     Survey survey;
     survey.read(f);
     Lakes l;

@@ -11,6 +11,88 @@ See [the road credit](CREDIT.md), [the bridge credit](BRIDGES.md) and
 The game changes the terrain and shoreline. The results are for visual use
 in fictional islands and are unsuitable for navigation.
 
+## Current release
+
+The current build includes [surveyed markings](v02/README.md), 101 inferred
+property approaches and 5 gate approaches. These supersede the historical
+baseline timings, dimensions and paint assumptions below. Final file SHA256
+`fae255e7176e61d8364fac1c389a1e695077467cb493f12172a8e6e6d0b781e9`,
+2,409,153 disk bytes and 3,717,320 device bytes. There are 10,153 pages,
+62,851 occupied cells and 281,041 local segments. A 7,099 point comparison
+against the source widths had 14.6 mm RMS error and 137.3 mm maximum.
+CPU and Vulkan evaluation agreed to within 0.87 micrometres.
+
+The derived crossings and barriers include data under the
+[Norwegian Licence for Open Government Data](https://data.norge.no/nlod/en/2.0)
+distributed by [Statens vegvesen](https://dataut.vegvesen.no/dataset/nasjonal-vegdatabank),
+NVDB object types 5 and 14, accessed 2026-12-26. Gate positions also use
+©NIBIO AR50 public WFS under NLOD 1.0, see [plots](../plots/README.md).
+The 1 m DTM and DOM come from ©Kartverket under CC BY 4.0.
+These synthetic routes are estimates. They do not establish property access.
+
+The offline search follows the least-cost approach in [Galin et al.,
+Procedural Generation of Roads](https://perso.liris.cnrs.fr/egalin/Articles/2010-roads.pdf)
+and [Emilien et al., Procedural Generation of Villages on Arbitrary Terrains](https://perso.liris.cnrs.fr/egalin/Articles/2012-villages.pdf).
+Starting with the wider vehicle entrances, a 16-direction lattice aligned to
+each doorway favors earlier tracks and gentler terrain. A 0.68 m node pitch,
+curvature, transverse slope, terrain roughness and vegetation costs constrain
+the route. Roofs, landings, trunks, water, barriers and infeasible grades
+exclude routes. Of 120 entrances 78 connect by footpaths (1,415.5 m), 23
+by gravel drives (424.8 m), two already touch the network, six are blocked
+and eleven are remote or unsuitable. Independent checks found zero roof
+or landing overlaps and 0.559 m minimum estimated trunk clearance.
+
+The optional `lanes::structures` batch adds 37 measured barrier runs,
+2.527 km retained after station and grade checks. Timber and steel posts
+carry folded beams. Cast walls taper, and surveyed ground returns ramp
+down. Eight joins use observed barrier endpoints on Sunde and Gytri.
+[Road safety equipment](https://www.vegvesen.no/fag/teknologi/vegsikringsutstyr/rekkverk/bd-veg-sigma-cc2-n2-2m/)
+informed visual proportions. Exact product dimensions remain unknown.
+The 49 roadside batches without joins cost 627,728 GPU bytes, 16,168
+triangles and roughly 1 ms setup. At most seven were visible in the
+1080p low approach. The paired median village pass delta was 0.001 ms
+on the RTX 4060 Laptop GPU. Eight connector extensions subsequently
+passed CPU checks and rendered in the private Sunde and Gytri views. The new road material incurred a
+0.69 ms median land delta in a second low-altitude run with high timing
+variance, so the baseline timings below cannot predict the current cost.
+
+## Vertical alignment in v0.3.0
+
+A road painted on top of a mountainside inherited the full cross-slope and
+every convexity of the ground. We now fit the longitudinal profile on the
+connected network and carve a graded corridor into the same surface that
+the renderer, ground cover and contact queries see. Bridge approaches
+taper back toward the abutments. Only occupied 40 m pages need residuals
+on the 2.5 m grid. The coarse elevations retain bounds for culling.
+
+The fit takes inspiration from [network optimization](https://arxiv.org/abs/2508.15953)
+and separates the measured road width from the terrain blend. The
+[N100 road design guidance](https://www.vegvesen.no/globalassets/fag/handboker/hb-n100.pdf)
+is context for the geometry. The scenery makes no claims of compliance.
+
+| Network | Probes | Median departure from a 10 m chord | 95th percentile |
+| --- | ---: | ---: | ---: |
+| Oldedalen | 34,009 | 60 → 15 mm | 289 → 67 mm |
+| Geiranger | 64,120 | 65 → 12 mm | 355 → 62 mm |
+
+The 4,405 paved probes in the 1 m survey have median absolute crossfall
+17.3% before grading, 1.9% after and 2.3% in the survey. This is a fit
+diagnostic because the alignment also uses that survey. The largest
+remaining 10 m chord departure is 1.897 m on the fjord island. Steep cuts
+and junctions can still have local discontinuities.
+
+After preparing the lane inputs and Oldedalen lidar, install NumPy and
+SciPy and run the following in the project root. The roadbed step
+regenerates both shipped grade files.
+
+```sh
+make -s -f Makefile -f research/lanes/lab.mk build/road-input build/roadbed build/lanes-grades
+build/road-input
+python3 research/lanes/profile.py
+build/roadbed
+build/lanes-grades
+```
+
 ## Reproducing the data
 
 Run from the repository root. The game and its normal checks use the shipped
@@ -23,9 +105,32 @@ research/lanes/fetch
 python3 research/lanes/source.py
 python3 research/lanes/bridges.py
 make -s -f Makefile -f research/lanes/lab.mk BUILD=build-lanes -j2 build-lanes/lanes-build
-build-lanes/lanes-build .cache/lanes/bridge.efl
-cmp .cache/lanes/bridge.efl assets/lanes.efl
+research/lanes/v02/fetch
+python3 research/lanes/v02/paint.py
+research/lanes/barriers-fetch
+python3 research/lanes/barriers.py
+build-lanes/lanes-build .cache/lanes/low/v2.efl
+# Generate the village, tree and plot inputs described below.
+python3 research/villages/access.py
+python3 research/crowns/export.py assets/olden.efc .cache/crowns/olden.tsv
+make -s -f Makefile -f research/lanes/lab.mk BUILD=build-lanes -j2 build-lanes/lanes-access build-lanes/lanes-guards build-lanes/lanes-grades
+build-lanes/lanes-access
+# Rebuild the five gate paths with the plots facilities workflow.
+python3 research/plots/facilities.py
+build-lanes/lanes-build .cache/lanes/low/gates.efl --gates
+cmp .cache/lanes/low/gates.efl assets/lanes.efl
+build-lanes/lanes-guards assets/lanes.efl > .cache/lanes/low/rails.inc
+cmp .cache/lanes/low/rails.inc engine/lanes_rail.inc
+python3 research/lanes/roadside_check.py
 ```
+
+The access stage needs the four Olden DTM and DOM tiles from `tools/lidar`,
+the village and tree TSV inputs above, and `.cache/plots/farms.bin`.
+Use the plots facility sources and build `plots-farms` and `plots-ground`
+via `research/plots/lab.mk`. Run the former before the access stage and
+the latter before `facilities.py`. Use the pre-access `v2.efl` when
+rebuilding tree data to break the circular dependency. Its SHA256 is
+`6e4cb0d0ce721d215234390eadea9b8a3d6058f25e7280181d5366662bab31f5`.
 
 The public feeds are refreshed in place. The checksum file identifies the
 2026-12-26 snapshot. A mismatch means the source edition changed and can

@@ -94,6 +94,62 @@ Botanical botanicsShell(vec3 q,vec3 V,vec3 L,uint species) {
     return Botanical(beam.x*r+beam.y*t,sky.x*r+sky.y*t);
 }
 
+// Fraction of the projected ellipsoid occupied by a whole crown. Ray z is
+// the axial component returned by branchRay for the viewing direction.
+float botanicsCoverage(uint species,float templateZ) {
+    float side=species==2u?.60796696:species==1u?.55312225:.47619971;
+    return side+.18295905*templateZ*templateZ;
+}
+
+// Local coverage when a resolved directional atlas is unavailable. q and
+// view are the entry and unit direction in the ellipsoid's sphere space.
+// Integrate vertical density along the full view chord before Beer escape.
+float botanicsOpacity(vec3 q,vec3 view,uint species) {
+    vec4 k=species==2u?vec4(1.6854494,.96291972,2.02240319,2.08125042)
+          :species==1u?vec4(1.5042636,.79520293,2.25860231,1.93241567)
+                       :vec4(1.0080543,.74476502,-.12978745,-.37790595);
+    float ratio2=species==2u?4.:species==1u?3.88974994:8.37301947;
+    float z2=view.z*view.z;
+    float refZ2=(ratio2*z2)/(1.+(ratio2-1.)*z2);
+    float path=max(0.,dot(q,view));
+    float dz=path*view.z;
+    float mid=q.z-dz;
+    float optical=k.x+k.y*refZ2+k.z*mid+k.w*(mid*mid+dz*dz/3.-.2);
+    return 1.-exp2(-1.44269504*path*max(0.,optical));
+}
+
+// Filtered atlas of visible foliage, one unpremultiplied RGBA8 sample.
+// V, L and gradient are in the same yaw frame. q.z is 2*height/H - 1.
+// Coverage is handled by the caller. The mean leaf tint is included here.
+Botanical botanicsAtlas(vec3 q,vec3 V,vec3 L,uint species,vec2 gradient,float access) {
+    vec3 r,t;
+    botanicalMaterial(species,r,t);
+    vec3 delta=L-V;
+    float d2=dot(delta,delta);
+    float d=sqrt(d2);
+    float c=max(-1.,1.-.5*d2);
+    float H=.02617994/(.02617994+d);
+    float J=.27/(.27+d);
+    float z=V.z;
+    float h=clamp(q.z,-1.,1.);
+    float a=dot(gradient,gradient);
+    float u=dot(gradient,L.xy);
+    float v=dot(gradient,V.xy);
+    float transfer=.0244312+.544669*access+.4025627*a+.0418079*c
+                  +u*(1.1436227+.244906*c)
+                  +v*(-.2722993-1.0883181*c+.2616921*z)
+                  +L.z*L.z*L.z*(-.399727+.0789957*h+.6193438*access)
+                  +J*(.4648401-.4648401*access);
+    vec2 beam=botanicalPhase(c)*clamp(mix(transfer,.9621816,H),0.,1.);
+    // Project the same directional response over the world hemisphere.
+    vec2 sky=vec2(.041192,-.0092376)+vec2(.2613054,.0998703)*a
+            +vec2(-.0373156,-.1266209)*v+vec2(.285074,.3342346)*access
+            +z*(vec2(.0370238,.03235)+vec2(-.1735346,-.0923735)*v
+            +vec2(.220243,-.2643069)*access);
+    sky=max(sky,vec2(0.));
+    return Botanical(beam.x*r+beam.y*t,sky.x*r+sky.y*t);
+}
+
 // One visible clump, applicable to a crown shell or bent leaf cluster.
 // skyVisibility and beamVisibility describe external occluders only.
 // Species indices are shared with branches.glsl. No texture or sampler.

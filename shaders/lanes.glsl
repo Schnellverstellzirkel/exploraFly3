@@ -40,6 +40,8 @@ vec4 laneEnds(uvec2 segment) {
 float laneNearest(uint header,vec2 q,bool dryOnly,out uvec2 best) {
     float gap=6.6;
     best=uvec2(0u);
+    float axis=1.e6;
+    bool paved=false;
     uint base=header>>8u;
     for(uint i=0u;i<(header&255u);++i) {
         uvec2 segment=lanes[base+i];
@@ -47,8 +49,15 @@ float laneNearest(uint header,vec2 q,bool dryOnly,out uvec2 best) {
         vec2 v=ab.zw-ab.xy;
         vec2 r=q-ab.xy;
         float t=clamp(dot(r,v)/max(dot(v,v),.0001),0.,1.);
-        float d=length(r-v*t)-laneRadius(segment);
-        bool closer=d<gap && (!dryOnly || laneKind(segment)<6u);
+        float centre=length(r-v*t);
+        float d=centre-laneRadius(segment);
+        bool hard=(laneKind(segment)&6u)==4u;
+        // A wider span's circular cap must not take over a neighbouring
+        // centreline sample. Clearance queries still union exact footprints.
+        bool closer=dryOnly ? (d<gap && laneKind(segment)<6u)
+                            : (hard&&paved ? centre<axis : d<gap);
+        axis=closer?centre:axis;
+        paved=closer?hard:paved;
         best=closer?segment:best;
         gap=closer?d:gap;
     }

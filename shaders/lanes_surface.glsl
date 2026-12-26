@@ -7,6 +7,32 @@ float laneDash(float metres,float width,float period,float fraction) {
     return clamp((v.x-v.y)*period/width,0.,1.);
 }
 
+// The survey records a constant width for each span. Integrate a tent
+// over arc length through the join to reconstruct a continuous width.
+// The CDF difference is invariant under splitting a straight span. The
+// finite support is inside the index guard, even at a 32 m boundary.
+float laneTaper(uint header, vec2 q, vec2 axis, float radius) {
+    vec2 moment=vec2(0.);
+    for(uint i=0u;i<(header&255u);++i) {
+        uvec2 s=lanes[(header>>8u)+i];
+        if((laneKind(s)&6u)!=4u)continue;
+        vec4 a=laneEnds(s);
+        vec2 v=a.zw-a.xy;
+        float len2=max(dot(v,v),.0001);
+        vec2 t=v*inversesqrt(len2);
+        float alignment=abs(dot(t,axis));
+        float w=smoothstep(.80,.98,alignment);
+        vec2 u=q-a.xy;
+        float lateral=abs(dot(u,vec2(-t.y,t.x)));
+        float dx=max(0.,lateral-laneRadius(s));
+        w*=1.-smoothstep(1.,3.9,dx);
+        vec2 p=clamp(vec2(dot(-u,t),dot(v-u,t))*(1./5.),-1.,1.);
+        vec2 cdf=p*(1.-.5*abs(p));
+        moment+=vec2(laneRadius(s),1.)*(w*(cdf.y-cdf.x));
+    }
+    return moment.y>.001?moment.x/moment.y:radius;
+}
+
 // Input pixel scale is d*2*tan(vfov/2)/height before grazing-angle inflation.
 // Shading happens on the actual terrain hit. Near details, the two angular
 // derivatives carry a full anisotropic footprint, including camera bank.
@@ -53,6 +79,9 @@ float laneSurface(int region,vec2 p,vec3 point,vec3 macro,float pixelScale,float
     float radius=laneRadius(segment);
     float d=radius+gap;
     uint kind=laneKind(segment);
+    if((kind&6u)==4u && (header&255u)>1u) {
+        radius=laneTaper(header,q,t,radius);
+    }
     float contribution=(1.-smoothstep(8.,20.,spans.x+spans.y))*(1.-snow);
     float jagged=0.;
     float gravel=1.;

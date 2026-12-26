@@ -11,5 +11,5 @@ TRACE_JOURNEY := $(addprefix $(BUILD)/research/trace/,journey.o aircraft.o sound
 $(TRACE_JOURNEY): $(BUILD)/research/trace/%.o: engine/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -ffunction-sections -fdata-sections -MMD -MP -c $< -o $@
-$(BUILD)/trace-journey: $(BUILD)/tests/trace-journey.o $(TRACE_JOURNEY) $(TRACE_FLIGHT) $(WIND) $(GROUND)
+$(BUILD)/trace-journey: $(BUILD)/tests/trace-journey.o $(TRACE_JOURNEY) $(TRACE_FLIGHT) $(WIND) $(GROUND) $(CONTACT) $(PLANE)
 	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ -lzstd -o $@

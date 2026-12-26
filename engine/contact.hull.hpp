@@ -22,15 +22,17 @@ struct Piece {
     uint16_t vertexStart, faceStart, faces;
     uint8_t count, joint;
     Part part;
+    bool blend{};
     V3 centre, extent;
     double radius, reach; // from aircraft origin and hinge line, metres
+    double sweepRadius{}; // distance to wing pivot in the horizontal plane
 };
 
 struct Hull {
     static constexpr int pieceLimit = 192;
     static constexpr double radius = 8.;
-    std::array<Vertex, 1568> vertices;
-    std::array<Face, 2752> faces;
+    std::array<Vertex, 1664> vertices;
+    std::array<Face, 3104> faces;
     std::array<Piece, 32> pieces;
     int vertexCount{}, faceCount{}, pieceCount{};
     V3 centre, extent; // local box enclosing all possible control angles

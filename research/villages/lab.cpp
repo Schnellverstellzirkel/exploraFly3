@@ -1,5 +1,6 @@
 #include "views.hpp"
 #include "villages.hpp"
+#include "villages_footing.hpp"
 #include "png.hpp"
 #if __has_include("lanes_bridge.hpp")
 #include "lanes_bridge.hpp"
@@ -21,23 +22,24 @@ double drawUs = 0, createMs = 0;
 
 void createVillageLab(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                       const Image &cloudShade, const Image &scatter, const Image &through,
-                      const Image &view) {
+                      const Image &view, const ContactLakes &lakes) {
     auto begin = Clock::now();
     std::vector<village::Structure> extras;
 #if __has_include("lanes_bridge.hpp")
     if (std::getenv("VILLAGE_BRIDGES")) {
-        extras = lanes::bridges(field);
+        extras = std::getenv("VILLAGE_RAILS") ? lanes::structures(field) : lanes::bridges(field);
     }
 #endif
-    candidate->create(gpu, field, scene, shadow, cloudShade, scatter, through, extras, &view);
+    candidate->create(gpu, field, scene, shadow, cloudShade, scatter, through, extras, &view,
+                      &lakes);
     createMs = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
 }
 
 void drawVillageLab(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
-                    Image &depth, Frame *timer) {
+                    Image &depth, Frame *timer, float density, float clearance) {
     auto begin = Clock::now();
     if (active) {
-        candidate->draw(cmd, frame, camera, hdr, depth);
+        candidate->draw(cmd, frame, camera, hdr, depth, density, clearance);
     }
     drawUs = std::chrono::duration<double, std::micro>(Clock::now() - begin).count();
     measure(timer, "villages");
@@ -125,8 +127,9 @@ int main(int argc, char **argv) try {
     printf("Creation %.3f ms, immutable %zu bytes, mapped %zu bytes, host %zu bytes, %u + %u "
            "triangles per LOD\n",
            createMs, size_t(town.geometry.size), size_t(town.instances.size),
-           town.roofs.capacity() * sizeof(Villages::Building), town.ranges[0].count / 3,
-           town.ranges[1].count / 3);
+           town.roofs.capacity() * sizeof(Villages::Building) +
+               town.stairs.capacity() * sizeof(village::TreadCurve),
+           town.ranges[0].count / 3, town.ranges[1].count / 3);
 
     if ((mode == 2 || mode == 3) && !n) {
         const bool moving = mode == 3;
@@ -234,7 +237,29 @@ int main(int argc, char **argv) try {
             renderer.optics.reset();
             Scene s = v.scene;
             s.sensor.automatic = false;
-            pose(s, where, 0);
+            if (mode == 4 || mode == 5) {
+                if (!where || where > town.roofs.size()) {
+                    throw std::runtime_error("Missing entrance");
+                }
+                const auto &house = town.roofs[where - 1];
+                auto support = village::Footing::unpack(house.support);
+                auto use = house.finish & 255u;
+                bool home = use == 0 || use == 2;
+                double direction =
+                    home ? .125 * ((house.dimension >> 8) & 255) : .125 * (house.dimension & 255);
+                V3 u{int16_t(house.axis) / 32767., int16_t(house.axis >> 16) / 32767., 0};
+                V3 outward = home ? cross(u, zenith) : u;
+                auto target = house.anchor + outward * (direction + (home ? .46 : -.29)) +
+                              zenith * (support.sill + 1.24);
+                double heading = std::atan2(-outward.x, -outward.y) + rad((where & 1) ? 21. : -17.);
+                auto facing = orientation(heading, rad(mode == 4 ? -12. : -16.));
+                double range = mode == 4 ? 10. : 310.;
+                s.camera = {target - facing.forward * range, facing, rad(mode == 4 ? 39. : 2.)};
+                s.light = {orientation(rad(212.), rad(43.)).forward, 12};
+                s.density = 206.;
+            } else {
+                pose(s, where, 0);
+            }
             s.temporal = mode != 0;
             active = with;
             for (int k = 0; k < (mode ? warm : 1); ++k) {
@@ -250,6 +275,15 @@ int main(int argc, char **argv) try {
             queue.drain();
             output(argv[1], size, copy, name);
         };
+        if (mode == 4 || mode == 5) {
+            for (unsigned id :
+                 {3u, 12u, 16u, 23u, 36u, 37u, 45u, 52u, 59u, 72u, 88u, 89u, 110u, 118u}) {
+                char name[32];
+                std::snprintf(name, sizeof(name), "entry-%03u-%s", id, mode == 4 ? "10m" : "2deg");
+                shoot(name, id, true);
+            }
+            return 0;
+        }
         shoot("empty", 0, false);
         for (unsigned j = 0; j < std::size(poses); ++j) {
             shoot(poses[j].name, j, true);

@@ -18,7 +18,9 @@ void main(){
         vec3 n=vec3(crown.zw,sqrt(max(.1,1.-dot(crown.zw,crown.zw))));
         float nl=max(.24,dot(n,sun.xyz));
         float h=plant.root.w;
-        vec2 ray=.55*h*force.xy-.70*h*(n.z/nl)*sun.xy;
+        // Only the exposed height casts beyond the underlying canopy.
+        float excess=max(.018,h-.073);
+        vec2 ray=.55*excess*force.xy-.70*excess*(n.z/nl)*sun.xy;
         float len=length(ray);
         vec2 along=len>1.e-6?ray/len:vec2(1.,0.);
         vec2 across=vec2(-along.y,along.x);

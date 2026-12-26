@@ -6,6 +6,7 @@ struct Case {
     vec4 n, v, l, choice;
     vec4 standBeam, standSky, crownBeam, crownSky, shadeBeam, shadeSky, swapped;
     vec4 branchBeam, branchSky, gradientSky, shellBeam, shellSky;
+    vec4 atlasBeam, atlasSky, coverage;
 };
 layout(local_size_x=64) in;
 layout(binding=0,std430) buffer Cases {Case q[];};
@@ -24,6 +25,11 @@ void main() {
     Botanical g=botanicsShell(hit,v,l,i%3u);
     q[i].shellBeam=vec4(g.beam,0.);
     q[i].shellSky=vec4(g.sky,0.);
+    vec2 gradient=n.xy*.35;
+    Botanical atlas=botanicsAtlas(hit,v,l,i%3u,gradient,.5);
+    q[i].atlasBeam=vec4(atlas.beam,0.);
+    q[i].atlasSky=vec4(atlas.sky,0.);
+    q[i].coverage=vec4(botanicsCoverage(i%3u,v.z),botanicsOpacity(hit,v,i%3u),0.,0.);
     q[i].standBeam=vec4(a.beam,0.);
     q[i].standSky=vec4(a.sky,0.);
     q[i].crownBeam=vec4(b.beam,0.);

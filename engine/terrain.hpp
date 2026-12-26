@@ -1,6 +1,6 @@
 #pragma once
 #include "space.hpp"
-#include "heights.hpp"
+#include "grade.hpp"
 #include "regions.hpp"
 #include <span>
 #include <string>
@@ -12,6 +12,7 @@ struct Terrain {
     int width{}, height{};
     Point origin{};
     Regions regions;
+    Grades grades;
     // Alternate single-region survey. It shares the fjord climate but
     // cannot use the standard islands' roads, buildings or forest data.
     std::string surveyPath;

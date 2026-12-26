@@ -30,8 +30,8 @@ class Devices {
     ~Devices();
 
     void handle(const SDL_Event &event);
-    // Drop capture on mount changes. Exterior cameras keep drag-to-look.
-    void cockpitLook(bool enabled);
+    // All live cameras share one latch. Replays own their recorded view.
+    void liveView(bool enabled);
 
     // Drain UI edges and camera motion once after polling, including paused frames.
     DeviceActions frame(double wallSeconds, bool active) {
@@ -73,7 +73,7 @@ class Devices {
     Uint32 windowId{}, lastMs{};
     int64_t phase{}, cursor{};
     std::bitset<SDL_NUM_SCANCODES> keys;
-    bool focused{}, entering{}, dragging{}, captureRequested{}, captured{}, toggleLook{};
+    bool focused{}, entering{}, freeLook{}, captureRequested{}, captured{}, liveCamera{true};
 
     SDL_GameController *pad{};
     SDL_JoystickID padId = -1;

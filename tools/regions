@@ -44,7 +44,7 @@ def partial(url, path, rect):
         layout=(raster.shape,raster.tilewidth,raster.tilelength)
         if layout not in [((10980,10980),1024,1024), ((10012,10012),512,512),
                           ((10812,10812),512,512), ((5490,5490),1024,1024),
-                          ((37001,52002),512,512), ((12320,9890,4),512,512)]:
+                          ((37001,52002),512,512)]:
             raise ValueError("Unexpected regional survey grid")
         count = math.ceil(raster.imagewidth / raster.tilewidth)
         offsets, lengths = raster.dataoffsets, raster.databytecounts
@@ -81,7 +81,7 @@ def fetch(url, name, digest, rect=None):
     if not path.exists():
         print(f"Acquiring {name}", flush=True)
         temp = path.with_suffix(".partial")
-        if "nasademeuwest.blob" in url or "naipeuwest.blob" in url:
+        if "nasademeuwest.blob" in url:
             # The public Planetary Computer endpoint signs this one object on demand.
             endpoint = "https://planetarycomputer.microsoft.com/api/sas/v1/sign?"
             url = json.loads(download(endpoint+urllib.parse.urlencode({"href":url})))["href"]
@@ -230,8 +230,24 @@ def wall():
     local(build/"regional-grass","cliff",cache/"wall.f32",cache/"cap.r8",cache/"wall.mat.zst")
     publish("wall.mat.zst")
 
+def tundra():
+    base="https://ftp.natt.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn93_zmasl.tif"
+    dem=fetch(base,"tundra.tif",
+              "6f6e158e5419d369fd2d849b3840f48054e39914c7221c400327834bfd7e4406",(63,50,72,59))
+    name="S2B_27WXM_20260825_0_L2A"
+    scene(name,(6,6,11,11),{
+        "B02":"39bda1c5237a2a647ac4cbb3829cf80f89929a7e6dc47d62ab8b7f4ab56a08f3",
+        "B03":"ed502b99d99cc49f2c4d182b47271f7814d0a81e96c4ec81096275a071b02515",
+        "B04":"a16940cb76eb586006de925ebd0d071f53fd259cc622315d491f5180cdf22e73",
+        "B08":"629c0aa9433acc430391bdb34504a5e8e6ffdd845bebc503d18b2a00f46a1ea0",
+    })
+    scene(name,(3,3,6,6),{
+        "B11":"3ca7c59b7adf198aa6fe896f415479c42bc3705d11cc1bbff7fee4ac5fe563c5",
+    })
+    island("tundra",0,dem)
+
 if __name__=="__main__":
-    jobs={"skye":skye,"grass":grass,"dunes":dunes,"canyon":canyon}
+    jobs={"skye":skye,"grass":grass,"dunes":dunes,"canyon":canyon,"tundra":tundra}
     chosen=sys.argv[1:] or list(jobs)
     if set(chosen)-jobs.keys(): raise SystemExit("Available targets: "+" ".join(jobs))
     for job in chosen:

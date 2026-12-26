@@ -22,7 +22,7 @@ double inner(Slope a, Slope b) {
     return a.u * b.u + a.v * b.v;
 }
 
-constexpr double tile = .010752;
+constexpr double tile = SeatFinish::period;
 
 Slope sample(const SeatFinish &map, double x, double y) {
     constexpr int n = SeatFinish::width;

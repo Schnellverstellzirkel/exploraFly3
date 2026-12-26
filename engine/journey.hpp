@@ -49,6 +49,7 @@ struct Journey {
     void launchAt(uint32_t chosen);
     void nextRoute();
     void select(uint32_t mount);
+    void recenter();
     void look(double dx, double dy, double zoom);
     void resize(VkExtent2D extent);
     void beginRecording();

@@ -10,6 +10,11 @@ and in `tests/statecheck*.cpp`. Terrain credits and processing notes are in
 [regional survey data](../regions/README.md). File checksums and test outputs for the
 measured build appear in [measurements.txt](measurements.txt).
 
+The [telephoto follow-up](../lakewater/README.md#8-choosing-a-reflection-plane-at-high-magnification)
+extends the live selector to the camera's actual aspect ratio and adds
+`--narrow` for vertical fields of view from 0.3 to 18 degrees. Historical
+measurements below predate that extension.
+
 ## Reproduce
 
 From the repository root in Bash, using the project's C++20 and zstd prerequisites, run

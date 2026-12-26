@@ -1,4 +1,7 @@
 #include "lanes_bridge.hpp"
+#include "lanes_profiles.hpp"
+#include "erosion.hpp"
+#include "patches.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -8,23 +11,8 @@ namespace {
 using village::Structure;
 using village::Surface;
 
-struct Approach {
-    double offset, width;
-};
-
-struct Span {
-    Point centre;
-    V3 axis;
-    double grade, curve, metres, longest, width;
-    bool steel;
-    Approach links[4]; // at 10 and 20 m beyond each abutment
-
-    double profile(double t) const { return (curve * t + grade) * t; }
-};
-
-constexpr Span spans[] = {
-#include "lanes_spans.inc"
-};
+using profile::Span;
+using profile::spans;
 
 struct Finish {
     Surface surface;
@@ -47,7 +35,8 @@ struct Bridge {
 
     double ground(double x, double y) const {
         auto q = mesh.origin + transform({x, y, 0.});
-        return terrain.elevation(q.x, q.y) - mesh.origin.z;
+        return erosion::ground(terrain, q.x, q.y, {}, double(patchSide) / patchCells).height -
+               mesh.origin.z;
     }
 
     void face(V3 a, V3 b, V3 c, V3 d, Finish material, double ao) {
@@ -122,21 +111,14 @@ struct Bridge {
     void approach(int side) {
         using Ring = std::array<V3, 6>;
         auto ring = [&](double s) {
-            auto links = &record.links[side > 0 ? 2 : 0];
-            double t = s / 20., u = 2. * t;
-            double offset =
-                links[0].offset * u + (links[1].offset - 2. * links[0].offset) * .5 * u * (u - 1.);
-            double width = u < 1. ? std::lerp(record.width - .84, links[0].width, u)
-                                  : std::lerp(links[0].width, links[1].width, u - 1.);
+            auto [offset, width] = record.section(side, s);
             double x = side * (.5 * record.metres + s);
-            double z = record.profile(side);
-            double blend = t * t * (3. - 2. * t);
             Ring result;
             for (int i = 0; i < 6; i++) {
                 double d = .5 * width + std::array{1.95, .42, 0., 0., .42, 1.95}[i];
                 double y = offset + (i >= 3 ? d : -d);
                 double h = ground(x, y);
-                double top = std::lerp(z, h - .24, blend);
+                double top = record.top(side, s, h);
                 if (i == 0 || i == 5) {
                     top = std::min(top - 1.6, h - 1.35);
                 }

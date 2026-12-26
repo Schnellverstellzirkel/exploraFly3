@@ -5,6 +5,7 @@
 #include "livery.glsl"
 #include "skin.glsl"
 #include "stencil.glsl"
+#define PILOT_YARN
 #include "aviator.glsl"
 #include "rigging.glsl"
 layout(location=5) in float skyShift;
@@ -30,7 +31,7 @@ void main(){
     float crownPixel=fwidth(details.w);
     if(material==BODY)base=bodyPaint(p,pixel,details.w,crownPixel);
     if(material==WING)base=wingPaint(p,pixel,details.w==0.?localN.z>0.:details.w>0.);
-    if(material==SPINNER)base=p.y>=4.99?white:vec3(.009,.013,.022);
+    if(material==SPINNER){base=p.y>=4.99?white:vec3(.009,.013,.022);rough=p.y>=4.99?.29:.31;}
     if(material==FIN||material==FINLET)base=pale;
     if(material==TAIL){
         float strip=paintEdge(details.x-.123,fwidth(details.x));
@@ -49,7 +50,7 @@ void main(){
         int finish=clamp(int(details.w+.5),0,9);
         base=enamel[finish];
         metal=finish>=3&&finish<=5?.88:0.;
-        rough=finish>=8?.71:finish==3?.47:.355;
+        rough=finish>=8?.71:finish==3?.47:finish==4?.29:finish==5?.32:.355;
     }
     vec3 emitted=vec3(0.);
     if(material==BEACON)emitted=airframeLights(details.w,transpose(bodyAxes())*v,pixel,base,rough);
@@ -73,11 +74,16 @@ void main(){
     serviceMarks(base,rough,p,localN,pixel,n);
     if(material<=SPINNER||material==RAIL||(material==PAINT&&metal==0.&&details.w<7.5))
         applyPaint(base,rough,n,p,localN);
-    skin(base,rough,n,ao,p,localN,pixel);
+    skin(base,rough,metal,n,ao,p,localN,pixel);
     vec3 f0=mix(vec3(.042),base,metal);
     float nv=max(.001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
     vec3 diffuse=base*((1.-metal)*.96);
     float skyEnergy=aircraftSky(n.z,details.z,skyShift);
+    if(material==CLOTHING&&pilotCloth()){
+        vec3 radiance=pilotScatter(n,v,base,nv,nl,ao,rough,skyEnergy);
+        color=vec4(radiance,rearPass?1.:-1./gl_FragCoord.w);
+        return;
+    }
     vec3 skyIrradiance=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,cloudAmbient(relative.xy,grid.eye.z+relative.z),skyEnergy);
     vec3 directSun=direct.rgb*visibility()*nl;
     vec3 beam=directSun*(diffuse/pi+specular(n,v,f0,rough));

@@ -6,10 +6,34 @@ layout(binding=2,rgba16f) uniform writeonly image2DArray halfSize;
 layout(binding=3,rgba16f) uniform writeonly image2DArray quarter;
 layout(binding=4,rgba16f) uniform writeonly image2DArray eighth;
 layout(binding=5,rgba16f) uniform writeonly image2DArray sixteenth;
+struct Forcing { vec4 phase,sine,cosine; };
+layout(binding=6,std140) uniform Wind { Forcing modes[72]; };
 shared vec4 tile[256];
+
+// Low-pass each level before sampling. The phase basis and sweeping
+// velocities are those of the flight model at ten metres above water.
+vec4 gust(ivec3 cell) {
+    float step=cell.z==4?4.:(cell.z==5?16.:64.);
+    vec2 p=step*(vec2(cell.xy)-64.);
+    vec4 u=vec4(0.);
+    for(int j=0;j<72;j++) {
+        Forcing m=modes[j];
+        float w=1.-smoothstep(.2,.48,step*m.phase.w);
+        // Cancel the leading attenuation of later bilinear interpolation.
+        // It is sinc²(fx) sinc²(fy), to second order in cycles per texel.
+        w*=1.+3.28986813*step*step*dot(m.phase.xy,m.phase.xy);
+        float theta=6.28318530718*(dot(m.phase.xy,p)+m.phase.z);
+        u+=w*(m.sine*sin(theta)+m.cosine*cos(theta));
+    }
+    return u;
+}
 
 void main(){
     ivec3 p=ivec3(gl_GlobalInvocationID);
+    if(p.z>=4) {
+        imageStore(base,p,gust(p));
+        return;
+    }
     int i=int(gl_LocalInvocationIndex);
     vec3 a=surface[(p.z*128+p.y)*128+p.x].xyz;
     // Preserve the second moment. Variance lost to filtering enters

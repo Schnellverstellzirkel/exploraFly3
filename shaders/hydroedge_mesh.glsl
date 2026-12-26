@@ -3,6 +3,10 @@
 vec3 hydroVertex(sampler2D heights,GridFrame grid,vec2 cell) {
     vec2 d=relativeXY(grid,cell);
     float h=elevation(heights,grid,cell);
+#ifdef GRADE_BINDING
+    vec2 grade=gradeAt(cell);
+    h+=grade.x*grade.y;
+#endif
     return vec3(d,h-grid.eye.z-dropAt(d));
 }
 

@@ -6,11 +6,18 @@
 #include "villages_geometry.hpp"
 
 namespace fly {
+struct ContactLakes;
+
 struct Villages {
     struct Building {
         Point anchor;
-        float radius{}, skirt{};
+        // Radius in 1/16 m plus one-based index of optional stair profiles.
+        uint32_t extent{}, support{};
         uint32_t axis{}, dimension{}, finish{}, bounds{};
+
+        double radius() const { return double(extent & 2047u) / 16.; }
+
+        uint32_t profile() const { return extent >> 11; }
     };
 
     struct Range {
@@ -40,6 +47,7 @@ struct Villages {
 
     std::vector<Extension> extensions;
     std::vector<Building> roofs;
+    std::vector<village::TreadCurve> stairs;
     VkDeviceSize indexOffset{}, stride{};
     Buffer geometry, instances, cover;
     Pass surface, shade;
@@ -51,12 +59,13 @@ struct Villages {
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
                 std::span<const village::Structure> structures = {},
-                const Image *cloudLayer = nullptr);
+                const Image *cloudLayer = nullptr, const ContactLakes *lakes = nullptr);
     uint32_t draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
-                  Image &depth);
+                  Image &depth, double density = 180., double clearanceSquared = 0.);
 
     // Load-time placement and allocation-free per-frame culling.
-    void place(const Terrain &field);
-    uint32_t packVisible(const Camera &camera, VkExtent2D size, void *destination);
+    void place(const Terrain &field, const ContactLakes *lakes = nullptr);
+    uint32_t packVisible(const Camera &camera, VkExtent2D size, void *destination,
+                         double density = 180., double clearanceSquared = 0.);
 };
 } // namespace fly

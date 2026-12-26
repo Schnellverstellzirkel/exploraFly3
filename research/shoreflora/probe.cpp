@@ -13,7 +13,11 @@ struct Field {
     unsigned k = 0;
 
     explicit Field(const char *name) : view(reference(name)) {
-        t.load({&view.map, 1}, 1);
+        if (std::string_view(name) == "tafjord") {
+            t.loadSurvey(view.map);
+        } else {
+            t.load({&view.map, 1}, 1);
+        }
         k = unsigned(t.regions.at(0, 0));
         s.read(t);
         l.find(t);
@@ -50,6 +54,9 @@ struct Field {
                         continue;
                     }
                     auto cell = (p - t.origin) / gridStep;
+                    if (cell.x < 0 || cell.y < 0 || cell.x >= t.width || cell.y >= t.height) {
+                        break;
+                    }
                     int q = int(cell.x) + int(cell.y) * t.width;
                     if (q < 0 || q >= int(s.cells[k].size())) {
                         break;
@@ -89,7 +96,15 @@ int main() {
     {
         Field f("olden");
         f.patch(330, 374, 284, 174);
+        f.patch(388, 399, 116, 94);
         f.patch(186, 492, 202, 128);
         f.patch(168, 583, 300, 188);
+    }
+    {
+        Field f("tafjord");
+        f.patch(421, 540, 248, 172);
+        f.patch(552, 724, 167, 210);
+        f.patch(82, 581, 221, 117);
+        f.patch(445, 697, 132, 147);
     }
 }

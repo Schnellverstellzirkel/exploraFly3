@@ -147,7 +147,7 @@ void Builder::glazing() {
 
 Model build() {
     Builder b;
-    b.vertices.reserve(131072);
+    b.vertices.reserve(147456);
     b.indices.reserve(720896);
     b.fuselage();
     b.wings();

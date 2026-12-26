@@ -51,6 +51,9 @@ void parity(const Gpu &gpu, const Terrain &field, const Image &heights, const Im
         }
         probes[n] = {x, y, (n & 4u) ? 796.5f : 0.f, 0.f};
     }
+    Buffer grades;
+    auto payload = field.grades.payload();
+    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, payload.data(), payload.size_bytes());
     Buffer points, result;
     points.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, probes.data(), sizeof(F4) * count);
     result.create(gpu, sizeof(F4) * count, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
@@ -59,7 +62,7 @@ void parity(const Gpu &gpu, const Terrain &field, const Image &heights, const Im
         Pass pass;
         pass.compute(gpu, shader,
                      {texture(heights, gpu.linear), storage(points), storage(result),
-                      texture(wet, gpu.linear)},
+                      texture(wet, gpu.linear), storage(grades)},
                      sizeof(frame));
         auto cmd = gpu.begin();
         pass.bind(cmd, 0, &frame);
@@ -97,7 +100,18 @@ void parity(const Gpu &gpu, const Terrain &field, const Image &heights, const Im
         }
         if (lo <= .1875 || lake) {
             protectedCount++;
-            shore = std::max(shore, std::abs(double(r.x - r.w)));
+            // The unedited coast follows the bilinear surface. Graded
+            // embankments are included in both the depth and shoreline pass.
+            int ix = int(p.x * 4), iy = int(p.y * 4);
+            bool graded = false;
+            for (int j : {0, 1}) {
+                for (int i : {0, 1}) {
+                    graded |= field.grades.at(ix + i, iy + j) != 0;
+                }
+            }
+            if (!graded) {
+                shore = std::max(shore, std::abs(double(r.x - r.w)));
+            }
         }
     }
     // Repeat at the identical atlas coordinates after a change of eye,
@@ -129,6 +143,9 @@ void timing(const Gpu &gpu, const Terrain &field, const Image &heights, const Im
     for (uint32_t n = 0; n < count; n++) {
         probes[n] = {1292.f + float(n % 512) * .25f, 1518.f + float(n / 512) * .25f, 0., 0.};
     }
+    Buffer grades;
+    auto payload = field.grades.payload();
+    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, payload.data(), payload.size_bytes());
     Buffer input, result;
     input.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, probes.data(), sizeof(F4) * count);
     result.create(gpu, sizeof(F4) * count, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
@@ -140,7 +157,7 @@ void timing(const Gpu &gpu, const Terrain &field, const Image &heights, const Im
     for (int k = 0; k < modes; k++) {
         passes[k].compute(gpu, names[k],
                           {texture(heights, gpu.linear), storage(input), storage(result),
-                           texture(wet, gpu.linear)},
+                           texture(wet, gpu.linear), storage(grades)},
                           sizeof(grid));
     }
     constexpr int runs = 300, warm = 92;
@@ -188,6 +205,9 @@ void contacts(const Gpu &gpu, const Terrain &field, const Image &heights, const 
                  std::floor(random() * (field.height - 1)), random(), random()};
         }
     }
+    Buffer grades;
+    auto payload = field.grades.payload();
+    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, payload.data(), payload.size_bytes());
     Buffer points, result;
     points.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, probes.data(), sizeof(F4) * count);
     result.create(gpu, sizeof(F4) * count, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
@@ -195,7 +215,7 @@ void contacts(const Gpu &gpu, const Terrain &field, const Image &heights, const 
     Pass pass;
     pass.compute(gpu, normals ? "erosion-NORMAL.comp" : "erosion-CONTACT.comp",
                  {texture(heights, gpu.linear), storage(points), storage(result),
-                  texture(wet, gpu.linear)},
+                  texture(wet, gpu.linear), storage(grades)},
                  sizeof(frame));
     auto cmd = gpu.begin();
     pass.bind(cmd, 0, &frame);
@@ -252,70 +272,76 @@ void contacts(const Gpu &gpu, const Terrain &field, const Image &heights, const 
 void morph(const Gpu &gpu, const Terrain &field, const Image &heights, const Image &wet,
            std::span<const uint8_t> water) {
     std::vector<F4> probes(count);
-    uint32_t seed=476135;
-    auto random=[&]{
-        seed=1664525u*seed+1013904223u;
-        return float(seed>>8)*(1.f/16777216.f);
+    uint32_t seed = 476135;
+    auto random = [&] {
+        seed = 1664525u * seed + 1013904223u;
+        return float(seed >> 8) * (1.f / 16777216.f);
     };
-    for (uint32_t i=0;i<count;i++) {
-        float density=96.f+224.f*random();
-        double phase=i%7==0?.9998+.0002*random():.3+.85*random();
-        double radius=phase*density*gridStep*.25*(1<<int(4*random()))/(1<<(i%3));
-        double theta=2*pi*random();
-        float clearance=float(radius*1.1*random());
-        probes[i]={float(radius*std::cos(theta)),float(radius*std::sin(theta)),
-                   density,clearance*clearance};
+    for (uint32_t i = 0; i < count; i++) {
+        float density = 96.f + 224.f * random();
+        double phase = i % 7 == 0 ? .9998 + .0002 * random() : .3 + .85 * random();
+        double radius =
+            phase * density * gridStep * .25 * (1 << int(4 * random())) / (1 << (i % 3));
+        double theta = 2 * pi * random();
+        float clearance = float(radius * 1.1 * random());
+        probes[i] = {float(radius * std::cos(theta)), float(radius * std::sin(theta)), density,
+                     clearance * clearance};
     }
-    Buffer input,result;
-    input.upload(gpu,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,probes.data(),count*sizeof(F4));
-    result.create(gpu,3*count*sizeof(F4),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
-    auto grid=relativeGrid(field,{-6957.125,-4804.75,932.});
+    Buffer grades;
+    auto payload = field.grades.payload();
+    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, payload.data(), payload.size_bytes());
+    Buffer input, result;
+    input.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, probes.data(), count * sizeof(F4));
+    result.create(gpu, 3 * count * sizeof(F4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    auto grid = relativeGrid(field, {-6957.125, -4804.75, 932.});
     Pass pass;
-    pass.compute(gpu,"erosion_morphcheck.comp",
-                 {texture(heights,gpu.linear),storage(input),storage(result),texture(wet,gpu.linear)},
+    pass.compute(gpu, "erosion_morphcheck.comp",
+                 {texture(heights, gpu.linear), storage(input), storage(result),
+                  texture(wet, gpu.linear), storage(grades)},
                  sizeof(grid));
-    auto cmd=gpu.begin();
-    pass.bind(cmd,0,&grid);
-    vkCmdDispatch(cmd,count/64,1,1);
-    barrier(cmd,true);
+    auto cmd = gpu.begin();
+    pass.bind(cmd, 0, &grid);
+    vkCmdDispatch(cmd, count / 64, 1, 1);
+    barrier(cmd, true);
     gpu.finish(cmd);
-    auto out=static_cast<const F4 *>(result.ptr);
-    double peak=0.,grad=0.,sum=0.;
-    int warped=0;
-    constexpr double earth=6371000.;
-    auto drop=[](double x,double y){
-        double d2=x*x+y*y;
-        return d2/(earth+std::sqrt(earth*earth-d2));
+    auto out = static_cast<const F4 *>(result.ptr);
+    double peak = 0., grad = 0., sum = 0.;
+    int warped = 0;
+    constexpr double earth = 6371000.;
+    auto drop = [](double x, double y) {
+        double d2 = x * x + y * y;
+        return d2 / (earth + std::sqrt(earth * earth - d2));
     };
-    for(uint32_t i=0;i<count;i++){
-        auto p=probes[i],a=out[3*i],b=out[3*i+1],c=out[3*i+2];
-        auto vertex=[&](double u,double v) {
-            double x=field.origin.x+u*gridStep,y=field.origin.y+v*gridStep;
-            double z=a.w<1.?erosion::height(field,x,y,water):field.elevation(x,y);
-            x=(u-grid.anchor.x)*gridStep-grid.eye.x;
-            y=(v-grid.anchor.y)*gridStep-grid.eye.y;
-            return V3{x,y,z-drop(x,y)};
+    for (uint32_t i = 0; i < count; i++) {
+        auto p = probes[i], a = out[3 * i], b = out[3 * i + 1], c = out[3 * i + 2];
+        auto vertex = [&](double u, double v) {
+            double x = field.origin.x + u * gridStep, y = field.origin.y + v * gridStep;
+            double z = a.w < 1. ? erosion::height(field, x, y, water) : field.elevation(x, y);
+            x = (u - grid.anchor.x) * gridStep - grid.eye.x;
+            y = (v - grid.anchor.y) * gridStep - grid.eye.y;
+            return V3{x, y, z - drop(x, y)};
         };
-        auto sw=vertex(b.x,b.y), t=vertex(b.z,b.w), q=vertex(c.x,c.y);
-        auto n=cross(t-sw,q-sw);
-        require(n.z>0., "Selected a degenerate contact");
-        double dx=-n.x/n.z,dy=-n.y/n.z;
-        double z=sw.z+dx*(p.x-sw.x)+dy*(p.y-sw.y)+drop(p.x,p.y);
-        double dh=std::abs(z-a.x);
-        require(std::isfinite(dh)&&std::isfinite(a.y)&&std::isfinite(a.z), "Nonfinite contact");
-        peak=std::max(peak,dh);
-        sum+=dh*dh;
-        grad=std::max(grad,std::hypot(dx+p.x/earth-a.y,dy+p.y/earth-a.z));
-        for (auto v:{b.x,b.y,b.z,b.w,c.x,c.y}) {
-            if (v/a.w!=std::floor(v/a.w)){
+        auto sw = vertex(b.x, b.y), t = vertex(b.z, b.w), q = vertex(c.x, c.y);
+        auto n = cross(t - sw, q - sw);
+        require(n.z > 0., "Selected a degenerate contact");
+        double dx = -n.x / n.z, dy = -n.y / n.z;
+        double z = sw.z + dx * (p.x - sw.x) + dy * (p.y - sw.y) + drop(p.x, p.y);
+        double dh = std::abs(z - a.x);
+        require(std::isfinite(dh) && std::isfinite(a.y) && std::isfinite(a.z), "Nonfinite contact");
+        peak = std::max(peak, dh);
+        sum += dh * dh;
+        grad = std::max(grad, std::hypot(dx + p.x / earth - a.y, dy + p.y / earth - a.z));
+        for (auto v : {b.x, b.y, b.z, b.w, c.x, c.y}) {
+            if (v / a.w != std::floor(v / a.w)) {
                 warped++;
                 break;
             }
         }
     }
-    printf("Adaptive contact · %u probes, %d partial morph · RMS %.8g m peak %.8g m gradient %.8g m/m\n",
-           count,warped,std::sqrt(sum/count),peak,grad);
-    require(warped>10000&&peak<.001,"Adaptive contact mismatch");
+    printf("Adaptive contact · %u probes, %d partial morph · RMS %.8g m peak %.8g m gradient %.8g "
+           "m/m\n",
+           count, warped, std::sqrt(sum / count), peak, grad);
+    require(warped > 10000 && peak < .001, "Adaptive contact mismatch");
 }
 
 // Place a real relief strip in a three-region atlas. 1/12288 is inexact

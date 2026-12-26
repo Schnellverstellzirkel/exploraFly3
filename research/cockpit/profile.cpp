@@ -149,7 +149,8 @@ struct Trial {
              slot(5, texture(r.clouds.shade, gpu.repeat)),
              slot(6, texture(a.lettering, gpu.linear)), slot(7, texture(r.paint, gpu.repeat)),
              slot(8, texture(r.panorama, gpu.linear)), slot(9, texture(a.stencils, gpu.linear)),
-             slot(11, texture(a.scales, gpu.linear)), slot(12, uniform(a.rearCamera, a.rearStride)),
+             slot(10, texture(a.hides, gpu.repeat)), slot(11, texture(a.scales, gpu.linear)),
+             slot(12, uniform(a.rearCamera, a.rearStride)),
              slot(13, texture(a.rearImage, gpu.linear)),
              slot(14, texture(a.cockpitMap, gpu.nearest))},
             a.panel.pushSize);

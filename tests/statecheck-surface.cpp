@@ -3,6 +3,7 @@
 #include "frames.hpp"
 #include "scene.hpp"
 #include "wavebalance.hpp"
+#include "wind.modes.hpp"
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -113,7 +114,13 @@ struct Probe {
         std::memcpy(points.ptr, input.data(), bytes);
         auto cmd = frame.begin();
         waves.transform(cmd, seconds);
+#ifdef STATECHECK_GUSTS
+        Breeze source = basis.breeze;
+        source.speed = site.wind;
+        filters.update(cmd, 0, eye, scene.grid, source, wind * seconds);
+#else
         filters.update(cmd);
+#endif
         frame.mark("waves");
         pass.bind(cmd, 0, &push);
         vkCmdDispatch(cmd, (push.count + 63) / 64, 1, 1);
@@ -134,7 +141,8 @@ struct Probe {
         Batch result(input.size());
         std::memcpy(result.data(), results.ptr, bytes);
         for (auto v : result) {
-            check(std::isfinite(v.x + v.y + v.z + v.w) && v.z >= 0, "nonphysical result");
+            check(std::isfinite(v.x + v.y + v.z + v.w) && (mode == 3 || v.z >= 0),
+                  "nonphysical result");
         }
         return result;
     }
@@ -237,9 +245,17 @@ void bandsTest(Probe &probe, size_t count) {
             s = std::max(s, std::abs(c.slope));
         }
         std::printf("  spatial max |ACF| h %.5f slope %.5f", h, s);
+#ifndef PRIOR
+        check(h < .05 && s < .05, "FFT spatial repeat");
+#endif
         for (double dt : {.033333333, 1., 60., 240., 480., 86400.}) {
             Correlation c(ref, probe.sample(q, deep, epoch + dt));
             std::printf("  %gs %.4f,%.4f", dt, c.height, c.slope);
+#ifndef PRIOR
+            if (dt >= 60.) {
+                check(std::max(std::abs(c.height), std::abs(c.slope)) < .4, "temporal repeat");
+            }
+#endif
         }
         std::puts("");
         for (double lod : {-1., 1., 2., 3., 3.5, 4., 4.5, 5., 6.}) {
@@ -247,6 +263,8 @@ void bandsTest(Probe &probe, size_t count) {
                 v.z = float(l * std::exp2(lod) / N);
             }
             Energy m(probe.sample(q));
+            check(std::abs(sq(m.rms()) / probe.basis.energy[i].slope2 - 1.) < .08,
+                  "filtered wave energy");
             std::printf("  lod %.1f energy %.5f resolved %.5f\n", lod,
                         sq(m.rms()) / probe.basis.energy[i].slope2, m.resolved / sq(m.rms()));
         }
@@ -291,6 +309,15 @@ void environmentTest(Probe &probe, size_t count) {
         Correlation t(ref, probe.sample(q, site, epoch + 240.));
         std::printf("  spatial max |ACF| h %.5f slope %.5f 240s %.5f %.5f\n", h, s, t.height,
                     t.slope);
+        std::printf("  slope ACF");
+        for (double dt : {1. / 120., 1. / 30., .2, 1., 2., 8., 60., 480., 86400.}) {
+            Correlation c(ref, probe.sample(q, site, epoch + dt));
+            std::printf("  %.4gs %.4f", dt, c.slope);
+        }
+        std::puts("");
+#ifndef PRIOR
+        check(std::abs(t.slope) < .25 && s < .35, "whole surface repeat");
+#endif
     }
 }
 
@@ -306,7 +333,40 @@ void cameraTest(Probe &probe, size_t count) {
         worst = std::max(worst, c.relativeError);
     }
     std::printf("camera 150 m/s, 120 Hz, frozen world worst relative RMS %.6f\n", worst);
+    check(worst < .005, "camera-dependent surface drift");
 }
+
+#ifdef STATECHECK_GUSTS
+void windTest(Probe &probe, size_t count) {
+    auto q = positions(count, 100.);
+    auto wind = probe.sample(q, deep, epoch, 3);
+    const atmosphere::Gusts model;
+    V3 d = Breeze{}.direction, side = cross(zenith, d);
+    double error = 0., power = 0., largest = 0., energy[4]{};
+    for (size_t i = 0; i < q.size(); i++) {
+        V3 p{origin.x + q[i].x, origin.y + q[i].y, 10.};
+        auto u = model.sample({dot(d, p), dot(side, p), p.z}, epoch * deep.wind);
+        double delta = wind[i].w - u.x;
+        error += sq(delta);
+        power += sq(u.x);
+        largest = std::max(largest, std::abs(delta));
+        energy[0] += sq(wind[i].x);
+        energy[1] += sq(wind[i].y);
+        energy[2] += sq(wind[i].z);
+        energy[3] += sq(wind[i].w);
+    }
+    double rms = std::sqrt(error / power);
+    std::printf("72-mode flight wind vs GPU relative RMS %.6f peak %.6f sigma, lagged RMS", rms,
+                largest);
+    for (double e : energy) {
+        std::printf(" %.5f", std::sqrt(e / count));
+    }
+    std::puts("");
+    check(rms < .05, "wind field departs from flight");
+    check(energy[0] < energy[1] && energy[1] < energy[2] && energy[2] < energy[3],
+          "wind relaxation");
+}
+#endif
 
 void timings(Probe &probe, size_t count) {
     for (double mpp : {.005, .06, .5, 4.}) {
@@ -341,6 +401,9 @@ int main(int argc, char **argv) try {
     std::printf("%zu samples RMS height %.6f slope %.6f unresolved %.6f\n", count,
                 std::sqrt(e.height), e.rms(), std::sqrt(e.unresolved));
     check(e.rms() > .05 && e.rms() < .35, "unexpected wave power");
+#ifdef STATECHECK_GUSTS
+    windTest(probe, full ? 8192 : 1024);
+#endif
     if (full) {
         bandsTest(probe, count);
         environmentTest(probe, count);

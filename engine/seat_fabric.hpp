@@ -6,9 +6,13 @@
 #include <vector>
 
 namespace fly::wyvern {
+// One 10.752 mm periodic leather sample. Trilinear filtering acts
+// directly on surface slopes, reflectance variation and mean square
+// slope. The last channel retains energy below the texel footprint.
 struct SeatFinish {
-    static constexpr int width = 512;
-    static constexpr int levels = 10;
+    static constexpr float period = .010752f;
+    static constexpr int width = 256;
+    static constexpr int levels = 9;
     using Texel = std::array<uint8_t, 4>;
     std::vector<Texel> atlas;
 
@@ -21,8 +25,9 @@ struct SeatFinish {
             float x = 0, y = 0, d = 3;
         };
 
-        constexpr int nx = 28, ny = 38;
-        constexpr float cellX = nx / .021504f, cellY = ny / .021504f;
+        constexpr int nx = 14, ny = 19;
+        constexpr float cellX = nx / period, cellY = ny / period;
+        // A one-cell border makes the 3x3 neighbourhood periodic.
         std::array<std::array<Site, nx + 2>, ny + 2> sites;
         for (int j = 0; j < ny + 2; ++j) {
             for (int i = 0; i < nx + 2; ++i) {
@@ -50,14 +55,14 @@ struct SeatFinish {
             float u, v;
         };
 
-        std::array<Sample, 64 * 64> shape;
+        std::array<Sample, 32 * 32> shape;
         for (auto &d : shape) {
             d = {jitter(), jitter()};
         }
         auto bend = [&](int i, int j, int block, int mask) {
             int x = i / block, y = j / block;
             float dx = float(i % block) / block, dy = float(j % block) / block;
-            auto at = [&](int u, int v) { return shape[((v & mask) << 6) + (u & mask)]; };
+            auto at = [&](int u, int v) { return shape[((v & mask) << 5) + (u & mask)]; };
             auto a = at(x, y), b = at(x + 1, y), c = at(x, y + 1), d = at(x + 1, y + 1);
             auto mix = [&](float p, float q, float r, float s) {
                 float e = p + (q - p) * dx, f = r + (s - r) * dx;
@@ -68,8 +73,8 @@ struct SeatFinish {
         for (int j = 0; j < width; ++j) {
             float yy = (j + .5f) * (float(ny) / width);
             for (int i = 0; i < width; ++i) {
-                auto low = bend(i, j, width / 16, 15);
-                auto hi = bend(i, j, width / 64, 63);
+                auto low = bend(i, j, width / 8, 7);
+                auto hi = bend(i, j, width / 32, 31);
                 float y = yy + .23f * low.v + .105f * hi.v + .016f * jitter();
                 float x = (i + .5f) * (float(nx) / width) + .23f * low.u + .105f * hi.u +
                           .016f * jitter();
@@ -102,6 +107,9 @@ struct SeatFinish {
                         }
                     }
                 }
+                // Difference of squared distances is linear across the
+                // furrow. Differentiate the rounded profiles of this
+                // furrow, its adjacent crown and the offset pore.
                 float gap = b.d - a.d;
                 float valley = std::exp2(-29.f * gap * gap);
                 float pu = a.x + poreX, pv = a.y - .21f * (weight - .5f);
@@ -117,6 +125,8 @@ struct SeatFinish {
                                         byte(tint * 127), byte(960 * (sx * sx + sy * sy))};
             }
         }
+        // Repeated direct averages with ties rounded to even avoid
+        // systematic half-step drift in the lowest mips.
         auto source = atlas.data();
         for (int dim = width; dim > 1; dim /= 2) {
             auto target = source + dim * dim;

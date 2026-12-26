@@ -61,7 +61,8 @@ void exportFlight(const Settings &settings) {
     if (video) {
         FilmOptions options{.threads = 2, .nvenc = settings.nvenc, .nv12 = nv12};
         options.credit +=
-            ". Contains modified Copernicus Sentinel data 2018 and 2026. See assets/SOURCES.md.";
+            ". Icelandic terrain adapted from © Náttúrufræðistofnun (https://www.natt.is/), "
+            "CC BY 4.0. Contains modified Copernicus Sentinel data 2018 and 2026. See assets/SOURCES.md.";
         film.emplace(settings.film, size.width, size.height, settings.rate, 1, options);
     }
     Telemetry timing;

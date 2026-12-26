@@ -8,11 +8,13 @@ layout(location=0) flat out vec3 base;
 layout(location=1) flat out uvec4 info;
 layout(location=2) flat out vec2 slope;
 layout(location=3) flat out vec2 bounds;
+layout(location=4) flat out vec3 footing;
 void main(){
     Instance house=houses[gl_InstanceIndex];
     info=house.info;
     base=house.origin.xyz;
     vec4 m=villageMeasures(info.y);
+    footing=villageFooting(house.origin.w).yzw;
     mat2 axes=villageAxes(info.x);
     slope=-transpose(axes)*sun.xy/max(sun.z,.025);
     if((info.z&255u)==255u){

@@ -17,8 +17,8 @@ inline Plane supported(const Terrain &, std::span<const Lake> lake, const Camera
     return choosePlane(lake, eye);
 }
 
-inline Plane proposed(const Terrain &, std::span<const Lake> lake, const Camera &eye, double) {
-    return mirrorPlane(lake, eye);
+inline Plane proposed(const Terrain &, std::span<const Lake> lake, const Camera &eye, double aspect) {
+    return mirrorView(lake, eye, aspect);
 }
 
 constexpr Method methods[]{original,

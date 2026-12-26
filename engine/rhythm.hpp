@@ -54,9 +54,11 @@ struct RigStabilizer {
     // poles, r / ((1 + s/slow)(1 + s/fast)), with no extra replay state.
     // A restrained counter-rotation damps quick changes without levelling
     // the horizon or delaying the pilot's deliberate look input.
+    V3 filteredRates() const { return previous + lag + angle * slow; }
+
     V3 headTurn() const {
         constexpr double response = .24;
-        const V3 rate = previous + lag + angle * slow;
+        const V3 rate = filteredRates();
         const V3 turn = rate * -response;
         // Reserve room for the change over one response interval. A cap
         // based only on speed repeatedly relaxes during a roll reversal,

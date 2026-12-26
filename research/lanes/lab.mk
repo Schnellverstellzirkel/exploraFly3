@@ -5,7 +5,7 @@ $(BUILD)/lanes-build: $(BUILD)/research/lanes/build.o $(GROUND) $(BUILD)/engine/
 LANES_LAB := .cache/lanes/merged
 LANES_SOURCES := $(LANES_LAB)/engine/renderer.cpp
 LANES_INCLUDES := -I$(LANES_LAB)/engine
-LANES_RENDER := $(filter-out $(BUILD)/engine/renderer.o,$(RENDER)) $(BUILD)/lanes-renderer.o $(BUILD)/engine/lanes_rail.o
+LANES_RENDER := $(filter-out $(BUILD)/engine/renderer.o,$(RENDER)) $(BUILD)/lanes-renderer.o
 LANES_SHADERS := $(SHADERS) \
                  $(addprefix $(BUILD)/shaders/,land-base.comp.spv mirror-base.comp.spv)
 $(BUILD)/lanes-renderer.o: $(LANES_SOURCES)
@@ -38,8 +38,11 @@ $(BUILD)/lanes-access: $(BUILD)/research/lanes/access.o $(GROUND)
 $(BUILD)/lanes-guards: $(BUILD)/research/lanes/guards.o $(GROUND) $(BUILD)/engine/gpu.o $(BUILD)/engine/lanes.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
 
-$(BUILD)/lanes-guards-check: $(BUILD)/tests/lanes-guards-check.o $(BUILD)/engine/lanes_rail.o $(BUILD)/engine/lanes_bridge.o $(GROUND)
-	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
-
 $(BUILD)/lanes-grades: $(BUILD)/research/lanes/grades.o $(GROUND)
 	$(CXX) $(LDFLAGS) $^ -ltiff -lzstd -o $@
+
+$(BUILD)/road-input: $(BUILD)/research/lanes/road-input.o $(GROUND) $(BUILD)/engine/lakes.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -lzstd -o $@
+
+$(BUILD)/roadbed: $(BUILD)/research/lanes/roadbed.o
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@

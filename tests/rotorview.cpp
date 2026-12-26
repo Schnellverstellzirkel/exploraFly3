@@ -390,6 +390,8 @@ struct Work {
             for (double shutter : {.000396, 1. / 120.}) {
                 printf("Cockpit shadow map, %.3f ms shutter\n", shutter * 1000.);
                 evaluate({"axial", centre + V3{0, 6, .24}, 60.44, shutter, 13});
+                evaluate({"diagonal", centre + V3{-.38, 6, .27}, 60.44, shutter, 36});
+                evaluate({"raised", centre + V3{.7, 6, .6}, 60.44, shutter, 175});
                 evaluate({"partial", centre + V3{.35, 6, 1.55}, 60.44, shutter, 13});
             }
         } else {

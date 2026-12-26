@@ -48,7 +48,8 @@ struct Buffer {
     Buffer(const Buffer &) = delete;
     Buffer &operator=(const Buffer &) = delete;
     ~Buffer();
-    void create(const Gpu &gpu, VkDeviceSize bytes, VkBufferUsageFlags usage, bool host);
+    void create(const Gpu &gpu, VkDeviceSize bytes, VkBufferUsageFlags usage, bool host,
+                VkMemoryPropertyFlags preferred = VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
     // One immutable allocation for storage data and, optionally, indices.
     void upload(const Gpu &gpu, VkBufferUsageFlags usage, const void *src, VkDeviceSize first,
                 const void *second = nullptr, VkDeviceSize count = 0);

@@ -19,8 +19,11 @@ $(BUILD)/research/seat/hood.o $(BUILD)/research/seat/instrument.o:
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -ffunction-sections -fdata-sections -MMD -MP -c $< -o $@
 
 $(BUILD)/seat-bench: $(BUILD)/research/seat/bench.o $(SEAT_COMMON) \
-                     $(BUILD)/engine/lettering.o $(BUILD)/engine/frames.o $(SKY) \
+                     $(BUILD)/engine/lettering.o $(BUILD)/engine/cockpit_faces.o $(BUILD)/engine/frames.o $(SKY) \
                      $(BUILD)/engine/material.o $(AIR_LIGHT) | $(AIR_LIGHT_SHADERS) $(SEAT_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 
 -include $(BUILD)/research/seat/hood.d $(BUILD)/research/seat/instrument.d $(BUILD)/research/seat/bench.d
+
+$(BUILD)/seat-fabric: $(BUILD)/tests/seat-fabric.o
+	$(CXX) $(LDFLAGS) $^ -o $@

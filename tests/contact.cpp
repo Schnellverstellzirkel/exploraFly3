@@ -4,6 +4,7 @@
 #include "contact.hull.hpp"
 #include "contact.surface.hpp"
 #include "contact.wedge.hpp"
+#include "sweep.hpp"
 #include "wyvern.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -189,7 +190,8 @@ double support(const Airframe &a, V3 d) {
         double angle = hinge.angle(a.actuators);
         for (int j = 0; j < p.count; ++j) {
             V3 q = h.vertices[p.vertexStart + j].position();
-            r = std::max(r, dot(a.pose * hinge.apply(q, angle), d));
+            r = std::max(
+                r, dot(a.pose * wyvern::sweptPoint(hinge.apply(q, angle), a.boost, p.joint), d));
         }
     }
     return r;
@@ -234,6 +236,29 @@ void flatSweep() {
         require(exact && std::abs(1. - exact.fraction) < 1.e-9, "contact at final endpoint");
         b.location.z += 1.e-5;
         require(!sweepTerrain(t, a, b), "positive clearance remains clear");
+    }
+}
+
+void boostedSweep() {
+    Terrain sea;
+    for (double side : {-1., 1.}) {
+        for (double boost : {0., 1.}) {
+            Airframe a;
+            a.pose = attitude(0., rad(-5.), side * rad(85.));
+            a.boost = boost;
+            a.actuators = {side, -.5, .2, 0., 1.};
+            a.location = {0., 0., 8.};
+            Airframe b = a;
+            b.boost = 1.;
+            b.location = {2., 2., 5.};
+            auto hit = sweepTerrain(sea, a, b);
+            require(hit && hit.fraction > 0. && hit.fraction < 1., "deployed wing strike");
+            auto c = a;
+            c.boost = std::lerp(a.boost, b.boost, hit.fraction);
+            double z = std::lerp(a.location.z, b.location.z, hit.fraction);
+            require(std::abs(z - support(c, -zenith)) < 1.e-7,
+                    "wing sweep time matches geometric support");
+        }
     }
 }
 
@@ -363,6 +388,7 @@ int main() {
     bounds();
     wedge();
     flatSweep();
+    boostedSweep();
     ridgeSweep();
     detail();
     camera();

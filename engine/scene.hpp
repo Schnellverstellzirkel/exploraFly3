@@ -17,6 +17,7 @@ struct Uniforms {
     Regions regions;
     F4 breeze;
     F4 cloudBeam, cloudDiffuse;
+    F4 groveCentre, groveX, groveY;
 };
 
 constexpr VkDeviceSize sceneStride = 1024;

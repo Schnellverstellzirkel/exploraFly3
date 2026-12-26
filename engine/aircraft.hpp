@@ -37,7 +37,7 @@ RearProjection rearProjection(const Camera &eye, const AirView &craft, VkExtent2
 struct Aircraft {
     RotorView rotorView;
     Pass hull, panel, canopy, caster, wires, rear;
-    Image map, cockpitMap, lettering, scales, stencils, hides, rearImage, rearDepth;
+    Image map, cockpitMap, lettering, scales, stencils, hides, fabric, rearImage, rearDepth;
     Buffer rearCamera, rearIndices;
     uint32_t rearCount{};
     VkDeviceSize rearStride{};

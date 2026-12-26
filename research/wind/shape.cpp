@@ -1,5 +1,6 @@
 #include "contact.hull.hpp"
 #include "hinges.hpp"
+#include "sweep.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -174,7 +175,46 @@ V3 render(const wyvern::Vertex &v, const Pilot &p) {
     return pivot + q * c + cross(axis, q) * s + axis * ((1. - c) * dot(axis, q));
 }
 
-void support(const wyvern::Model &plane, Pilot control, int count) {
+void wingCoverage(const wyvern::Model &plane, Pilot control, double boost) {
+    const auto &h = contact::shell();
+    std::vector<V3> shell;
+    for (int i = 0; i < h.pieceCount; ++i) {
+        auto &piece = h.pieces[i];
+        contact::Hinge hinge(piece.joint);
+        double angle = hinge.angle(control);
+        for (int j = 0; j < piece.count; ++j) {
+            V3 v = h.vertices[piece.vertexStart + j].position();
+            shell.push_back(wyvern::sweptPoint(hinge.apply(v, angle), boost, piece.joint));
+        }
+    }
+    Distance distances[2];
+    for (const auto &v : plane.vertices) {
+        if (int(v.point.w) != wyvern::wing || std::abs(v.point.x) < 2.7 ||
+            v.point.y <= wyvern::sweepCutoff) {
+            continue;
+        }
+        V3 p = wyvern::sweptPoint(render(v, control), boost, int(v.param.z));
+        double nearest = 1.e6;
+        for (int i = 0; i < h.pieceCount; ++i) {
+            auto &piece = h.pieces[i];
+            if (piece.part != contact::Part::wing || piece.centre.x * p.x < 0.) {
+                continue;
+            }
+            auto at = shell.data() + piece.vertexStart;
+            for (int j = 0; j < piece.faces; ++j) {
+                auto f = h.faces[piece.faceStart + j];
+                nearest = std::min(nearest, distance2(p, at[f.a], at[f.b], at[f.c]));
+            }
+        }
+        distances[std::abs(v.point.x) > wyvern::sweepEnd].add(std::sqrt(nearest), p);
+    }
+    std::printf("Boost %.1f brake %.1f\n", boost, control.brake);
+    distances[0].show("transition");
+    distances[1].show("outer");
+}
+
+void support(const wyvern::Model &plane, Pilot control, int count, double boost = 0.) {
+    std::printf("Boost %.1f · ", boost);
     const auto &h = contact::shell();
     std::vector<V3> body, blades, model;
     for (int i = 0; i < h.pieceCount; ++i) {
@@ -183,14 +223,14 @@ void support(const wyvern::Model &plane, Pilot control, int count) {
         double angle = hinge.angle(control);
         for (int j = 0; j < piece.count; ++j) {
             V3 v = h.vertices[piece.vertexStart + j].position();
-            body.push_back(hinge.apply(v, angle));
+            body.push_back(wyvern::sweptPoint(hinge.apply(v, angle), boost, piece.joint));
         }
     }
     for (auto &p : plane.vertices) {
         if (int(p.point.w) == wyvern::prop) {
             blades.push_back({std::hypot(p.point.x, p.point.z), p.point.y, 0});
         } else {
-            model.push_back(render(p, control));
+            model.push_back(wyvern::sweptPoint(render(p, control), boost, int(p.param.z)));
         }
     }
     Distance error;
@@ -253,10 +293,17 @@ int main(int argc, char **) {
     auto plane = wyvern::build();
     std::printf("Visual model · %zu vertices · %zu faces\n", plane.vertices.size(),
                 plane.indices.size() / 3);
+    for (double boost : {0., 1.}) {
+        wingCoverage(plane, {}, boost);
+        wingCoverage(plane, {1., 1., 1., 0., 1.}, boost);
+    }
     localCoverage(plane);
     sweptPropeller(plane);
     int count = argc > 1 ? 2048 : 512;
     support(plane, {}, count);
     support(plane, {1., 1., 1., 0., 1.}, count);
     support(plane, {-1., -1., -1., 0., 1.}, count);
+    support(plane, {}, count, 1.);
+    support(plane, {1., 1., 1., 0., 1.}, count, 1.);
+    support(plane, {-1., -1., -1., 0., 1.}, count, 1.);
 }

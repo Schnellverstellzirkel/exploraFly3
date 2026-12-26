@@ -1,3 +1,4 @@
+#include "buffer_dependency.hpp"
 #include "optics.hpp"
 #include <cstring>
 
@@ -74,18 +75,17 @@ struct Correction {
     double shift{}, compression{};
 };
 
-Correction correction(const LightMeter::Histogram &samples) {
+Correction correction(const uint32_t *samples, double mass) {
     // The geometric mean over the central 80% estimates the reflected
     // meter shift from incident light. The broad highlight estimate
     // ignores the top 0.5%, including the solar disc and sparse glints.
-    constexpr double mass = 2048 * 1024;
-    constexpr double cuts[] = {mass * .005, mass * .04, mass * .10,
-                               mass * .90,  mass * .96, mass * .995};
+    const double cuts[] = {mass * .005, mass * .04, mass * .10,
+                           mass * .90,  mass * .96, mass * .995};
     // Integrate the histogram once. Only six boundary samples need a
     // floating-point fraction. Total mass times 63 fits in 27 bits.
     double prefix[6]{};
     unsigned seen = 0, total = 0, k = 0;
-    for (unsigned i = 0; i < samples.size() && k < 6; ++i) {
+    for (unsigned i = 0; i < 64 && k < 6; ++i) {
         unsigned next = seen + samples[i];
         while (k < 6 && next >= cuts[k]) {
             prefix[k] = total + i * (cuts[k] - seen);
@@ -126,6 +126,32 @@ Correction correction(const LightMeter::Histogram &samples) {
             std::clamp(strength, 0., 2. / 3.) * (coverage * coverage * (3. - 2. * coverage))};
 }
 
+Correction priority(const LightMeter::Histogram &samples, bool pilot) {
+    constexpr unsigned mass = 2048 * 1024;
+    uint32_t all[64];
+    unsigned body = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        all[i] = samples[i] + samples[i + 64];
+        body += samples[i + 64];
+    }
+    if (!pilot || body == mass / 2) {
+        return correction(all, mass);
+    }
+    // At equal coverage use the whole view. From a 3:1 majority onward,
+    // meter that subject alone. Interpolate the solved targets in stops
+    // so the minority's darkest 0.5% cannot abruptly switch the camera.
+    unsigned dominant = std::max(body, mass - body);
+    Correction subject = correction(samples.data() + (body > mass / 2 ? 64 : 0), dominant);
+    if (dominant >= mass * 3 / 4) {
+        return subject;
+    }
+    auto full = correction(all, mass);
+    double t = 4. * dominant / mass - 2.;
+    double w = t * t * (3. - 2. * t);
+    return {std::lerp(full.shift, subject.shift, w),
+            std::lerp(full.compression, subject.compression, w)};
+}
+
 double settle(double error, double dt, bool pilot) {
     // Integrate a constant EV/s slew, then exponential settling with
     // matching slope. The head-mounted profile follows the measured
@@ -149,7 +175,7 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
         double lux = std::max(.01, (sky + beam) * solar);
         reference = solar * incident / (reflected * lux);
         double target = std::log2(100. * lux / incident);
-        Correction tone = samples ? correction(*samples) : Correction{};
+        Correction tone = samples ? priority(*samples, pilot) : Correction{};
         target += tone.shift;
         // Keep the controller inside attainable ISO and time limits. When
         // leaving darkness it can immediately start shortening the shutter.
@@ -215,15 +241,11 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     float reference = float(meter.reference);
     histogram.bind(cmd, frame, &reference);
     vkCmdDispatch(cmd, 1, 1, 1);
-    VkMemoryBarrier2 toHost{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    toHost.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    toHost.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    toHost.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-    toHost.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-    VkDependencyInfo transfer{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    transfer.memoryBarrierCount = 1;
-    transfer.pMemoryBarriers = &toHost;
-    vkCmdPipelineBarrier2(cmd, &transfer);
+    constexpr auto bytes = sizeof(LightMeter::Histogram);
+    bufferDependency(cmd, readings, frame * bytes, bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     ready[frame] = true;
     return true;
 }

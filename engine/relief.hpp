@@ -6,7 +6,7 @@ namespace fly {
 struct Relief {
     Tiles tiles;
     Image heights;
-    Buffer indices, instances;
+    Buffer indices, instances, grades;
     Pass pipeline;
     bool hasWater{};
     void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr);

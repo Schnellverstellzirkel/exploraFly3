@@ -208,8 +208,8 @@ void shores(const Terrain &field) {
             auto d = erosion::height(field, x + metre, y + metre, lakes.water);
             auto p = erosion::ground(field, x + u * metre, y + v * metre, lakes.water, step);
             auto dx = (u < v ? d - c : b - a) / metre, dy = (u < v ? c - a : d - b) / metre;
-            double h = (1 - std::max(u, v)) * a + std::min(u, v) * d +
-                       (u >= v ? b : c) * std::abs(u - v);
+            double h =
+                (1 - std::max(u, v)) * a + std::min(u, v) * d + (u >= v ? b : c) * std::abs(u - v);
             gap = std::max(gap, std::abs(p.height - h));
             slope = std::max(slope, std::hypot(p.dx - dx, p.dy - dy));
         }

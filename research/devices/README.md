@@ -34,7 +34,7 @@ Call `prepare` during pause too. It discards intermediate changes and retains th
 | Airbrake, hold level | Space, hold L | B, hold X |
 | Toggle cruise / glide, keyboard assist | G, H | |
 | Cycle camera, select directly | C, 1–6 on row or keypad | A cycles |
-| Look around, center | Right drag, middle click | Right stick, Y |
+| Look around, center | Right-click to toggle, middle click to reset | Right stick, Y |
 | Zoom | Mouse wheel | D-pad up / down |
 | Next region, reset | Tab, R | Back advances region |
 | Pause, single-step | P, period | Start pauses |
@@ -64,7 +64,7 @@ Malformed or nonfinite environment values fall back to defaults. Use a little mo
 
 ## Timing and safety
 
-SDL's [keyboard state snapshot](https://wiki.libsdl.org/SDL2/SDL_GetKeyboardState) can miss a complete press and release between reads. Here [event polling](https://wiki.libsdl.org/SDL2/SDL_PollEvent) feeds a small history of state changes. The UI sees discrete edges on the frame that polled them. Relative mouse deltas add directly, including same-poll drags. A wheel uses fractional steps when available and observes the flipped flag. [SDL relative mode](https://wiki.libsdl.org/SDL2/SDL_SetRelativeMouseMode) flushes queued motion, so entering it waits until polling finishes. Release, blur and destruction give it back.
+SDL's [keyboard state snapshot](https://wiki.libsdl.org/SDL2/SDL_GetKeyboardState) can miss a complete press and release between reads. Here [event polling](https://wiki.libsdl.org/SDL2/SDL_PollEvent) feeds a small history of state changes. The UI sees discrete edges on the frame that polled them. Relative mouse deltas add directly, including motion in the same poll as a click. A wheel uses fractional steps when available and observes the flipped flag. [SDL relative mode](https://wiki.libsdl.org/SDL2/SDL_SetRelativeMouseMode) flushes queued motion, so entering it waits until polling finishes. Click again to release the mouse and restore the active mount’s aim. Focus loss, flight reset and playback release capture. Changing live cameras keeps the latch.
 
 The simulation follows [fixed-step event grouping](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.17/manual/timing-optimize-fixed-update.html), with a further integration inside each 240 Hz tick. The scheduler uses the same integer remainder units as [Timeline](../../engine/timeline.hpp). Given a frame starting with remainder `r`, a transition `n` wall nanoseconds into the accepted frame occurs at `r + n × 240 × int(speed)`. Each piece of the tick contributes its exact fraction of a held digital command or curved analog deflection. Throttle integrates in simulation time. Unconsumed changes retain their scheduled positions through frames with no ticks and speed changes. Right-stick camera motion integrates in wall time, so pause and slow motion leave camera controls live.
 
@@ -130,3 +130,16 @@ The event-based reader lost zero isolated pulses in both modes. With original tr
 The idle fast path avoids an SDL clock read and directly submits a held state. Weighted mixing runs only for ticks with transitions. During mixed-device handover, only pad motion occurring while the relevant key pair is neutral contributes to that axis. In the slowest of these virtual-pad runs, the p99.9 value represents about 0.25% of a 240 Hz frame. CPU frequency and scheduler contention affect the tails.
 
 The reader including Handling and the inline queue occupies 3,632 bytes on x86-64. The benchmark counted zero main-thread allocations per measured loop through executable ordinary `new` and `new[]` wrappers and [SDL allocation hooks](https://wiki.libsdl.org/SDL2/SDL_SetMemoryFunctions). Startup, hotplug, mouse-mode transitions, drivers, other threads and allocator paths outside those hooks are excluded. There are no input-side GPU resources. The check target includes the actual airframe integrator. The game translation unit was compiled separately against this API. Rendering, controller hardware, live Wayland and the full game loop require separate measurements.
+
+## Chase in v0.3.0
+
+[World-up and local follow modes](https://docs.unity.cn/Packages/com.unity.cinemachine%403.1/manual/CinemachineFollow.html)
+illustrate the two useful reference frames. A fixed world-up construction
+has ambiguous roll when looking straight up. The chase arm carries the
+previous frame through the swing of the forward direction, following the
+principle of [rotation-minimizing frames](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf).
+A rate-limited correction toward the horizon loses influence at the poles.
+A separate bank response grows through steep turns and recedes near
+inversion. The parameters are specific to the Wyvern and its framing.
+The camera twist travels with recorded views. Run `build/chase` to check a
+bank sweep and vertical transitions at the flight tick rate.

@@ -147,6 +147,8 @@ The last schedule was faster than the first in 107 of 108 paired RTX batches and
 
 Repeating after rebuilding the shared shaders reproduced the candidate SPIR-V byte for byte. The RTX median changed from .708 to .579 ms, p95 from 1.504 to 1.056 ms and p99 from 1.892 to 1.759 ms. Radix-4 was faster in 103 of 108 batches with a median time ratio of .821. The 780M ratio was 1.002. These observations support an RTX median reduction and show no clear 780M improvement.
 
+The final RTX forward and reverse runs against RGBA16F measured .650 and .686 ms R32F rebuild medians over 180 trials each. Far sampling took .082 and .083 ms, compared with .154 and .151 ms on RGBA16F. The old rebuild medians of 1.930 and 2.524 ms suffered heavy desktop contention. The paired schedule results above are the more reliable guide to the last change.
+
 ### Register use in the full land shader
 
 The [compiler probe](stats.cpp) uses [VK_KHR_pipeline_executable_properties](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_pipeline_executable_properties.html) on a separate device with a matching compute layout. [Executable statistics](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineExecutableStatisticsKHR.html) are driver-specific. No scene images or command dispatches are needed. The game and timestamp tests leave statistics capture disabled.
@@ -172,6 +174,8 @@ The [adjacent dispatch test](pairs.cpp) compiles both water orderings against th
 The RTX was sharing the desktop. At 59 m its p95 grew from 2.432 to 2.757 ms. The timing spread and the higher first-pose mean limit claims about speedups. These land-only measurements cannot establish a full-frame FPS improvement.
 
 The compiler allocates registers across the entire land shader. The terrain and shoreline code changed during integration. On the 13:37 UTC snapshot both orderings used 72 RTX registers. At 13:38 UTC, after geology and erosion changes, the inline evaluation used 72 and the early evaluation 80. The 780M used 96 VGPRs and 128 SGPRs with zero spills for both orderings in the latter snapshot. An isolated register reduction can disappear or reverse after independent work elsewhere in the shader.
+
+On the 13:38 snapshot the three 1080p RTX p50 times for inline → early were .580 → .616, .915 → 1.135 and .950 → .850 ms over 144 dispatches per variant. All output bytes still matched. Profiling twelve placements across four snapshots found that grouping the original terrain and beam statements immediately after the wave normal used 64, 72, 72 and 72 RTX registers. The corresponding early ordering used 64, 72, 80 and 80. The grouped candidate failed the strict equality check on the 13:47 snapshot, differing in 2 of 921,600 display bytes in the first pose. It remains a private experiment. No stable whole-shader performance gain from the water reorder is established.
 
 The [whole renderer run](../../tests/cost.cpp) flew the same Fjord route four times at 1920 × 1080 with a fixed sun. There were 24 warmups followed by 180 measured frames per run. The two outer runs used the RGBA16F control, the two inner runs R32F with the earlier binary scan. Setup includes terrain load and every pipeline. The first GPU pass rebuilds the shadow cache. The subsequent fixed-sun frames skip the sweep.
 
@@ -238,13 +242,15 @@ The control adapts cabin bounds to the two older RGBA16F edge channels and uses 
 
 ```sh
 b=build-streaming-live
-python3 research/streaming/layout.py "$b" 7-base 7-w 7-c
+python3 research/streaming/layout.py "$b" 7-{base,w,n,c,site,wave,normal,dot,flat,late,split,short,full}
 cmp "$b/shaders/land.comp.spv" "$b/land-7-w/shaders/land.comp.spv"
 tools/validate python3 research/streaming/profile.py build-streaming/stats \
-    "$b"/land-7-{base,w,c}/shaders/land.comp.spv
+    "$b"/land-7-*/shaders/land.comp.spv
 tools/validate "$b/pairs" "$b"/land-7-{base,w}/shaders/land.comp.spv 0
 "$b/pairs" "$b"/land-7-{base,w}/shaders/land.comp.spv 45
 ```
+
+Use `7-n` in place of `7-w` to test the grouped candidate. The comparison stops on any differing display byte.
 
 For physical comparisons keep the captured terrain and the reference input identical. The lab rejects mismatched height data. `stock` labels the older RGBA16F solution and `proposed` labels the active R32F shader. The optional `cells` and `receivers` executables accept the same capture and reference commands for the receiver experiments. Use the same executable for capture and comparison.
 

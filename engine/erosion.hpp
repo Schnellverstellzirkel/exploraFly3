@@ -97,6 +97,7 @@ struct Model {
 };
 
 struct Cell {
+    const Grades *grades = nullptr;
     Quad h, tx, ty, roughness, slope2, limitX, limitY;
     unsigned protectedMask{};
     int i, j;
@@ -157,7 +158,7 @@ struct Cell {
         return tangent - std::clamp(tangent, -cap, cap);
     }
 
-    template <class T> T sample(T x, T y, const Model &m = {}) const {
+    template <class T> T base(T x, T y, const Model &m) const {
         if (protectedMask == 15) {
             return bilinear(h, x, y);
         }
@@ -229,6 +230,24 @@ struct Cell {
         return r;
     }
 
+    template <class T> T sample(T x, T y, const Model &m = {}) const {
+        T z = base(x, y, m);
+        if (!grades) {
+            return z;
+        }
+        T u = x * 4., v = y * 4.;
+        int a = std::min(3, int(value(u))), b = std::min(3, int(value(v)));
+        u = u - a;
+        v = v - b;
+        Quad corrections{}, weights{};
+        for (int k = 0; k < 4; ++k) {
+            unsigned packed = grades->at(i * 4 + a + (k & 1), j * 4 + b + (k >> 1));
+            corrections[k] = (int16_t(packed) >> 4) / 128.;
+            weights[k] = (packed & 15) / 15.;
+        }
+        return z + bilinear(weights, u, v) * (bilinear(h, x, y) + bilinear(corrections, u, v) - z);
+    }
+
     // Interpolate the same SW–NE triangles as Relief::create, before morph.
     // x and y are local survey fractions in [0,1). stepCell divides 1.
     Sample ground(double x, double y, double stepCell) const {
@@ -261,6 +280,9 @@ inline Cell read(const Terrain &field, int i, int j, double waterLevel,
             return altitude(field.values[size_t(b) * field.width + a]);
         },
         waterLevel);
+    if (field.grades.active(i, j)) {
+        cell.grades = &field.grades;
+    }
     if (lakeMask.size() == field.values.size()) {
         auto p = lakeMask.data() + size_t(j) * field.width + i;
         cell.protectedMask |= (p[0] != 0) | ((p[1] != 0) << 1) | ((p[field.width] != 0) << 2) |

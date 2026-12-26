@@ -1,4 +1,5 @@
 #include "villages.hpp"
+#include "villages_footing.hpp"
 #include "villages_clearance.hpp"
 #include "plots_enclosures.hpp"
 #include <algorithm>
@@ -13,7 +14,7 @@ namespace {
 using village::Roof;
 
 struct alignas(16) Instance {
-    F4 origin; // camera-relative base and depth of foundation
+    F4 origin; // camera-relative base and packed footing
     uint32_t axis, dimension, finish, bounds;
 };
 
@@ -23,23 +24,17 @@ uint32_t snorm(double x) {
     return uint16_t(std::lround(32767 * x));
 }
 
-Villages::Building placeRoof(const Terrain &field, Point centre, Roof r) {
+Villages::Building placeRoof(const Terrain &field, Point centre, Roof r, const ContactLakes *lakes,
+                             std::vector<village::TreadCurve> &stairs) {
     Point p = centre + V3{r.east / 64., r.north / 64., 0};
     double angle = r.turn * (pi / 32768);
-    V3 u{std::cos(angle), std::sin(angle), 0}, v = cross(zenith, u);
+    uint32_t axis = snorm(std::cos(angle)) | (snorm(std::sin(angle)) << 16);
+    V3 u{int16_t(axis) / 32767., int16_t(axis >> 16) / 32767., 0}, v = cross(zenith, u);
     double a = r.length * .125, b = r.width * .125, eave = r.eave / 16., rise = r.rise / 16.;
-    // Sample the actual game terrain inside the walls, including the uphill
-    // corners. Let a foundation absorb differences between the survey and DTM.
-    double ground = field.ground(p), low = ground, high = ground;
-    for (int x = -2; x <= 2; ++x) {
-        for (int y = -2; y <= 2; ++y) {
-            double h = field.ground(p + u * ((a - .29) * x * .5) + v * ((b - .29) * y * .5));
-            low = std::min(low, h);
-            high = std::max(high, h);
-        }
-    }
-    p.z = std::max(ground, high + .9 - eave);
-    double skirt = p.z - low + 2.5;
+    auto foundation = village::footing(field, lakes, p, u, v, a, b, eave, r.use);
+    p.z = foundation.anchor;
+    auto support = foundation.pack();
+    double skirt = village::Footing::unpack(support).skirt;
     // Maximal envelope includes the eaves, chimney cap and subgrade support.
     double height = std::max(skirt, eave + rise + 1.6);
     float radius = float(std::sqrt(a * a + b * b + height * height) + 2.);
@@ -112,11 +107,17 @@ Villages::Building placeRoof(const Terrain &field, Point centre, Roof r) {
         auto encoded = uint32_t(std::min(31., std::ceil(3.5 * std::sqrt(padding))));
         bounds |= encoded << (5 * k);
     }
-    return {p, radius, float(skirt), snorm(u.x) | (snorm(u.y) << 16), shape, finish, bounds};
+    auto extent = uint32_t(std::ceil(radius * 16));
+    if (foundation.descent[0] > 0) {
+        stairs.push_back(foundation.levels());
+        extent |= uint32_t(stairs.size()) << 11;
+    }
+    return {p, extent, support, axis, shape, finish, bounds};
 }
 
 void read(const Terrain &field, unsigned i, unsigned j, std::vector<Villages::Building> &dest,
-          std::vector<village::Enclosure> *boxes) {
+          std::vector<village::Enclosure> *boxes, const ContactLakes *lakes,
+          std::vector<village::TreadCurve> &stairs) {
     Region id = field.regions.at(i, j);
     if (unsigned(id) >= filenames.size()) {
         return;
@@ -142,7 +143,7 @@ void read(const Terrain &field, unsigned i, unsigned j, std::vector<Villages::Bu
         if (!in.read(reinterpret_cast<char *>(&r), sizeof r) || !r.valid()) {
             throw std::runtime_error("Invalid roof " + path);
         }
-        dest.push_back(placeRoof(field, centre, r));
+        dest.push_back(placeRoof(field, centre, r, lakes, stairs));
         if (boxes) {
             village::enclose(*boxes, r, int(id));
         }
@@ -153,8 +154,10 @@ void read(const Terrain &field, unsigned i, unsigned j, std::vector<Villages::Bu
 }
 
 void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
-              std::vector<village::Enclosure> *boxes) {
+              std::vector<village::Enclosure> *boxes, const ContactLakes *lakes,
+              std::vector<village::TreadCurve> &stairs) {
     roofs.clear();
+    stairs.clear();
     if (!field.surveyPath.empty()) {
         return;
     }
@@ -166,7 +169,7 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
                 continue;
             }
             auto bit = 1u << id;
-            read(field, x, y, roofs, (loaded & bit) ? nullptr : boxes);
+            read(field, x, y, roofs, (loaded & bit) ? nullptr : boxes, lakes, stairs);
             loaded |= bit;
         }
     }
@@ -180,11 +183,12 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
 }
 } // namespace
 
-void Villages::place(const Terrain &field) {
-    populate(field, roofs, nullptr);
+void Villages::place(const Terrain &field, const ContactLakes *lakes) {
+    populate(field, roofs, nullptr, lakes, stairs);
 }
 
-uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *destination) {
+uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *destination,
+                               double density, double clearanceSquared) {
     const auto lens = camera.lens(double(size.width) / size.height);
     const double tx = lens.right.w * (1. + std::abs(lens.offset.x));
     const double ty = lens.up.w * (1. + std::abs(lens.offset.y));
@@ -203,15 +207,27 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
         // 64 km and covered by the sphere margin. Vertices use full dropAt().
         d.z -= horizontal * (.5 / 6371000.);
         double f = dot(d, camera.axes.forward);
-        double envelope = item.radius + (shadows ? 76. : 0.);
+        double envelope = item.radius() + (shadows ? 76. : 0.);
         if (f + envelope < camera.nearPlane ||
             std::abs(dot(d, camera.axes.right)) > f * tx + envelope * sx ||
             std::abs(dot(d, camera.axes.up)) > f * ty + envelope * sy) {
             continue;
         }
-        auto at = (f - item.radius) * metresPerPixel < .22 ? --fine : coarse++;
-        Instance value{pack(item.anchor - camera.eye, item.skirt), item.axis, item.dimension,
-                       item.finish, item.bounds};
+        bool close = (f - item.radius()) * metresPerPixel < .22;
+        auto at = close ? --fine : coarse++;
+        uint32_t support = item.support;
+        if (close && item.profile()) {
+            // Evaluate the terrain morph at the foot of the stairs using
+            // the same horizontal distance and altitude floor as terrain.vert.
+            double toe = double((item.dimension >> 8) & 255) * .125 + 2.442;
+            double x = d.x + toe * (int16_t(item.axis >> 16) / 32767.);
+            double y = d.y - toe * (int16_t(item.axis) / 32767.);
+            double ratio =
+                std::sqrt(std::max(clearanceSquared, x * x + y * y)) / (gridStep * .25 * density);
+            support = village::Footing::blend(support, stairs[item.profile() - 1], ratio);
+        }
+        Instance value{pack(item.anchor - camera.eye, std::bit_cast<float>(support)), item.axis,
+                       item.dimension, item.finish, item.bounds};
         std::memcpy(cursor + at * sizeof value, &value, sizeof value);
     }
     uint32_t extras = 0;
@@ -275,7 +291,7 @@ enum Face : unsigned {
     boards
 };
 
-enum Part : unsigned { full, hearth, porch, landing };
+enum Part : unsigned { full, hearth, porch, landing, firstTread };
 
 enum Normal : unsigned { px, nx, py, ny, pz, nz, upY, downY, underY, underMinusY };
 
@@ -450,19 +466,19 @@ struct Pattern {
         low.h = -1;
         box(footing, low.by(-1.21f, -.995f, 0), door.by(1.21f, .33f, .055f), false);
         box(boards, door.by(-1.28f, -1.05f, .046f), door.by(1.28f, .33f, .175f));
-        // Half a dozen risers cover one metre of grade. The lower
-        // treads disappear into the ground in level terrain.
-        for (int i = 0; i < 6; ++i) {
-            float front = -1.05f - .232f * (i + 1);
-            float top = .175f - .18f * (i + 1);
-            auto left = low.by(-.715f, front, 0), right = low.by(.715f, front, 0);
-            auto a = door.by(-.715f, front, top), b = door.by(.715f, front, top);
-            auto c = b.by(0, .232f, 0), d = a.by(0, .232f, 0);
+        // A part index selects the tread. The terminal tread lies on
+        // the measured crossfall and the intermediate ones tilt gradually.
+        for (unsigned i = 0; i < 8; i++) {
+            part = Part(unsigned(firstTread) + i);
+            auto left = low.by(-.715f, -1, 0), right = low.by(.715f, -1, 0);
+            auto a = door.by(-.715f, -1, 0), b = door.by(.715f, -1, 0);
+            auto c = b.by(0, 1, 0), d = a.by(0, 1, 0);
             quad(footing, pz, a, b, c, d);
             quad(footing, ny, left, right, b, a);
-            quad(footing, px, right, right.by(0, .232f, 0), c, b);
-            quad(footing, nx, left.by(0, .232f, 0), left, a, d);
+            quad(footing, px, right, right.by(0, 1, 0), c, b);
+            quad(footing, nx, left.by(0, 1, 0), left, a, d);
         }
+        part = landing;
         for (float sign : {-1.f, 1.f}) {
             float x = 1.14f * sign;
             box(timber, door.by(x - .058f, -.947f, .973f), door.by(x + .058f, .34f, 1.05f));
@@ -481,10 +497,11 @@ struct Pattern {
 
 void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                       const Image &cloudShade, const Image &scatter, const Image &through,
-                      std::span<const village::Structure> structures, const Image *cloudLayer) {
+                      std::span<const village::Structure> structures, const Image *cloudLayer,
+                      const ContactLakes *lakes) {
     {
         std::vector<village::Enclosure> boxes;
-        populate(field, roofs, &boxes);
+        populate(field, roofs, &boxes, lakes, stairs);
         auto table = village::makeClearance(boxes);
         cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(),
                      table.size() * sizeof(uint32_t));
@@ -535,12 +552,13 @@ void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const
 }
 
 uint32_t Villages::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
-                        Image &depth) {
+                        Image &depth, double density, double clearanceSquared) {
     if (roofs.empty() && extensions.empty()) {
         return 0;
     }
     auto size = hdr.extent;
-    auto visible = packVisible(camera, size, static_cast<char *>(instances.ptr) + frame * stride);
+    auto visible = packVisible(camera, size, static_cast<char *>(instances.ptr) + frame * stride,
+                               density, clearanceSquared);
     if (!visible) {
         return 0;
     }

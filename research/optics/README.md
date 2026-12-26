@@ -1079,3 +1079,63 @@ set -- $(printf "%s\n" .cache/optics/frames/*-check.log | sed "s/\\.log$//")
 python3 research/optics/white_balance.py "$@"
 python3 research/optics/saturation.py "$@"
 ```
+
+## 12. Which part of the pilot view determines exposure?
+
+A narrow strip of dark instruments in a daylight view can dominate the low-end
+percentile in §10. In a controlled transfer test, applying route 1's pilot gain
+to the same ten Olden reference areas raised mean absolute RGB error from
+14.67 to 38.04 codes. Adding its shadow compression raised the error to 76.49.
+This tests sensitivity to the camera settings. The route and photograph have
+different geometry and lighting. [HDR+ metering](https://static.googleusercontent.com/media/hdrplusdata.org/en//hdrplus_supp.pdf)
+and [display-adaptive tone mapping](https://www.cl.cam.ac.uk/~rkm38/pdfs/mantiuk08datm.pdf)
+give context for distinguishing capture exposure from shadow rendering.
+
+The same 2,048 samples now accumulate two 64-bin histograms. Negative axial
+depth identifies the opaque airframe. Exterior samples enter the other half.
+An extra 256 bytes per in-flight slot suffice, with no additional dispatch or
+image reads. Exterior cameras use the sum as before. In pilot views, coverage
+is a proxy for where the pilot is looking. At equal coverage use the full
+image. At a 3-to-1 majority use the dominant subject alone. Between these
+points, for dominant fraction d use t = 4d − 2 and interpolate both solved
+exposure stops and compression with weight t²(3 − 2t). This symmetric 75%
+threshold is a design choice. One exposure and one curve still apply to the
+entire frame. The existing time response governs movement between targets.
+
+Replaying fixed HDR frames through the meter gives these steady targets.
+The forward views used 1600×900, ten seconds into the indicated route.
+
+| View | Airframe | Gain before → after | Compression before → after |
+|---|---:|---:|---:|
+| Route 1 | 25.49% | 16.27 → 12.03 | .573 → .025 |
+| Route 2 | 25.39% | 5.88 → 4.70 | .604 → .531 |
+| Route 3 | 25.34% | 16.52 → 15.58 | .590 → .000 |
+| Route 4 | 25.29% | 11.93 → 10.37 | .627 → .082 |
+| Route 5 | 25.34% | 9.10 → 6.95 | .608 → .000 |
+| Mixed | 53.32% | 16.29 → 16.74 | .569 → .570 |
+| Looking down | 89.75% | 39.11 → 64.94 | .642 → .627 |
+
+The tradeoff is visible in the mean encoded RGB of small native regions.
+Route 1's cliff at (163,335), 90×35 px, went from (92,137,198) to (33,55,84).
+A forward panel patch at (766,609), 154×88 px, fell from (50,68,89) to
+(4,7,11). Looking down at the gauges, (682,193), 96×81 px, rose from
+(82,113,152) to (91,124,166). Dark instruments can lose detail while looking
+out. Reflections, transparent surfaces and gaps can also bias the coverage.
+
+Offline captures warm the renderer at fixed time. After the first two in-flight
+frames, the recorder calls `Optics::prime()` once outside replay. This lets the
+first available automatic measurement settle instantly. Further frames at the
+same time hold that value. Manual settings and recorded exposure stay fixed.
+The synthetic 12-frame test gives gain 13.4868 and compression .54576. With a
+three-stop darker instrument panel the pilot test gives 0 EV at 20% coverage
+and +3 EV at 80%, with +.359 EV for the exterior camera control.
+
+```sh
+make build/optics build/optics_gpu
+build/optics
+tools/validate build/optics_gpu
+build/fly --single --mount cockpit --route 1 --size 1600x900 --start 10 --capture /tmp/optics-pilot.png
+```
+
+Terrain adapted from © Kartverket under CC BY 4.0, Copernicus Sentinel and
+regional sources in [assets/SOURCES.md](../../assets/SOURCES.md).

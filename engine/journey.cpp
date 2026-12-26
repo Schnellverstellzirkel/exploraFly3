@@ -1,5 +1,6 @@
 #include "journey.hpp"
 #include "eyewear.hpp"
+#include "chase.hpp"
 #include <filesystem>
 #include <stdexcept>
 #include <cstdio>
@@ -43,17 +44,19 @@ Camera observer(const Terrain &field, const AirView &frame, const TraceView &con
         return rig.apply(local, frame.axes);
     }
     const auto body = frame.axes;
-    const bool chase = control.mount == 4;
+    const bool following = control.mount == 4;
     Axes look;
-    if (chase) {
-        Axes local = orientation(control.pan, control.tilt - rad(11.5));
-        look = {body.world(local.right), body.world(local.forward), body.world(local.up)};
+    double distance = control.distance;
+    if (following) {
+        look = chase::look(body, control.rollOffset, rig.filteredRates(), control.pan, control.tilt);
+        distance = chase::distance(distance, control.rollOffset);
     } else {
         double heading = std::atan2(body.forward.x, body.forward.y);
         look = orientation(heading + control.pan, control.tilt);
     }
-    Point target = frame.centre + body.world({0, -.52, .40});
-    Point eye = target - look.forward * control.distance;
+    auto basis = following ? chase::level(body, control.rollOffset) : body;
+    Point target = frame.centre + basis.world({0, -.52, .40});
+    Point eye = target - look.forward * distance;
     // Keep an external camera out of the land when skimming a cliff.
     // The test is in metres and does not change the aircraft trajectory.
     double lift = cameraGroundLift(field, target, eye, .60, surface);
@@ -63,7 +66,7 @@ Camera observer(const Terrain &field, const AirView &frame, const TraceView &con
         look.right = unit(cross(look.forward, look.up), look.right);
         look.up = cross(look.right, look.forward);
     }
-    return {eye, followFrame(look, control.verticalFov, chase), control.verticalFov, .075};
+    return {eye, followFrame(look, control.verticalFov, following), control.verticalFov, .075};
 }
 } // namespace
 
@@ -143,6 +146,7 @@ void Journey::startFlight(Point point, double bearing, double slope, double bank
         aircraft = launch(point, bearing, 0., 0., 125., wind.sample(field, point, t));
     }
     stabilization = RigStabilizer(aircraft.rates);
+    rig.rollOffset = rig.mount == 4 ? chase::initial(aircraft.pose.axes()) : 0.f;
     cut = true;
     ++resets;
     append(true);
@@ -160,7 +164,18 @@ void Journey::nextRoute() {
 }
 
 void Journey::select(uint32_t id) {
+    float correction = rig.mount == 4 ? rig.rollOffset : chase::initial(aircraft.pose.axes());
     rig = initialView(id, aspect);
+    if (id == 4) {
+        rig.rollOffset = correction;
+    }
+    cut = true;
+}
+
+void Journey::recenter() {
+    auto base = initialView(rig.mount, aspect);
+    rig.pan = base.pan;
+    rig.tilt = base.tilt;
     cut = true;
 }
 
@@ -300,6 +315,9 @@ void Journey::step(Pilot p) {
         startFlight(restart.point, restart.yaw, restart.slope, 0.);
         return;
     }
+    if (rig.mount == 4) {
+        rig.rollOffset = chase::advance(rig.rollOffset, prior.pose, aircraft.pose, dt);
+    }
     stabilization.advance(aircraft.rates);
     append(false);
 }
@@ -325,7 +343,11 @@ void Journey::sample(double fraction) {
     a = airView(shown, rig.mount == 0);
     double ground = contactHeight(field, a.centre, surface);
     a.clearance = std::max(0., a.centre.z - ground);
-    scene.camera = observer(field, a, rig, stable, surface);
+    TraceView view = rig;
+    if (view.mount == 4 && lead > 0.) {
+        view.rollOffset = chase::advance(view.rollOffset, aircraft.pose, shown.pose, lead);
+    }
+    scene.camera = observer(field, a, view, stable, surface);
     sound = soundOf(shown, scene.camera, a.cockpit, a.clearance, ground == 0.);
 }
 

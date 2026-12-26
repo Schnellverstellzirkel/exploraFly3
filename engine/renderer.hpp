@@ -5,6 +5,7 @@
 #include "waterfield.hpp"
 #include "shadow.hpp"
 #include "relief.hpp"
+#include "erosion_cache.hpp"
 #include "lakes.hpp"
 #include "contact.lakes.hpp"
 #include "aircraft.hpp"
@@ -13,6 +14,7 @@
 #include "villages.hpp"
 #include "forest.hpp"
 #include "shoreflora.hpp"
+#include "tufts.hpp"
 
 namespace fly {
 struct Scene {
@@ -37,8 +39,10 @@ struct Renderer {
     Villages villages;
     Forest forest;
     ShoreFlora shore;
+    Tufts tufts;
     Aircraft aircraft;
     Relief relief;
+    erosion::Cache erosionCache;
     Shadow shadow;
     water::Waves waves;
     water::Filters filters;

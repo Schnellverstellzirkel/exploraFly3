@@ -17,7 +17,7 @@ PLACES = ['4651_Stryn', '1525_Stranda']
 CRS = Transformer.from_crs(25833, 25832, always_xy=True)
 
 
-def curves(place, nv):
+def curves(place, nv, with_heights=False):
     """SOSI curves use North East [height] in centimetres."""
     with zipfile.ZipFile(ROOT / f'{place}{"-nv" if nv else ""}.zip') as z:
         tail = 'NVDBVegnett_SOSI.sos' if nv else 'N50Samferdsel_SOSI.sos'
@@ -44,7 +44,14 @@ def curves(place, nv):
         assert len(xy) >= 2
         if nv:
             xy = list(zip(*CRS.transform(*zip(*xy))))
-        yield attrs, xy
+        if with_heights:
+            heights = [int(h)*.01 if h else math.nan for h in
+                       re.findall(r'^-?\d+ +-?\d+(?: +(-?\d+))?', coords, re.M)]
+            if not nv or len(heights) != len(xy):
+                raise ValueError(f'No vertical survey for {attrs["LOKALID"]}')
+            yield attrs, xy, heights
+        else:
+            yield attrs, xy
 
 
 def profile(a):

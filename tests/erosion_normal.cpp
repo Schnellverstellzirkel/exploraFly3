@@ -65,11 +65,18 @@ void times(const Gpu &gpu, const Terrain &field, const Lakes &lakes, std::string
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc != 4) {
-        throw std::runtime_error("erosion-normal near|grazing|grass|far|vatn|olden time|view COUNT|PREFIX");
+    bool sweep = argc == 5 && std::string_view(argv[4]) == "sweep";
+    if (argc != 4 && !sweep) {
+        throw std::runtime_error(
+            "erosion-normal near|grazing|grass|far|vatn|olden time|view COUNT|PREFIX");
     }
     std::string_view kind = argv[1];
-    bool registered = kind == "vatn" || kind == "olden", timing = std::string_view(argv[2]) == "time";
+    bool registered = kind == "vatn" || kind == "olden",
+         timing = std::string_view(argv[2]) == "time";
+    if ((!registered && kind != "near" && kind != "grazing" && kind != "grass" && kind != "far") ||
+        (!timing && std::string_view(argv[2]) != "view") || (registered && timing)) {
+        throw std::runtime_error("Use view for a named photo, time or view for a flight");
+    }
     auto v = reference(kind == "grass" || kind == "olden" ? "olden" : "vatn");
     Terrain field;
     field.load({&v.map, 1}, 1);
@@ -83,16 +90,22 @@ int main(int argc, char **argv) try {
     gpu.open();
     Renderer renderer;
     renderer.create(gpu, field, v.extent);
+    renderer.erosionDirectional = sweep;
+    if (sweep) {
+        puts("Sweep comparison · base unchanged, direct uses the cache, local uses two directional "
+             "taps");
+    }
     if (timing) {
         times(gpu, field, lakes, kind, renderer, std::atoi(argv[3]));
         return 0;
     }
     v.scene.temporal = false;
     Buffer copy;
-    copy.create(gpu, 4ull * v.extent.width * v.extent.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    copy.create(gpu, 4ull * v.extent.width * v.extent.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                true);
     for (int k = 0; k < 3; k++) {
         renderer.erosionFirst = k;
-        for (bool mask : {false,true}) {
+        for (bool mask : {false, true}) {
             if (mask && !registered) {
                 continue;
             }
@@ -101,14 +114,16 @@ int main(int argc, char **argv) try {
             renderer.record(cmd, 0, field, v.scene);
             renderer.final.readback(cmd, copy);
             gpu.finish(cmd);
-            std::string output = std::string(argv[3]) + "-" + names[k] +
-                                 (mask ? "-mask.png" : ".png");
+            std::string output =
+                std::string(argv[3]) + "-" + names[k] + (mask ? "-mask.png" : ".png");
             savePng(output.c_str(), v.extent, copy);
             printf("%s · camera %.3f %.3f %.3f · adapted from ©Kartverket CC BY 4.0\n",
-                   output.c_str(), v.scene.camera.eye.x, v.scene.camera.eye.y, v.scene.camera.eye.z);
+                   output.c_str(), v.scene.camera.eye.x, v.scene.camera.eye.y,
+                   v.scene.camera.eye.z);
         }
     }
-} catch(const std::exception &e) {
+} catch (const std::exception &e) {
+
     fprintf(stderr, "%s\n", e.what());
     return 2;
 }

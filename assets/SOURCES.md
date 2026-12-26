@@ -190,3 +190,22 @@ and road conflicts. Road and path sources, modifications and licences
 are listed under [Norwegian lanes and trails](#norwegian-lanes-and-trails).
 The [canopy study](../research/crowns/README.md) describes the processing
 and uncertainty. This is a visual approximation of the observed canopy.
+
+## Graded roads
+
+The road grades in `olden.grade.zst` and `fjord.grade.zst` combine the
+[Norwegian lanes and trails](#norwegian-lanes-and-trails) inputs, including
+the elevation of the centreline where available, with terrain grids from
+[© Kartverket](https://www.kartverket.no/), including the Oldedalen 1 m
+ground survey. The vertical fit, shoulder blending and terrain changes are
+approximations for flight. Source notices above apply to these derivatives.
+
+## Iceland
+
+Adapted from [ÍslandsDEM v1.0, 10 m](https://ftp.natt.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn93_zmasl.tif)
+by [© Náttúrufræðistofnun](https://www.natt.is/en/node/3867) (Landmælingar Íslands),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Resampled, quantized
+and altered at the island coast for this game. Contains modified Copernicus
+Sentinel data 2026. Cover uses [Sentinel-2B L2A, 25 August 2026](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_27WXM_20260825_0_L2A)
+under the [Sentinel licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel).
+The adaptation is fictional and unsuitable for navigation.

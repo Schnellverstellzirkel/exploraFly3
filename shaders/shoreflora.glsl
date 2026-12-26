@@ -18,7 +18,7 @@ layout(std430,binding=1) readonly buffer Stream {
     uint indices,count,firstIndex,vertexOffset,base;
     uint quadVertices,contacts,firstVertex,firstInstance;
     uint bushIndices,bushCount,bushFirst,bushOffset,bushBase;
-    uint hasPlots,pad;
+    uint hasPlots,hasBuildings;
     Clast clasts[];
 };
 

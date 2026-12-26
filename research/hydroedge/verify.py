@@ -73,12 +73,26 @@ def summarise(distance):
 def grid_report(path, points):
     raw = np.fromfile(path, "<u2").reshape(4096, 4096)
     bounds = points.min(axis=0) - 480, points.max(axis=0) + 480
-    print(path, "NVE to mesh metres, spacing / p50 p90 p99")
+    print(path, "spacing / NVE to mesh p50 p90 p99 / change from previous spacing p50 p90 p99 (m)")
+    previous = None
     for step in (1, 2, 4, 8, 16):
         cuts = mesh_cuts(raw, bounds, step)
         samples = edge_samples(cuts[:, 0], cuts[:, 1], .25)[0]
-        distances, _ = cKDTree(samples).query(points)
-        print(f"{step*10:4d}", summarise(distances))
+        tree = cKDTree(samples)
+        distances, _ = tree.query(points)
+        # Include queries in the same footprint as the camera audit,
+        # leaving a margin for nearest cuts just across its boundaries.
+        use = ((samples >= points.min(axis=0) - 100) &
+               (samples <= points.max(axis=0) + 100)).all(axis=1)
+        current = samples[use]
+        change = ""
+        if previous is not None:
+            finer, fine_tree = previous
+            forward = tree.query(finer)[0]
+            backward = fine_tree.query(current)[0]
+            change = summarise(np.concatenate((forward, backward)))
+        print(f"{step*10:4d}", summarise(distances), change)
+        previous = current, tree
 
 
 def project_report(path, points):

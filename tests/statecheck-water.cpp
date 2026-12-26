@@ -31,7 +31,7 @@ struct Atlas {
     Lakes lakes;
     std::vector<int> lake, coast;
     double peak{};
-    bool holdout{}, extreme{};
+    bool holdout{}, extreme{}, narrow{};
     double aspect = 16. / 9.;
     Atlas() = default;
 
@@ -187,6 +187,9 @@ struct Atlas {
             if (local.x >= 0. && local.y >= 0. && local.x < (field.width - 1) * gridStep &&
                 local.y < (field.height - 1) * gridStep) {
                 double fov = extreme ? random(18, 123) : holdout ? random(30, 104) : random(46, 84);
+                if (narrow) {
+                    fov = std::exp(random(std::log(.3), std::log(18.)));
+                }
                 cameras.push_back({eye, orientation(yaw, pitch, bank), rad(fov)});
             }
         }
@@ -237,6 +240,22 @@ void synthetic() {
     }
     Plane near = mirrorPlane(basin, low);
     require(near.level == 100. && near.weight == 1., "lost visible lake with centre astern");
+    // Narrow views preserve sea reflections if an elevated lake lies
+    // outside all four image corners, even when its centre is ahead.
+    std::array<Lake, 1> side{Lake{{1500., 2000., 240.}, {200., 200., 0.}, 1600}};
+    for (double aspect : {9. / 16., 16. / 9., 3.2}) {
+        for (double roll : {-2.7, -.5, .2, 1.4}) {
+            Camera narrow{{0., 0., 500.}, orientation(0., -.13, roll),
+                          2. * std::atan(std::tan(rad(.5)) / aspect)};
+            Plane open = mirrorView(side, narrow, aspect);
+            require(open.level == 0. && open.weight == 1., "off-axis lake at 1 degree");
+            narrow.eye.x = 1500.;
+            narrow.eye.z = 1500.;
+            narrow.axes = orientation(0., -std::atan2(1260., 2000.), roll);
+            Plane centred = mirrorView(side, narrow, aspect);
+            require(centred.level == 240. && centred.weight == 1., "centred lake at 1 degree");
+        }
+    }
     std::array<Lake, 33> many{};
     for (size_t i = 0; i < many.size(); ++i) {
         many[i] = pair[i % 2];
@@ -388,12 +407,16 @@ void measure(const Atlas &atlas, Stats &total) {
 
 int main(int argc, char **argv) try {
     synthetic();
-    bool benchmark = false, holdout = false, extreme = false;
+    bool benchmark = false, holdout = false, extreme = false, narrow = false;
     statecheck::SixTiles joined;
     Stats total;
     std::array<Stats, 3> stress;
     constexpr double aspects[]{9. / 16., 16. / 9., 3.2};
     for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--narrow") == 0) {
+            narrow = true;
+            continue;
+        }
         if (std::strcmp(argv[i], "--holdout") == 0) {
             holdout = true;
             continue;
@@ -413,6 +436,7 @@ int main(int argc, char **argv) try {
         std::printf("%s\n", argv[i]);
         Atlas atlas(argv[i]);
         atlas.holdout = holdout;
+        atlas.narrow = narrow;
         atlas.extreme = extreme;
         if (benchmark) {
             statecheck::cost(atlas);

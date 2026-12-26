@@ -1,4 +1,5 @@
 #include "villages_clearance.hpp"
+#include "plots_enclosures.hpp"
 #include "pass.hpp"
 #include <algorithm>
 #include <array>
@@ -57,9 +58,15 @@ std::vector<Enclosure> initial() {
         }
         enclose(boxes, r, 1);
     }
+    auto storage = plots::enclosures();
+    for (auto q : storage) {
+        if (q.region == 1) {
+            boxes.push_back(q);
+        }
+    }
     auto table = makeClearance(boxes);
     printf("%zu Olden boxes, %zu bytes\n", boxes.size(), table.size() * 4);
-    if (boxes.size() != 184 || table.size() > 4000) {
+    if (boxes.size() < 184 || table.size() > 5000) {
         throw std::runtime_error("Unexpected Olden dimensions");
     }
     if (clearance(makeClearance({}), 1, 22400, 23800) != 8) {

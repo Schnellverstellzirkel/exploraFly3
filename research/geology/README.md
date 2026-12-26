@@ -366,3 +366,362 @@ to 7.58 (photo 8.68), 4 px RMS from 4.07 to 6.34 (photo 10.72).
 The ablation also shows a softness problem. At Vatn, the new patch
 alone still has just 1.78 luma RMS at 1 px against the photo's 5.57.
 The next step is subcell material and illumination response.
+
+## 4 · Mid-June snow persistence
+
+The early survey reports snow and ice fraction on June 8. The ground response
+uses the greenness, vegetation and brightness of July 26. A cohort of
+10,240 m × 10,240 m blocks from each of the two regions supplies a third
+observation on July 1. This is the `S2B_32VLP_20180701_1_L2A` granule, optical
+bands 3 and 11 plus the scene classification. Contains modified Copernicus
+Sentinel data (2018). Use `python3 research/geology/melt.py --fetch` after
+the survey build, then `OPENBLAS_NUM_THREADS=1 python3 research/geology/melt.py`.
+The script checks each downloaded range against a recorded digest.
+
+The temperature dependence of snow ablation is well established for Norway.
+[NVE's 2025 handbook](https://publikasjoner.nve.no/veileder/2025/veileder2025_01.pdf#page=124)
+summarises observed degree-day factors. The [Jostedalsbreen mass balance
+study](https://www.cambridge.org/core/journals/annals-of-glaciology/article/spatiotemporal-massbalance-variability-of-jostedalsbreen-ice-cap-norway-revealed-by-a-temperatureindex-model-using-bayesian-inference/4C21F1A7BAC0B833BAB3EF6FFE444E94)
+shows why summer accumulation varies with elevation and local exposure.
+The game models cover area, with no freestanding time series of water
+mass, temperature history or avalanche transport.
+
+The response is conditional on snow already present on June 8. Restrict to
+terrain above 400 m, classified clear soil, vegetation or snow and a positive
+June cover code. Fit the July 1 green and SWIR snow estimate as the early
+fraction multiplied by a logistic survival probability. Its four predictors
+are elevation, early cover, late NDVI and late brightness. Elevation clamps
+outside 650–1600 m. Within the lower Fjord block the 800–900 m cohort averaged
+.517 early snow and .079 on July 1. The 1200–1300 m cohort averaged .745 and
+.470. Olden differs because glacier tongues keep bright ice at low elevations.
+The late reflectance channels help identify this persistence.
+
+| July 1 forecast | Fjord RMS | Olden RMS |
+| --- | ---: | ---: |
+| June 8 unchanged | .4788 | .1575 |
+| Fit to the other region alone | .1915 | .1040 |
+| Pooled and rounded as in shader | .1747 | .0987 |
+
+There are 170,836 / 385,151 clear June snow samples respectively. The pooled
+fit uses every fourteenth selected sample from Fjord and every twenty-eighth
+from Olden, balancing two unequal sample counts. The aggregate row includes
+training points. The other-region row omits them. The third date has a
+related classifier and SWIR footprints are 20 m. These comparisons cannot
+establish survey truth or the date of the reference photographs.
+An [additional transfer check](../bankview/README.md) at Tafjord covered
+454,953 qualifying samples. July 1 error changed from .4092 to .1832
+and snow classification IoU from .5010 to .7398.
+
+At runtime the material interpolates 23% of the way from June 8 toward July 1,
+representing an assumed mid-June season. Terrain hollows, local deposit depth,
+slope and northern aspect affect the position of the snow margin. The
+perturbation tapers at both zero and full cover. Fractional coverage returns
+as projected pixel size approaches 15 m. A damp, dark margin and steeper,
+bluer surfaces on areas inferred to carry persistent ice distinguish thin
+melt patches from thick snow. These represent visible reflectance only.
+Blue ice identification is uncertain where pale rock and seasonal snow mix.
+Snow does not displace terrain geometry. See the 2025 [analysis of biases in
+snow spectra](https://tc.copernicus.org/articles/19/2315/2025/),
+[2026 snow response study](https://www.mdpi.com/2072-4292/18/24/4350),
+[2026 angular response study](https://www.mdpi.com/2072-4292/18/10/1619) and
+[ice reflection model](https://www.sciencedirect.com/science/article/abs/pii/S0022407325003796).
+
+## 5 · Rock, lichen and debris
+
+The terrain is glacially sculpted metamorphic rock. The [fjord description](https://iugs-geoheritage.org/geoheritage_sites/fjords-of-norway/),
+[regional glacial morphology](https://egqsj.copernicus.org/articles/68/165/2019/)
+and [NGU mapping of joint sets](https://static.ngu.no/filearchive/235/2006_052.pdf)
+inform the use of interlocking joints, more continuous bands and intermittent
+fractures. This material approximates broad surface structure. It cannot
+reconstruct the position of a particular local vein or fracture.
+
+`research/geology/dip.py` compares directional roughness in two 1 m windows.
+The statistic is the squared cosine between residual slope and the world
+axis projected into the tangent plane. Isotropic residuals would yield
+about .5. For Vatn above 800 m, 0.7 / 1.9 / 3.8 m bands peak at .617 / .631 /
+.668 near a 310° axis and 80° dip. For the upper 1100 m mask, the peaks move
+to .630 / .651 / .696 at 320° and 70°. Olden has much weaker directionality,
+.526–.542. These are topographic statistics, with no direct field measurement
+of dip. The common basis approximates the stronger signal. A spatially varying
+geological fabric remains future work.
+
+Build `make build/strata`, then run
+`build/strata assets/strata.mat.zst assets/talus.mat.zst` to regenerate the two
+original materials. Each contains a periodic 1024² level and ten mips. The
+layers use wrapped angular Voronoi joints, tilted faces, darker minerals,
+lighter veins and correlated displacement. The loose blocks use clipped
+implicit planes, five octaves and inverse-square cumulative count. Compute
+cosine-weighted sky visibility over eight azimuths and six ranges. Mips
+average linear radiance before encoding a square-root ratio. Signed horizontal
+slope perturbations occupy RG, response ratio B and relative height A.
+This offline construction draws on [implicit rock scenery](https://perso.liris.cnrs.fr/apeytavi/website/publication/hal-04360946/)
+and regional evidence on [talus](https://artsdatabanken.no/naturtyper/natur-i-norge/NIN-3.0-T-A-LV-FL-0-L-L08/beskrivelse)
+and [Jostedalen slope variability](https://journals.sagepub.com/doi/10.1177/09596836241296068).
+
+Two scales surround the main 177 m outcrop. The kilometre-scale layer
+carries broad variation as small joints disappear. At the other extreme,
+a 5.7 m field supplies mineral seams on exposed faces, and a 5.63 m
+aggregate supplies chips between scree blocks. Loose pieces collect near
+the angle of repose, in hollows, on high shelves and on beaches. Their
+influence fades by 4 m per pixel. The near field uses the same licensed
+22 m rock material, talus and strata as the original survey renderer.
+At short range, the [grass scan](../regions/README.md) also supplies
+blade-scale colour and slopes on exposed alpine vegetation.
+
+A single sequence of overlapping phases crosses the repeat axes of the
+177 m texture. Each new phase receives independent toroidal offsets, with
+continuous cubic weights at span boundaries. L2 weighting helps preserve
+variance in transition zones. The two other scales use one warped sample
+per contributing face. Both the weight and energy of a projection approach
+zero continuously before its sample is skipped. Material coordinates are
+fixed in the world. The primary surface uses at most ten rock texture
+requests at distance. Below 4 m per pixel it adds three for the 22 m field
+and one for talus. Below 25 cm per pixel, it adds up to four more for
+crystals and chips. Fine grass uses three taps and resolved snow uses one
+more. Buried debris skips the full near rock path. The reflected surface
+keeps the main rock phase and uses at most seven samples.
+
+### Placement masks
+
+For stone or shrub placement, `geologyPlacement` reads the same warp and
+the two phases on the strongest projection. It uses no camera data. The
+first output estimates snow cover and the second estimates the shelter
+available to plants. Use the first to exclude snow even on a sheltered
+site. Three lookups omit finer chips, the broad wall and contributions
+of the other two projections. The margins are widened to express that
+uncertainty.
+
+A survey-wide random probe compared the estimate with a 3 cm surface
+sample. Restrict to elevation above 60 m, macro normal Z above .65 and
+canopy below .35. Among 52,452 Fjord and 35,496 Olden sites with initial
+snow fraction .15–.85, agreement at threshold .5 changed from .840 to
+.932 and .858 to .939. Plant agreement on snow-free sites with NDVI
+.18–.76 rose from .701 to .838 and .713 to .848 respectively. This is
+agreement with the material at the same point. It gives no independent
+evidence of the presence of a specific rock or plant.
+
+### Projecting a pixel onto a tilted face
+
+For each material plane, approximate a camera pixel by an equal-area
+circular cone. In a perspective camera the solid angle decreases with
+the cube of the cosine to the optical axis. Its diameter thus scales by
+that cosine to the power 3/2. Limit the correction near image corners.
+Let N and V be the macro normal and the incident view direction in the
+bedding frame, c = N⋅V, and let i be the coordinate omitted by one of
+the three planar texture projections. Projecting an orthogonal ray
+differential onto the terrain tangent plane gives the linear map
+I − VNᵀ/c. On the material plane the two singular values have
+
+- sum of squared lengths (1 − Vᵢ² + 2c NᵢVᵢ) / c²
+- product of lengths |Nᵢ| / c
+
+The mean of these two lengths follows from the square root of the first
+expression plus twice the second, divided by two. This yields three mip
+levels for the three texture planes. The former scalar mip used the same
+filter for all three and leaned toward the largest diameter, obscuring
+detail in glancing views. Very low cosines are bounded at .12. This
+approximation does not integrate a full elliptical filter. It neglects
+the Jacobian of the low-frequency warp. See [ray differentials](https://graphics.stanford.edu/papers/trd/),
+[surface gradients](https://jcgt.org/published/0009/03/04/),
+[variance-preserving tiling](https://jcgt.org/published/0011/03/05/paper-lowres.pdf),
+[controlled deformation](https://onlinelibrary.wiley.com/doi/10.1111/cgf.70011)
+and [filtering by local statistics exchange](https://onlinelibrary.wiley.com/doi/full/10.1111/cgf.70355).
+
+### Melt hollows
+
+Measurements of alpine [suncup growth over three seasons](https://tc.copernicus.org/articles/20/5653/2026/tc-20-5653-2026.html)
+show centimetre-scale depths, substantial area variability and elongation
+along prevailing wind under some conditions. A nominal 27 × 39 cm cell
+covers 1,053 cm². Nine jittered sites form a soft minimum of parabolic
+depressions in a warped local chart. The gradient perturbs the snow
+normal. Darker deposits and the specular response vary inside each hollow.
+The response fades with exposed blue ice and merges into average snow as
+footprints approach 31 cm. The reference work measures a different alpine
+site. Neither the spacing nor the weather phase is a measured Norwegian
+suncup map.
+
+### Reflectance and specularity
+
+`research/geology/reflectance.py --fetch` acquires the optional blue band.
+Sample exposed ground above 850 m with incidence and normal Z both over .4,
+NDSI below .1 and valid near-infrared and SWIR. On the July survey, median
+visible RGB reflectances for low-NDVI ground after slope normalisation are
+(.1424, .1331, .1131) for Fjord and (.1516, .1432, .1227) for Olden.
+These are 10 m spectral measurements. The effective colour of facets is
+also affected by sky orientation, occlusion and illumination. Subpixel alpine
+plant cover follows a linear/quadratic blend of the observed NDVI range.
+The local deposit rank lets cracks shelter more plant cover. Weathered
+lichen and green grass have distinct colour endpoints. See
+[2026 mountain unmixing](https://www.sciencedirect.com/science/article/pii/S1569843226005686),
+[UAV-assisted fractional coverage](https://www.mdpi.com/1424-8220/25/14/4506),
+[2026 terrain correction](https://journals.plos.org/plosone/article?id=10.1371%2Fjournal.pone.0347784)
+and the [Copernicus reflectance and albedo definitions](https://land.copernicus.eu/en/technical-library/algorithm-theoretical-basis-document-sentinel-2-global-mosaic-hr-albedo/%40%40download/file#page=10).
+
+The shared specular function evaluates a correlated Smith-GGX lobe with
+Schlick Fresnel, broadening with pixel size. A second lobe follows the
+fine world-anchored mineral or crystal orientation and fades smoothly
+as its support drops beneath the footprint. A single visibility factor
+for the host facet is a performance approximation. This does not resolve
+every crystal or integrate an explicit distribution of discrete flakes.
+See [Filament's shading reference](https://github.com/google/filament/blob/main/docs_src/src_markdeep/Filament.md.html),
+[real-time glints](https://cdrdv2-public.intel.com/781810/2306.05051.pdf#page=1),
+[finite light glints](https://cg.cs.uni-bonn.de/publications/kneiphof-2024-real)
+and [2025 image lighting](https://onlinelibrary.wiley.com/doi/10.1111/cgf.70175).
+
+## 6 · Reproducible checks and cost
+
+The original geological assets occupy 5,114,818 and 5,147,766 bytes on disk,
+5,592,404 bytes each uncompressed on the GPU. SHA-256 values are
+`a587fa02bea43a15bf6ef6258e4300b5930d4938e905e2d0c6fd1dd5805aeaa3` and
+`eeacdce223199ae8edcb77f53d679ec29c4da8084ef65bf8ab9385192095e25d`.
+The direct CPU bake used about 1.15 s of CPU and 34,300 KiB peak RSS.
+The game loads the fields once with the existing mipmapped material loader.
+There is no per-frame CPU synthesis or host readback.
+
+Use `make build/geology` and `tools/validate build/geology` for the
+Vulkan check. It evaluates 192 combinations of class, view cosine (.12,
+.25, .5, .95) and pixel pitch (.03, .10, .30, 1, 2, 4, 5, 10 m) across
+a 64² grid. Two moving samples and two overlapping 4×4 integration grids
+share a quarter-pixel shift. Another layer checks correlation after one
+material span. In all, 18,087,936 evaluations passed finite values,
+hemisphere, unit normal and bounded albedo tests. The linear response
+check combines .3 ambient with .7 projected direct and the specular term.
+Mean bias was −.00080, RMS against 4×4 integration .03939 and RMS error
+of the quarter-pixel difference .01696. At a 177 m shift on the plane
+normal to the selected axis, absolute correlation reached .131 among
+the 1 and 4 m probes. This test excludes the scene-dependent grass scan
+and perspective camera. It cannot cover arbitrary silhouettes.
+
+### Normal transfer
+
+At each pitch, compare the RMS angle between material normal and macro
+normal. The target uses [terrain residual measurements](../erosion/README.md).
+The two-region slope study pooled approximately 670,000 cliff samples
+and 2,046,000 shelf samples. At 1 m and 2 m the shader gives part of the
+tilt budget to actual near-field relief. The range tests allow 30%
+deviation from each nominal target for the selected individual planes.
+Estimates below 1 m lack independent survey validation. The last two
+columns include only the material term at view cosine .95.
+
+| Pitch in m | Measured cliff | Measured shelf | Material cliff | Material shelf |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20.4° | 13.3° | 15.57° | 7.56° |
+| 2 | 18.8° | 12.4° | 15.30° | 9.40° |
+| 4 | 15.8° | 10.5° | 15.86° | 10.77° |
+| 5 | 14.5° | 9.7° | 14.73° | 9.84° |
+| 10 | 9.2° | 6.45° | 9.65° | 6.39° |
+
+### Terrain shadows
+
+The projected receiver uses the four signed height differences already
+fetched by the solar shadow lookup. Differentiate their bilinear
+interpolant, undo the solar shear, then project its gradient onto the
+pixel through the terrain tangent. Taper each derivative through its own
+grid boundary so changes of interpolation cell remain continuous. The
+disc of radius r contributes variance r²/4, each unit box axis contributes
+1/12. Add the projected variance to that of the finite sun and bound
+support for pixels wider than one cell. This changes neither the stored
+shadow representation nor the number of texture reads.
+
+Ten views at three resolutions supplied shadow probes. The controls are
+independently rendered subpixels at the same density. Include only fully
+on-land pixels with fractional reference visibility or whose original
+signed distance falls within the unconstrained projected penumbra
+(d² ≤ r² + .34w² where w is the projected differential). The last column
+reports the fraction of these samples with absolute error above .20.
+The comparison covers the sampled height field and the existing solar
+envelope. Occluders missing from that representation remain missing.
+
+| Resolution | Subpixels | Edge sites | RMS prior → projected | Error above .20 |
+| --- | ---: | ---: | ---: | ---: |
+| 512 × 304 | 4 × 4 | 43,801 | .2092 → .1243 | 28.9% → 10.3% |
+| 960 × 544 | 3 × 3 | 84,371 | .1924 → .1102 | 28.9% → 8.6% |
+| 1920 × 1080 | 2 × 2 | 181,198 | .1783 → .1061 | 24.5% → 8.0% |
+
+At 1080p the projected coverage bias was −.0042. A separate
+[continuity check](../streaming/lab.cpp) evaluated 51,875 dry-land pairs
+19.53 mm apart on opposite sides of sweep cells. The test used a fixed
+3.8 m footprint, normal proportional to (.4, .1, .76) and view direction
+proportional to (.8, .3, .2). Crossing RMS changed from .000532 to .000446.
+Peak change was .0354 and no pair exceeded .05.
+
+## 7 · Detail at low altitude
+
+Build the optional instrument after the project Makefile and run it from
+the project root. Add a directory argument to save the sixteen rendered
+frames. Without that argument the instrument only reports the measurements.
+
+```sh
+make -f Makefile -f research/geology/detail.mk build/surface-detail
+tools/validate build/surface-detail
+```
+
+The views use a 59° vertical field of view, automatic exposure and twelve
+moving history frames at 120 Hz. Each ends ten metres above the bilinear
+survey height. The renderer includes any enabled near-field displacement
+in the image. Actual mesh clearance can therefore vary. Use the same
+960 × 544 sensor and fixed lower crop for every site. Report the standard
+deviation of display luma minus its Gaussian low-pass at σ = .84 pixels.
+Higher values indicate greater high-frequency contrast and may also
+indicate noise. The first pair isolates material and receiver changes on
+a fixed renderer. The integrated column includes simultaneous work on
+geometry, vegetation and optics.
+
+| Paired regional means | Prior | Candidate | Integrated |
+| --- | ---: | ---: | ---: |
+| Bare cliff | 1.92 | 6.70 | 6.69 |
+| Scree bench | 7.07 | 8.44 | 8.36 |
+| Alpine moss | 3.99 | 5.66 | 5.68 |
+| Turf | 4.44 | 5.72 | 5.64 |
+| Snow edge | 4.11 | 5.40 | 5.50 |
+| Firn | 1.19 | 1.69 | 1.68 |
+| Ice wall | .39 | .52 | .52 |
+| Mixed slope | 3.98 | 6.06 | 5.99 |
+
+Across an eastward-looking 1280 × 786 flight probe, the luma contrast
+of lit rock at roughly two pixels changed from 5.90 to 11.27. Shaded rock
+changed from 1.11 to 1.40, and alpine vegetation from 4.97 to 9.84.
+These values use √2 times the RMS difference of Gaussian filters at
+σ = .84 and 1.68 pixels. Bypassing the former temporal resolve gave 5.91,
+1.10 and 4.98 on the same masks. The original loss of texture in those
+regions was already present before history filtering. Closed canopy,
+airlight and the transition between sunlit and shaded slopes still affect
+perceived contrast, especially through distant haze.
+
+### Registered crop checks
+
+The same controlled build at manual gain 12 and a single frame shows a
+tradeoff against the three references. At Olden 6, 2 px luma RMS changed
+from 5.3 to 7.0 against 9.2 in the photo. The 1 px component rose from
+6.5 to 11.3 against 8.7. At Vatn 12 the directional ridge angle improved
+from 19.7° to 16.6° against the observed 1.4°, but 1 px luma RMS rose
+from 6.2 to 8.3 against 3.2. The rendered Vatn shoulder remains sharper
+than the image. The Olden north face is brighter than photographed, and
+some early snow remains misplaced. These results rule out a general
+claim of optical matching. Camera response, illumination, snow state and
+registration are additional sources of disagreement. The same material shader
+runs at every camera pose.
+
+
+### Timestamp results
+
+These are isolated land-dispatch medians in milliseconds at 1920 × 1080
+on an RTX 4060 Laptop. Both variants used the same projected receiver
+filter, calibration survey, camera and terrain density. Each pass had
+100 warmup frames and 420 samples. The moving flight uses the same path
+as `build/cost 1920 420 100`. Each close probe moves in a 23 cm radius at
+the selected site under clear sky. The scree probe uses the Fjord talus
+site at (8971.32, −4103.99, 1192.94).
+
+| Camera | Initial survey material | Current detail |
+| --- | ---: | ---: |
+| Flight | .5652 | .5765 |
+| Close cliff | .4680 | .5540 |
+| Firn | .4588 | .5990 |
+| Alpine moss | .4874 | .6472 |
+| Scree | .4813 | .5652 |
+
+The additional near layers cost more than the broad flight rerender.
+Other work shared the GPU. The prior run had heavy outliers and the
+timings do not establish an overall frame-rate change. In particular,
+small differences on the flight path are within load variation.

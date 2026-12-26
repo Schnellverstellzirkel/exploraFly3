@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "fastener.glsl"
+layout(std430,binding=0) buffer Samples { vec4 results[]; };
+layout(local_size_x=8,local_size_y=8) in;
+void main(){
+    uvec3 k=gl_GlobalInvocationID;
+    float radius=.004;
+    vec2 w=radius*exp2(vec2(k.z%9u,k.z/9u)-4.);
+    vec2 q=(vec2(k.xy)+.5-32.)*((2.5*radius+w)/64.);
+    float wr=max(w.x,w.y);
+    float old=min(3.141592654*radius*radius/(wr*wr),clamp(.5+(radius-length(q))/wr,0.,1.));
+    float value=discCoverage(q,radius,w);
+    results[k.x+64u*(k.y+64u*k.z)]=vec4(value,old,q);
+}

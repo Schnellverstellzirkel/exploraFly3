@@ -199,11 +199,12 @@ int main() try {
     source.sun.z = 1;
     source.direct = pack({.3125, .3125, .3125});
     Sensor camera{.automatic = true};
-    auto expose = [&](unsigned index, float value, bool still = false, bool mixed = false) {
+    auto expose = [&](unsigned index, float value, bool still = false, bool mixed = false,
+                      int cabin = 0, bool pilot = false) {
         auto slot = index % framesInFlight;
         double time = still ? 0. : index / 60.;
         optics.sampling.advance(size, {}, {}, {}, time);
-        optics.expose(slot, source, camera, time);
+        optics.expose(slot, source, camera, time, pilot);
         if (source.lens.offset.z != float(optics.exposure.shutter) ||
             source.ambient.w != optics.sampling.data.filter.w ||
             source.lens.offset.w != optics.sampling.data.sensor.x ||
@@ -212,11 +213,13 @@ int main() try {
         }
         auto cmd = gpu.begin();
         hdr.transition(cmd, copyTo);
-        if (mixed) {
+        if (mixed || cabin > 0) {
             for (int i = 0; i < w * h; ++i) {
-                _Float16 light = _Float16(i % w < w / 2 ? value : .125f);
+                bool inside = i % w < cabin;
+                float outside = mixed && i % w >= w / 2 ? .125f : value;
+                _Float16 light = _Float16(inside ? .001953125f : outside);
                 signal[4 * i] = signal[4 * i + 1] = signal[4 * i + 2] = light;
-                signal[4 * i + 3] = _Float16(40);
+                signal[4 * i + 3] = _Float16(inside ? -1 : 40);
             }
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -300,6 +303,25 @@ int main() try {
     }
     printf("Offline warm-up at fixed time, gain %.4f, compression %.5f, replay unchanged\n",
            primed.gain, double(primed.compression));
+    auto priority = [&](int columns, bool pilot) {
+        optics.reset();
+        double g = 0;
+        for (unsigned i = 0; i <= framesInFlight; ++i) {
+            if (i == framesInFlight) {
+                optics.prime();
+            }
+            g = expose(i, .015625f, true, false, columns, pilot);
+        }
+        return std::log2(g / gain);
+    };
+    double forward = priority(w / 5, true), down = priority(w * 4 / 5, true);
+    double combined = priority(w / 5, false);
+    printf("Pilot priority at 20%% and 80%% cabin coverage, %.5f and %.5f EV, external %.5f EV\n",
+           forward, down, combined);
+    if (!std::isfinite(forward + down + combined) || std::abs(forward) > 1e-6 ||
+        std::abs(down - 3.) > 1e-6 || combined < .1 || combined > 1.) {
+        return 17;
+    }
     printf("Temporal resolve, %d partial edge pixels over 8 phases and %d/255 worst trail outside "
            "a moving silhouette\n",
            partial, trail);

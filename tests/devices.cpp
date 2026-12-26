@@ -337,9 +337,8 @@ void mouse() {
     move(1000, -1000);
     button(SDL_BUTTON_RIGHT, true);
     move(31, -42);
-    move(-1, 2);
     button(SDL_BUTTON_RIGHT, false);
-    move(-400, 6);
+    move(-1, 2);
     e = {};
     e.wheel.type = SDL_MOUSEWHEEL;
     e.wheel.y = 1;
@@ -363,13 +362,13 @@ void mouse() {
     move(20, 32);
     a = input.frame(.01, true);
     require(!a.looking && !a.tilt && !a.pan, "Blur releases drag");
-    input.cockpitLook(true);
+    input.liveView(true);
     button(SDL_BUTTON_RIGHT, true);
     button(SDL_BUTTON_RIGHT, false);
-    require(input.frame(.001, true).looking, "Cockpit look remains on after release");
+    require(input.frame(.001, true).looking, "Free look remains on after release");
     move(7, -13);
     a = input.frame(.001, true);
-    require(near(a.pan, rad(.7)) && near(a.tilt, rad(1.3)), "Latched cockpit movement");
+    require(near(a.pan, rad(.7)) && near(a.tilt, rad(1.3)), "Latched movement");
     button(SDL_BUTTON_RIGHT, true);
     button(SDL_BUTTON_RIGHT, false);
     move(3, -11);
@@ -380,9 +379,10 @@ void mouse() {
     windowEvent(input, SDL_WINDOWEVENT_FOCUS_GAINED);
     require(!input.frame(.001, true).looking, "Focus loss releases latched camera");
     button(SDL_BUTTON_RIGHT, true);
-    input.cockpitLook(false);
+    input.liveView(false);
+    button(SDL_BUTTON_RIGHT, true);
     move(-8, -16);
-    require(!input.frame(.001, true).looking, "Mount change releases mouse");
+    require(!input.frame(.001, true).looking, "Replay releases mouse");
 }
 
 struct VirtualPad {

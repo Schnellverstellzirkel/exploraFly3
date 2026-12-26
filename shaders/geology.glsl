@@ -19,33 +19,15 @@ struct Geology {
     float specular; // Direct response includes the incident cosine.
 };
 
-// Blend two overlapping phases around their common mean. L2-normalised
-// weights approximately preserve variance through transitions.
-vec4 geologyTap(vec2 q,float lod,vec2 a,vec2 b,vec2 w) {
-    const vec4 mean=vec4(.5,.5,.49,.5);
-    vec4 x=textureLod(geologyLayers,q+a,lod);
-    vec4 y=textureLod(geologyLayers,q+b,lod);
-    return mean+(x-mean)*w.x+(y-mean)*w.y;
-}
-
-// PCG RXS-M-XS output. Split into three 10-bit offsets on the 1024² tile.
-vec3 geologyPhase(int seed) {
-    uint h=uint(seed)*747796405u+2891336453u;
-    h=((h>>((h>>28u)+4u))^h)*277803737u;
-    h^=h>>22u;
-    return vec3(uvec3(h,h>>10u,h>>20u)&1023u)*(1./1024.);
-}
+#include "geology_masks.glsl"
 
 // The main outcrop field blends two toroidal offsets per plane.
 // The broad and crystal bands use one warped sample per plane.
 Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
     // One slanted family of phase transitions crosses every principal
     // repeat axis. Adjacent spans agree exactly at their shared boundary.
-    float pos=dot(q,vec3(1.,-.791,.659))*rate;
-    int i=int(floor(pos));
-    vec3 from=geologyPhase(i), to=geologyPhase(i+1);
-    float w=smoothstep(.02,.98,fract(pos));
-    vec2 weight=normalize(vec2(1.-w,w));
+    vec3 from,to;
+    vec2 weight=geologyBlend(q,rate,from,to);
     vec3 a=N*N;
     a.z=max(0.,a.z-threshold);
     // Remove nearly edge-on projections continuously. A zero weight
@@ -54,16 +36,16 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
     a*=inversesqrt(max(1.e-6,dot(a,a)));
     vec4 x=vec4(0.),y=vec4(0.),z=vec4(0.);
     if(a.x>0.) {
-        x=rate>0.?geologyTap(q.yz,lod.x,from.yz,to.yz,weight)
+        x=rate>0.?geologyTap(geologyLayers,q.yz,lod.x,from.yz,to.yz,weight)
                  :textureLod(geologyLayers,q.yz,lod.x);
     }
     if(a.y>0.) {
         vec2 uv=q.xz+vec2(.73,0.);
-        y=rate>0.?geologyTap(uv,lod.y,from.xz,to.xz,weight)
+        y=rate>0.?geologyTap(geologyLayers,uv,lod.y,from.xz,to.xz,weight)
                  :textureLod(geologyLayers,uv,lod.y);
     }
     if(a.z>0.) {
-        z=rate>0.?geologyTap(q.xy,lod.z,from.xy,to.xy,weight)
+        z=rate>0.?geologyTap(geologyLayers,q.xy,lod.z,from.xy,to.xy,weight)
                  :textureLod(geologyLayers,q.xy,lod.z);
     }
     vec3 grad=vec3(0.,x.rg-.5)*a.x + vec3(y.r-.5,0.,y.g-.5)*a.y
@@ -110,12 +92,7 @@ vec3 meltCups(vec2 p) {
 #endif
 
 Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey) {
-    // Common dip axis, constrained by the 1 m residual gradients. Its
-    // orthogonal complement defines the local strike and second joint set.
-    const vec3 axis=normalize(vec3(-0.611,0.715,0.34));
-    const vec3 side=normalize(cross(axis,vec3(1.,0.,0.)));
-    const vec3 strike=cross(side,axis);
-    const mat3 R=mat3(strike,side,axis);
+    const mat3 R=geologyFrame;
     vec3 q=p*R;
     vec3 N=macro*R;
     // Orthogonal ray cone projected onto the tangent plane, then the
@@ -136,12 +113,12 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     vec3 v=V*R;
     vec3 sum2=1.-v*v+2.*cosine*(N*v+abs(N));
     vec3 bandwidth=.5*cone*sqrt(max(vec3(.09),sum2));
-    const vec3 frequency=vec3(1.,.87,1.);
+    const vec3 frequency=geologyFrequency;
     vec3 bed=q*frequency;
     const float span=177.;
     vec3 lod=log2(max(vec3(.01),1024.*bandwidth/span))+.16;
-    vec4 drift=textureLod(geologyLayers,(q.xy+vec2(.43,-.29)*q.z)/2387.,5.2);
-    vec3 deform=(vec3(drift.rg,drift.a)-.5)*vec3(2.,1.4,1.);
+    vec4 drift;
+    vec3 deform=geologyDeform(geologyLayers,q,drift);
     bed+=deform*68.0;
     Rock facies=foliation(bed/span,N,lod,0.2,2.0);
     float rockiness=1.-smoothstep(.72,.98,macro.z);
@@ -232,10 +209,8 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     vec3 n=normalize(macro+dnormal);
     // Fractional vegetation from July NDVI. Near the camera, crevices
     // have the first opportunity to shelter soil and small alpine plants.
-    float F=clamp((survey.r-.08)/.76,0.,1.);
-    F*=mix(1.,F,0.34);
-    float rank=deposit-.5-.21*dnormal.z+.06*(shape.a-.5);
-    float occupant=smoothstep(-.26,.26,rank);
+    float F=geologyGreen(survey.r);
+    float occupant=geologyOccupant(deposit,dnormal.z,shape.a);
     float softness=mix(.08,.44,smoothstep(.15,4.,footprint));
     float cover=smoothstep(-softness,softness,F-occupant);
     float coverage=mix(F,cover,3.56*F*(1.-F)*(1.-smoothstep(.15,5.,footprint)));
@@ -274,14 +249,9 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
         // Estimate seasonal survival 23 days after the 8 June survey.
         // Interpolate to mid-June, then sort drifts into hollows and shelves.
         // At distance return to the fractional snow area of the survey cell.
-        float score=-1.72+.00106*(clamp(p.z,650.,1600.)-1100.)
-                         +4.71*(survey.g-.5)-4.08*survey.r+4.68*(survey.a-.5);
-        float retention=1./(1.+exp2(-1.4427*score));
-        float fraction=survey.g*mix(1.,retention,.23);
-        float driftMass=.08*macro.y+.08*(.5-shape.a)-.1*(1.-macro.z);
-        float bias=.67*(.5-deposit)+.09*dnormal.z+driftMass;
+        float fraction=geologySurvival(p.z,survey);
+        float edge=geologyMargin(fraction,deposit,dnormal.z,macro,shape.a);
         float width=min(.37,.036+.034*footprint);
-        float edge=fraction-.5+4.*fraction*(1.-fraction)*bias;
         snow=smoothstep(-width,width,edge);
         snow=mix(snow,fraction,smoothstep(3.,16.,footprint));
         float rim=(1.-smoothstep(.0,min(.47,.16+width),abs(edge)))*0.63;

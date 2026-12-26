@@ -287,7 +287,8 @@ Plane mirrorView(std::span<const Lake> lakes, const Camera &camera, double aspec
     const double scale = 2. * std::tan(.5 * camera.verticalFov);
     const double span2 = scale * scale + width * width;
     const double sea = .033 * span2;
-    const double yExtent = .5 * std::sqrt(span2), xExtent = aspect * yExtent;
+    const double yExtent = .5 * std::sqrt(span2);
+    const double xExtent = .5 * std::sqrt(scale * scale * aspect * aspect + width * width);
     const V3 horizontal = camera.axes.forward * xExtent;
     const V3 vertical = camera.axes.forward * yExtent;
     const double normX = 1. / std::sqrt(1. + xExtent * xExtent);

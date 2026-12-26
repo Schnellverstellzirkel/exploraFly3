@@ -1,4 +1,4 @@
-#include "prefetch.hpp"
+#include "crowns-cache.hpp"
 #include "lanes.hpp"
 #include "survey.hpp"
 #include <chrono>
@@ -9,11 +9,10 @@
 
 namespace {
 using namespace fly;
-using namespace fly::crown_lab;
+using namespace fly::crown_stream;
 using Clock = std::chrono::steady_clock;
 using Ms = std::chrono::duration<double, std::milli>;
-constexpr unsigned side = 320, chunk = 128, capacity = 56 * 1024 * 1024 / sizeof(PackedCrown);
-constexpr unsigned empty = UINT32_MAX;
+constexpr unsigned side = 320;
 
 void check(bool valid, const char *label) {
     if (!valid) {
@@ -43,122 +42,67 @@ struct Build {
     double submit = 0, elapsed = 0, copy = 0;
 };
 
-// CPU model of the proposed device-local storage. Only the valid prefix of
-// the last chunk is copied. Each page owns a chain of independent chunks.
-struct Pool {
-    struct Entry {
-        unsigned head = empty;
-        CrownRange range{};
-        bool assigned = false;
-    };
+// Reference allocator for measuring the cost of fragmented transfers.
+class Stack {
+    std::vector<uint16_t> next = std::vector<uint16_t>(chunks);
+    uint16_t free{};
 
-    std::vector<Entry> pages = std::vector<Entry>(2 * side * side);
+  public:
+    Stack() {
+        for (unsigned i = 0; i < chunks; ++i) {
+            next[i] = uint16_t(i + 1);
+        }
+    }
+
+    uint16_t take() {
+        auto i = free;
+        free = next[i];
+        return i;
+    }
+
+    void drop(uint16_t i) {
+        next[i] = free;
+        free = i;
+    }
+};
+
+// CPU model of the proposed device-local storage.
+template <class Slots> struct Pool {
+    Cache<2, Slots> cache;
+    std::vector<CrownRange> bounds = std::vector<CrownRange>(2 * perIsland);
     std::vector<PackedCrown> packed = std::vector<PackedCrown>(capacity);
-    std::vector<unsigned> next = std::vector<unsigned>(capacity / chunk);
-    std::array<uint64_t, capacity / chunk / 64> occupied{};
-    unsigned free = 0, used = 0, peak = 0;
-    bool stack;
+    unsigned peak = 0;
 
-    explicit Pool(bool lifo) : stack(lifo) {
-        for (unsigned i = 0; i < next.size(); ++i) {
-            next[i] = i + 1;
-        }
-    }
-
-    // Visit free chunks in address order. Successive ranges can be
-    // coalesced even when page sizes differ after multiple wraps.
-    unsigned take() {
-        check(used < next.size(), "Pool exhausted");
-        ++used;
-        if (stack) {
-            unsigned index = free;
-            free = next[index];
-            return index;
-        }
-        unsigned word = free / 64;
-        uint64_t bits = ~occupied[word] & (~uint64_t(0) << (free % 64));
-        while (!bits) {
-            word = (word + 1) % occupied.size();
-            bits = ~occupied[word];
-        }
-        unsigned bit = std::countr_zero(bits);
-        occupied[word] |= uint64_t(1) << bit;
-        unsigned index = word * 64 + bit;
-        free = (index + 1) % next.size();
-        return index;
-    }
-
-    Entry &at(Request key) { return pages[key.page + side * side * unsigned(key.region)]; }
+    CrownRange &at(Request key) { return bounds[key.page + perIsland * unsigned(key.region)]; }
 
     void stage(const Result &r, Build &stats) {
-        auto &p = at(r.key);
-        check(!p.assigned, "Duplicate request");
-        p.assigned = true;
-        p.range = r.range;
-        auto link = &p.head;
-        unsigned prev = empty, start = 0, base = 0;
-        auto flush = [&](unsigned end) {
-            if (end > start) {
-                std::memcpy(&packed[base * chunk], &r.packed[start],
-                            (end - start) * sizeof(PackedCrown));
-                ++stats.copies;
-            }
-        };
-        for (unsigned i = 0; i < p.range.count; i += chunk) {
-            unsigned index = take();
-            *link = index;
-            link = &next[index];
-            if (prev == empty || prev + 1 != index) {
-                flush(i);
-                start = i;
-                base = index;
-            }
-            prev = index;
-        }
-        flush(p.range.count);
-        *link = empty;
-        peak = std::max(peak, used);
-        stats.stems += p.range.count;
-        stats.blocks = used;
+        check(cache.insert(r.key, r.range.count), "Pool exhausted or duplicate request");
+        at(r.key) = r.range;
+        cache.visit(r.key, [&](Run run) {
+            std::memcpy(&packed[run.first], &r.packed[run.source], run.count * sizeof(PackedCrown));
+            ++stats.copies;
+        });
+        peak = std::max(peak, cache.liveChunks());
+        stats.stems += r.range.count;
+        stats.blocks = cache.liveChunks();
     }
 
     void verify(Source source, Request key) {
-        auto &p = at(key);
         std::array<PackedCrown, crownCapacity> expected;
         auto r = fillCrownPage(expected, source.field, source.survey, key.region, key.page,
                                source.lanes, source.measured);
-        check(p.assigned && r.count == p.range.count && r.minZ == p.range.minZ &&
-                  r.maxZ == p.range.maxZ,
+        auto p = at(key);
+        check(cache.contains(key) && r.count == p.count && r.minZ == p.minZ && r.maxZ == p.maxZ,
               "Asynchronous page metadata");
-        auto node = p.head;
-        for (unsigned i = 0; i < r.count; i += chunk) {
-            unsigned n = std::min(chunk, r.count - i);
-            check(node < next.size() &&
-                      !std::memcmp(&packed[node * chunk], &expected[i], n * sizeof(PackedCrown)),
+        unsigned count = 0;
+        cache.visit(key, [&](Run run) {
+            check(run.source == count && run.first + run.count <= capacity &&
+                      !std::memcmp(&packed[run.first], &expected[run.source],
+                                   run.count * sizeof(PackedCrown)),
                   "Asynchronous page bytes");
-            node = next[node];
-        }
-        check(node == empty, "Overlong page chain");
-    }
-
-    void evict(Request key) {
-        auto &p = at(key);
-        check(p.assigned, "Missing retired page");
-        for (unsigned node = p.head; node != empty;) {
-            auto successor = next[node];
-            if (stack) {
-                next[node] = free;
-                free = node;
-            } else {
-                auto &word = occupied[node / 64];
-                auto bit = uint64_t(1) << (node % 64);
-                check(word & bit, "Duplicate retire");
-                word &= ~bit;
-            }
-            node = successor;
-            --used;
-        }
-        p = {};
+            count += run.count;
+        });
+        check(count == r.count, "Mismatched page length");
     }
 };
 
@@ -207,14 +151,10 @@ struct Route {
     }
 };
 
-void schedule(Source source, bool verify, bool stack) {
+template <class Slots> void schedule(Source source, bool verify) {
     Prefetch<> queue(source);
-    Pool pool(stack);
+    Pool<Slots> pool;
     Route route(4512, 91, 76);
-    std::array<std::vector<Request>, 2> retire;
-    for (auto &batch : retire) {
-        batch.reserve(2 * route.leave.size());
-    }
     std::vector<Request> input;
     input.reserve(route.disk.size() * 2);
     std::vector<Build> timings;
@@ -222,12 +162,12 @@ void schedule(Source source, bool verify, bool stack) {
     unsigned checked = 0;
     constexpr int first = 98, last = 257;
     for (int y = first; y <= last; y++) {
-        auto &old = retire[y % 2];
-        for (auto job : old) {
-            pool.evict(job);
-        }
+        pool.cache.reclaim(y % 2);
         if (y > first) {
-            route.list(old, route.leave, y - 1);
+            route.list(input, route.leave, y - 1);
+            for (auto key : input) {
+                check(pool.cache.retire(y % 2, key), "Missing page on departure");
+            }
         }
         route.list(input, y == first ? route.disk : route.enter, y);
         Build stats;
@@ -263,19 +203,16 @@ void schedule(Source source, bool verify, bool stack) {
     }
 
     // Drain both simulated fence lists, then verify every last live page.
-    for (auto &batch : retire) {
-        for (auto key : batch) {
-            pool.evict(key);
-        }
-    }
     route.list(input, route.disk, last);
     for (auto job : input) {
         if (verify) {
             pool.verify(source, job);
         }
-        pool.evict(job);
+        check(pool.cache.retire(0, job), "Missing retained page");
     }
-    check(!pool.used, "Missing retired chunk");
+    pool.cache.reclaim(0);
+    pool.cache.reclaim(1);
+    check(!pool.cache.liveChunks(), "Missing retired chunk");
     printf("%u verified, %zu steps x %zu pages, host ring %zu bytes, peak %.3f MiB resident\n",
            checked, timings.size(), route.enter.size() * 2, queue.bytes, pool.peak / 1024.);
     auto report = [&](auto field, const char *name) {
@@ -356,7 +293,11 @@ int main(int argc, char **argv) try {
     if (verify) {
         cancellation(scene.input());
     }
-    schedule(scene.input(), verify, argc > 2 && std::string_view(argv[2]) == "stack");
+    if (argc > 2 && std::string_view(argv[2]) == "stack") {
+        schedule<Stack>(scene.input(), verify);
+    } else {
+        schedule<OrderedSlots>(scene.input(), verify);
+    }
 } catch (const std::exception &e) {
 
     fprintf(stderr, "%s\n", e.what());

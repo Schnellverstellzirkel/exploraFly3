@@ -1,12 +1,10 @@
 #include "forest.hpp"
+#include "scene.hpp"
 #include <cstring>
 #include <stdexcept>
 
 namespace fly {
 namespace {
-constexpr int across = int(regionWidth / pageMetres);
-constexpr int gridBias = across / 2;
-
 constexpr uint32_t hash(uint32_t xy) {
     auto z = xy * 0x7feb352du;
     z ^= z >> 16;
@@ -29,78 +27,13 @@ constexpr uint32_t key(int x, int y) {
 constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
 } // namespace
 
-void Forest::survey(const Terrain &field) {
-    width = field.width * int(gridStep) / pageMetres;
-    height = field.height * int(gridStep) / pageMetres;
-    origin = field.origin;
-    heights = {};
-    trees.clear();
-    pages.clear();
-    bounds.clear();
-    int ax = -1, ay = -1;
-    for (int y = 0; y < field.height / gridSide; ++y) {
-        for (int x = 0; x < field.width / gridSide; ++x) {
-            if (field.regions.at(x, y) == Region::olden) {
-                ax = x;
-                ay = y;
-            }
-        }
-    }
-    if (ax < 0) {
-        return;
-    }
-    const auto points = readCrowns();
-    bounds.resize(width * height);
-    pages.resize(width * height);
-    trees.reserve(points.size());
-    size_t i = 0;
-    while (i < points.size()) {
-        const auto id = crownPageId(points[i]);
-        int px = int(id % across) + gridBias + ax * across;
-        int py = int(id / across) + gridBias + ay * across;
-        if (px >= width || py >= height) {
-            throw std::runtime_error("Forest outside the region");
-        }
-        auto &b = bounds[py * width + px];
-        auto &p = pages[py * width + px];
-        p.first = uint32_t(trees.size());
-        b = {4096.f, -128.f};
-        do {
-            auto c = points[i++];
-            // Each 1/16 m sample is the midpoint of 32 engine bins.
-            uint32_t x = ((c.x + 2800u * 16u) & 2047u) * 32u + 16u;
-            uint32_t y = ((c.y + 1000u * 16u) & 2047u) * 32u + 16u;
-            double ex = origin.x + px * pageMetres + double(x) / 512.;
-            double ey = origin.y + py * pageMetres + double(y) / 512.;
-            double ground = field.elevation(ex, ey);
-            if (ground <= .02) {
-                continue;
-            }
-            uint32_t z = uint32_t(std::lround((ground + 128.) * 16.));
-            trees.push_back(
-                {x | (y << 16), z | (uint32_t(c.height) << 16) | (uint32_t(c.radius) << 24)});
-            float h = float(c.height) / 6.f;
-            b.minZ = std::min(b.minZ, float(ground) - .1f * h - .25f);
-            b.maxZ = std::max(b.maxZ, float(ground) + 1.15f * h + .25f);
-        } while (i < points.size() && crownPageId(points[i]) == id);
-        p.count = uint32_t(trees.size()) - p.first;
-        if (p.count) {
-            if (heights.minZ > heights.maxZ) {
-                heights = b;
-            }
-            heights.minZ = std::min(b.minZ, heights.minZ);
-            heights.maxZ = std::max(b.maxZ, heights.maxZ);
-        }
-    }
-}
-
 void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                     const Image &cloudShade, const Image &scatter, const Image &through,
-                    const Image &cloudLayer) {
-    survey(field);
-    if (trees.empty()) {
+                    const Image &cloudLayer, Survey &&cover) {
+    if (!field.surveyPath.empty() || (cover.cells[0].empty() && cover.cells[1].empty())) {
         return;
     }
+    woodland = std::make_unique<ForestPages>(field, std::move(cover));
     close.reserve(liveLimit);
     auto library = branches::build();
     int m = 0;
@@ -127,15 +60,17 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     }
     geometry.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     library.vertices.data(), indexOffset, indices.data(), indices.size() * 2);
-    stems.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, trees.data(),
-                 trees.size() * sizeof(Tree));
+    stems.create(gpu, ForestPages::bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true,
+                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     auto align = gpu.properties.limits.minStorageBufferOffsetAlignment;
-    stride = ((trees.size() / batch + pages.size() + liveLimit + 1) * sizeof(Group) + align - 1) &
-             ~(align - 1);
+    static_assert(crown_stream::chunk % batch == 0);
+    stride =
+        ((ForestPages::capacity / batch + liveLimit) * sizeof(Group) + align - 1) & ~(align - 1);
     groups.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     auto vertices = storage(geometry);
     vertices.buffer.range = indexOffset;
     Raster raster{format, VK_FORMAT_D32_SFLOAT, VK_CULL_MODE_NONE};
+    crowns.create(gpu, library, geometry, atlas);
     auto data = {scene,
                  storage(stems),
                  storage(groups, stride),
@@ -145,22 +80,114 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  texture(through, gpu.linear),
                  texture(cloudLayer, gpu.linear),
                  vertices,
-                 texture(atlas, gpu.linear)};
+                 texture(atlas, gpu.linear),
+                 texture(crowns.surface, gpu.linear),
+                 texture(crowns.detail, gpu.linear)};
     canopy.graphics(gpu, "forest.vert", "forest.frag", raster, data, sizeof(Packet));
     boughs.graphics(gpu, "boughs.vert", "boughs.frag", raster, data, sizeof(Packet));
+    grove.create(gpu, {1024, 1024}, VK_FORMAT_D16_UNORM,
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    casters.create(gpu, groveStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    projectShade.graphics(gpu, "grove.vert", "grove.frag",
+                          {VK_FORMAT_UNDEFINED, VK_FORMAT_D16_UNORM, VK_CULL_MODE_NONE},
+                          {scene, storage(stems), storage(casters, groveStride),
+                           slot(10, texture(crowns.surface, gpu.linear)),
+                           slot(11, texture(crowns.detail, gpu.linear))},
+                          sizeof(Packet));
+}
+
+bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Uniforms &view,
+                     bool enabled) {
+    stats = {};
+    if (!woodland) {
+        return false;
+    }
+    grove.transition(cmd, sampled);
+    if (!enabled) {
+        return false;
+    }
+    auto &stream = *woodland;
+    stats.stream = stream.update(frame, camera.eye, static_cast<PackedCrown *>(stems.ptr));
+    if (!stats.stream.liveChunks) {
+        return false;
+    }
+    V3 sun = unit(view.sky.sun.xyz());
+    V3 x = unit(cross(zenith, sun), east), y = cross(sun, x);
+    // 20 m corresponds to exactly 64 texels. Snap along the light
+    // axes, including depth, so static shadows cannot crawl during flight.
+    auto snap = [&](V3 axis) { return axis * (20. * std::round(dot(axis, camera.eye-Point{}) / 20.)); };
+    Point centre = Point{}+snap(x) + snap(y) + snap(sun);
+    view.groveCentre = pack(centre - camera.eye, 1.);
+    view.groveX = pack(x / 160., 1. / 512.);
+    view.groveY = pack(y / 160., 1. / 1024.);
+    if (cached && norm2(centre - lastCentre) < .00001 && norm2(sun - lastSun) < 1e-14) {
+        return false;
+    }
+    lastCentre = centre;
+    lastSun = sun;
+    cached = true;
+    Group *records =
+        reinterpret_cast<Group *>(static_cast<char *>(casters.ptr) + frame * groveStride);
+    // sqrt(160^2 + 160^2 + 256^2) < 342 m. Allow another 42 m
+    // for the largest tree, including a steeply tilted projection.
+    auto eye = centre - stream.origin;
+    int a = int(std::floor(eye.x / pageMetres)), b = int(std::floor(eye.y / pageMetres));
+    uint32_t count = 0;
+    for (int j = std::max(0, b - 3); j <= std::min(stream.height - 1, b + 3); ++j) {
+        for (int i = std::max(0, a - 3); i <= std::min(stream.width - 1, a + 3); ++i) {
+            auto bounds = stream.bounds[j * stream.width + i];
+            if (bounds.minZ > bounds.maxZ || bounds.minZ > centre.z + 360. ||
+                bounds.maxZ < centre.z - 360.) {
+                continue;
+            }
+            double dx = (i + .5) * pageMetres - eye.x, dy = (j + .5) * pageMetres - eye.y;
+            auto outside = [&](V3 n, double extent) {
+                double d =
+                    dx * n.x + dy * n.y + (.5 * (bounds.minZ + bounds.maxZ) - centre.z) * n.z;
+                double support = 74. * (std::abs(n.x) + std::abs(n.y)) +
+                                 .5 * (bounds.maxZ - bounds.minZ) * std::abs(n.z);
+                return std::abs(d) > extent + support;
+            };
+            if (outside(x, 160.) || outside(y, 160.) || outside(sun, 256.)) {
+                continue;
+            }
+            stream.visit(i, j, [&](crown_stream::Run p) {
+                for (unsigned k = 0; k < p.count; k += batch) {
+                    records[count++] = {p.first + k,
+                                        key(i, j) | (std::min<unsigned>(batch, p.count - k) << 22)};
+                }
+            });
+        }
+    }
+    auto relative = pageEye(stream.origin, camera.eye);
+    relative.dx -= .5f / 512.f;
+    relative.dy -= .5f / 512.f;
+    Packet packet{relative, {}};
+    beginDrawing(cmd, nullptr, &grove, true);
+    if (count) {
+        projectShade.bind(cmd, frame, &packet);
+        vkCmdBindIndexBuffer(cmd, geometry.handle, batchOffset, VK_INDEX_TYPE_UINT16);
+        vkCmdDrawIndexed(cmd, 6 * batch, count, 0, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+    grove.transition(cmd, sampled);
+    return true;
 }
 
 uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
-                      Image &depth) {
-    stats = {};
-    if (trees.empty()) {
+                      Image &depth, const ContactLakes &lakes) {
+    if (!woodland) {
+        return 0;
+    }
+    auto &stream = *woodland;
+    if (!stats.stream.liveChunks) {
         return 0;
     }
     const auto size = hdr.extent;
     const double aspect = double(size.width) / size.height;
     const float focal = float(.5 * size.height / std::tan(camera.verticalFov * .5));
-    const float range = std::clamp(focal * 5.f, 1200.f, 5500.f);
-    auto relative = pageEye(origin, camera.eye);
+    const float range = std::clamp(focal * 5.f, 1200.f, float(ForestPages::range));
+    auto relative = pageEye(stream.origin, camera.eye);
     // Generation quantizes roots at exact multiples of 1/512 m.
     relative.dx -= .5f / 512.f;
     relative.dy -= .5f / 512.f;
@@ -168,48 +195,89 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
     auto *visible = reinterpret_cast<Group *>(static_cast<char *>(groups.ptr) + stride * frame);
     std::array<uint32_t, models> count{}, start{};
     close.clear();
-    PageGrid grid{origin, width, height, bounds, heights};
-    forVisiblePages(grid, camera, aspect, range, 10., [&](uint32_t id) {
-        const int x = id % width, y = id / width;
-        const auto p = pages[id];
-        const float ax = float(origin.x + x * pageMetres - camera.eye.x);
-        const float ay = float(origin.y + y * pageMetres - camera.eye.y);
+    PageGrid grid{stream.origin, stream.width, stream.height, stream.bounds, {-128.f, 4096.f}};
+    // A visible 128 m page can wrap behind the pilot. Reject the
+    // individual near meshes against their oriented camera planes before
+    // submitting thousands of triangles per crown. Bounds include trunk,
+    // crown and the sub-centimetre earth curvature within the near zone.
+    page_detail::Plane frustum[5];
+    page_detail::cameraPlanes(camera, aspect, .02, frustum);
+
+    struct Support {
+        V3 n;
+        double d, radius, height;
+    };
+
+    Support planes[5];
+    for (int i = 0; i < 5; ++i) {
+        auto [n, d] = frustum[i];
+        planes[i] = {n, d, 1.5 * std::hypot(n.x, n.y) / 32., (.625 / 6.) * std::abs(n.z)};
+    }
+    auto intersects = [&](V3 p, uint32_t features) {
+        double radius = features >> 24, height = (features >> 16) & 255;
+        p.z += height * (.525 / 6.);
+        for (auto &plane : planes) {
+            if (dot(plane.n, p) + plane.d + radius * plane.radius + height * plane.height < 0.) {
+                return false;
+            }
+        }
+        return true;
+    };
+    forVisiblePages(grid, camera, aspect, range, ForestPages::padding, [&](uint32_t id) {
+        const int x = id % stream.width, y = id / stream.width;
+        const float ax = float(stream.origin.x + x * pageMetres - camera.eye.x);
+        const float ay = float(stream.origin.y + y * pageMetres - camera.eye.y);
         const float dx = std::max(0.f, std::abs(ax + 64.f) - 64.f);
         const float dy = std::max(0.f, std::abs(ay + 64.f) - 64.f);
-        const auto b = bounds[id];
+        const auto b = stream.bounds[id];
         const float dz = float(camera.eye.z) - std::clamp(float(camera.eye.z), b.minZ, b.maxZ);
         if (dx * dx + dy * dy + dz * dz > range * range) {
             return;
         }
         ++stats.pages;
-        stats.candidates += p.count;
         uint32_t page = key(x, y);
-        for (uint32_t first = 0; first < p.count; first += batch) {
-            uint32_t n = std::min<uint32_t>(p.count - first, batch);
-            visible[stats.groups++] = {p.first + first, page | (n << 22)};
-        }
-        if (dx * dx + dy * dy + dz * dz > 155.f * 155.f) {
-            return;
-        }
-        for (uint32_t j = p.first; j < p.first + p.count; ++j) {
-            auto t = trees[j];
-            auto seed = hash(t.xy);
-            float sx = ax + float(t.xy & 65535u) * (1.f / 512);
-            float sy = ay + float(t.xy >> 16) * (1.f / 512);
-            float sz = float(t.size & 65535u) / 16.f - 128.f - float(camera.eye.z);
-            float d2 = sx * sx + sy * sy + sz * sz;
-            float limit = 120.f + float(seed >> 27);
-            if (d2 >= limit * limit) {
-                continue;
+        stream.visit(x, y, [&](crown_stream::Run p) {
+            stats.candidates += p.count;
+            for (uint32_t first = 0; first < p.count; first += batch) {
+                uint32_t n = std::min<uint32_t>(p.count - first, batch);
+                visible[stats.groups++] = {p.first + first, page | (n << 22)};
             }
-            if (close.size() >= liveLimit) {
-                throw std::runtime_error("Too many near trees");
+            if (dx * dx + dy * dy + dz * dz > 155.f * 155.f) {
+                return;
             }
-            int lod = d2 < 39.f * 39.f ? 0 : d2 < 80.f * 80.f ? 1 : 2;
-            auto idModel = model(seed, t.size, lod);
-            close.push_back({{j, page}, idModel});
-            ++count[idModel];
-        }
+            for (uint32_t j = p.first; j < p.first + p.count; ++j) {
+                auto t = stream.trees[j];
+                auto seed = hash(t.xy);
+                float sx = ax + float(t.xy & 65535u) * (1.f / 512);
+                float sy = ay + float(t.xy >> 16) * (1.f / 512);
+                float sz = float(t.size & 65535u) / 16.f - 128.f - float(camera.eye.z);
+                float d2 = sx * sx + sy * sy + sz * sz;
+                float limit = 120.f + float(seed >> 27);
+                if (d2 >= limit * limit) {
+                    continue;
+                }
+                // The distant model uses the survey height. Match it before
+                // the LOD switch to keep the root fixed through that switch.
+                int offset = stream.rootOffset(x, y, p.source + j - p.first, t, lakes);
+                float blend = std::clamp((limit - std::sqrt(d2)) * (1.f / 32.f), 0.f, 1.f);
+                offset = int(std::round(offset * blend * blend * (3.f - 2.f * blend)));
+                sz += float(offset) * (1.f / 256.f);
+                if (!intersects({sx, sy, sz}, t.size)) {
+                    continue;
+                }
+                if (close.size() >= liveLimit) {
+                    throw std::runtime_error("Too many near trees");
+                }
+                int lod = d2 < 39.f * 39.f ? 0 : d2 < 80.f * 80.f ? 1 : 2;
+                auto idModel = model(seed, t.size, lod);
+                // 23 bits suffice for the pool address and 22 for the page.
+                // Keep the 16-bit height residual in the spare bits.
+                static_assert(ForestPages::capacity <= (1u << 23));
+                uint32_t bits = uint16_t(offset);
+                close.push_back({{j | (bits << 23), page | ((bits >> 9) << 22)}, idModel});
+                ++count[idModel];
+            }
+        });
     });
     if (!stats.groups) {
         return 0;

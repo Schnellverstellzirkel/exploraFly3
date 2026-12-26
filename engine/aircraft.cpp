@@ -4,6 +4,7 @@
 #include "lettering.hpp"
 #include "cockpit_faces.hpp"
 #include "seat_fabric.hpp"
+#include "aviator.hpp"
 #include "stencil.hpp"
 #include "aircraftlight.hpp"
 #include "rigging.hpp"
@@ -159,6 +160,11 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
                         ink.atlas.size() * sizeof(wyvern::Stencil::Ink), ink.levels);
     }
     wyvern::uploadSeatFinish(gpu, hides);
+    {
+        wyvern::Twill cloth;
+        fabric.upload(gpu, {cloth.width, cloth.width}, VK_FORMAT_R8G8B8A8_UNORM, cloth.atlas.data(),
+                      cloth.atlas.size(), cloth.levels);
+    }
     map.create(gpu, {1536, 1536}, VK_FORMAT_D16_UNORM,
                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     cockpitMap.create(gpu, {2048, 2048}, map.format,
@@ -199,7 +205,8 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
                          slot(11, texture(scales, gpu.linear)),
                          slot(12, uniform(rearCamera, rearStride)),
                          slot(13, texture(reflected ? sky : rearImage, gpu.linear)),
-                         slot(14, texture(cockpitMap, gpu.nearest))};
+                         slot(14, texture(cockpitMap, gpu.nearest)),
+                         slot(17, texture(fabric, gpu.repeat))};
         pass.graphics(gpu, vert, frag, mode, bindings, sizeof(State));
     };
     Raster mode{VK_FORMAT_R16G16B16A16_SFLOAT};

@@ -8,7 +8,7 @@
 #include <memory>
 #include <thread>
 
-namespace fly::crown_lab {
+namespace fly::crown_stream {
 // The caller owns all inputs. Keep them immutable until the queue is destroyed.
 struct Source {
     const Terrain &field;
@@ -27,8 +27,8 @@ struct Result {
     Request key;
     uint32_t epoch;
     CrownRange range;
-    std::array<PackedCrown, crownCapacity> packed;
     std::exception_ptr failure;
+    alignas(64) std::array<PackedCrown, crownCapacity> packed;
 };
 
 // One foreground thread submits consecutive jobs and consumes complete
@@ -49,7 +49,7 @@ template <unsigned jobs = 16384, unsigned slots = 128> class Prefetch {
 
     Source source;
     std::unique_ptr<Queues> ring;
-    // Each side writes one cache line. Unsigned subtraction at a wrap is
+    // Separate producer and consumer counters. Unsigned subtraction is
     // unambiguous because at most the ring capacity can be outstanding.
     alignas(64) std::atomic<uint32_t> offered{}, retired{}, epoch{}, change{};
     std::atomic<bool> closing{};
@@ -132,7 +132,8 @@ template <unsigned jobs = 16384, unsigned slots = 128> class Prefetch {
         }
         auto tag = epoch.load(std::memory_order_relaxed);
         for (auto k : list.first(count)) {
-            ring->requests[n++ & (jobs - 1)] = {k, tag};
+            ring->requests[n & (jobs - 1)] = {k, tag};
+            ++n;
         }
         pending += unsigned(count);
         offered.store(n, std::memory_order_release);
@@ -175,9 +176,12 @@ template <unsigned jobs = 16384, unsigned slots = 128> class Prefetch {
         }
     }
 
+    unsigned outstanding() const { return pending; }
+
+    // Call once for each result accepted from front(), before polling again.
     void release() {
         --pending;
         advance();
     }
 };
-} // namespace fly::crown_lab
+} // namespace fly::crown_stream

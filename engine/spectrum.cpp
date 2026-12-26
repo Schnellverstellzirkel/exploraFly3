@@ -15,14 +15,28 @@ double uniform01(uint32_t &s) {
 }
 } // namespace
 
+void phase(std::array<F4, bands> &coordinates, Point eye) {
+    for (int i = 0; i < bands; ++i) {
+        double c = std::cos(rotation[i]), s = std::sin(rotation[i]);
+        double scale = 1. / (lengthScale[i] * patchSpan);
+        double y = (eye.y * c - eye.x * s) * scale * (2. / std::sqrt(3.));
+        double x = (eye.x * c + eye.y * s) * scale - .5 * y;
+        double a = std::floor(x), b = std::floor(y);
+        coordinates[i] = {float(x - a), float(y - b), float(a), float(b)};
+    }
+}
+
 // Fetch-limited JONSWAP. Return a 1-D density in wavenumber (radians/m),
 // with a short-wave rolloff and continuous transitions between four bands.
 double Spectrum::peak() const {
+    if (breeze.speed == 0.) {
+        return 0.;
+    }
     return 22 * std::cbrt(gravity * gravity / (breeze.speed * breeze.fetch));
 }
 
 double Spectrum::density(double k) const {
-    if (k <= 0) {
+    if (k <= 0 || breeze.speed == 0.) {
         return 0;
     }
     double a = .076 * std::pow(sq(breeze.speed) / (breeze.fetch * gravity), .22);
@@ -35,13 +49,16 @@ double Spectrum::density(double k) const {
 }
 
 void Spectrum::build(Breeze wind, uint32_t seed) {
-    if (!(wind.speed > 0 && wind.fetch > 0) || !seed) {
+    if (!(wind.speed >= 0 && wind.fetch > 0) || !seed) {
         throw std::runtime_error("Invalid wave source");
     }
     breeze = wind;
     V3 dir = unit({wind.direction.x, wind.direction.y, 0});
     modes.assign(bands * plane, F4{});
     energy = {};
+    if (wind.speed == 0.) {
+        return;
+    }
     for (int b = 0; b < bands; b++) {
         double dk = 2 * pi / lengthScale[b], c = std::cos(rotation[b]), s = std::sin(rotation[b]);
         auto fade = [](double bin) {
@@ -76,9 +93,10 @@ void Spectrum::build(Breeze wind, uint32_t seed) {
                 double r = std::sqrt(-.5 * power * std::log(uniform01(seed)));
                 double phase = 2 * pi * uniform01(seed);
                 double omega = std::sqrt(gravity * k + .000074 * k * k * k);
-                double cycles = std::round(omega * loop / (2 * pi));
+                auto fixed = uint64_t(std::llround(omega * (0x1p32 / (2 * pi))));
                 modes[b * plane + j * N + i] = {float(r * std::cos(phase)),
-                                                float(r * std::sin(phase)), float(cycles), 0};
+                                                float(r * std::sin(phase)), float(fixed >> 16),
+                                                float(fixed & 0xffffu)};
                 norm += 2 * r * r;
             }
         }

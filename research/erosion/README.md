@@ -2,11 +2,11 @@
 
 The game stores one terrain elevation every 10 m. A 1 m bare-earth survey of two Norwegian mountain sites shows about 14.5° of local RMS normal variation on 2 m chords. Bilinear interpolation of the 10 m elevations gives 4.4–4.7°. The continuous reconstruction here gives **14.18° at Vatn and 14.80° at Olden**. At the renderer's finest 2.5 m triangles the corresponding numbers are 10.83° and 11.05°.
 
-This is a calibrated statistical surface. The actual location of a particular unknown boulder or rock shelf remains uncertain. For minimum pointwise altitude error, the deterministic bounded interpolator alone won on both main sites. Adding the missing slope variation costs some positional fidelity. The files here are a standalone prototype and an isolated terrain vertex experiment. The ordinary build and flight model have no dependency on them.
+This is a calibrated statistical surface. The actual location of a particular unknown boulder or rock shelf remains uncertain. For minimum pointwise altitude error, the deterministic bounded interpolator alone won on both main sites. Adding the missing slope variation costs some positional fidelity. The **v0.2.0** renderer uses the bounded reconstruction on subgrid terrain. [Near normals and terrain contacts](NORMALS.md) covers exact triangle support, an optional world-space normal cache, GPU costs and filtering tests down to 10 m above the surface.
 
 ## Using the surface
 
-Include [erosion.glsl](../../shaders/erosion.glsl) after [grid.glsl](../../shaders/grid.glsl). The proposed sampled resources are the existing R16_UNORM terrain and, for elevated lakes, the existing R8_UNORM lake mask. Both need the usual clamp-to-edge sampler. The laboratory binds the R8 sampler at terrain binding 2. A permanent integration would need to upload that image before configuring the terrain pass. Use absolute atlas coordinates after the existing geomorph. Keep the existing path on coarser patches and apply the same rule to the reflection depth pass.
+Include [erosion.glsl](../../shaders/erosion.glsl) after [grid.glsl](../../shaders/grid.glsl). The sampled resources are the R16_UNORM terrain and, for elevated lakes, the R8_UNORM lake mask. Both use a clamp-to-edge sampler. [Relief](../../engine/relief.cpp) binds the R8 mask at terrain binding 2, falling back to plain elevation when no mask is supplied. [The terrain pass](../../shaders/terrain.vert) uses absolute atlas coordinates after the geomorph. The primary and reflection depth passes use the same height rule.
 
 ```glsl
 float h = tile.z >= 1. ? elevation(heights, grid, cell)

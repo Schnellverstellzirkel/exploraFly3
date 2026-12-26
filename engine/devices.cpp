@@ -118,7 +118,7 @@ void Devices::capture(bool enabled) {
 
 void Devices::release() {
     capture(false);
-    dragging = false;
+    freeLook = false;
     actions = {.quit = actions.quit};
     keys.reset();
     live.buttons &= modes;
@@ -129,13 +129,13 @@ void Devices::release() {
     settle();
 }
 
-void Devices::cockpitLook(bool enabled) {
-    if (enabled == toggleLook) {
+void Devices::liveView(bool enabled) {
+    if (enabled == liveCamera) {
         return;
     }
     capture(false);
-    dragging = false;
-    toggleLook = enabled;
+    freeLook = false;
+    liveCamera = enabled;
 }
 
 void Devices::focus(bool active) {
@@ -426,27 +426,21 @@ void Devices::handle(const SDL_Event &event) {
         if (focused && event.button.windowID == windowId &&
             event.button.which != SDL_TOUCH_MOUSEID) {
             bool pressed = event.type == SDL_MOUSEBUTTONDOWN;
-            if (event.button.button == SDL_BUTTON_RIGHT) {
-                if (!toggleLook) {
-                    dragging = pressed;
-                } else if (pressed) {
-                    dragging = !dragging;
-                    if (!dragging) {
-                        actions.forward = true;
-                        actions.pan = actions.tilt = 0.;
-                    }
+            if (liveCamera && pressed && event.button.button == SDL_BUTTON_RIGHT) {
+                freeLook = !freeLook;
+                if (!freeLook) {
+                    actions.forward = true;
+                    actions.pan = actions.tilt = 0.;
                 }
             } else if (event.button.button == SDL_BUTTON_MIDDLE && pressed) {
-                if (toggleLook) {
-                    dragging = false;
-                }
+                freeLook = false;
                 actions.pan = actions.tilt = 0.;
                 actions.center = true;
             }
         }
         break;
     case SDL_MOUSEMOTION:
-        if (dragging && event.motion.windowID == windowId &&
+        if (freeLook && event.motion.windowID == windowId &&
             event.motion.which != SDL_TOUCH_MOUSEID) {
             actions.pan += rad(profile.mouseDegrees) * event.motion.xrel;
             actions.tilt -= rad(profile.mouseDegrees) * event.motion.yrel;
@@ -562,8 +556,8 @@ DeviceActions Devices::frame(double seconds, bool active, Uint32 wallMs) {
         readPad();
     }
     // SDL_SetRelativeMouseMode flushes queued motion. Wait until after
-    // polling so even a short down / drag / up burst reaches the camera.
-    capture(dragging);
+    // polling so even a click and motion in one batch reaches the camera.
+    capture(freeLook);
     lastMs = wallMs;
     int64_t span = std::isfinite(seconds) ? std::llround(std::clamp(seconds, 0., .1) * 1e9) : 0;
     phase = (phase + span) % ms;
@@ -582,7 +576,7 @@ DeviceActions Devices::frame(double seconds, bool active, Uint32 wallMs) {
         actions.pan += area.x * (rad(150) * 1e-9);
         actions.tilt += area.y * (rad(110) * 1e-9);
     }
-    actions.looking = dragging || actions.pan != 0 || actions.tilt != 0 || norm2(look) > 0;
+    actions.looking = freeLook || actions.pan != 0 || actions.tilt != 0 || norm2(look) > 0;
     return std::exchange(actions, DeviceActions{});
 }
 

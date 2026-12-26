@@ -1,14 +1,79 @@
 #include "resident_heights.hpp"
 #include "terrain.hpp"
 #include <stdexcept>
+#include <fstream>
+#include <zstd.h>
 
 namespace fly {
+void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground, int pitch) {
+    // Custom surveys have no alignment contract with the Norwegian road data.
+    if (path != "assets/olden.efh" && path != "assets/fjord.efh") {
+        return;
+    }
+    std::string file = std::string(path.substr(0, path.size() - 4)) + ".grade.zst";
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    auto n = in.tellg();
+    if (n <= 0 || n > 32 * 1024 * 1024) {
+        throw std::runtime_error("Missing or invalid " + file);
+    }
+    std::vector<char> packed(static_cast<size_t>(n));
+    if (!in.seekg(0).read(packed.data(), n)) {
+        throw std::runtime_error("Short " + file);
+    }
+    auto size = ZSTD_getFrameContentSize(packed.data(), packed.size());
+    constexpr unsigned pageBytes = (block + 1) * 4;
+    if (!size || size % pageBytes || size > 65535 * pageBytes) {
+        throw std::runtime_error("Invalid earthworks size");
+    }
+    std::vector<uint32_t> data(size / 4);
+    if (ZSTD_decompress(data.data(), size, packed.data(), packed.size()) != size) {
+        throw std::runtime_error("Corrupt " + file);
+    }
+    if (words.empty()) {
+        words.resize(header);
+    }
+    unsigned start = words.size(), pages = size / pageBytes;
+    words.resize(start + directory + pages * block);
+    words[y * 4 + x] = start;
+    for (unsigned p = 0; p < pages; ++p) {
+        auto src = data.data() + p * (block + 1);
+        unsigned key = *src++;
+        if (key >= 2 * directory || (p && key <= data[(p - 1) * (block + 1)])) {
+            throw std::runtime_error("Invalid earthworks patch order");
+        }
+        words[start + key / 2] |= (p + 1) << ((key & 1) * 16);
+        auto dst = words.data() + start + directory + p * block;
+        std::copy_n(src, block, dst);
+        for (unsigned j = 0; j < 4; ++j) {
+            for (unsigned i = 0; i < 4; ++i) {
+                uint32_t &a = dst[32 * j + 2 * i];
+                unsigned code = a & 65535;
+                if (!code) {
+                    continue;
+                }
+                unsigned u = x * gridSide + 4 * (key % 1024) + i,
+                         v = y * gridSide + 4 * (key / 1024) + j;
+                auto &z = ground[v * pitch + u];
+                if (code <= 2051 || std::abs(int(code) - int(z)) > 128) {
+                    throw std::runtime_error("Invalid earthworks height");
+                }
+                z = uint16_t(code);
+                a = (a & 0xffff0000u) | 15u;
+            }
+        }
+    }
+}
+
 void Terrain::load(std::span<const char *const> paths, int columns, Point southwestCentre) {
     // Decode the entire atlas before publishing any layout changes.
     // A reused Terrain may replace a previously populated tile with sea.
     values = resident::loadAtlas(paths, columns);
     regions = {};
+    grades.words.clear();
     for (unsigned i = 0; i < paths.size(); ++i) {
+        if (paths[i]) {
+            grades.read(paths[i], i % columns, i / columns, values, columns * gridSide);
+        }
         regions.set(i % columns, i / columns, paths[i] ? regionOf(paths[i]) : Region::sea);
     }
     width = columns * gridSide;

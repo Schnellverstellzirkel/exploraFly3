@@ -64,7 +64,7 @@ std::vector<Ring> readFarm(const char *path) {
             auto a = ring.path[i], b = ring.path[(i + 1) % n];
             double d = std::hypot(a.x - b.x, a.y - b.y) / 16.;
             bool opening = i + 1 == n;
-            if (d < (opening ? 4.38 : 2.5) || d > (opening ? 4.56 : 6.2)) {
+            if (d < (opening ? 4.38 : 3.) || d > (opening ? 4.56 : 6.)) {
                 throw std::runtime_error("Invalid pasture spacing");
             }
         }
@@ -185,6 +185,50 @@ struct Placement {
                        pack(direction),
                        code});
         group(out.size() - 1, Farms::gate);
+
+        // A terminal or a change of more than 60 degrees carries at least
+        // a full strand tension. Brace towards the load, with the foot of
+        // the timber outside the electric wire, buried in the actual mesh.
+        // On very short return runs leave space for the opposite brace.
+        const auto start = out.size();
+        auto loaded = [&](size_t i) {
+            if (!i || i == n - 1) {
+                return true;
+            }
+            auto a = poles[i] - poles[i - 1], b = poles[i + 1] - poles[i];
+            a.z = b.z = 0.;
+            return dot(unit(a), unit(b)) < .5;
+        };
+        auto brace = [&](size_t i, size_t j) {
+            auto axis = poles[j] - poles[i];
+            axis.z = 0.;
+            double run = std::min(2.84, length(axis) * (loaded(j) ? .45 : .84));
+            auto along = unit(axis);
+            auto outside = cross(zenith, along) * (i < j ? -.11 : .11);
+            Point top = poles[i] + zenith * ((i && i + 1 < n) ? 1.12 : 1.17);
+            Point foot{};
+            do {
+                foot = poles[i] + along * run + outside;
+                foot.z = ground(foot);
+                run *= .8;
+            } while (top.z - foot.z < .55 && run > .92);
+            auto delta = top - foot;
+            auto u = unit(V3{delta.x, delta.y, 0.});
+            uint32_t id = (out[first + i].code & 0xffff00u) | Farms::brace;
+            out.push_back({foot, {float(u.x), float(u.y), .038f, float(delta.z)}, pack(delta), id});
+        };
+        for (size_t i = 0; i < n; ++i) {
+            if (!loaded(i)) {
+                continue;
+            }
+            if (i) {
+                brace(i, i - 1);
+            }
+            if (i + 1 < n) {
+                brace(i, i + 1);
+            }
+        }
+        group(start, Farms::brace);
     }
 
     void silage(BaleStack stack) {
@@ -239,7 +283,7 @@ void Farms::place(const Terrain &field, const ContactLakes &lakes, const char *p
             Placement site(*this, field, lakes, origin);
             size_t capacity = objects.size();
             for (auto &r : rings) {
-                capacity += r.path.size() + 1;
+                capacity += r.path.size() + r.path.size() / 4 + 1;
             }
             for (auto s : stacks) {
                 capacity += s.columns * s.rows;
@@ -267,7 +311,7 @@ uint32_t Farms::packVisible(const Camera &camera, VkExtent2D extent, Record *out
     double mpp = 2. * lens.up.w / extent.height;
     uint32_t n = 0;
     visible.fill({});
-    constexpr std::array<double, 3> limit{.39, .51, 1.08};
+    constexpr std::array<double, 4> limit{.39, .51, 1.08, .39};
     for (auto &g : bounds) {
         V3 d = g.centre - camera.eye;
         double far = limit[g.type] / mpp;
@@ -297,6 +341,8 @@ uint32_t Farms::packVisible(const Camera &camera, VkExtent2D extent, Record *out
                 b = size > o.axis.z * 1.14 ? thinPost : size > .019 ? stake : wood;
             } else if (g.type == gate) {
                 b = size > .027 ? thinGate : rail;
+            } else if (g.type == brace) {
+                b = size > .040 ? thinBrace : strut;
             } else {
                 b = size > .065 ? roll : wrap;
             }

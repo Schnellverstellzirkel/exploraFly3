@@ -1,4 +1,5 @@
 #version 460
+#define GRADE_BINDING 4
 #extension GL_GOOGLE_include_directive : require
 #include "grid.glsl"
 #include "erosion.glsl"

@@ -44,6 +44,10 @@ constexpr View views[]{
     {"back", {-121, -47, 0}, {}, 49, true, true},
     {"vest", {48, -74, 0}, {}, 25, true, true},
     {"strap", {-.048, .249, 1.18}, {-.075, -.130, 1.184}, 52},
+    {"hook", {-.09, .102, 1.255}, {-.082, -.074, 1.231}, 39},
+    {"pad", {.100, -.082, 1.484}, {.128, -.158, 1.325}, 39},
+    {"clasp", {0, .127, 1.085}, {0, -.013, .959}, 62},
+    {"hose", {.276, .112, 1.09}, {.110, -.110, 1.110}, 47},
     {"hands", wyvern::eye, {0, .142, 1.005}, 63, true},
     {"pouch", {-.048, -.101, 1.27}, {-.125, .088, .952}, 46, true},
     {"glasses", wyvern::eye + V3{-.069, .021, .019}, {-.292, .056, 1.002}, 53, true},
@@ -89,7 +93,8 @@ int main(int argc, char **argv) try {
         }
         Scene scene;
         scene.temporal = false;
-        scene.light.sun = orientation(rad(number("PILOT_SUN", -32)), rad(number("PILOT_ELEVATION",43))).forward;
+        scene.light.sun =
+            orientation(rad(number("PILOT_SUN", -32)), rad(number("PILOT_ELEVATION", 43))).forward;
         scene.aircraft = airView(a, view->cockpit);
         auto f = unit(view->target - view->origin);
         auto look = a.pose * attitude(std::atan2(f.x, f.y), std::asin(f.z));

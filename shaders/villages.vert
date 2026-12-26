@@ -26,8 +26,11 @@ void main(){
     vec4 m=villageMeasures(info.y);
     uint part=(rule>>8)&15u;
     uint use=info.z&255u;
-    if((part==1u && !hasChimney(use,m)) || (part==2u && !hasPorch(use,m)) ||
-        (part==3u && !hasLanding(use,m))){
+    vec4 seat=villageFooting(house.origin.w);
+    uint treads=1u+(floatBitsToUint(house.origin.w)>>29);
+    float crossSlope=0.;
+    if((part==1u && !hasChimney(use,m)) || (part==2u && !hasAwning(use,m,seat.y)) ||
+        (part>=3u && (!hasLanding(use,m)||part>treads+3u))){
         gl_Position=vec4(0.,0.,0.,-1.);
         gl_ClipDistance[0]=-1.;
         return;
@@ -39,14 +42,21 @@ void main(){
         float d=dot(lens.forward.xyz,house.origin.xyz)*pixelScale.z;
         float scale=trimScale(d);
         if(part==2u && delta.z>2.1)delta.z-=.18*(.32-delta.y);
+        if(part>=4u){
+            float number=float(part-3u),count=float(treads);
+            float ratio=number/count;
+            delta.y=-1.05-1.392*(number-step(-.5,delta.y))/count;
+            if(w.z>=0.)delta.z=seat.y+ratio*(sign(delta.x)*seat.w-seat.z);
+            crossSlope=ratio*seat.w/.715;
+        }else if(part>=2u && w.z>=0.)delta.z+=seat.y-.175;
         if(part>=2u)delta.y=mix(.36,delta.y,scale);
         if(part==1u)delta.z-=(1.-scale)*.3;
     }
     vec2 xy=w.xy*m.xy+delta.xy;
-    float z=(w.z<0.?-house.origin.w:dot(m.zw,w.zw))+delta.z;
+    float z=(w.z<0.?-seat.x:dot(m.zw,w.zw))+delta.z;
     // The wall end follows the roof, with the top edge inside the deck.
     if((rule&15u)<=GABLE && w.z>0.)z=m.z+m.w*(1.-abs(xy.y)/m.y)-.07;
-    localPos=vec4(xy,z,1.);
+    localPos=vec4(xy,z,part>=4u?crossSlope:seat.y);
     relative=house.origin.xyz+vec3(villageAxes(info.x)*xy,z);
     relative.z-=dropAt(relative.xy);
     gl_ClipDistance[0]=grid.eye.z+house.origin.z+z;

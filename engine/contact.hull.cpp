@@ -1,5 +1,6 @@
 #include "contact.hull.hpp"
 #include "hinges.hpp"
+#include "sweep.hpp"
 #include <cassert>
 
 namespace fly::contact {
@@ -18,6 +19,7 @@ struct Builder {
                   0,
                   uint8_t(joint),
                   part,
+                  false,
                   {},
                   {},
                   0.,
@@ -30,6 +32,12 @@ struct Builder {
         // A hinged vertex traces a circle in a plane normal to the
         // hinge axis. Bound the full circle, including between commands.
         Hinge h(piece->joint);
+        using wyvern::sweepStart, wyvern::sweepEnd, wyvern::sweepDegrees, wyvern::sweepPivotX,
+            wyvern::sweepPivotY;
+        bool sweeps =
+            piece->part == Part::wing && std::max(std::abs(low.x), std::abs(high.x)) > sweepStart;
+        piece->blend = sweeps && std::min(std::abs(low.x), std::abs(high.x)) < sweepEnd &&
+                       piece->joint != 10 && piece->joint != 11;
         V3 arm = h.pivot - h.axis * dot(h.axis, h.pivot);
         V3 plane{length(cross(h.axis, east)), length(cross(h.axis, north)),
                  length(cross(h.axis, zenith))};
@@ -46,6 +54,19 @@ struct Builder {
                 radius2 = height * height + d * d;
                 piece->reach = std::max(piece->reach, r);
             }
+            if (sweeps) {
+                // A z-axis rotation preserves squared distance to the
+                // pivot. Only the pivot dot displacement can alter
+                // squared distance to the aircraft origin.
+                constexpr double turn = rad(sweepDegrees);
+                double x = std::abs(std::abs(centre.x) - sweepPivotX) + range.x;
+                double y = std::abs(centre.y - sweepPivotY) + range.y;
+                piece->sweepRadius = std::max(piece->sweepRadius, x * x + y * y);
+                double dx = turn * (y + .5 * turn * x);
+                double dy = turn * (x + .5 * turn * y);
+                radius2 += 2. * (sweepPivotX * dx + sweepPivotY * dy);
+                range += V3{dx, dy, 0.};
+            }
             piece->radius = std::max(piece->radius, radius2);
             V3 a = centre - range, b = centre + range;
             hullLow = {std::min(hullLow.x, a.x), std::min(hullLow.y, a.y),
@@ -54,6 +75,7 @@ struct Builder {
                         std::max(hullHigh.z, b.z)};
         }
         piece->radius = std::sqrt(piece->radius);
+        piece->sweepRadius = std::sqrt(piece->sweepRadius);
         assert(piece->radius <= Hull::radius);
     }
 
@@ -219,10 +241,16 @@ struct Builder {
         };
         if (joint) {
             begin(part, joint);
-            loft<4>(xs, [&](double x, int i) {
-                return vertex(x, i == 1 || i == 2 ? 1. : 0., i < 2 ? 1. : -1.);
-            });
+            // Closed trailing edges share a single vertex between
+            // the two surfaces, including articulated panels.
+            loft<3>(xs,
+                    [&](double x, int i) { return vertex(x, i == 1 ? 1. : 0., i < 2 ? 1. : -1.); });
             end();
+        } else if (!hinge) {
+            loft<8>(xs, [&](double x, int i) {
+                constexpr double chord[]{0., .053, .29, .64, 1., .64, .29, .053};
+                return vertex(x, chord[i], i < 5 ? 1. : -1.);
+            });
         } else {
             loft<9>(xs, [&](double x, int i) {
                 constexpr double chord[]{0., .053, .29, .64, 1., 1., .64, .29, .053};
@@ -237,7 +265,16 @@ struct Builder {
         begin(Part::wing);
         panel(Part::wing, side, {.375, .575, .85, 1.175}, nullptr, 0, true);
         panel(Part::wing, side, {0., 1.30, brakeLower.start});
-        panel(Part::wing, side, {brakeLower.start, brakeLower.end}, &brakeLower);
+        end();
+        begin(Part::wing);
+        // Keep all span stations aligned to the seven strips
+        // of the render mesh through the sweep transition.
+        constexpr auto spanAt = [](int i) {
+            return std::lerp(brakeLower.start, brakeLower.end, i / 7.);
+        };
+        auto transition = {spanAt(0), spanAt(1), spanAt(2), spanAt(3),
+                           spanAt(4), spanAt(5), spanAt(6), spanAt(7)};
+        panel(Part::wing, side, transition, &brakeLower);
         panel(Part::wing, side, {brakeLower.end, aileron.start});
         end();
         begin(Part::wing);
@@ -293,8 +330,8 @@ struct Builder {
             });
             end();
         }
-        panel(Part::wing, side, {brakeLower.start, brakeLower.end}, &brakeUpper, 15 + offset);
-        panel(Part::wing, side, {brakeLower.start, brakeLower.end}, &brakeLower, 17 + offset);
+        panel(Part::wing, side, transition, &brakeUpper, 15 + offset);
+        panel(Part::wing, side, transition, &brakeLower, 17 + offset);
         panel(Part::wing, side, {aileron.start, 5.60, aileron.end}, &aileron, 10 + offset);
         begin(Part::stabilizer);
         panel(Part::stabilizer, side, {0., elevator.start});

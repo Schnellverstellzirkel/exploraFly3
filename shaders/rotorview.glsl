@@ -51,17 +51,22 @@ vec2 clipBlade(vec3 p,vec3 d,vec2 bounds) {
     int samples=abs(d.y)<.23?17:7;
     vec2 m=margins(p+d*bounds.x);
     vec2 hit=vec2(2.,-1.);
+    float last=0.;
     for(int i=1;i<=samples;i++){
         float f=float(i)/float(samples);
+        // The chord tapers most rapidly near the cylinder crossings.
+        // Uniform spacing can jump over the entire painted tip.
+        f=f<.5?2.*f*f:1.-2.*(1.-f)*(1.-f);
         vec2 n=margins(p+d*mix(bounds.x,bounds.y,f));
         if(all(greaterThanEqual(max(m,n),vec2(0.)))){
             vec2 cut=abs(m)/max(abs(n-m),vec2(.0000001));
             vec2 a=mix(vec2(0.),cut,lessThan(m,vec2(0.)));
             vec2 b=mix(vec2(1.),cut,lessThan(n,vec2(0.)));
-            vec2 u=(float(i-1)+vec2(max(a.x,a.y),min(b.x,b.y)))/float(samples);
+            vec2 u=last+(f-last)*vec2(max(a.x,a.y),min(b.x,b.y));
             if(u.y>=u.x) hit=vec2(min(hit.x,u.x),max(hit.y,u.y));
         }
         m=n;
+        last=f;
     }
     return mix(bounds.xx,bounds.yy,hit);
 }

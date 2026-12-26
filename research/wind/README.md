@@ -1129,3 +1129,106 @@ median/p95/p99 in µs of .211/.391/.561 for the eight old taps,
 .170/.301/.411 for the new path at 101–109 m. The latter still finds
 some genuine obstructions, which a clearance-only threshold would skip.
 The external camera test runs once per displayed frame.
+
+## 24. Wing deployment during exploration boost
+
+The fictional boost rotates the outer wing up to 15° aft after control
+deflection, with a smooth transition over the airbrakes. In [nonlinear
+continuous collision detection](https://cims.nyu.edu/gcl/papers/2021-RigidIPC.pdf)
+one can bound the error of linearizing curved trajectories, then use
+separation larger than that error to reject candidates. The current
+[IPC Toolkit](https://github.com/ipc-sim/ipc-toolkit/releases)
+exposes nonlinear trajectories and interval bounds. The known sweep law
+lets us bound second derivatives analytically through all three nested
+rotations.
+
+[Motion](../../engine/contact.motion.hpp) composes one rigid transform
+for each outer panel, aileron and pitot. All [transition
+stations](../../engine/contact.hull.cpp) follow the renderer's seven
+span strips and use [the same sweep](../../engine/sweep.hpp) at the
+deflected position. For constant hinge rate a and reach R, hinge speed
+and acceleration bounds are H = |a|R and A = a²R. Bound the derivative
+of the blend coordinate using the hinge axis component perpendicular
+to the span. Cubic smoothstep has first and second derivative bounds 1.5
+and 6 over the unit span. Differentiating the product of boost and blend
+gives sweep rate and acceleration bounds S and D. With pivot distance B,
+the combined local speed is at most H + BS and local acceleration at
+most A + 2SH + B(S² + D). The body rotation adds curvature and twice
+the product of angular speed with local speed. These bounds cover
+simultaneous roll, deployment and brake motion with linear changes in
+boost and hinge angle. The transition strip's endpoint boxes also
+expand by the largest deployment arc length.
+
+The original two span endpoints at full sweep and full brakes gave
+29.52 mm RMS and 86.53 mm maximum nearest-surface distance for 1,260
+transition mesh vertices. Matching all seven strips reduced those to
+8.18 and 21.04 mm. A four-interior-station approximation gave 10.13 and
+34.65 mm. Sharing the two coincident trailing-edge points saved 110
+vertices with unchanged triangles and measured gaps. The shell now has
+29 independently culled pieces, 1,661 vertices and 3,080 faces.
+
+[Motion](motion.cpp) checked 6,803,456 sampled points against independent
+Rodrigues deflections followed by the visual sweep. Maximum transform
+discrepancy was 6.51×10⁻¹¹ m. No whole-body, piece, axis or chord bound
+failed. [Rotating casts](arc.cpp) verified 8,577 contacts in 12,000
+trials, including 3,090 hidden between clear endpoints. None were late
+or outside the 60 µm tolerance. [Real terrain](trace.cpp) yielded 323
+detected versus 323 sampled overlaps at cruise and 355 versus 354 at
+1,050 m/s, with no sampled misses and peak surface discrepancy .246 µm.
+All 120 planted seam cases passed. Repeating §22 with full wing
+deployment at impact, 169 of 192 trials kept their original heading and
+20 climbed. All stayed above the strike XY at +300–350 m. Minimum
+clearance during ten seconds of neutral flight was 93.004 m.
+
+The immutable shell occupies 32,160 bytes. CPU 14 construction took
+49.83/71.83/80.93 µs median/p95/p99 over 256 builds. Across 12,324
+support planes against a 133,624-vertex render mesh in six poses,
+including full deployment, worst per-pose RMS was 3.34 mm. Maximum
+early and late differences were 2.351 and 12.591 mm respectively.
+Full-speed 5 m AGL random casts measured 8.676/123.253/192.052 µs,
+including 134 impacts among 512 queries. At 100 m the corresponding
+times were .050/.170/.261 µs including timer overhead.
+
+## 25. Reducing the cost of fast mountain strikes
+
+The [scalable CCD benchmark](https://continuous-collision-detection.github.io/scalable_ccd/)
+emphasizes evaluating broad rejection and time accuracy together.
+Instrumentation of 2,048 boosted 5 m AGL trials showed 1,428 average
+triangle cast visits on impacts occurring after the start. Only 68
+reached the separating-axis test. The main cost was classifying faces
+whose horizontal and vertical overlap occurred at different times.
+
+[The new culling step](../../engine/contact.cull.hpp) limits each
+terrain peak to the part under the moving component. The only possible
+maxima are rectangle corners and intersections with the diagonal.
+Interpolate the component's endpoint minima and maxima, expanded by its
+rotation allowance, to find the times of possible overlap with that
+piece of terrain. Only these times contribute to the vertex rejection
+flags. The final curved-trajectory test still uses the original
+endpoints. Visit cells from the approach side and shorten the remaining
+trajectory after a hit. The prototype reduced the mean cast visits from
+1,428 to 199. Additional sweep-normal projection tests cost more time
+than they saved.
+
+[Pruning test](prune.cpp), target `build-wind/contact-prune`, verifies
+65,536 rectangles against independently interpolated vertices and
+262,144 planted points inside perturbed motion chords. All bounds
+passed. The largest rectangle surplus was 10 nm. On the full six-region
+2×3 atlas, [contact-trace](trace.cpp) passed 6,528 wet steps, 120 seam
+crossings and 3,000 real casts each at 125 and 1,050 m/s. All 336 and
+367 sampled impacts were detected. Largest witness error was .131 µm.
+[Contact-recovery](recovery.cpp) on all six regions kept the impact XY
+and +300–350 m altitude on 192/192 boosted impacts, retained 156
+headings, and cleared terrain by at least 83.884 m across ten seconds.
+
+A paired CPU 14 comparison used [the trace generator](trace.cpp),
+4,096 positions per condition, speeds 1,050 then 125 m/s, heights 5, 3,
+15 m in that order, first two atlas tiles, cycling method order.
+All 24,576 hit/miss decisions agreed. Changing traversal order shifted
+some contact fractions by up to 8.65×10⁻⁵ of a tick. The time figures
+below include existing overlaps, hits and misses.
+
+| 5 m AGL | Original median/p95/p99 µs | Pruned median/p95/p99 µs |
+|---|---:|---:|
+| 1,050 m/s | 8.43 / 130.26 / 200.91 | 6.52 / 51.01 / 73.66 |
+| 125 m/s | 3.97 / 24.14 / 33.89 | 3.51 / 16.96 / 24.29 |

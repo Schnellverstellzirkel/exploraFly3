@@ -60,6 +60,21 @@ struct Plane {
     double d;
 };
 
+// View half-spaces in eye-relative metres, before adding page support.
+inline void cameraPlanes(const Camera &camera, double aspect, double guard, Plane (&planes)[5]) {
+    const auto lens = camera.lens(aspect);
+    const auto f = lens.forward.xyz(), r = lens.right.xyz(), u = lens.up.xyz();
+    const double tx = lens.right.w, ty = lens.up.w, ox = lens.offset.x, oy = lens.offset.y;
+    auto side = [=](V3 normal, double tangent) {
+        return Plane{normal + f * tangent, guard * (1. + std::abs(tangent))};
+    };
+    planes[0] = {f, guard - lens.forward.w};
+    planes[1] = side(r, tx * (1. - ox));
+    planes[2] = side(-r, tx * (1. + ox));
+    planes[3] = side(-u, ty * (1. - oy));
+    planes[4] = side(u, ty * (1. + oy));
+}
+
 struct Cut {
     double slope, intercept;
     bool lower;
@@ -77,9 +92,6 @@ struct Footprint {
 
     Footprint(const Camera &camera, double aspect, double range, double pad,
               PageBounds global = {-31250, 31250}) {
-        const auto lens = camera.lens(aspect);
-        const auto f = lens.forward.xyz(), r = lens.right.xyz(), u = lens.up.xyz();
-        const double tx = lens.right.w, ty = lens.up.w, ox = lens.offset.x, oy = lens.offset.y;
         // Budget for the float renderer at this scale. Include a point at
         // the farthest corner of any page that can touch the range disc.
         half = pageMetres * .5 + pad;
@@ -90,14 +102,7 @@ struct Footprint {
             reach * reach / (earth + std::sqrt(std::max(0., earth * earth - reach * reach)));
         const double maxZ = std::max(std::abs(global.minZ), std::abs(global.maxZ));
         const double guard = 0x1p-18 * (reach + drop + maxZ + std::abs(camera.eye.z));
-        auto side = [=](V3 normal, double tangent) {
-            return Plane{normal + f * tangent, guard * (1. + std::abs(tangent))};
-        };
-        planes[0] = {f, guard - lens.forward.w};
-        planes[1] = side(r, tx * (1. - ox));
-        planes[2] = side(-r, tx * (1. + ox));
-        planes[3] = side(-u, ty * (1. - oy));
-        planes[4] = side(u, ty * (1. + oy));
+        cameraPlanes(camera, aspect, guard, planes);
         lowY = -radius - half;
         highY = radius + half;
         auto add = [&](V3 a, double d) {

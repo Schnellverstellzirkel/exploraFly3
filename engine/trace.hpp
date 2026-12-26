@@ -18,6 +18,7 @@ struct Scene;
 struct TraceView {
     uint32_t mount{};
     double pan{}, tilt{}, verticalFov{rad(65)}, distance{};
+    float rollOffset{}; // Chase rotation about the body forward axis at this tick.
 };
 
 struct TraceWorld {

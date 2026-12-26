@@ -25,7 +25,8 @@ struct Exposure {
 };
 
 struct LightMeter {
-    using Histogram = std::array<uint32_t, 64>;
+    // Two disjoint histograms, scenery first and opaque airframe second.
+    using Histogram = std::array<uint32_t, 128>;
     double reference{}; // reciprocal of expected grey luminance
     Exposure advance(const SkyFrame &source, Sensor sensor, const Histogram *samples, double dt,
                      bool pilot = false);

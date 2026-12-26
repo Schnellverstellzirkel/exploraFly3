@@ -54,7 +54,8 @@ struct Cast {
 
     Triangle at(double t) const {
         auto pose = motion.at(t);
-        return facet.local({pose(body.a), pose(body.b), pose(body.c)});
+        return facet.local({pose(motion.local(body.a, t)), pose(motion.local(body.b, t)),
+                            pose(motion.local(body.c, t))});
     }
 
     // Subdivision tightens the rotation envelope. A pure translation

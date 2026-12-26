@@ -1,3 +1,7 @@
 # One measured stem distribution for near meshes and distant canopy.
-ADDON_OBJECTS += $(addprefix $(BUILD)/engine/,forest.o branches.o branches_atlas.o)
-ADDON_SHADERS += $(addprefix $(BUILD)/shaders/,forest.vert.spv forest.frag.spv boughs.vert.spv boughs.frag.spv)
+ADDON_OBJECTS += $(addprefix $(BUILD)/engine/,forest.o forest_pages.o branches.o branches_atlas.o)
+ADDON_SHADERS += $(addprefix $(BUILD)/shaders/,forest.vert.spv forest.frag.spv grove.vert.spv grove.frag.spv boughs.vert.spv boughs.frag.spv)
+
+$(BUILD)/forest-pages: $(BUILD)/tests/forest_pages.o $(BUILD)/engine/forest_pages.o $(BUILD)/engine/crowns-pages.o $(BUILD)/engine/crowns.o $(BUILD)/engine/lanes.o $(BUILD)/engine/survey.o $(BUILD)/engine/gpu.o $(GROUND)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+check: $(BUILD)/forest-pages.ok

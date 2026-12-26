@@ -83,6 +83,8 @@ struct Pair {
         a.pose = attitude(pi * sample(), 2 * sample() - 1., pi * sample());
         double angle = (k % 3 ? .0183 : pi) * sample();
         b.pose = a.pose * spin(unit(draw()) * angle);
+        a.boost = sample();
+        b.boost = k % 3 ? a.boost : sample();
         a.actuators = controls();
         b.actuators = k % 4 ? a.actuators : controls();
         V3 velocity = draw() * (k % 5 ? .52 : 35.);
@@ -100,7 +102,11 @@ struct Pair {
         double angle = std::lerp(h.angle(a.actuators), h.angle(b.actuators), t);
         auto rotation = interpolate(a.pose, b.pose, t);
         V3 position = (a.location - Point{}) + (b.location - a.location) * t;
-        auto transform = [&](V3 p) { return position + rotation * h.apply(p, angle); };
+        auto transform = [&](V3 p) {
+            return position + rotation * wyvern::sweptPoint(h.apply(p, angle),
+                                                            std::lerp(a.boost, b.boost, t),
+                                                            piece.joint);
+        };
         return {transform(shape.a), transform(shape.b), transform(shape.c)};
     }
 

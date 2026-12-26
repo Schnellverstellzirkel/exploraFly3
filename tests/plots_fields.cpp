@@ -60,8 +60,8 @@ int main(int argc, char **argv) try {
     };
     Farms farms;
     farms.place(terrain, contact, path);
-    int posts = 0, bales = 0, gates = 0, links = 0, open = 0;
-    Distribution wire[3], gaps, bottom, grade;
+    int posts = 0, bales = 0, gates = 0, links = 0, open = 0, braces = 0;
+    Distribution wire[3], gaps, bottom, grade, insulator, support;
     auto attachment = [](auto &o) {
         return o.anchor + V3{-o.axis.y, o.axis.x, 0} * (o.axis.z + .038);
     };
@@ -103,6 +103,42 @@ int main(int argc, char **argv) try {
                 auto q = p + u * (o.axis.z * j / 32.);
                 gaps.add(p.z - .0215 - floor(q));
             }
+        } else if (o.shape() == Farms::brace) {
+            ++braces;
+            require(std::abs(p.z - floor(p)) < 1.e-6, "Brace detached");
+            auto d = o.link.xyz();
+            auto top = p + d;
+            require(length(u * std::hypot(d.x, d.y) + zenith * o.axis.w - d) < 1.e-6,
+                    "Broken brace");
+            for (double t : {.25, .5, .75, .99}) {
+                auto q = p + d * t;
+                support.add(q.z - floor(q) - o.axis.z);
+            }
+            bool anchored = false;
+            for (auto &other : farms.objects) {
+                if (other.shape() != Farms::post || norm2(other.anchor - top) > 100.) {
+                    continue;
+                }
+                auto delta = top - other.anchor;
+                if (std::hypot(delta.x, delta.y) < 1.e-5 && delta.z < other.axis.w &&
+                    delta.z > 1.) {
+                    anchored = true;
+                }
+                if (!other.link.w) {
+                    continue;
+                }
+                for (int j = 0; j <= 256; ++j) {
+                    double t = j / 256.;
+                    auto q = attachment(other) + other.link.xyz() * t;
+                    q.z -= 4. * other.link.w * t * (1. - t);
+                    for (double z : {.60, 1.}) {
+                        auto e = q + zenith * z - p;
+                        double s = std::clamp(dot(e, d) / norm2(d), 0., 1.);
+                        insulator.add(length(e - d * s) - o.axis.z - .00125);
+                    }
+                }
+            }
+            require(anchored, "Brace ends in air");
         } else {
             ++bales;
             bool reserved = false;
@@ -138,6 +174,10 @@ int main(int argc, char **argv) try {
            wire[0].lo, wire[0].hi, wire[1].lo, wire[1].hi, wire[2].lo, wire[2].hi, gaps.lo,
            gaps.hi);
     printf("Bale rim %.4f..%.4f m, slopes %.4f..%.4f\n", bottom.lo, bottom.hi, grade.lo, grade.hi);
+    printf("%d braces, wire separation %.4f m, ground gap beyond first quarter %.4f m\n", braces,
+           insulator.lo, support.lo);
+    require(braces >= 2 * gates && insulator.lo > .012 && support.lo > .02,
+            "Brace contact or clearance failure");
     require(posts > 100 && links + gates == posts && open >= 1 && bales >= 4,
             "Incomplete farm survey");
     require(wire[0].lo > .27 && wire[0].hi < .94, "Excessive span");

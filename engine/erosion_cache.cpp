@@ -1,12 +1,13 @@
 #include "erosion_cache.hpp"
 
 namespace fly::erosion {
-void Cache::create(const Gpu &gpu, const Image &heights, const Image &lakes, const Image &climate) {
+void Cache::create(const Gpu &gpu, const Image &heights, const Image &lakes, const Image &climate,
+                   const Buffer &grades) {
     atlas.create(gpu, {side, side}, VK_FORMAT_R8G8B8A8_UNORM,
                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 1, 1, 2);
     capture.compute(gpu, "erosion_cache.comp",
                     {texture(heights, gpu.linear), texture(lakes, gpu.linear), output(atlas),
-                     texture(climate, gpu.linear)},
+                     texture(climate, gpu.linear), storage(grades)},
                     sizeof(GridFrame));
 }
 

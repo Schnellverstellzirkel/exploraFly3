@@ -1,6 +1,7 @@
 #include "contact.hpp"
 #include "contact.arc.hpp"
 #include "contact.detail.hpp"
+#include "contact.cull.hpp"
 #include "contact.plane.hpp"
 
 namespace fly::contact {
@@ -13,6 +14,12 @@ struct Endpoints {
     V3 start() const { return {ax, ay, az}; }
 
     V3 end() const { return {bx, by, bz}; }
+
+    Endpoints section(Interval times) const {
+        V3 v = end() - start();
+        V3 a = start() + v * times.low, b = start() + v * times.high;
+        return {a.x, a.y, a.z, b.x, b.y, b.z};
+    }
 };
 
 // Bits 0–3 reject the whole square, 4–5 its lower triangle and 6–7
@@ -62,26 +69,53 @@ struct Trace {
         Endpoints paths[Hull::pieceLimit];
         uint8_t outside[Hull::pieceLimit];
         bool ready = false;
-        for (int y = range.y0; y < range.y1; ++y) {
-            for (int x = range.x0; x < range.x1; ++x) {
+        Window window;
+        double pad = m.pad(s.duration());
+        // Visit the approach side first to establish an early time bound.
+        int dx = travel.x < 0 ? -1 : 1, dy = travel.y < 0 ? -1 : 1;
+        int firstX = dx > 0 ? range.x0 : range.x1 - 1, lastX = dx > 0 ? range.x1 : range.x0 - 1;
+        int firstY = dy > 0 ? range.y0 : range.y1 - 1, lastY = dy > 0 ? range.y1 : range.y0 - 1;
+        for (int y = firstY; y != lastY; y += dy) {
+            for (int x = firstX; x != lastX; x += dx) {
                 auto cell = Patch(field, x / cuts, y / cuts).cell(x % cuts, y % cuts, detail);
                 double high = std::max({cell.sw, cell.se, cell.nw, cell.ne});
                 if (high <= 0. || high < bounds.low.z) {
                     continue;
                 }
+                double left = x * spacing, bottom = y * spacing;
+                high = ceiling(cell, bounds, left, bottom);
+                if (high < bounds.low.z) {
+                    continue;
+                }
                 if (!ready) {
                     for (int i = 0; i < piece.count; ++i) {
                         auto v = points[i].position();
-                        V3 a = s.a(v), b = s.b(v);
+                        V3 a = s.a(m.local(v, s.start)), b = s.b(m.local(v, s.end));
+                        window.a.include(a);
+                        window.b.include(b);
                         paths[i] = {a.x, a.y, a.z, b.x, b.y, b.z};
                     }
                     ready = true;
                 }
-                Square square(x, y, cell, m.pad(s.duration()));
+                Interval times;
+                if (hit.time < s.end) {
+                    times.high = (hit.time - s.start) / s.duration();
+                }
+                if (!window.clip(times, left, bottom, high, pad)) {
+                    continue;
+                }
+                Square square(x, y, cell, pad);
                 unsigned common = 255;
-                for (int i = 0; i < piece.count; ++i) {
-                    outside[i] = square.outside(paths[i]);
-                    common &= outside[i];
+                auto classify = [&](bool clipped) {
+                    for (int i = 0; i < piece.count; ++i) {
+                        outside[i] = square.outside(clipped ? paths[i].section(times) : paths[i]);
+                        common &= outside[i];
+                    }
+                };
+                if (times.low > 0. || times.high < 1.) {
+                    classify(true);
+                } else {
+                    classify(false);
                 }
                 constexpr unsigned lower = 0x3f, upper = 0xcf;
                 if ((common & lower) && (common & upper)) {
@@ -125,6 +159,10 @@ struct Trace {
         VertexCache detail(field, surface);
         for (int i = 0; i < h.pieceCount; ++i) {
             const Piece &piece = h.pieces[i];
+            if (hit.time < s.end) {
+                s.end = hit.time;
+                s.b = body.at(s.end);
+            }
             Motion m(body, piece);
             Segment local = m.segment(s);
             Bounds b = m.sweep(local);

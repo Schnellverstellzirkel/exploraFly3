@@ -33,11 +33,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     loadMaterial(gpu, rock, "assets/rock.mat.zst");
     loadMaterial(gpu, strata, "assets/strata.mat.zst");
     loadMaterial(gpu, talus, "assets/talus.mat.zst");
-    {
-        Survey cover;
-        cover.read(field);
-        cover.upload(gpu, vegetation);
-    }
+    Survey cover;
+    cover.read(field);
+    cover.upload(gpu, vegetation);
     loadRegionalCover(gpu, regionalCover, field);
     loadGrass(gpu, grass, &field);
     loadPlots(gpu, plots, field);
@@ -91,8 +89,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 4);
     clouds.createViews(gpu, scene, size, reflected);
     villages.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through,
-                    lanes::bridges(field), &clouds.view);
-    forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view);
+                    lanes::structures(field), &clouds.view, &contactLakes);
+    forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
+                  std::move(cover));
     auto illumination = [&](Pass &pass, const char *shader, Binding surface, Image &target,
                             Mip *levels) {
         bool planar = &target == &mirror;
@@ -130,6 +129,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                     {scene, texture(filters.map, gpu.repeat),
                      slot(22, texture(basins.coast, gpu.linear)),
                      slot(24, texture(basins.optics, gpu.linear))});
+    erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     shade.compute(gpu, "land.comp",
                   {scene,
                    texture(depth, gpu.nearest),
@@ -157,10 +157,17 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    slot(25, texture(grass, gpu.repeat)),
                    slot(26, storage(laneTable)),
                    slot(27, texture(plots, gpu.linear)),
-                   slot(28, storage(villages.cover))},
+                   slot(28, storage(villages.cover)),
+                   slot(29, texture(erosionCache.atlas, gpu.repeat)),
+                   slot(30, storage(relief.grades)),
+                   slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest))},
                   2 * sizeof(float));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
-                 clouds.shade, scatter, through, depth, laneTable, &forest.atlas, &plots);
+                 clouds.shade, scatter, through, depth, laneTable, relief.grades, &forest.atlas,
+                 &plots, &villages.cover, &clouds.view);
+    tufts.create(gpu, scene, field, relief.heights, lakeMask, vegetation, regionalCover, grass,
+                 climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
+                 through, villages.cover, relief.grades);
     optics.create(gpu, hdr, final);
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
@@ -195,13 +202,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         shadow.sweep.axis,
         reflected.lens(double(mirror.extent.width) / mirror.extent.height),
         waveInfo};
-    for (int i = 0; i < water::bands; i++) {
-        auto eye = state.camera.eye;
-        double c = std::cos(water::rotation[i]), s = std::sin(water::rotation[i]);
-        data.phase[i] = {float(std::remainder((eye.x * c + eye.y * s) / water::lengthScale[i], 1.)),
-                         float(std::remainder((eye.y * c - eye.x * s) / water::lengthScale[i], 1.)),
-                         0, 0};
-    }
+    water::phase(data.phase, state.camera.eye);
     if (state.aircraft.visible) {
         constexpr double inv = 1. / 15.75;
         V3 direction = unit(state.light.sun);
@@ -217,6 +218,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     V3 drift = state.gustOffset + wind * state.time;
     auto wrap = [](double t) { return float(t - 256. * std::floor(t / 256.)); };
     data.breeze = {float(wind.x), float(wind.y), wrap(drift.x), wrap(drift.y)};
+    if (forest.prepare(cmd, frame, camera, data, !state.surfaceMask)) {
+        measure(timer, "grove");
+    }
     memcpy(static_cast<char *>(uniforms.ptr) + frame * sceneStride, &data, sizeof data);
     aircraft.cast(cmd, frame, state.camera, state.aircraft);
     if (state.aircraft.visible) {
@@ -243,7 +247,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "clouds");
     }
     waves.transform(cmd, state.time);
-    filters.update(cmd);
+    filters.update(cmd, frame, state.camera.eye, data.grid, state.wind, drift);
     if (state.camera.eye.z < 128.) {
         beginDrawing(cmd, nullptr, &crestZ, true);
         crests.bind(cmd, frame);
@@ -272,6 +276,11 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (stones) {
         measure(timer, "scree");
     }
+    bool nearGrass = !state.surfaceMask && tufts.prepare(cmd, frame, field, camera, size);
+    if (nearGrass) {
+        measure(timer, "roots");
+    }
+    erosionCache.update(cmd, data.grid, meshLimits[1]);
     hdr.transition(cmd, storeOnly);
     shade.bind(cmd, frame, meshLimits);
     run(cmd, size);
@@ -280,10 +289,15 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         shore.draw(cmd, frame, hdr, depth);
         measure(timer, "rocks");
     }
-    if (!state.surfaceMask && villages.draw(cmd, frame, camera, hdr, depth)) {
+    if (nearGrass) {
+        tufts.draw(cmd, frame, hdr, depth);
+        measure(timer, "blades");
+    }
+    if (!state.surfaceMask &&
+        villages.draw(cmd, frame, camera, hdr, depth, meshLimits[0], meshLimits[1])) {
         measure(timer, "villages");
     }
-    if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth)) {
+    if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth, contactLakes)) {
         measure(timer, "forest");
     }
     if (!state.surfaceMask && state.aircraft.visible) {

@@ -282,8 +282,10 @@ template <class T> struct Output {
                                 z | (uint32_t(c.height) << 16) | (uint32_t(c.radius) << 24)};
             // In 1/240 m units the lower pad is .1 H and the upper
             // envelope is 1.15 H. Allow 25 cm plus one vertical code.
-            low = std::min(low, 15 * int(z) - 4 * c.height);
-            high = std::max(high, 15 * int(z) + 46 * c.height);
+            // The near mesh contacts the graded triangles. All such
+            // heights are bounded by these four parent controls.
+            low = std::min(low, 15 * std::min({soil.a, soil.b, soil.c, soil.d}) - 4 * c.height);
+            high = std::max(high, 15 * std::max({soil.a, soil.b, soil.c, soil.d}) + 46 * c.height);
         }
     }
 

@@ -3,8 +3,8 @@
 #include "scene.glsl"
 #include "ecology.glsl"
 #include "basins.glsl"
-#include "fetch.glsl"
 layout(binding=1) uniform sampler2DArray sea;
+#include "fetch.glsl"
 #include "ripples.glsl"
 
 layout(local_size_x=64) in;
@@ -20,6 +20,12 @@ void main() {
     float mpp=point.z;
     int band=int(point.w);
     vec2 cell=gridPoint(grid,p);
+#ifdef STATECHECK_GUSTS
+    if(mode==3u) {
+        samples[index]=windHistory(cell);
+        return;
+    }
+#endif
     WaterSite location=WaterSite(site.x,site.y,site.z,site.w);
     vec4 gain=vec4(0.);
     if(band<0) gain=waveGain(cell,location,true);

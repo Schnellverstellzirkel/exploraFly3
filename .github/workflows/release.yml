@@ -1,10 +1,10 @@
-name: Publish ExploraFly3 v0.2.0
+name: Publish ExploraFly3 v0.3.0
 on:
   push:
-    tags: ['v0.2.0']
-    branches: ['publish-linux-0.2.0']
+    tags: ['v0.3.0']
+    branches: ['publish-linux-0.3.0']
 env:
-  VERSION_TAG: v0.2.0
+  VERSION_TAG: v0.3.0
 permissions:
   contents: read
 jobs:
@@ -24,7 +24,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends g++ make glslang-tools libvulkan-dev libsdl2-dev libpng-dev libzstd-dev
       - name: Build, test and package
         run: |
-          make -s -j2 build/fly check-eyewear build/sound build/audio
+          make -s -j2 build/fly check-eyewear build/sound build/audio build/chase
+          build/chase
           build/sound
           SDL_AUDIODRIVER=dummy build/audio
           test "v$(build/fly --version | cut -d' ' -f2)" = "$VERSION_TAG"

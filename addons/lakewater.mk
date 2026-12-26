@@ -13,3 +13,7 @@ $(BUILD)/waterfieldaudit: $(BUILD)/tests/waterfieldaudit.o $(BUILD)/engine/water
 $(BUILD)/waterfield $(BUILD)/waterfieldaudit: $(BUILD)/engine/wavebalance.o $(BUILD)/engine/spectrum.o
 $(BUILD)/wavebalance: $(BUILD)/tests/wavebalance.o $(BUILD)/engine/wavebalance.o $(BUILD)/engine/spectrum.o
 	$(CXX) $(LDFLAGS) $^ -o $@
+
+# Keep tests ABI-compatible with the current land shader.
+$(BUILD)/waterpatch: $(BUILD)/tests/waterpatch.o $(BUILD)/engine/waterfield.o $(BUILD)/engine/wavebalance.o $(BUILD)/engine/wateroptics.o $(WAVES) $(GPU) | $(FFT) $(BUILD)/shaders/land.comp.spv $(BUILD)/shaders/mirror.comp.spv $(BUILD)/shaders/crests.vert.spv $(BUILD)/shaders/waterfield.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

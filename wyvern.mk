@@ -49,3 +49,5 @@ $(BUILD)/sweep: $(BUILD)/tests/sweep.o $$(PLANE)
 	$(CXX) $(LDFLAGS) $^ -o $@
 $(BUILD)/sweep-probe: $(BUILD)/tests/sweep-probe.o $$(PLANE) $$(GPU) | $(BUILD)/shaders/sweep-probe.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(BUILD)/fastener-probe: $(BUILD)/tests/fastener-probe.o $$(GPU) | $(BUILD)/shaders/fastener-probe.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

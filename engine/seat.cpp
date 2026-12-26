@@ -2,6 +2,7 @@
 
 namespace fly::wyvern {
 namespace {
+#include "../shaders/seat_charts.inc"
 // Martin-Baker Mk. 2B. The rear frame and pack share the same rake,
 // while the raised pan, upper container and face pad have their own axes.
 constexpr double rake = .17;
@@ -44,18 +45,21 @@ void shaft(Builder &b, Finish material, V3 p, V3 q, double r, double endRadius, 
 // resting on sheet metal. Orient the pad from its loaded front face
 // and concentrate the samples along the arcs at the four corners.
 void pad(Builder &b, V3 front, Axes axes, double w, double h, double depth, double corner,
-         int colour) {
+         int chart) {
     constexpr uint32_t count = 12;
 
     struct Ring {
-        double inset, recess, angle;
+        double inset, recess, angle, run;
     };
 
-    constexpr Ring rings[]{
-        {.65, .12, .12}, {.16, .40, .80}, {0., .86, 1.33}, {.065, 1.09, 1.83}, {.04, 0., 1.57}};
+    constexpr Ring rings[]{{.65, .12, .12, .35},
+                           {.16, .40, .80, .914},
+                           {0., .86, 1.33, 1.401},
+                           {.065, 1.09, 1.83, 1.64},
+                           {.04, 0., 1.57, .55}};
     auto centre = uint32_t(b.vertices.size());
-    b.detail = colour;
-    vertex(b, leather, front, axes.forward, .5f, .5f);
+    b.detail = chart;
+    vertex(b, leather, front, axes.forward);
     for (auto ring : rings) {
         auto base = uint32_t(b.vertices.size());
         for (uint32_t i = 0; i < count; ++i) {
@@ -72,8 +76,10 @@ void pad(Builder &b, V3 front, Axes axes, double w, double h, double depth, doub
             if (base == centre + 1) {
                 n = unit(axes.world({.067 * x / w, 1., .067 * z / h}));
             }
-            vertex(b, leather, front + axes.world({x, -d, z}), n, float(.5 + .5 * x / w),
-                   float(.5 + .5 * z / h));
+            // Unroll the cloth over the radius and down the nearly vertical sides.
+            double extra = corner * ring.run - radius + (ring.recess ? 0. : depth);
+            vertex(b, leather, front + axes.world({x, -d, z}), n, float(x + a * extra),
+                   float(z + c * extra));
             uint32_t j = base + i, k = base + (i + 1) % count;
             if (base == centre + 1) {
                 b.indices.insert(b.indices.end(), {centre, j, k});
@@ -86,15 +92,15 @@ void pad(Builder &b, V3 front, Axes axes, double w, double h, double depth, doub
 }
 
 // Domed solid rivets. The very short sides use shared perimeter normals.
-void rivet(Builder &b, V3 p, V3 outward, double r = .0025) {
+void rivet(Builder &b, V3 p, V3 outward, double r = .0025, uint32_t sides = 6) {
     V3 x = unit(cross(outward, zenith), east), y = cross(outward, x);
     auto centre = uint32_t(b.vertices.size());
     vertex(b, steel, p + outward * (.42 * r), outward);
-    for (uint32_t i = 0; i < 6; ++i) {
-        double angle = i * (pi / 3);
+    for (uint32_t i = 0; i < sides; ++i) {
+        double angle = i * (2 * pi / sides);
         V3 v = x * std::cos(angle) + y * std::sin(angle);
         vertex(b, steel, p + v * r, unit(outward + v));
-        b.indices.insert(b.indices.end(), {centre, centre + i + 1, centre + 1 + (i + 1) % 6});
+        b.indices.insert(b.indices.end(), {centre, centre + i + 1, centre + 1 + (i + 1) % sides});
     }
 }
 
@@ -116,7 +122,7 @@ void rim(Builder &b, const Section (&row)[N], double x0, double x1, bool inside 
         V3 tangent = unit(p - before) + unit(after - p);
         V3 n = unit(cross(tangent, inside ? -east : east));
         vertex(b, seatFrame, row[i].at(x0), n);
-        vertex(b, seatFrame, row[i].at(x1), n);
+        vertex(b, seatFrame, row[i].at(x1), n, 1.f);
         uint32_t j = base + i * 2, k = base + ((i + 1) % N) * 2;
         quad(b, j, k, k + 1, j + 1, inside);
     }
@@ -137,18 +143,20 @@ void guard(Builder &b, double side) {
     constexpr uint32_t count = std::size(contour);
     constexpr double mid = .201, half = .002;
     auto start = b.vertices.size();
+    b.detail = SEAT_EDGE;
     for (double s : {-1., 1.}) {
         auto base = uint32_t(b.vertices.size());
         double x = mid * side + half * s;
         for (uint32_t i = 0; i < count; ++i) {
             vertex(b, seatFrame, lock[i].at(x), east * s);
-            vertex(b, seatFrame, contour[i].at(x), east * s);
+            vertex(b, seatFrame, contour[i].at(x), east * s, 1.f);
             auto j = base + 2 * i, k = base + 2 * ((i + 1) % count);
             quad(b, j, j + 1, k + 1, k, s < 0);
         }
     }
     rim(b, contour, mid * side - half, mid * side + half);
     rim(b, lock, mid * side - half, mid * side + half, true);
+    b.detail = 0;
     std::array<V3, 10> lip;
     for (size_t i = 0; i < lip.size(); ++i) {
         lip[i] = contour[(i + 11) % count].at(mid * side);
@@ -178,19 +186,23 @@ void guard(Builder &b, double side) {
 void bucket(Builder &b, Axes frame) {
     // The K dinghy pack, Type J and rolled pocket over the oxygen bottle are
     // distinct pieces. Mod 174 removed the telescoping footrests.
-    pad(b, {0, -.183, .730}, {east, zenith, -north}, .198, .189, .135, .032, 15);
-    pad(b, {0, .009, .662}, {}, .184, .048, .052, .024, 13);
+    pad(b, {0, -.183, .730}, {east, zenith, -north}, .198, .189, .135, .032, SEAT_DINGHY);
+    pad(b, {0, .009, .662}, {}, .184, .048, .052, .024, SEAT_POCKET);
     b.box(seatFrame, {0, -.164, .591}, {.202, .172, .045});
     b.box(seatFrame, {0, -.372, .686}, {.200, .026, .153}, frame);
     for (double s : {-1., 1.}) {
         guard(b, s);
         // Straps wrap around the front roll and return under the pan.
-        b.detail = 13;
-        std::array tie{V3{.131 * s, -.075, .726},  V3{.131 * s, -.019, .730},
-                       V3{.131 * s, -.010, .7285}, V3{.131 * s, .004, .7195},
-                       V3{.131 * s, .010, .704},   V3{.131 * s, .012, .681},
-                       V3{.131 * s, .012, .616},   V3{.131 * s, .009, .591}};
+        b.detail = SEAT_TIE;
+        std::array tie{
+            V3{.131 * s, -.075, .721},  V3{.131 * s, -.050, .727}, V3{.131 * s, -.019, .730},
+            V3{.131 * s, -.010, .7285}, V3{.131 * s, .004, .7195}, V3{.131 * s, .010, .704},
+            V3{.131 * s, .012, .681},   V3{.131 * s, .012, .616},  V3{.131 * s, .009, .591}};
+        auto before = b.vertices.size();
         b.sweep(leather, tie, north, .015, .002, 8, true);
+        for (size_t i = before; i < b.vertices.size(); ++i) {
+            b.vertices[i].param.x = b.vertices[i].point.x - float(.131 * s);
+        }
         b.detail = 0;
         b.box(instrument, {.131 * s, .010, .594}, {.017, .003, .008});
         rivet(b, {.131 * s, .013, .594}, north, .0045);
@@ -221,8 +233,8 @@ void bucket(Builder &b, Axes frame) {
 void parachute(Builder &b, Axes frame) {
     // The unloaded lower pad fills the angle at the base of the 8A
     // pack. Both terminate in the same inclined contact plane.
-    pad(b, back(.802), frame, .164, .086, .110, .023, 15);
-    pad(b, back(1.104), frame, .165, .227, .085, .027, 13);
+    pad(b, back(.802), frame, .164, .086, .110, .023, SEAT_LUMBAR);
+    pad(b, back(1.104), frame, .165, .227, .085, .027, SEAT_PACK);
     // Bound flap and the central pocket over the withdrawal line.
     b.detail = 13;
     b.box(leather, back(1.277) - frame.forward * .001, {.050, .006, .040}, frame);
@@ -313,8 +325,8 @@ void guide(Builder &b, Axes frame) {
 void lid(Builder &b) {
     Axes a = orientation(0, std::atan(.125));
     V3 crown{0, -.530, 1.585};
-    pad(b, crown, {east, a.up, -a.forward}, .097, .081, .023, .011, 15);
-    b.detail = 5;
+    pad(b, crown, {east, a.up, -a.forward}, .097, .081, .023, .011, SEAT_COVER);
+    b.detail = 15;
     for (double x : {-1., 1.}) {
         for (double y : {-1., 1.}) {
             V3 end = a.world({.084 * x, .075 * y, -.003});
@@ -341,9 +353,9 @@ void lid(Builder &b) {
     cockpitBolt(b, crown, a.up, .011);
     for (double s : {-1., 1.}) {
         V3 p = crown + east * (s * .106) - a.up * .011;
-        shaft(b, instrument, p - a.forward * .079, p + a.forward * .079, .006, .006, 7);
+        shaft(b, instrument, p - a.forward * .079, p + a.forward * .079, .006, .006, 12);
         rivet(b, p - a.forward * .079, -a.forward, .006);
-        rivet(b, p + a.forward * .079, a.forward, .006);
+        rivet(b, p + a.forward * .079, a.forward, .006, 14);
         for (double y : {-.048, 0., .048}) {
             V3 tab = p + a.forward * y - a.up * .010;
             b.box(seatFrame, tab, {.003, .009, .011}, a);
@@ -413,7 +425,242 @@ void barostat(Builder &b) {
     rivet(b, {.094, -.578, 1.270}, east, .009);
 }
 
+// Orthogonal sections of the leather cover in millimetres. Each row gives
+// the distance from the centreline, recess from the nominal face and run
+// along the hide. The extra samples at 62 mm describe a pressed seam.
+struct Cover {
+    double offset, recess, run;
+};
+
+constexpr Cover width[]{{0, 1.3, 0},       {18, .1, 18},      {36, .5, 36},     {50, 1.9, 50.1},
+                        {57, 3.8, 57.4},   {60.5, 5.2, 61.2}, {62, 6.6, 63.2},  {63.4, 5.5, 65},
+                        {68, 5.3, 69.6},   {77, 6.8, 78.7},   {85, 10.1, 87.4}, {91, 15.2, 95.3},
+                        {94, 20.1, 101.1}, {96, 26.8, 108.1}};
+constexpr Cover height[]{{0, 0, 0},        {16, .14, 16},   {33, .76, 33}, {46, 1.8, 46.1},
+                         {56, 3.6, 56.2},  {64, 5.4, 64.4}, {70, 8.2, 71}, {75, 12.4, 77.5},
+                         {79, 18.1, 84.5}, {81.5, 26.2, 93}};
+
+void headPad(Builder &b) {
+    constexpr int w = std::size(width) - 1, h = std::size(height) - 1;
+    constexpr int pitch = 2 * w + 1;
+    auto first = uint32_t(b.vertices.size());
+    b.detail = SEAT_PAD;
+    // The head compresses the middle of the pad. Both ends roll into
+    // a deeper, narrower side wall with small gathers at the return.
+    for (int j = -h; j <= h; ++j) {
+        auto [z, dz, v] = height[std::abs(j)];
+        double q = (j < 0 ? -z : z) / height[h].offset, q2 = q * q;
+        for (int i = -w; i <= w; ++i) {
+            auto [x, dx, u] = width[std::abs(i)];
+            double p = (i < 0 ? -x : x) / width[w].offset, p2 = p * p;
+            double tuck = p2 * q2;
+            double d = dx + dz - dx * dz / 42. + tuck * .95 * std::sin(15 * p + 10 * q);
+            V3 pt = {.001 * (i < 0 ? -x : x) * (1. - .094 * q2 * q2), -.392 - .001 * d,
+                     1.490 + .001 * (j < 0 ? -z : z) * (1. - .071 * p2 * p2)};
+            vertex(b, leather, pt, north, float(.001 * (i < 0 ? -u : u)),
+                   float(.001 * (j < 0 ? -v : v)));
+        }
+    }
+    // Neighbouring teeth of the pressed seam need equal angular weight
+    // independently of the adjacent panel's sample density.
+    auto at = [&b, first](int i, int j) { return b.vertices[first + j * pitch + i].point.xyz(); };
+    for (int j = 0; j <= 2 * h; ++j) {
+        for (int i = 0; i <= 2 * w; ++i) {
+            V3 p = at(i, j);
+            V3 x = unit(p - at(std::max(i - 1, 0), j), north) +
+                   unit(at(std::min(i + 1, 2 * w), j) - p, -north);
+            V3 z = unit(p - at(i, std::max(j - 1, 0)), north) +
+                   unit(at(i, std::min(j + 1, 2 * h)) - p, -north);
+            b.vertices[first + j * pitch + i].normal = pack(unit(cross(z, x)), b.occlusion);
+        }
+    }
+    b.grid(first, 2 * w, 2 * h, true);
+
+    // One closed gusset. Carry length around the four sides and length
+    // from the join over the welt, also used by the stitch pattern.
+    constexpr int count = 4 * (w + h);
+    auto border = [&](int i) {
+        i %= count;
+        if (i < 2 * w) {
+            return at(i, 2 * h);
+        }
+        i -= 2 * w;
+        if (i < 2 * h) {
+            return at(2 * w, 2 * h - i);
+        }
+        i -= 2 * h;
+        if (i < 2 * w) {
+            return at(2 * w - i, 0);
+        }
+        return at(0, i - 2 * w);
+    };
+    b.detail = SEAT_GUSSET;
+    first = uint32_t(b.vertices.size());
+    constexpr double turn[][3] = {{0., 0., .04},
+                                  {.0012, .0014, -.54},
+                                  {.0031, .0015, .32},
+                                  {.0045, .0001, .62},
+                                  {-1., -.001, .08}};
+    double run = 0.;
+    for (int i = 0; i <= count; ++i) {
+        V3 p = border(i), q = border(i + count - 1);
+        V3 tangent = unit(p - q) + unit(border(i + 1) - p);
+        V3 n = unit(cross(tangent, north));
+        if (i) {
+            run += fly::length(p - q);
+        }
+        double depth = std::max(.006, p.y + .432 + .14 * (p.z - 1.398));
+        for (auto &row : turn) {
+            double t = row[0] < 0. ? depth : row[0];
+            vertex(b, leather, p - t * north + row[1] * n, unit(n - row[2] * north), float(t),
+                   float(run));
+        }
+    }
+    b.grid(first, std::size(turn) - 1, count, false);
+    b.detail = 0;
+}
+
+// The screened opening uses paired pivot brackets. Recess each axle
+// into the annular washer and carry the outer strap around the corner.
+void eyeMount(Builder &b, double side) {
+    constexpr uint32_t count = 22;
+    constexpr double washer[][4]{{.0067, -.004, 1, 0},
+                                 {.0067, 0, 1, .4},
+                                 {.0061, .0006, .4, 1},
+                                 {.0044, .0006, -.3, 1},
+                                 {.0042, .0002, -1, .3}};
+    V3 pin{.090 * side, -.406, 1.562};
+    auto base = uint32_t(b.vertices.size());
+    for (auto &row : washer) {
+        for (uint32_t i = 0; i < count; ++i) {
+            double t = 2 * pi * double(i) / count;
+            V3 d{std::sin(t), 0, std::cos(t)};
+            vertex(b, steel, pin + d * row[0] + north * row[1], unit(d * row[2] + north * row[3]));
+            if (&row != &washer[0]) {
+                uint32_t j = base + i, k = base + (i + 1) % count;
+                quad(b, j - count, k - count, k, j);
+            }
+        }
+        base += count;
+    }
+    shaft(b, instrument, pin - .044 * north, pin + .001 * north, .0046, .0048, 12);
+    cockpitBolt(b, pin + .001 * north, north, .0052);
+    // Upper strap with a rolled edge under the retaining sleeve.
+    std::array strap{pin - .032 * north + .023 * zenith, pin - .016 * north + .023 * zenith,
+                     pin - .010 * north + .021 * zenith, pin - .006 * north + .017 * zenith,
+                     pin - .005 * north + .008 * zenith, pin - .005 * north - .002 * zenith};
+    b.sweep(instrument, strap, north, .0075, .0029, 8, true);
+    auto point = [&](double x, double y, double z) { return pin + V3{x * side, y, z}; };
+    std::array retainer{point(.001, -.012, 0),     point(.008, -.012, -.003),
+                        point(.013, -.012, -.008), point(.015, -.017, -.011),
+                        point(.017, -.028, -.014), point(.017, -.045, -.013),
+                        point(.017, -.054, -.008), point(.015, -.057, -.005)};
+    b.sweep(steel, retainer, zenith, .0017, .0017, 6);
+    rivet(b, point(.015, -.057, -.005), side * east, .0037, 8);
+}
+
+// Rolled leading edge of the screen restraining plate and central eye
+// for the removable pin. The eye is empty during flight.
+void keeper(Builder &b) {
+    constexpr Section lip[]{{-453, 1590},     {-416, 1590},   {-414, 1590.6}, {-413, 1592.6},
+                            {-413.6, 1594.7}, {-415, 1595.6}, {-453, 1595.6}};
+    b.detail = SEAT_EDGE;
+    rim(b, lip, -.086, .086);
+    b.detail = 0;
+    for (double s : {-1., 1.}) {
+        auto first = uint32_t(b.vertices.size());
+        for (uint32_t i = 0; i < std::size(lip); ++i) {
+            vertex(b, instrument, lip[i].at(s * .086), east * s);
+            if (i >= 2) {
+                b.indices.insert(b.indices.end(), {first, first + i - (s > 0 ? 1u : 0u),
+                                                   first + i - (s > 0 ? 0u : 1u)});
+            }
+        }
+        rivet(b, {.064 * s, -.424, 1.5956}, zenith, .004, 9);
+    }
+    V3 centre{0, -.415, 1.600};
+    constexpr uint32_t count = 14;
+    auto first = uint32_t(b.vertices.size());
+    b.detail = SEAT_EDGE;
+    for (uint32_t i = 0; i < count; ++i) {
+        double t = i * (2 * pi / count);
+        V3 r{std::sin(t), 0, std::cos(t)};
+        for (int j = 0; j < 4; ++j) {
+            double s = j < 2 ? 1. : -1.;
+            double k = j == 0 || j == 3 ? -1. : 1.;
+            V3 p = centre + r * (k > 0 ? .008 : .0034) + north * (s * .003);
+            vertex(b, seatFrame, p, unit(north * s + r * (k * .43)), k > 0 ? 1.f : 0.f);
+            uint32_t a = first + 4 * i, c = first + 4 * ((i + 1) % count);
+            quad(b, a + j, a + (j + 1) % 4, c + (j + 1) % 4, c + j);
+        }
+    }
+    b.detail = 0;
+    b.box(instrument, centre - .005 * north - .006 * zenith, {.015, .009, .002});
+}
+
+void faceScreen(Builder &b) {
+    // Folded canvas enters the slot behind two lugs. Their pins are
+    // visible from the front above the side gussets.
+    b.detail = SEAT_SCREEN;
+    auto first = uint32_t(b.vertices.size());
+    constexpr Section folds[]{{-440, 1571}, {-420, 1571}, {-413, 1572}, {-411, 1574}, {-411, 1577},
+                              {-413, 1578}, {-416, 1579}, {-412, 1580}, {-410, 1582}, {-410, 1585},
+                              {-412, 1587}, {-419, 1589}, {-440, 1590}};
+    constexpr size_t count = std::size(folds);
+    constexpr double ties[]{-.084, -.082, -.073, -.060, -.042, -.021,
+                            0,     .026,  .057,  .073,  .082,  .084};
+    for (auto x : ties) {
+        double dist = 0.;
+        double turn = std::max(0., (std::abs(x) - .073) / .011);
+        for (size_t k = 0; k < count; ++k) {
+            V3 p = folds[k].at(x);
+            V3 before = folds[k ? k - 1 : k].at(x), after = folds[std::min(k + 1, count - 1)].at(x);
+            if (k) {
+                dist += fly::length(p - before);
+            }
+            p.y += .00045 * std::sin(102 * x + 84 * dist) - .0025 * turn * turn;
+            p.z -= .00055 * std::cos(57 * x + 205 * dist);
+            V3 n =
+                unit(cross(after - before, east) + east * (.005 * turn * turn * (x < 0 ? -1 : 1)));
+            vertex(b, leather, p, n, float(x), float(dist));
+        }
+    }
+    b.grid(first, count - 1, std::size(ties) - 1);
+    b.detail = 0;
+    keeper(b);
+    for (double s : {-1., 1.}) {
+        eyeMount(b, s);
+    }
+    // Single horizontal red face-screen handle. At the ends, the
+    // sleeves turn down over metal ferrules. A shallow bow follows the
+    // front of the pad. The pin and its plaque are stowed in flight.
+    auto handle = [](double t) {
+        double a = t * pi;
+        return V3{.087 * std::cos(a), -.429 + .040 * std::sin(a), 1.584 - .008 * std::sin(a)};
+    };
+    b.detail = SEAT_GRIP;
+    b.sweep(seatFrame, curve<26>(handle), north, .0065, .0065, 14);
+    b.detail = 0;
+    for (double s : {-1., 1.}) {
+        auto point = [&](double t) {
+            auto p = handle(t);
+            p.x *= s;
+            return p;
+        };
+        shaft(b, steel, {.087 * s, -.456, 1.584}, {.087 * s, -.422, 1.584}, .009, .008, 14);
+        rivet(b, {.087 * s, -.422, 1.584}, north, .008, 14);
+        shaft(b, instrument, point(0), point(.082), .0082, .008, 12);
+        shaft(b, steel, point(.068), point(.079), .0083, .0082, 12);
+        b.detail = 2;
+        shaft(b, seatFrame, point(.079), point(.104), .00795, .00720, 16);
+        shaft(b, seatFrame, point(.104), point(.106), .00720, .00648, 16);
+        b.detail = 0;
+    }
+}
+
 void headbox(Builder &b) {
+    faceScreen(b);
+    headPad(b);
     // Tilt the top under the sliding hood. The leather pad projects
     // forward from the riveted shell and has a narrow welt at the rim.
     constexpr Section outline[]{{-619, 1565}, {-584, 1379}, {-423, 1398}, {-449, 1586}};
@@ -441,38 +688,6 @@ void headbox(Builder &b) {
         }
     }
     lid(b);
-    pad(b, {0, -.392, 1.490}, {}, .098, .083, .064, .026, 1);
-    // Stitched welt around the leather shell, including the two gussets.
-    std::array<V3, 13> edge;
-    for (size_t i = 0; i < 12; ++i) {
-        double a = .25 * pi * double(i - i / 3);
-        edge[i] = {(i < 6 ? .072 : -.072) + .026 * std::sin(a), -.417,
-                   1.490 + (i < 3 || i >= 9 ? .057 : -.057) + .026 * std::cos(a)};
-    }
-    edge.back() = edge.front();
-    b.sweep(leather, edge, north, .0018, .0016, 5);
-    // Folded face screen and its single horizontal red handle, as
-    // specified for the 2B. The safety pin is stowed in flight.
-    pad(b, {0, -.413, 1.579}, {}, .083, .011, .040, .008, 13);
-    b.box(instrument, {0, -.432, 1.592}, {.086, .019, .003});
-    for (double s : {-1., 1.}) {
-        V3 pin{.090 * s, -.418, 1.562};
-        shaft(b, steel, pin - .035 * north, pin + .013 * north, .004, .004, 6);
-        rivet(b, pin + .013 * north, north, .005);
-        std::array retainer{pin, V3{.099 * s, -.418, 1.552}, V3{.105 * s, -.441, 1.542},
-                            V3{.105 * s, -.463, 1.554}};
-        b.sweep(steel, retainer, zenith, .0018, .0018, 5);
-    }
-    b.detail = 2;
-    auto handle = [](double t) {
-        double a = t * pi;
-        return V3{.087 * std::cos(a), -.429 + .039 * std::sin(a), 1.584 - .005 * std::sin(a)};
-    };
-    b.sweep(seatFrame, curve<14>(handle), north, .007, .007, 8);
-    b.detail = 0;
-    for (double s : {-1., 1.}) {
-        shaft(b, steel, {.087 * s, -.456, 1.584}, {.087 * s, -.420, 1.584}, .009, .009, 8);
-    }
     // Barostatic time-release housing to starboard, drogue tube to
     // port. Two distinct silhouettes are visible past the head pad.
     Axes angle = orientation(0, std::atan(.245));

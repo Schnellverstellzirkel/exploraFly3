@@ -50,6 +50,7 @@ std::array<double, 2> table(const WaveBalance &lut, const Spectrum &source, Bree
                 return std::lerp(double(lut.gains[k]), double(lut.gains[k + bands]), x - lo);
             };
             double a = std::lerp(fetch(row), fetch(row + 1), v - row);
+            a *= std::min(1., u / std::exp2(WaveBalance::logVelocity(0)));
             const auto &m = source.energy[i];
             power[r] += a * a * (r ? m.slope2 : m.variance);
         }
@@ -62,6 +63,12 @@ int main() {
     Spectrum source;
     source.build({});
     WaveBalance lookup;
+    lookup.build({0., 18000.});
+    for (auto g : lookup.gains) {
+        if (g != 0.) {
+            return 3;
+        }
+    }
     auto t = std::chrono::steady_clock::now();
     lookup.build(source.breeze);
     double ms =
@@ -73,10 +80,10 @@ int main() {
     }
     double peak[2]{}, rms[2]{}, absolute[2]{}, peakAbsolute[2]{};
     int count = 0;
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 80; i++) {
         for (int j = 0; j < 40; j++) {
             Breeze wind = source.breeze;
-            wind.speed *= .25 + .051 * i;
+            wind.speed = .72 * std::exp2(3.90 * i / 79.);
             wind.fetch *= std::exp2(-12. * j / 39.);
             auto exact = direct(wind);
             auto est = table(lookup, source, wind);

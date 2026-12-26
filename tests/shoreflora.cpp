@@ -50,7 +50,8 @@ void fill(VkCommandBuffer cmd, Image &img, F4 v) {
 
 void snapshot(VkCommandBuffer cmd, const Buffer &src, Buffer &dst, uint32_t frame) {
     VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT |
+                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
@@ -76,16 +77,18 @@ struct Fixture {
     Terrain f, reference;
     std::vector<uint8_t> support;
     Tiles tiles;
-    Image foliage, hdr, depth, heights, survey, stone, shadow, climate, mask, scatter, through;
-    Buffer masks, pixels, instances, uniforms, laneTable;
+    Image veil, foliage, hdr, depth, heights, survey, stone, shadow, climate, mask, scatter,
+        through;
+    Buffer buildingTable, masks, pixels, instances, uniforms, laneTable, gradeTable;
     ShoreFlora render;
-    bool enableShrubs;
+    bool enableShrubs, useBuilding;
     std::array<uint16_t, syntheticSide * syntheticSide> samples;
     static constexpr double centre = syntheticSide * 5.;
     static constexpr VkImageUsageFlags rw =
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
-    Fixture(const Gpu &device, bool enable = true) : gpu(device), enableShrubs(enable) {
+    Fixture(const Gpu &device, bool enable = true, bool building = false)
+        : gpu(device), enableShrubs(enable), useBuilding(building) {
         reference.width = reference.height = syntheticSide;
         support.resize(syntheticSide * syntheticSide);
         f.width = f.height = gridSide;
@@ -94,7 +97,7 @@ struct Fixture {
         auto &nodes = tiles.trees.front().nodes;
         nodes.resize(87381, Range{2049, 32000});
         heights.create(gpu, {syntheticSide, syntheticSide}, VK_FORMAT_R16_UNORM, rw);
-        for (auto *img : {&survey, &stone, &shadow, &climate, &mask}) {
+        for (auto *img : {&survey, &stone, &shadow, &climate, &mask, &veil}) {
             img->create(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, rw);
         }
         for (auto *img : {&scatter, &through}) {
@@ -120,6 +123,24 @@ struct Fixture {
         }
         laneTable.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, laneRoots.data(),
                          laneRoots.size() * 4);
+        if (building) {
+            // A 10 x 10 m roof spanning all four cells around the fixture origin.
+            std::vector<uint32_t> words(35, 0);
+            words[0] = 3u | (3u << 16u);
+            words[1] = 1u | (1u << 16u);
+            words[2] = 18;
+            words[18] = 19;
+            for (unsigned slot : {10u, 11u, 14u, 15u}) {
+                words[19 + slot] = uint32_t(words.size()) << 8u | 1u;
+                auto offset = [](bool negative) { return uint16_t(negative ? -4096 : 4096); };
+                uint32_t centreX = offset(slot & 1u), centreY = offset(slot & 4u);
+                words.push_back(centreX | (centreY << 16));
+                words.push_back(32767);
+                words.push_back(1280u | (1280u << 16u));
+            }
+            buildingTable.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, words.data(),
+                                 words.size() * 4);
+        }
         if (enable) {
             branches::Library atlas;
             branches::detail::makeAtlas(atlas);
@@ -129,9 +150,15 @@ struct Fixture {
                          shore::maskColumns * shore::maskRows * shore::maskSide * shore::maskSide,
                          VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
         }
+        auto empty = Grades{}.payload();
+        gradeTable.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, empty.data(),
+                          empty.size_bytes());
         render.create(gpu, uniform(uniforms, stride), heights, mask, survey, stone, climate, shadow,
-                      shadow, scatter, through, depth, laneTable, enable ? &foliage : nullptr);
+                      shadow, scatter, through, depth, laneTable, gradeTable,
+                      enable ? &foliage : nullptr, nullptr, building ? &buildingTable : nullptr,
+                      enable ? &veil : nullptr);
         auto cmd = gpu.begin();
+        fill(cmd, veil, {0, 0, 1, .5f});
         fill(cmd, stone, {.51f, .50f, .50f, .58f});
         fill(cmd, shadow, {0, 0, 0, 0});
         fill(cmd, climate, {.5f, .5f, .85f, .36f});
@@ -179,7 +206,7 @@ struct Fixture {
 
     Keys run(const char *label, int frame, double h, F4 cover = {}, float lake = 0.,
              double offset = 0., bool flat = false, bool roads = false, bool bushes = false,
-             double sunAngle = 48., double above = 17.) {
+             double sunAngle = 48., double above = 17., bool cloud = false) {
         Camera camera{f.origin + V3{centre + offset, centre + offset * .43, h + above},
                       orientation(.1, rad(-90)), rad(62)};
         Uniforms scene{};
@@ -188,6 +215,9 @@ struct Fixture {
                      {1.8f, 1.75f, 1.6f, 0},
                      {.52f, .61f, .72f, 0}};
         scene.grid = relativeGrid(f, camera.eye);
+        if (cloud) {
+            scene.weather.w = 1.;
+        }
         std::fill(support.begin(), support.end(), uint8_t(std::round(lake * 255)));
         scene.breeze = {8.f, 4.f, 216.f, 8.f};
         if (roads) {
@@ -260,6 +290,11 @@ struct Fixture {
             auto p = a.root.xyz();
             double x = p.x + camera.eye.x - f.origin.x, y = p.y + camera.eye.y - f.origin.y;
             double zWorld = p.z + camera.eye.z + (p.x * p.x + p.y * p.y) / (2 * 6371000.);
+            if (useBuilding) {
+                double eastGap = std::max(0., std::abs(x - centre) - 5.);
+                double northGap = std::max(0., std::abs(y - centre) - 5.);
+                require(std::hypot(eastGap, northGap) > .219 + .82 * a.root.w, "roof obstruction");
+            }
             if (roads) {
                 require(std::abs(y - centre) > 2.719 + .82 * a.root.w, "track obstruction");
             }
@@ -290,6 +325,9 @@ struct Fixture {
                 require((t[i * 4 + j] & 0x7c00) != 0x7c00, "nonfinite shading");
             }
             if (t[i * 4 + 3] != 0x4c40) {
+                if (cloud) {
+                    require(t[i * 4 + 3] < 0x3900, "cloud depth");
+                }
                 ++shaded;
             } else if (t[i * 4 + 1] < 0x3400) {
                 ++contacts;
@@ -299,6 +337,9 @@ struct Fixture {
                label, groups, rocks, plants, shaded, contacts, worst);
         if (flat) {
             require(shaded > 0 && contacts > 0, "empty rock or contact draw");
+        }
+        if (cloud) {
+            require(shaded > 0 && contacts == 0, "cloud shadow leak");
         }
         if (!count) {
             require(!shaded && !contacts, "empty draw changed the frame");
@@ -316,6 +357,8 @@ int main(int argc, char **) try {
     x.terrain(1., 0.);
     auto bank = x.run("bare bank", 0, 1., bare, 0., 0., true);
     require(!bank.empty(), "no shoreline");
+    auto fog = x.run("cloud", 1, 1., bare, 0., 0., false, false, false, 48., 17., true);
+    require(fog.size() == bank.size(), "cloud changed the deposit");
     auto roads = x.run("bank track", 1, 1., bare, 0., 0., true, true);
     require(!roads.empty() && roads.size() < bank.size(), "track culling");
     unsigned polished = 0;
@@ -362,6 +405,12 @@ int main(int argc, char **) try {
     }
     printf("%u clasts matched across a fractional camera move\n", stable);
     require(stable >= 20 && stable > .75 * talus.size(), "insufficient stable anchors");
+    Fixture occupied(gpu, true, true);
+    occupied.terrain(1., 0.);
+    auto yard = occupied.run("farm bank", 0, 1., bare, 0., 0., true);
+    require(!yard.empty() && yard.size() < bank.size(), "roof culling");
+    occupied.terrain(3., 0.);
+    occupied.run("farm birch", 1, 3., herbs, 0., 0., true, false, true);
     Fixture fallback(gpu, false);
     fallback.terrain(3., 0.);
     fallback.run("no foliage atlas", 0, 3., herbs);

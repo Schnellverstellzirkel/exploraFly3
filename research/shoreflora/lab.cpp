@@ -26,7 +26,8 @@ void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame) {
     dst.create(gpu, shore::streamStride, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     auto cmd = gpu.begin();
     VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT |
+                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     b.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
     b.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
@@ -79,12 +80,17 @@ void summarize(const char *label, std::vector<double> v) {
 
 int main(int argc, char **argv) try {
     if (argc < 3) {
-        throw std::runtime_error("shoreflora-lab vatn|olden PREFIX [frames [w h [x y z heading "
-                                 "pitch roll sunHeading sunPitch fov density]]]");
+        throw std::runtime_error(
+            "shoreflora-lab vatn|olden|tafjord PREFIX [frames [w h [x y z heading "
+            "pitch roll sunHeading sunPitch fov density]]]");
     }
     auto v = reference(argv[1]);
     Terrain field;
-    field.load({&v.map, 1}, 1);
+    if (std::string_view(argv[1]) == "tafjord") {
+        field.loadSurvey(v.map);
+    } else {
+        field.load({&v.map, 1}, 1);
+    }
     auto &scene = v.scene;
     auto &camera = scene.camera;
     if (argc > 5) {

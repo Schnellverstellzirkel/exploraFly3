@@ -1,5 +1,6 @@
 #pragma once
 #include <bit>
+#include <array>
 #include <cstdint>
 
 namespace fly::village {
@@ -7,6 +8,8 @@ namespace fly::village {
 // A row is an inferred roof print. The renderer adds the wall setback, details and
 // supports against the actual loaded terrain. No absolute single-precision positions.
 enum class Use : uint8_t { home, barn, cabin, store, boat };
+
+using TreadCurve = std::array<uint16_t, 16>;
 
 struct Header {
     uint32_t magic = 0x31424645; // EFB1

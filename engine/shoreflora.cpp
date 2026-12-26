@@ -1,3 +1,4 @@
+#include "buffer_dependency.hpp"
 #include "shoreflora.hpp"
 #include "shoreflora_mesh.hpp"
 #include "shoreflora_bush.hpp"
@@ -11,19 +12,6 @@ constexpr VkDeviceSize twigIndexOffset = offsetof(shore::Shrubs, indices);
 constexpr VkDeviceSize shrubOffset = contactOffset + sizeof(VkDrawIndirectCommand);
 constexpr auto shaderAccess =
     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-
-void sync(VkCommandBuffer cmd, VkPipelineStageFlags2 from, VkAccessFlags2 writes,
-          VkPipelineStageFlags2 to, VkAccessFlags2 reads) {
-    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = from;
-    b.srcAccessMask = writes;
-    b.dstStageMask = to;
-    b.dstAccessMask = reads;
-    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    d.memoryBarrierCount = 1;
-    d.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cmd, &d);
-}
 
 void clearMask(VkCommandBuffer cmd, Image &target) {
     Use rw = colorWrite;
@@ -50,7 +38,8 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
                         const Image &vegetation, const Image &rock, const Image &climate,
                         const Image &shadow, const Image &clouds, const Image &scatter,
                         const Image &through, const Image &depth, const Buffer &lanes,
-                        const Image *branchAtlas, const Image *plots) {
+                        const Buffer &grades, const Image *branchAtlas, const Image *plots,
+                        const Buffer *villageCover, const Image *cloudView) {
     auto library = shore::fractures();
     geometry.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     &library, indexOffset, library.indices.data(), sizeof library.indices);
@@ -62,19 +51,23 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
     auto instances = storage(stream, shore::streamStride);
     instances.buffer.range = shore::streamLength;
     hasPlots = plots && plots->view;
+    hasBuildings = villageCover && villageCover->handle;
+    // R8 has zero blue, the cloud-layer opacity channel.
+    auto layer = slot(8, texture(cloudView && cloudView->view ? *cloudView : lakeMask, gpu.linear));
     auto sky = texture(clouds, gpu.repeat);
-    place.compute(gpu, "shoreflora.comp",
-                  {scene, instances, storage(groups, groupStride), texture(heights, gpu.linear),
-                   texture(lakeMask, gpu.linear), texture(climate, gpu.linear),
-                   texture(shadow, gpu.repeat), sky, slot(17, texture(vegetation, gpu.linear)),
-                   slot(26, storage(lanes)),
-                   slot(27, texture(hasPlots ? *plots : vegetation, gpu.linear))},
-                  sizeof(shore::Parameters));
+    place.compute(
+        gpu, "shoreflora.comp",
+        {scene, instances, storage(groups, groupStride), texture(heights, gpu.linear),
+         texture(lakeMask, gpu.linear), texture(climate, gpu.linear), texture(shadow, gpu.repeat),
+         sky, slot(17, texture(vegetation, gpu.linear)), slot(26, storage(lanes)),
+         slot(27, texture(hasPlots ? *plots : vegetation, gpu.linear)),
+         slot(28, storage(hasBuildings ? *villageCover : lanes)), slot(29, storage(grades))},
+        sizeof(shore::Parameters));
     Raster shade{};
     shade.color = VK_FORMAT_R16G16B16A16_SFLOAT;
     stone.graphics(gpu, "shoreflora.vert", "shoreflora.frag", shade,
                    {scene, instances, storage(geometry), texture(scatter, gpu.linear),
-                    texture(through, gpu.linear), sky, slot(7, texture(rock, gpu.repeat))},
+                    texture(through, gpu.linear), sky, slot(7, texture(rock, gpu.repeat)), layer},
                    sizeof(shore::Parameters));
     shade.cull = VK_CULL_MODE_NONE;
     if (branchAtlas && branchAtlas->view) {
@@ -83,7 +76,8 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
                      &stems, twigIndexOffset, stems.indices.data(), sizeof stems.indices);
         shrub.graphics(gpu, "shoreflora_bush.vert", "shoreflora_bush.frag", shade,
                        {scene, instances, storage(twigs), texture(scatter, gpu.linear),
-                        texture(through, gpu.linear), sky, texture(*branchAtlas, gpu.linear)},
+                        texture(through, gpu.linear), sky, texture(*branchAtlas, gpu.linear),
+                        layer},
                        sizeof(shore::Parameters));
     }
     shade.depth = VK_FORMAT_UNDEFINED;
@@ -104,7 +98,7 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
     contact.graphics(gpu, "shoreflora_contact.vert", "shoreflora_contact.frag", shade,
                      {scene, instances, storage(geometry), texture(depth, gpu.nearest),
                       texture(shrub.pipeline ? canopy : rock, gpu.linear),
-                      storage(shrub.pipeline ? twigs : geometry)},
+                      storage(shrub.pipeline ? twigs : geometry), layer},
                      sizeof(shore::Parameters));
 }
 
@@ -136,12 +130,20 @@ uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain 
                                  0,
                                  0,
                                  uint32_t(hasPlots),
-                                 0};
+                                 uint32_t(hasBuildings)};
     static_assert(sizeof commands == shore::firstInstanceByte);
     static_assert(shrubOffset + sizeof(VkDrawIndexedIndirectCommand) == 56);
-    vkCmdUpdateBuffer(cmd, stream.handle, frame * shore::streamStride, sizeof commands, commands);
-    sync(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, shaderAccess);
+    const auto base = frame * shore::streamStride;
+    bufferDependency(cmd, stream, base, shore::streamLength,
+                     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | updateStages,
+                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     updateStages | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_2_TRANSFER_WRITE_BIT | shaderAccess);
+    vkCmdUpdateBuffer(cmd, stream.handle, base, sizeof commands, commands);
+    bufferDependency(cmd, stream, base, sizeof commands, updateStages,
+                     VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     shaderAccess);
     place.bind(cmd, frame, &params[frame]);
     vkCmdDispatch(cmd, count, 1, 1);
     return count;
@@ -151,10 +153,11 @@ void ShoreFlora::draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &de
     if (!counts[frame]) {
         return;
     }
-    sync(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
-         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
-         VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
-         VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    bufferDependency(cmd, stream, frame * shore::streamStride, shore::streamLength,
+                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | updateStages,
+                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+                     VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     auto base = frame * shore::streamStride;
     bool plants = shrub.pipeline && nearby[frame];
     if (plants) {

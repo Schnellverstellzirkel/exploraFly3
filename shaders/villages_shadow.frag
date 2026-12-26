@@ -15,6 +15,7 @@ layout(location=0) flat in vec3 base;
 layout(location=1) flat in uvec4 info;
 layout(location=2) flat in vec2 slope;
 layout(location=3) flat in vec2 bounds;
+layout(location=4) flat in vec3 footing;
 layout(location=0) out vec4 color;
 float sat(float v){return clamp(v,0.,1.);}
 
@@ -58,17 +59,17 @@ void main(){
     if(!deck && hasLanding(info.z&255u,m)){
         float trim=trimScale(dot(lens.forward.xyz,base)*pixelScale.z);
         if(trim>.02 && abs(p.x)<4.+abs(slope.x)*(3.-p.z)){
-            vec3 q=p+vec3(0.,m.y-.33+.69*trim,-.1);
+            vec3 q=p+vec3(0.,m.y-.33+.69*trim,.075-footing.x);
             vec4 volume=vec4(1.26,.68*trim,.2,0.);
             blocker=min(blocker,deckGap(q,volume,slope));
             vec2 side=max(abs(q.xy)-volume.xy,vec2(0.));
             porchAO=.43*(1.-smoothstep(.0,.56,length(side)))*trim;
             // Project the stepped entrance as a sloping support. Shear
             // the local vertical axis to make the stair plane horizontal.
-            vec3 stair=q+vec3(0.,1.39*trim,.58);
-            float grade=.774/trim;
-            stair.z-=grade*stair.y;
-            float along=1.+grade*slope.y;
+            vec3 stair=q+vec3(0.,1.392*trim,.5*footing.y);
+            vec2 grade=vec2(footing.z/1.43,footing.y/(1.392*trim));
+            stair.z-=dot(grade,stair.xy);
+            float along=1.+dot(grade,slope);
             if(along>.03){
                 float stairs=deckGap(stair,vec4(.71,.701*trim,.2,0.),slope/along);
                 blocker=min(blocker,stairs);
@@ -76,7 +77,7 @@ void main(){
             vec2 edge=max(abs(stair.xy)-vec2(.71,.71*trim),vec2(0.));
             float support=.46*(1.-smoothstep(.0,.37,length(edge)))*trim;
             porchAO=max(porchAO,support*(1.-smoothstep(.04,.31,stair.z)));
-            if(hasPorch(info.z&255u,m)){
+            if(hasAwning(info.z&255u,m,footing.x)){
                 vec4 canopy=vec4(1.43,.73*trim,.18,0.);
                 blocker=min(blocker,deckGap(q-vec3(0.,0.,2.2),canopy,slope));
             }

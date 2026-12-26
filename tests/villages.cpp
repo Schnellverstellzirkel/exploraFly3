@@ -1,4 +1,5 @@
 #include "villages.hpp"
+#include "villages_footing.hpp"
 #include "views.hpp"
 #include <cstdio>
 #include <cstring>
@@ -90,9 +91,10 @@ void ready(const Terrain &field, Villages &town) {
             for (int y = -12; y <= 12; ++y) {
                 auto h = field.ground(roof.anchor + u * (a * x / 12.) + v * (b * y / 12.)) -
                          roof.anchor.z;
-                worstSkirt = std::max(worstSkirt, -h - roof.skirt);
+                worstSkirt =
+                    std::max(worstSkirt, -h - village::Footing::unpack(roof.support).skirt);
                 worstFit = std::max(worstFit, h + .89 - eave(roof));
-                floor = std::min(floor, h + roof.skirt);
+                floor = std::min(floor, h + village::Footing::unpack(roof.support).skirt);
             }
         }
     }

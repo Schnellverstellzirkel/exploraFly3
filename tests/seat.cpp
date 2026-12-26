@@ -7,6 +7,8 @@ using namespace fly;
 using namespace fly::wyvern;
 
 namespace {
+#include "../shaders/seat_charts.inc"
+
 void require(bool ok, const char *text) {
     if (!ok) {
         throw std::runtime_error(text);
@@ -147,13 +149,27 @@ void audit(const Builder &b) {
     std::array<std::array<unsigned, 2>, 3> plate{};
     std::array<double, 3> levels{.7615, .7820, .8012};
     size_t handle = 0, heads = 0;
+    unsigned charts = 0, seams = 0;
+    double contact = -1.;
+    bool sealed = false, flange = false;
     for (auto &v : b.vertices) {
         V3 p = v.point.xyz();
         require(norm2(p) < 5.0 && std::abs(norm2(v.normal.xyz()) - 1.) < 1.e-5, "bad vertex");
         require(v.param.z == 0 && v.normal.w == 1, "unexpected seat state");
         require(std::isfinite(v.param.x + v.param.y + v.param.w), "bad chart");
-        if (v.point.w == float(seatFrame) && v.param.w == 2) {
+        if (v.point.w == float(seatFrame) && v.param.w == SEAT_GRIP) {
             ++handle;
+        }
+        auto id = int(v.param.w);
+        if (v.point.w == float(leather) && id >= SEAT_DINGHY && id <= SEAT_GUSSET) {
+            charts |= 1u << (id - SEAT_DINGHY);
+            if (id == SEAT_PAD) {
+                contact = std::max(contact, p.y);
+                if (std::abs(std::abs(v.param.x) - .0632) < 1.e-6 &&
+                    std::abs(std::abs(p.x) - .062) < 1.e-6) {
+                    seams |= p.x < 0. ? 1u : 2u;
+                }
+            }
         }
         if (v.point.w == float(screws)) {
             ++heads;
@@ -165,6 +181,8 @@ void audit(const Builder &b) {
         base = std::min(base, p.z);
     }
     require(heads && handle, "missing levers or face handle");
+    require(charts == (1u << (SEAT_GUSSET - SEAT_DINGHY + 1)) - 1, "missing seat material");
+    require(seams == 3 && contact < -.392 && contact > -.3924, "pad profile or seam mismatch");
     require(b.indices.size() % 3 == 0, "index count");
     int bad = 0;
     for (size_t i = 0; i < b.indices.size(); i += 3) {
@@ -179,6 +197,24 @@ void audit(const Builder &b) {
             if (++bad <= 6) {
                 std::printf("Winding at %zu: %.6f %.6f %.6f\n", i / 3, p.x, p.y, p.z);
             }
+        }
+        if (a.point.w == float(leather) && a.param.w >= SEAT_DINGHY && a.param.w <= SEAT_GUSSET) {
+            auto uv = c.param.xyz() - a.param.xyz(), vw = d.param.xyz() - a.param.xyz();
+            require(std::abs(uv.x * vw.y - uv.y * vw.x) > 1.e-12, "folded or singular seat chart");
+        }
+        // The airborne screen keeper has a 6.8 mm hole. A vertical
+        // meridian through the projecting tab must pass below its rim.
+        if (a.point.w == float(seatFrame) && a.param.w == SEAT_EDGE && p.z > 1.59 && p.y > -.421) {
+            auto hit = [&](double z) {
+                V3 k{.0004, 0., z};
+                if (std::abs(n.y) < 1.e-12) {
+                    return false;
+                }
+                double u = cross(k - p, r - p).y / n.y, v = cross(q - p, k - p).y / n.y;
+                return u >= 0. && v >= 0. && u + v <= 1.;
+            };
+            sealed |= hit(1.601);
+            flange |= hit(1.606);
         }
         Bounds box{p, q, r};
         for (auto &pane : hood) {
@@ -219,13 +255,14 @@ void audit(const Builder &b) {
                 1000 * roof, 1000 * glassGap, 1000 * helmetGap, 1000 * (.221 - outer),
                 1000 * (base - .292));
     require(!bad, "inconsistent normals");
+    require(!sealed && flange, "screen keeper aperture");
     require(roof > .006 && glassGap > .006 && glassGap < 10 && helmetGap > .005,
             "helmet or hood collision");
     require(outer < .221 && std::abs(base - .292) < .00001, "tub clash or unsupported");
     for (auto &p : plate) {
         require(!p[0] && p[1] == 3, "control lock slot");
     }
-    require(b.vertices.size() < 5000 && b.indices.size() < 3 * 5100, "seat mesh budget");
+    require(bytes <= 450 * 1024, "seat mesh budget");
 }
 
 void timing(Builder &b) {

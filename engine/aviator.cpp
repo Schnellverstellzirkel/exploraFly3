@@ -1,6 +1,107 @@
 #include "loft.hpp"
+#include "aviator.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace fly::wyvern {
+// Cotton gabardine. One cell contains a lengthwise end and one pick.
+// Warp and weft crest in opposite phases on a two-over, two-under repeat.
+// Work in micrometres so a central difference has physical slope.
+Twill::Twill() : atlas(4 * (width * width * 4 - 1) / 3) {
+    constexpr float sx = 25400.f / 120, sy = 25400.f / 66;
+    constexpr int n = 8, yarns = width / n;
+    constexpr float circle = 6.283185307f;
+    static_assert(yarns % 4 == 0 && (1 << (levels - 1)) == width);
+    std::vector<float> height(width * width);
+    uint32_t seed = 0x31c77dab;
+    auto noise = [&] {
+        seed = 1664525u * seed + 1013904223u;
+        return float(seed >> 8u) * (1.f / 8388608.f) - 1.f;
+    };
+    float spin[2][yarns], shade[2][yarns];
+    for (int k = 0; k < 2; ++k) {
+        for (int i = 0; i < yarns; ++i) {
+            spin[k][i] = circle * noise();
+            shade[k][i] = .048f * noise();
+        }
+    }
+    auto unorm = [](float t) { return uint8_t(std::clamp(int(128.5f + 127.f * t), 0, 255)); };
+
+    // Factor the two helical phases. Samples across a strand share
+    // both the wander and the longitudinal twist of its centreline.
+    struct Spin {
+        float wander, s, c;
+    };
+
+    Spin warpTurn[width][yarns], weftTurn[yarns][width];
+    float transverse[n], sine[n], cosine[n], crest[4 * n];
+    for (int k = 0; k < n; ++k) {
+        transverse[k] = (2 * k + 1.f) / n - 1;
+        sine[k] = std::sin(circle * transverse[k]);
+        cosine[k] = std::cos(circle * transverse[k]);
+    }
+    for (int k = 0; k < 4 * n; ++k) {
+        crest[k] = 32 * std::cos(.25f * circle * (k + .5f) / n);
+    }
+    for (int strand = 0; strand < yarns; ++strand) {
+        for (int sample = 0; sample < width; ++sample) {
+            float t = (sample + .5f) / n;
+            auto turn = [&](int k, float twist) {
+                float u = .064f * std::sin(spin[k][strand] + t * (circle / 8));
+                float a = spin[k][strand] + circle * (t * twist + u);
+                return Spin{u, std::sin(a), std::cos(a)};
+            };
+            warpTurn[sample][strand] = turn(0, 21.f / yarns);
+            weftTurn[strand][sample] = turn(1, 13.f / yarns);
+        }
+    }
+    for (int j = 0; j < width; ++j) {
+        int b = j / n;
+        for (int i = 0; i < width; ++i) {
+            int a = i / n;
+            const auto &h = warpTurn[j][a], &r = weftTurn[b][i];
+            float u = transverse[i % n] + h.wander, v = transverse[j % n] + r.wander;
+            float p = h.s * cosine[i % n] + h.c * sine[i % n];
+            float q = r.s * cosine[j % n] + r.c * sine[j % n];
+            float warp = crest[(j - a * n) & (4 * n - 1)] + 48 * (1 - u * u) + 2.4f * p;
+            float weft = -crest[(i - (b + 1) * n) & (4 * n - 1)] + 31 * (1 - v * v) + 3.6f * q;
+            float fuzz = noise();
+            int k = j * width + i;
+            height[k] = std::max(warp, weft) + 1.8f * fuzz;
+            float dye =
+                warp > weft ? .096f + shade[0][a] + .103f * p : -.136f + shade[1][b] + .123f * q;
+            atlas[4 * k + 2] = unorm(dye + .0078f * (height[k] - 45.f) + .158f * fuzz);
+        }
+    }
+    auto at = [&](int i, int j) { return height[(j & (width - 1)) * width + (i & (width - 1))]; };
+    for (int j = 0; j < width; ++j) {
+        for (int i = 0; i < width; ++i) {
+            float gx = (at(i + 1, j) - at(i - 1, j)) * (.5f * n / sx);
+            float gy = (at(i, j + 1) - at(i, j - 1)) * (.5f * n / sy);
+            int k = (j * width + i) * 4;
+            atlas[k] = unorm(gx);
+            atlas[k + 1] = unorm(gy);
+            atlas[k + 3] = unorm(2 * (gx * gx + gy * gy) - 1);
+        }
+    }
+    // Linear box filtering preserves both components of the mean
+    // slope, colour and mean squared slope. Round ties to even.
+    uint8_t *level = atlas.data();
+    for (int size = width; size > 1; size /= 2) {
+        uint8_t *to = level + size * size * 4, *out = to;
+        for (int j = 0; j < size; j += 2) {
+            for (int i = 0; i < size; i += 2) {
+                for (int k = 0; k < 4; ++k) {
+                    const uint8_t *from = level + (j * size + i) * 4 + k;
+                    int sum = from[0] + from[4] + from[size * 4] + from[size * 4 + 4];
+                    *out++ = uint8_t((sum + 1 + ((sum >> 2) & 1)) >> 2);
+                }
+            }
+        }
+        level = to;
+    }
+}
+
 namespace {
 // Kit numbers are also used by pilotMaterial(). Head fittings are laid
 // out in millimetres from the midpoint of the eyes in the neutral pose.
@@ -28,7 +129,14 @@ enum Kit {
     microphone,
     chin,
     lapel,
-    placket
+    placket,
+    gloveBag,
+    pencils,
+    turned,
+    slide,
+    doubler,
+    tailWeb,
+    keeper
 };
 
 V3 head(double x, double y, double z) {
@@ -435,7 +543,7 @@ void flotation(Builder &b) {
     b.detail = vest;
     auto nape = [](double t) {
         double a = pi * (t - .5);
-        return V3{.111 * std::sin(a), -.265 - .102 * std::cos(a), 1.376 + .026 * std::cos(a)};
+        return V3{.111 * std::sin(a), -.279 - .085 * std::cos(a), 1.327 + .024 * std::cos(a)};
     };
     b.sweep(clothing, curve<16>(nape), zenith, .026, .031, 10, true);
     for (double side : {-1., 1.}) {
@@ -459,41 +567,150 @@ void flotation(Builder &b) {
     }
 }
 
+// Fabric stations are expensive, including the bending profile and local
+// gather. Use a single sample per knot and fit the bisector of the two
+// neighbouring chord directions. At closed edges use both seam mates.
+void sew(Builder &b, unsigned first, int nu, int nv, bool loop = false) {
+    auto item = [&](int i, int j) -> Vertex & { return b.vertices[first + j * (nu + 1) + i]; };
+    auto point = [&](int i, int j) { return item(i, j).point.xyz(); };
+    for (int j = 0; j <= nv; ++j) {
+        for (int i = 0; i <= nu; ++i) {
+            V3 centre = point(i, j);
+            auto chord = [&](V3 a, V3 c) { return unit(centre - a, {}) + unit(c - centre, {}); };
+            V3 du = chord(point(i      ? i - 1
+                                : loop ? nu - 1
+                                       : 0,
+                                j),
+                          point(i < nu ? i + 1
+                                : loop ? 1
+                                       : nu,
+                                j));
+            V3 dv = chord(point(i, std::max(0, j - 1)), point(i, std::min(j + 1, nv)));
+            auto &v = item(i, j);
+            v.normal = pack(unit(cross(du, dv), zenith), v.normal.w);
+        }
+    }
+    b.grid(first, nu, nv);
+}
+
+struct Ribbon {
+    V3 centre, across, normal;
+    double width, radius;
+};
+
+// Continue the chart around the selvedge. Use centreline arc length
+// rather than the shoulder guide so the weave survives tight bends.
+template <class Guide> void ribbon(Builder &b, Kit material, int count, Guide guide) {
+    constexpr int sides = 14;
+    uint32_t first = b.vertices.size();
+    double length = 0.;
+    V3 last{};
+    for (int j = 0; j <= count; ++j) {
+        Ribbon f = guide(j);
+        if (j) {
+            length += fly::length(f.centre - last);
+        }
+        last = f.centre;
+        double w = f.width, r = f.radius, lip = w - r;
+        for (int i = 0; i <= sides; ++i) {
+            double sign = i <= sides / 2 ? -1. : 1.;
+            int k = std::abs(i - sides / 2);
+            const double x[] = {0., .61 * w, lip, lip + .7071 * r, w, lip + .7071 * r, lip, 0.};
+            const double z[] = {1.26 * r, 1.14 * r, r, .7071 * r, 0., -.7071 * r, -r, -r};
+            double u = k <= 2 ? x[k] : k == 7 ? 2 * lip + pi * r : lip + (k - 2) * (.25 * pi * r);
+            auto p = f.centre + f.across * (sign * x[k]) + f.normal * z[k];
+            b.vertices.push_back({pack(p, clothing),
+                                  pack(zenith, 1),
+                                  {float(u * sign), float(length), b.part, float(material)}});
+        }
+    }
+    sew(b, first, sides, count, true);
+}
+
+// The two dark ZF straps are independent of the pale parachute webs.
+// Three longitudinal stations on either side of the pin control the
+// clearance as the thicker centre of each belt runs over the roller.
+void shoulderBelt(Builder &b, double side, bool outer) {
+    constexpr double stations[] = {-.074, -.039, -.014, .011, .036, .065, .09,  .118, .15,  .174,
+                                   .198,  .218,  .224,  .229, .234, .239, .244, .249, .254, .260,
+                                   .279,  .301,  .321,  .342, .362, .381, .4,   .42,  .443, .466,
+                                   .493,  .528,  .556,  .589, .618, .643, .663, .694};
+    ribbon(b, outer ? web : safety, int(std::size(stations)) - 1, [&](int j) {
+        double t = stations[j];
+        Shoulder f = webbing(side, outer, t);
+        double arch = outer ? 0. : .0116 * bell((t - .239) / .0098);
+        double w = (outer ? .0209 : .0234) *
+                   (.70 + .30 * blend(-.074, .095, t) - .26 * blend(.602, .678, t));
+        return Ribbon{f.centre + f.normal * arch, f.across, f.normal, w, .00164};
+    });
+    if (outer) {
+        // A doubled section bears on the upper shoulder.
+        ribbon(b, doubler, 14, [&](int j) {
+            double t = std::lerp(.313, .532, double(j) / 14);
+            Shoulder f = webbing(side, true, t);
+            double edge = std::min(j, 14 - j);
+            double lift = .00436 - .00068 * bell(edge / .77);
+            return Ribbon{f.centre + f.normal * lift, f.across, f.normal,
+                          .0212 - .0023 * bell(edge / 1.26), .00127};
+        });
+    } else {
+        // Doubled tail returned through the lower eye.
+        ribbon(b, tailWeb, 9, [&](int j) {
+            double t = std::lerp(.133, .214, double(j) / 9);
+            Shoulder f = webbing(side, false, t);
+            double lift = .00426 + .00032 * std::sin(pi * j / 9);
+            return Ribbon{f.centre + f.normal * lift, f.across, f.normal, .0217, .00142};
+        });
+    }
+}
+
+// A rolled rectangular frame. The first and last points lie on the
+// horizontal run where the end tangents meet exactly.
+void ringFrame(Builder &b, V3 p, Axes axes, double w, double h, double radius, double bar) {
+    std::array<V3, 18> path{};
+    unsigned index = 0;
+    path[index++] = p + axes.right * w;
+    for (int corner = 0; corner < 4; ++corner) {
+        double x = corner == 0 || corner == 3 ? w - radius : radius - w;
+        double z = corner < 2 ? h - radius : radius - h;
+        for (int i = 0; i <= 3; ++i) {
+            double a = pi * (corner * 3 + i) / 6;
+            path[index++] = p + axes.world({x + radius * std::cos(a), 0, z + radius * std::sin(a)});
+        }
+    }
+    path.back() = path.front();
+    b.detail = slide;
+    b.sweep(clothing, path, axes.forward, bar, .91 * bar, 8, true);
+}
+
+void adjuster(Builder &b, double side) {
+    Shoulder attach = webbing(side, false, .239);
+    Axes frame{-attach.across, attach.normal, cross(-attach.across, attach.normal)};
+    auto at = [&](double x, double y, double z) { return attach.centre + frame.world({x, y, z}); };
+    ringFrame(b, at(0, .0064, 0), frame, .0269, .0188, .0052, .00255);
+    b.rod(clothing, at(-.027, .0052, 0), at(.027, .0052, 0), .0032, -1, 12);
+    for (double sign : {-1., 1.}) {
+        b.detail = slide;
+        b.rod(clothing, at(sign * .0238, .0052, 0), at(sign * .027, .0052, 0), .0038, .0038, 10);
+        b.ellipsoid(clothing, at(sign * .027, .006, 0), {.0029, .0038, .0039}, 9, 5);
+    }
+    // A soft keeper holds the surplus strap flat below the slide.
+    Shoulder lower = webbing(side, false, .173);
+    b.detail = keeper;
+    auto keeperPath = [&](double t) {
+        double angle = pi * (t - .5);
+        return lower.centre + lower.across * (.025 * std::sin(angle)) +
+               lower.normal * (-.0006 + .0097 * std::pow(std::abs(std::cos(angle)), .19));
+    };
+    b.sweep(clothing, curve<10>(keeperPath), lower.normal, .0061, .0013, 8, true);
+}
+
 void harness(Builder &b) {
-    // The light parachute straps are distinct from the darker ZF
-    // shoulder straps. They share the convex run over the stole.
     for (double side : {-1., 1.}) {
-        for (bool outer : {true, false}) {
-            b.detail = outer ? web : safety;
-            size_t first = b.vertices.size();
-            b.patch(
-                clothing, 8, 25,
-                [&](double u, double v) {
-                    auto frame = webbing(side, outer, std::lerp(-.074, .694, v));
-                    return frame.section(u, outer ? .022 : .025, .004);
-                },
-                false, true);
-            for (size_t i = first; i < b.vertices.size(); ++i) {
-                auto &v = b.vertices[i];
-                auto a = 2 * pi * v.param.x;
-                double x = std::sin(a), z = std::cos(a);
-                v.param.x = float(x * (outer ? .022 : .025) /
-                                  std::sqrt(std::sqrt(x * x * x * x + z * z * z * z)));
-                v.param.y *= .768f;
-            }
-        }
+        shoulderBelt(b, side, true);
+        shoulderBelt(b, side, false);
+        adjuster(b, side);
         b.detail = liner;
-        auto path = [&](double t) { return webbing(side, false, t).centre; };
-        // Twin-bar adjuster and doubled-over tail of the strap.
-        V3 p = path(.239);
-        V3 along = unit(path(.251) - path(.227)), across = unit(cross(north, along));
-        Axes fit{across, cross(along, across), along};
-        for (double sign : {-1., 1.}) {
-            b.box(steel, p + fit.world({sign * .028, 0., 0.}), {.003, .006, .020}, fit);
-            b.box(steel, p + fit.world({0., 0., sign * .018}), {.026, .006, .0028}, fit);
-        }
-        b.box(steel, p + fit.forward * .004, {.026, .004, .002}, fit);
-        b.box(clothing, p + fit.world({0, .006, -.047}), {.021, .003, .026}, fit);
         std::array lap{V3{.193 * side, -.225, .818}, V3{.189 * side, -.175, .853},
                        V3{.160 * side, -.078, .899}, V3{.109 * side, -.039, .935},
                        V3{.056 * side, -.014, .947}, V3{.019 * side, -.012, .956}};
@@ -572,6 +789,80 @@ constexpr Limb column{
 constexpr Limb throttle{
     {-.183, -.241, 1.311}, {-.23934, -.29340, .99009}, {-.287, -.010, 1.009}, 8};
 
+// The three applied pockets are cut out of cloth before attachment.
+// Bind the seam to the actual triangulated garment in material space,
+// including the original bone weights through the elbow and knee.
+void patchPocket(Builder &b, unsigned fabric, int nu, int nv, bool arm, bool port) {
+    const bool narrow = arm || !port;
+    const int across = narrow ? 6 : 14, down = 17;
+    const double w = arm ? .371 : .486;
+    const double hx = narrow ? .018 : .059, hy = narrow ? .064 : .066;
+    const double ox = arm ? .285 : port ? .232 : .298, oy = arm ? -.196 : -.135;
+    const double ca = !arm && !port ? .93397 : 1., sa = !arm && !port ? .35735 : 0.;
+    const float kind = narrow ? pencils : gloveBag;
+    auto knot = [&](int i, int j) -> const Vertex & {
+        return b.vertices[fabric + j * (nu + 1) + i];
+    };
+    auto attach = [&](double x, double y, double h) {
+        double u = (ox + ca * x - sa * y) * (nu / w), v = oy + sa * x + ca * y;
+        int i = std::clamp(int(u), 0, nu - 1), lo = 0, hi = nv;
+        while (hi - lo > 1) {
+            int m = (lo + hi) / 2;
+            if (knot(0, m).param.y < v) {
+                lo = m;
+            } else {
+                hi = m;
+            }
+        }
+        double s = u - i,
+               t = (v - knot(i, lo).param.y) / (knot(i, hi).param.y - knot(i, lo).param.y);
+        auto &a = knot(i, lo), &c = knot(i + 1, hi), &m = s > t ? knot(i + 1, lo) : knot(i, hi);
+        double l = 1 - std::max(s, t), r = std::min(s, t), f = std::abs(s - t);
+        V3 p = a.point.xyz() * l + c.point.xyz() * r + m.point.xyz() * f;
+        V3 n = unit(a.normal.xyz() * l + c.normal.xyz() * r + m.normal.xyz() * f);
+        double part = a.param.z * l + c.param.z * r + m.param.z * f;
+        return Vertex{
+            pack(p + n * h, clothing), pack(n, 1), {float(x), float(y), float(part), kind}};
+    };
+    unsigned start = b.vertices.size();
+    for (int j = 0; j <= down; ++j) {
+        for (int i = 0; i <= across; ++i) {
+            double u = 2. * i / across - 1., v = double(j) / down;
+            double top = 2 * hy * v;
+            double x = hx * u;
+            double y = top - hy + .0018 * bell(top / .018) * (1 - u * u);
+            double crown = (1 - u * u) * blend(1., .73, v);
+            double opening = (narrow ? .0036 : .0064) * bell(top / .023);
+            double slack = (narrow ? .0014 : .0028) * (1 + .53 * std::sin(7 * u + v * 4));
+            double tug = .0012 * std::sin(10. * v + 3.1 * u) * bell((u - .39) / .33);
+            double h = .00165 + crown * (opening + slack + tug);
+            b.vertices.push_back(attach(x, y, h));
+        }
+    }
+    sew(b, start, across, down);
+    // Fold the cloth into the turned seam and down the inside of the
+    // opening. Split the face normals to retain the rolled edge.
+    auto finish = [&](int i, int j, int di, int dj, int count) {
+        unsigned edge = b.vertices.size();
+        for (int k = 0; k < 2; ++k) {
+            for (int t = 0; t <= count; ++t) {
+                Vertex v = b.vertices[start + (j + dj * t) * (across + 1) + i + di * t];
+                if (k) {
+                    v = attach(v.param.x, v.param.y, -.00015);
+                }
+                v.param.w = turned;
+                v.normal.w = k ? .18f : .79f;
+                b.vertices.push_back(v);
+            }
+        }
+        sew(b, edge, count, 1);
+    };
+    finish(0, 0, 0, 1, down);
+    finish(0, down, 1, 0, across);
+    finish(across, down, 0, -1, down);
+    finish(across, 0, -1, 0, across);
+}
+
 // A single swept surface crosses the elbow. Rounding the bone corner
 // keeps the inner sleeve from turning inside out on a tight grasp.
 void sleeve(Builder &b, const Limb &arm) {
@@ -615,6 +906,9 @@ void sleeve(Builder &b, const Limb &arm) {
         v.param.y = float(d);
         double weight = blend(-.119, .119, d) + blend(c - .083, c - .015, d);
         v.param.z = float(arm.index + .25 * weight);
+    }
+    if (arm.index == 8) {
+        patchPocket(b, first, 16, 36, true, true);
     }
 }
 
@@ -743,8 +1037,18 @@ Limb leg(double side) {
             9};
 }
 
-// Trousers are compressed at the seat, fuller across the front of the
-// kneecap and gathered under the tall boot shaft.
+// The curvature of the bent centreline packs the inner lengths together,
+// while the outside over the knee stays taut. Each compressed ridge
+// returns the displaced cloth into adjacent troughs, with zero signed
+// cross-section integral. The strongest fan meets the two side seams.
+double pleat(double x, double width) {
+    double t = x / width;
+    if (std::abs(t) > 3) {
+        return 0;
+    }
+    return bell(t) * (1. - 2. * t * t);
+}
+
 void trousers(Builder &b, const Limb &legPose) {
     V3 upper = unit(legPose.joint - legPose.root), lower = unit(legPose.end - legPose.joint);
     V3 axis = unit(cross(upper, lower));
@@ -762,44 +1066,52 @@ void trousers(Builder &b, const Limb &legPose) {
                              {.298, {.041, .042}}}});
     b.detail = slacks;
     uint32_t first = b.vertices.size();
-    b.patch(
-        clothing, 16, 40,
-        [&](double u, double v) {
-            double x = profile.position(v), angle = u * 2 * pi;
-            double h = .136, t = std::clamp(.5 + .5 * x / h, 0., 1.);
-            double y = h * t * t + std::max(0., x - h);
-            V3 centre = legPose.joint + upper * (x - y) + lower * y;
-            V3 tangent = unit(upper * (1 - t) + lower * t);
-            double inner = std::cos(angle), outer = std::sin(angle);
-            // The mass on the outside of the thigh extends towards the
-            // knee. On the inside it tapers away from the stick hinge.
-            centre.x += std::copysign(.017 * bell((x + .170) / .146) + .004 * bell(x / .096),
-                                      legPose.root.x);
-            V3 d = profile(x);
-            double folds =
-                .0049 * std::sin(59 * x + 2.7 * outer) + .0013 * std::sin(87 * x + 3.2 * inner);
-            double wrinkle =
-                folds * (.22 + .78 * bell((x + .087) / .081) + bell((x - .205) / .118));
+    constexpr int nu = 24, nv = 60;
+    const double side = std::copysign(1., legPose.root.x);
+    constexpr double h = .136;
+    const double curvature = std::acos(dot(upper, lower)) / (2 * h);
+    for (int j = 0; j <= nv; ++j) {
+        double x = profile.position(double(j) / nv);
+        double t = std::clamp(.5 + .5 * x / h, 0., 1.);
+        double y = h * t * t + std::max(0., x - h);
+        V3 centre = legPose.joint + upper * (x - y) + lower * y;
+        V3 tangent = unit(upper * (1 - t) + lower * t);
+        centre.x += side * (.017 * bell((x + .170) / .146) + .004 * bell(x / .096));
+        V3 d = profile(x);
+        float part = float(9. + .25 * blend(-.119, .119, x));
+        for (int i = 0; i <= nu; ++i) {
+            double u = double(i) / nu;
+            double inner = std::cos(u * 2 * pi), outer = std::sin(u * 2 * pi);
+            double o = outer * side;
+            double compression = curvature * d.y * (.55 + .45 * inner);
+            double slack = .068 / pi * std::sqrt(.32 * compression);
+            double stack = pleat(x + .106 + .057 * o + .024 * inner, .025) -
+                           .78 * pleat(x + .043 - .022 * o + .013 * inner, .020) +
+                           .87 * pleat(x - .020 + .031 * o, .023) -
+                           .72 * pleat(x - .084 - .033 * o - .009 * inner, .027);
+            double bend = slack * stack;
+            double gather = .0051 * pleat(x - .158 + .040 * o - .034 * inner, .028) -
+                            .0061 * pleat(x - .199 - .028 * o - .028 * inner, .023) +
+                            .0048 * pleat(x - .248 + .029 * o, .023);
+            double tension = .0052 * pleat(x + .239 - .074 * o, .027) -
+                             .0059 * pleat(x + .318 + .061 * o + .020 * inner, .023) +
+                             .0041 * pleat(x + .174 + .091 * o, .031);
+            double wrinkle = bend + gather + tension * blend(.28, -.48, inner);
             double knee = .017 * bell(x / .075) * (.28 - inner);
             V3 cloth = centre + axis * (outer * (d.x + wrinkle)) +
                        cross(axis, tangent) * (inner * (d.y + wrinkle + knee));
-            // The pan bolster presses into the outside of each thigh.
-            // Compression eases continuously as the legs clear the lip.
             double out = std::abs(cloth.x);
             if (out > .190 && cloth.y < .135) {
                 double seated = .190 + .012 * std::tanh((out - .190) / .012);
                 cloth.x =
                     std::copysign(std::lerp(seated, out, blend(.080, .135, cloth.y)), cloth.x);
             }
-            return cloth;
-        },
-        false, true);
-    for (auto i = first; i < b.vertices.size(); ++i) {
-        auto &v = b.vertices[i];
-        double d = profile.position(v.param.y);
-        v.param.y = float(d);
-        v.param.z = float(9. + .25 * blend(-.119, .119, d));
+            b.vertices.push_back(
+                {pack(cloth, clothing), pack(zenith, 1), {float(u), float(x), part, slacks}});
+        }
     }
+    sew(b, first, nu, nv, true);
+    patchPocket(b, first, nu, nv, false, side < 0);
 }
 
 // AP 4380, §5 item 38. The sole shares its frame with the pedal face.

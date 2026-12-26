@@ -11,6 +11,12 @@ shader = (src / source).read_text().replace(
 for header in ('cockpit_dials.glsl', 'cockpit_finish.glsl', 'cockpit_lights.glsl'):
     shader = shader.replace(f'#include "{header}"', (src/header).read_text())
 
+# Standalone seat diagnostics have no upholstery texture. The comparative
+# pipelines do, so all of them must include the same hide response.
+if source == 'cockpit.frag':
+    seat=(src/'seat_fabric.glsl').read_text().replace('#ifdef PANEL_STAGE','#if 1')
+    shader=shader.replace('#include "seat_fabric.glsl"',seat)
+
 
 def replace(a, b):
     global shader

@@ -326,7 +326,8 @@ def anchor_posts(loop, edge, a, b):
     path = np.concatenate(([b], np.roll(loop, -edge-1, axis=0), [a]))
     poles = []
     for first, last in zip(path, path[1:]):
-        n = max(1, round(float(np.linalg.norm(last-first))/4.1))
+        distance = float(np.linalg.norm(last-first))
+        n = max(1, round(distance/4.1), math.ceil(distance/6.))
         poles.extend(first+(last-first)*i/n for i in range(n))
     poles.append(path[-1])
     return pin(poles)

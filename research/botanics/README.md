@@ -135,6 +135,49 @@ The training sweep used 522 combinations at yaw 11°. Each validation sweep used
 
 Local structure is harder. Per-patch errors in the 224-pixel sweep were 16.18% for beam and 12.81% for sky. The fitted shell estimates luminance conditional on seeing tree material. Gaps still matter for integrated energy. At 80° view zenith the three actual silhouettes occupy about .48, .55 and .60 of the ideal ellipse area including outliers. The smooth lighting model alone cannot supply this structure.
 
+### Filtered crowns and external shadow access
+
+`botanicsAtlas(q,V,L,species,gradient,access)` uses whole-tree q.z = 2z/H − 1
+(plane estimate plus .35 times normalized template view.z), inverse-yaw
+unit V and L, horizontal normal times slope decoded as 2RG − 1 and baked sky B.
+The caller handles alpha and bark. The fit includes mean foliage tint.
+A 20 × 40 direction quadrature provides the target for seven sky terms.
+Fitting used 696 poses and species combinations at 16 m. Over 684 separate
+poses, whole-crown luminance RMS against twice-resolution mesh captures
+was 4.18/3.99% beam and 2.62/3.32% sky for 8×8/32×32 occupied foliage
+averages. At H = 7.33 m and R = 2.03 m the errors were 5.83/5.28% and
+2.92/3.44%. These figures exclude parallax, view selection and bark.
+
+`botanicsCoverage` estimates projected area divided by ellipse area from
+species and branchRay(V,kind,r,h).z with 1.4–1.9% held-out RMS.
+`botanicsOpacity` integrates quadratic density along the scaled unit
+sphere chord from entry q with normalized template view. Absolute RMS in
+mean area fraction was .0105–.0128. A separate [alpha coverage study](https://cwyman.org/papers/tvcg17_hashedAlphaExtended.pdf)
+used 32 views of 12 variants at 64×80 through 4×5. Scaling each tile for
+a .5 threshold with 2,048 bilinear samples gave .67–1.31% RMS area error
+on 6,144 shifted samples across mip levels versus 27.66% unadjusted at
+4×5. Median multipliers were .905, .915, .995, 1.102, 1.337.
+This was a static filter experiment.
+
+The 16,384-case Vulkan check passed synchronization validation. Atlas
+beam and sky relative RMS were .11% and 3.30%, maximum absolute errors
+.000179 and .002915. Coverage absolute error stayed below .000001.
+In 160 paired RTX 4060 dispatches at 1024², p50/p95/p99 in µs were
+32.38/32.70/33.98 for shell, 31.84/32.16/33.70 for atlas math and
+41.66/42.08/43.90 for shell with opacity, excluding texture and raster costs.
+
+In 37 occupied Olden hectares spanning five cover bands, rays from
+5–32 core stems per plot tested other stems' nearest of 32 mesh silhouettes
+at six azimuths and four vertical cosines μ. For hectare mean survey.b
+cover c and fractional trunk height t, external beam access was fitted as
+`exp(−c(1.52367 − 1.75696t + .41143t²)/μ)`. Held-out absolute RMS was
+.1031 versus .4996 assuming open sky. Equal-weight ring means at
+t = .25/.50/.75/.95 were .227/.350/.546/.724 for c ≥ .8 and
+.734/.781/.854/.896 for c < .2. This diagnostic assumes flat finite
+plots, centre-depth ordering and trunk probes without view conditioning.
+Do not apply it over resolved neighbour shadows. Local diagnostics are
+under `.cache/botanics/{atlas,shell,verify,field}`.
+
 ### Light reaching the forest floor
 
 The [2020 review of radiation transfer through heterogeneous canopies](https://gmd.copernicus.org/articles/13/4789/2020/) describes the role of projected area and gap statistics. [Hovi et al. 2024](https://besjournals.onlinelibrary.wiley.com/doi/full/10.1111/2041-210X.14402) compare DART-FT with photon recollision modelling. They find that uncertainty in gaps dominates visible transmission error. [The Finnish fPAR study](https://www.mdpi.com/2072-4292/7/2/1359) uses shoot clumping factors .64 for spruce and .59 for pine. Use these as approximate shoot escape probabilities Ω, with 1 for broadleaf. Multiply both clump terms by `Ω/[1-(1-Ω)(R+T)]` to obtain shoot-scale `r,t`. The returned lower-hemisphere fraction at one interaction is `(r+t)/2 - μ(r-t)/3`, from integrating the phase function. Approximating downward scattering by continued forward propagation gives a positive Poisson transmission

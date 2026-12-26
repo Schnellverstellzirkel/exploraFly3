@@ -9,13 +9,36 @@
 #include "cloudlight.glsl"
 layout(binding=3) uniform sampler3D scatter;
 layout(binding=4) uniform sampler3D through;
+#include "shoreflora_air.glsl"
 layout(push_constant) uniform Shore {PageEye eye; vec4 limits;};
 layout(location=0) in vec3 point;
 layout(location=1) in vec4 local;
 layout(location=2) in vec3 radial;
 layout(location=3) flat in vec4 light;
 layout(location=4) flat in vec4 phase;
+layout(location=5) flat in vec4 ground;
+layout(location=6) flat in vec3 substrate;
 layout(location=0) out vec4 result;
+
+// Ground radiosity reaching this facet. A light-facing point cannot see
+// its shadow on the support plane of a convex hull. On the other faces,
+// intersect the visible ground hemisphere with a bounded shadow wedge.
+// See research/shoreflora/bounce.cpp for the closed polygonal reference.
+vec3 incident(vec3 face) {
+    float z=max(.0001,local.w*ground.w);
+    float mu=clamp(dot(face,ground.xyz),-1.,1.);
+    float g=.5-.5*mu;
+    float lightCos=max(0.,dot(ground.xyz,sun.xyz));
+    float reach=max(0.,-dot(face,sun.xyz))*(.85+.45*mu+1.23*z);
+    float a=z*(lightCos+.86)+mu*reach;
+    float cosine=a*inversesqrt(max(1.e-10,a*a+reach*reach*(1.-mu*mu)));
+    float lit=clamp(.5*(cosine-mu),0.,g);
+    float open=g*clamp(.43+.31*mu+.62*z/(z+.16),0.,1.);
+    vec3 sky=cloudAmbient(point.xy,grid.eye.z+point.z)*
+             (vec3(.155,.14,.12)+vec3(.66,.83,1.08)*light.x);
+    vec3 reflected=sky*open+direct.rgb*(light.y*lightCos*lit*.318309886);
+    return sky*(1.-g)+substrate*reflected;
+}
 
 void main() {
     float d=length(point);
@@ -32,18 +55,14 @@ void main() {
         grad+=grain.slope*(fine*.57);
         mineral.ratio*=mix(1.,.43+.57*grain.ratio,fine);
     }
+    vec3 diffuse=incident(n);
     n=normalize(n+grad-n*dot(n,grad));
     vec3 gneiss=mix(vec3(.099,.102,.101),vec3(.211,.194,.159),phase.z);
     vec3 stoneColor=gneiss*clamp(mineral.ratio,.27,2.1)*light.z*(1.-.43*light.w);
-    float supportHeight=local.w;
-    float cavity=.43+.57*smoothstep(-.03,.22,supportHeight);
-    float skyView=clamp(.5+.5*n.z,0.,1.)*light.x;
-    vec3 diffuse=cloudAmbient(point.xy,grid.eye.z+point.z)*
-                 (vec3(.155,.14,.12)+vec3(.66,.83,1.08)*skyView);
     vec3 beam=direct.rgb*(light.y*max(0.,dot(n,sun.xyz))*.318309886);
     vec3 sparkle=normalize(n+.69*mineral.slope);
     float specular=geologyShine(n,-point/max(.01,d),sun.xyz,sparkle,footprint,light.w,0.,0.);
-    vec3 reflected=stoneColor*(diffuse*cavity+beam)+direct.rgb*(specular*light.y);
+    vec3 reflected=stoneColor*(diffuse+beam)+direct.rgb*(specular*light.y);
     vec2 uv=gl_FragCoord.xy*limits.zw;
-    result=vec4(travel(scatter,through,uv,d,reflected),1./gl_FragCoord.w);
+    result=shoreAtmosphere(point,uv,reflected);
 }

@@ -20,6 +20,8 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
     tiles.build(field);
     heights.upload(gpu, {uint32_t(field.width), uint32_t(field.height)}, VK_FORMAT_R16_UNORM,
                    field.values.data(), field.values.size() * sizeof(uint16_t));
+    auto data = field.grades.payload();
+    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.data(), data.size_bytes());
     instances.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     uint16_t order[indexCount];
     auto ptr = order;
@@ -38,7 +40,7 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
     hasWater = lakeMask != nullptr;
     pipeline.graphics(gpu, "terrain.vert", nullptr, {},
                       {texture(heights, gpu.linear), storage(instances, stride),
-                       texture(hasWater ? *lakeMask : heights, gpu.linear)},
+                       texture(hasWater ? *lakeMask : heights, gpu.linear), storage(grades)},
                       sizeof(Params));
 }
 

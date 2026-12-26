@@ -5,7 +5,7 @@ $(BUILD)/erosion-sample.so: research/erosion/sample.cpp engine/erosion.hpp
 
 EROSION_LAB_SHADERS := $(addprefix $(BUILD)/shaders/erosion-,BASE.comp.spv VERTEX.comp.spv WATER.comp.spv CHECK.comp.spv WETCHECK.comp.spv FULL.comp.spv CONTACT.comp.spv NORMAL.comp.spv)
 EROSION_LAB_SHADERS += $(BUILD)/shaders/erosion_morphcheck.comp.spv
-$(BUILD)/shaders/erosion-%.comp.spv: shaders/erosioncheck.comp shaders/erosion.glsl shaders/grid.glsl
+$(BUILD)/shaders/erosion-%.comp.spv: shaders/erosioncheck.comp shaders/grade.glsl shaders/erosion.glsl shaders/grid.glsl
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DEROSION_$*=1 $< -o $@
 
@@ -32,7 +32,8 @@ $(BUILD)/erosion-view: $(BUILD)/research/erosion/view.o $(RENDER) | $(SHADERS)
 # Optical laboratory. Renderer and shading variants are generated in a private
 # tree. An in-place shader import cannot accidentally replace the real land pass.
 EROSION_LAB := $(BUILD)/normal
-$(EROSION_LAB)/renderer.cpp $(EROSION_LAB)/renderer.hpp $(EROSION_LAB)/views.hpp $(EROSION_LAB)/land.comp $(EROSION_LAB)/landscape.glsl &: research/erosion/lab.py engine/renderer.cpp engine/renderer.hpp engine/views.hpp shaders/land.comp shaders/landscape.glsl
+EROSION_SOURCES := $(addprefix $(EROSION_LAB)/,renderer.cpp renderer.hpp views.hpp land.comp landscape.glsl sweep.comp sweep.glsl)
+$(EROSION_SOURCES) &: research/erosion/lab.py engine/renderer.cpp engine/renderer.hpp engine/views.hpp shaders/land.comp shaders/landscape.glsl
 	python3 research/erosion/lab.py $(EROSION_LAB)
 $(EROSION_LAB)/renderer.o: $(EROSION_LAB)/renderer.cpp $(EROSION_LAB)/renderer.hpp
 	$(CXX) -I$(EROSION_LAB) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -41,10 +42,11 @@ $(EROSION_LAB)/%.o: tests/%.cpp $(EROSION_LAB)/renderer.hpp
 $(BUILD)/shaders/erosion-%.land.comp.spv: $(EROSION_LAB)/land.comp $(EROSION_LAB)/landscape.glsl shaders/erosion.glsl shaders/erosion_cache.glsl
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DEROSION_$*=1 --depfile $@.d $< -o $@
-EROSION_MODES := $(BUILD)/shaders/erosion-CACHE.land.comp.spv $(BUILD)/shaders/erosion-DIRECT.land.comp.spv
-EROSION_RENDER := $(filter-out $(BUILD)/engine/renderer.o,$(RENDER)) $(EROSION_LAB)/renderer.o $(BUILD)/engine/erosion_cache.o
-$(BUILD)/erosion-look: $(EROSION_LAB)/look.o $(EROSION_RENDER) | $(SHADERS) $(BUILD)/shaders/erosion_cache.comp.spv $(EROSION_MODES)
-	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+$(BUILD)/shaders/erosion-SWEEP.land.comp.spv: $(EROSION_LAB)/sweep.comp $(EROSION_LAB)/sweep.glsl research/erosion/erosion_filter.glsl
+	@mkdir -p $(@D)
+	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -Iresearch/erosion -DEROSION_CACHE=1 --depfile $@.d $< -o $@
+EROSION_MODES := $(addprefix $(BUILD)/shaders/erosion-,CACHE.land.comp.spv DIRECT.land.comp.spv BASE.land.comp.spv SWEEP.land.comp.spv)
+EROSION_RENDER := $(filter-out $(BUILD)/engine/renderer.o $(BUILD)/engine/erosion_cache.o,$(RENDER)) $(EROSION_LAB)/renderer.o $(BUILD)/engine/erosion_cache.o
 $(EROSION_LAB)/erosion_normal.o: $(EROSION_LAB)/views.hpp
 $(BUILD)/erosion-normal: $(EROSION_LAB)/erosion_normal.o $(EROSION_RENDER) | $(SHADERS) $(BUILD)/shaders/erosion_cache.comp.spv $(EROSION_MODES)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
@@ -52,4 +54,6 @@ $(BUILD)/erosion-normal: $(EROSION_LAB)/erosion_normal.o $(EROSION_RENDER) | $(S
 $(BUILD)/erosion-facet: $(BUILD)/tests/erosion_facet.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o | $(BUILD)/shaders/erosion_facetcheck.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(BUILD)/erosion-cache: $(BUILD)/tests/erosion_cache.o $(BUILD)/engine/erosion_cache.o $(GROUND) $(BUILD)/engine/lakes.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o | $(BUILD)/shaders/erosion_cache.comp.spv $(BUILD)/shaders/erosion_cachecheck.comp.spv $(BUILD)/shaders/relief.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+$(BUILD)/erosion-cost: $(BUILD)/research/erosion/cache_cost.o $(BUILD)/engine/erosion_cache.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o $(BUILD)/engine/frames.o $(GROUND) $(BUILD)/engine/lakes.o | $(BUILD)/shaders/erosion_cache.comp.spv $(BUILD)/shaders/relief.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@

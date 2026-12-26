@@ -15,7 +15,7 @@ int main() try {
     Filters filters;
     filters.create(gpu, waves.surface);
     Buffer copy;
-    copy.create(gpu, 8 * bands * plane, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    copy.create(gpu, 8 * Filters::layers * plane, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     auto cmd = gpu.begin();
     waves.transform(cmd, 9.3);
     filters.update(cmd);

@@ -44,6 +44,8 @@ bool test(const contact::Hull &h) {
         double angle = trial < 512 ? sample() * 4.4 / 240 : sample() * pi;
         V3 axis = unit({signedSample(), signedSample(), signedSample()});
         b.pose = a.pose * spin(axis * angle);
+        a.boost = trial % 4 == 0 ? 0. : trial % 4 == 1 ? 1. : sample();
+        b.boost = trial < 512 ? a.boost : sample();
         a.actuators = controls();
         b.actuators = controls();
         if (trial < 512) {
@@ -75,10 +77,18 @@ bool test(const contact::Hull &h) {
                 double theta = std::lerp(m.hinge.angle(a.actuators), m.hinge.angle(b.actuators), t);
                 for (int j = 0; j < piece.count; ++j) {
                     V3 p = h.vertices[piece.vertexStart + j].position();
-                    V3 point = position + pose * independent(p, m.hinge, theta);
-                    V3 chord = segment.a(p) * (1. - f) + segment.b(p) * f;
+                    V3 w = wyvern::sweptPoint(independent(p, m.hinge, theta),
+                                              std::lerp(a.boost, b.boost, t), piece.joint);
+                    V3 point = position + pose * w;
+                    V3 chord =
+                        segment.a(m.local(p, start)) * (1. - f) + segment.b(m.local(p, end)) * f;
                     double error = length(point - chord);
-                    worst = std::max(worst, length(point - matrix(p)));
+                    worst = std::max(worst, length(point - matrix(m.local(p, t))));
+                    double projected =
+                        m.projectedCurvature(zenith) * (end - start) * (end - start) * .125 +
+                        contact::cushion;
+                    failures += std::abs(point.z - chord.z) > projected ||
+                                length(w) > piece.radius + 1.e-10;
                     ratio = std::max(ratio, error / distance);
                     failures += !covers(box, point) || !covers(bounds, point) || error > distance;
                     ++count;
@@ -118,7 +128,8 @@ void actuation(const contact::Hull &h) {
         }
     }
     std::printf("240 Hz 4.4 rad/s with full reversals · fixed %.4f mm · "
-                "moving %.4f mm · joint %d\n", fixed * 1000, moving * 1000, joint);
+                "moving %.4f mm · joint %d\n",
+                fixed * 1000, moving * 1000, joint);
 }
 
 template <class Query> void time(const char *label, Query query) {
@@ -161,7 +172,7 @@ int main(int argc, char **) {
             auto b = body.sweep(h, s);
             return b.low.z + b.low.x + b.high.y;
         });
-        time("27 pieces", [&](auto &body, auto &s) {
+        time("29 pieces", [&](auto &body, auto &s) {
             double total = 0.;
             for (int i = 0; i < h.pieceCount; ++i) {
                 contact::Motion m(body, h.pieces[i]);

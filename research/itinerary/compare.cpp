@@ -25,7 +25,7 @@ void compare(Journey &game, unsigned index) {
     double t = game.tick * Timeline::step;
     Flight trial(game.field, r, t);
     RigStabilizer rig(trial.a.rates);
-    double pos = 0., lens = 0.;
+    double pos = 0., lens = 0., eye = 0.;
     for (int i = 0; i <= 75 * Timeline::hz; ++i) {
         if (i) {
             game.step({.agile = true});
@@ -39,21 +39,32 @@ void compare(Journey &game, unsigned index) {
         if (i % (15 * Timeline::hz)) {
             continue;
         }
-        for (auto id : {Mount::cockpit, Mount::fin, Mount::port, Mount::starboard}) {
-            game.select(unsigned(id));
-            game.sample(0.);
-            auto view = observe(airView(trial.a, id == Mount::cockpit), id, rig, game.aspect);
-            auto &actual = game.scene.camera;
-            auto err = std::max({length(actual.axes.forward - view.axes.forward),
-                                 length(actual.axes.up - view.axes.up),
-                                 std::abs(actual.verticalFov - view.verticalFov)});
-            require(err < 1.e-10 && length(actual.eye - view.eye) < .000001,
-                    "Mounted cameras diverged");
-            lens = std::max(lens, err);
+        for (double fraction : {0., .5}) {
+            auto display = trial.a;
+            auto stable = rig;
+            if (fraction) {
+                double lead = Timeline::step * fraction;
+                integrate(display, game.command, display.wind, lead);
+                stable.advance(display.rates, lead);
+            }
+            for (auto id : {Mount::cockpit, Mount::fin, Mount::port, Mount::starboard}) {
+                game.select(unsigned(id));
+                game.sample(fraction);
+                auto view =
+                    observe(airView(display, id == Mount::cockpit), id, stable, game.aspect);
+                auto &actual = game.scene.camera;
+                auto err = std::max({length(actual.axes.forward - view.axes.forward),
+                                     length(actual.axes.up - view.axes.up),
+                                     std::abs(actual.verticalFov - view.verticalFov)});
+                auto offset = length(actual.eye - view.eye);
+                require(err < 1.e-10 && offset < .000001, "Mounted cameras diverged");
+                lens = std::max(lens, err);
+                eye = std::max(eye, offset);
+            }
         }
     }
-    std::printf("%-20.*s t %6.1f s · position %.3g m · frame %.3g\n", int(r.name.size()),
-                r.name.data(), t, pos, lens);
+    std::printf("%-20.*s t %6.1f s · position %.3g m · eye %.3g m · frame %.3g\n",
+                int(r.name.size()), r.name.data(), t, pos, eye, lens);
     game.step({.pitch = .2, .roll = -.3, .surge = true, .agile = true});
     require(game.command.pitch == .2 && game.command.roll == -.3 && game.aircraft.boost > 0.,
             "Lost pilot input");

@@ -28,3 +28,11 @@ $(BUILD)/plots-ground: $(BUILD)/research/plots/facility-ground.o $(GROUND) $(BUI
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 $(BUILD)/plots-fields: $(BUILD)/tests/plots_fields.o $(BUILD)/engine/plots_place.o $(GROUND) $(BUILD)/engine/lakes.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+PLOTS_STAGES := $(addprefix $(BUILD)/shaders/plots_,solid.vert.spv solid.frag.spv strand.vert.spv strand.frag.spv contact.vert.spv contact.frag.spv)
+$(BUILD)/research/plots/outings-renderer.cpp: engine/renderer.cpp research/plots/outings.py
+	@mkdir -p $(@D)
+	@python3 research/plots/outings.py >$@.tmp && mv $@.tmp $@
+$(BUILD)/research/plots/outings-renderer.o: $(BUILD)/research/plots/outings-renderer.cpp
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/plots-visit: $(BUILD)/research/plots/outings.o $(BUILD)/research/plots/outings-renderer.o $(BUILD)/engine/plots_place.o $(BUILD)/engine/plots_farms.o $(filter-out $(BUILD)/engine/renderer.o,$(RENDER)) | $(SHADERS) $(PLOTS_STAGES)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@

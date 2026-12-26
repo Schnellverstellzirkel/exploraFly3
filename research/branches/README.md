@@ -2,6 +2,8 @@
 
 This module builds Norway spruce (*Picea abies*), Scots pine (*Pinus sylvestris*) and a summer silver birch (*Betula pendula*) proxy. The crown survey, species placement, sun and sky irradiance, wind and far-field renderer are separate. All branch geometry and all texture samples are generated from formulas. No photograph, scan, downloaded tree, pretrained model, or external game texture is part of these meshes.
 
+The [directional crown atlas](atlas/README.md) projects these same meshes for more distant trees.
+
 ## Reproduction
 
 Run in the project directory. The reserved wrapper is for the shared development machine. It can be omitted on another host. The gallery and benchmark use the engine's offscreen Vulkan device, pass setup and texture upload path.

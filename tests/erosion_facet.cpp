@@ -6,6 +6,7 @@
 namespace {
 using namespace fly;
 constexpr uint32_t count = 131072;
+
 struct Case {
     F4 probe, block;
 };
@@ -54,65 +55,76 @@ Case generate(GridFrame frame, unsigned i, uint32_t &seed) {
         }
         s *= .5;
     }
-    return {{x,y,density,d2},
-            {float(block(x,frame.eye.x,frame.anchor.x,2*s)),
-             float(block(y,frame.eye.y,frame.anchor.y,2*s)),float(s),fine}};
+    return {{x, y, density, d2},
+            {float(block(x, frame.eye.x, frame.anchor.x, 2 * s)),
+             float(block(y, frame.eye.y, frame.anchor.y, 2 * s)), float(s), fine}};
 }
 
 void test(const Gpu &gpu, GridFrame frame) {
-    uint32_t seed=2351657;
+    uint32_t seed = 2351657;
     std::vector<Case> probes(count);
-    for (unsigned i=0;i<count;i++) {
-        probes[i]=generate(frame,i,seed);
+    for (unsigned i = 0; i < count; i++) {
+        probes[i] = generate(frame, i, seed);
     }
-    Buffer points,result;
-    points.upload(gpu,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,probes.data(),sizeof(Case)*count);
-    result.create(gpu,sizeof(F4)*count,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
+    Buffer points, result;
+    points.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, probes.data(), sizeof(Case) * count);
+    result.create(gpu, sizeof(F4) * count, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Pass pass;
-    pass.compute(gpu,"erosion_facetcheck.comp",{storage(points),storage(result)},sizeof(frame));
-    auto cmd=gpu.begin();
-    pass.bind(cmd,0,&frame);
-    vkCmdDispatch(cmd,count/64,1,1);
+    pass.compute(gpu, "erosion_facetcheck.comp", {storage(points), storage(result)}, sizeof(frame));
+    auto cmd = gpu.begin();
+    pass.bind(cmd, 0, &frame);
+    vkCmdDispatch(cmd, count / 64, 1, 1);
     VkMemoryBarrier2 bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    bar.srcStageMask=VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    bar.srcAccessMask=VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    bar.dstStageMask=VK_PIPELINE_STAGE_2_HOST_BIT;
-    bar.dstAccessMask=VK_ACCESS_2_HOST_READ_BIT;
+    bar.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    bar.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    bar.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    bar.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dep.memoryBarrierCount=1;
-    dep.pMemoryBarriers=&bar;
-    vkCmdPipelineBarrier2(cmd,&dep);
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &bar;
+    vkCmdPipelineBarrier2(cmd, &dep);
     gpu.finish(cmd);
-    auto out=static_cast<const F4 *>(result.ptr);
-    int level=0, collapsed=0, outside=0, missed=0, internal=0, shown=0;
-    float gap=0, err=0;
-    for (unsigned i=0;i<count;i++) {
-        auto [p,b]=probes[i];
-        auto r=out[i];
-        bool edge=r.x>.0002f, bad=r.y<=0, wrong=r.z>.0002f, coarse=r.w!=b.z;
-        if ((bad||edge||wrong||coarse) && shown<6) {
-            printf("%u x %.9g y %.9g density %.9g clearance² %.9g, blk %.7g %.7g step %.7g min %.6g, edge %.9g area %.9g gap %.9g active %.6g\n",i,p.x,p.y,p.z,p.w,b.x,b.y,b.z,b.w,r.x,r.y,r.z,r.w);
+    auto out = static_cast<const F4 *>(result.ptr);
+    int level = 0, collapsed = 0, outside = 0, missed = 0, internal = 0, shown = 0;
+    float gap = 0, err = 0;
+    for (unsigned i = 0; i < count; i++) {
+        auto [p, b] = probes[i];
+        auto r = out[i];
+        bool edge = !(r.x <= .0002f), bad = !(r.y > 0), wrong = !(r.z <= .0002f),
+             coarse = r.w != b.z;
+        if ((bad || edge || wrong || coarse) && shown < 6) {
+            printf("%u x %.9g y %.9g density %.9g clearance² %.9g, blk %.7g %.7g step %.7g min "
+                   "%.6g, edge %.9g area %.9g gap %.9g active %.6g\n",
+                   i, p.x, p.y, p.z, p.w, b.x, b.y, b.z, b.w, r.x, r.y, r.z, r.w);
             shown++;
         }
-        level+=coarse;
-        collapsed+=bad;
-        outside+=edge;
-        missed+=wrong;
-        internal+=wrong&&r.x<-.0002f;
-        gap=std::max(gap,r.x);
-        err=std::max(err,r.z);
+        level += coarse;
+        collapsed += bad;
+        outside += edge;
+        missed += wrong;
+        internal += wrong && r.x < -.0002f;
+        gap = std::max(gap, r.x);
+        err = std::max(err, r.z);
     }
-    printf("anchor %.0f %.0f · %u probes, level %d collapsed %d outside %d max %.8g, mismatch %d interior %d max %.8g\n",
-           frame.anchor.x,frame.anchor.y,count,level,collapsed,outside,gap,missed,internal,err);
+    printf("anchor %.0f %.0f · %u probes, level %d collapsed %d outside %d max %.8g, mismatch %d "
+           "interior %d max %.8g\n",
+           frame.anchor.x, frame.anchor.y, count, level, collapsed, outside, gap, missed, internal,
+           err);
+    if (level || collapsed || outside || missed) {
+        throw std::runtime_error("Morphed facet lookup mismatch");
+    }
 }
 } // namespace
+
 int main() try {
     fly::Gpu gpu;
     gpu.open();
-    for (auto anchor : {fly::F4{1541,1673}, fly::F4{11431,1483}, fly::F4{1271,14966}, fly::F4{9522,10386}}) {
-        test(gpu,{anchor,{2.875f,-4.75f,1312,10}});
+    for (auto anchor :
+         {fly::F4{1541, 1673}, fly::F4{11431, 1483}, fly::F4{1271, 14966}, fly::F4{9522, 10386}}) {
+        test(gpu, {anchor, {2.875f, -4.75f, 1312, 10}});
     }
-} catch(const std::exception &e) {
-    fprintf(stderr,"%s\n",e.what());
+} catch (const std::exception &e) {
+
+    fprintf(stderr, "%s\n", e.what());
     return 2;
 }

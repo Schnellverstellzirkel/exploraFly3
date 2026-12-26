@@ -13,7 +13,9 @@ layout(location=3) out vec3 domeTerm;
 
 void main() {
     uvec2 entry=groups[gl_InstanceIndex];
-    Stem t=rootAt(entry.x,entry.y);
+    Stem t=rootAt(entry.x&0x7fffffu,entry.y);
+    uint dz=(entry.x>>23)|((entry.y>>22)<<9);
+    t.base.z+=float(bitfieldExtract(int(dz),0,16))*(1./256.);
     BranchVertex v=unpackBranch(vertices[gl_VertexIndex]);
     vec3 offset=v.point*vec3(t.extent,t.extent,t.height);
     float angle=float((t.seed>>16)&2047u)*(6.28318530718/2048.);

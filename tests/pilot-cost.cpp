@@ -17,14 +17,11 @@ struct View {
     bool cockpit, rig{};
 };
 
-constexpr View views[]{{"forward", wyvern::eye, 0, -6.5, 65, true},
-                       {"down", wyvern::eye, 0, -53, 60, true},
-                       {"tub", {}, 3, -49, 48, true, true},
-                       {"jeans", {}, -13, -63, 21, true, true},
-                       {"zoom", {}, -13, -63, 4, true, true},
-                       {"sling", {}, 66, -63.5, 65, true, true},
-                       {"fin", wyvern::finCamera, 0, -12, 60, false},
-                       {"port", wyvern::portCamera, 90, 8, 60, false}};
+constexpr View views[]{
+    {"forward", wyvern::eye, 0, -6.5, 65, true},   {"down", wyvern::eye, 0, -53, 60, true},
+    {"tub", {}, 3, -49, 48, true, true},           {"jeans", {}, -13, -63, 21, true, true},
+    {"zoom", {}, -13, -63, 4, true, true},         {"sling", {}, 66, -63.5, 65, true, true},
+    {"fin", wyvern::finCamera, 0, -12, 60, false}, {"port", wyvern::portCamera, 90, 8, 60, false}};
 
 struct Pair {
     double without, with;
@@ -76,8 +73,8 @@ void compare(const Gpu &gpu, Renderer &renderer, const Terrain &field, const Vie
                     (a.pose * attitude(rad(view.azimuth), rad(view.tilt))).axes(), rad(view.fov),
                     .035};
     if (view.rig) {
-        scene.camera = eyewear::view(scene.aircraft, rad(view.fov), rad(view.azimuth),
-                                     rad(view.tilt + 6.5));
+        scene.camera =
+            eyewear::view(scene.aircraft, rad(view.fov), rad(view.azimuth), rad(view.tilt + 6.5));
     }
     Frames queue;
     queue.create(gpu, true);
@@ -138,7 +135,7 @@ int main(int argc, char **argv) try {
     Renderer renderer;
     renderer.create(gpu, field, {1920, 1080});
     for (auto &v : views) {
-        if (argc > 2 && std::find(argv+2, argv+argc, std::string_view(v.name)) == argv+argc) {
+        if (argc > 2 && std::find(argv + 2, argv + argc, std::string_view(v.name)) == argv + argc) {
             continue;
         }
         compare(gpu, renderer, field, v, pairs);

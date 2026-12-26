@@ -51,6 +51,28 @@ bool checkExposure() {
         std::abs(bright / neutral - 1. / (8000 * base.shutter)) > 1e-8) {
         return false;
     }
+    // At 3:1 coverage an opaque, dark instrument panel drops out of
+    // the forward reading. Looking down reverses the priority. An
+    // external mount always uses the combined histogram.
+    auto reading = [&](unsigned panel, bool pilot, bool combine = false) {
+        LightMeter::Histogram view{};
+        view[44] = (2048 - panel) * 1024;
+        view[combine ? 12 : 64 + 12] = panel * 1024;
+        return meter.advance(day, camera, &view, -1, pilot);
+    };
+    for (unsigned n : {0u, 410u, 512u, 768u, 1024u, 1280u, 1536u, 1638u, 2048u}) {
+        auto current = reading(n, true);
+        auto outside = reading(n, false);
+        auto full = reading(n, false, true);
+        double t = std::min(1., std::abs(double(n) - 1024.) / 512.);
+        double w = t * t * (3. - 2. * t);
+        double target = std::lerp(std::log2(full.gain / neutral), n > 1024 ? 3. : 0., w);
+        if (outside.gain != full.gain || outside.compression != full.compression ||
+            std::abs(std::log2(current.gain / neutral) - target) > 1e-8 ||
+            std::abs(current.compression - full.compression * (1. - w)) > 1.e-6) {
+            return false;
+        }
+    }
     // Broad shade and bright daylight need compression. A uniform
     // night exposure cannot invoke it by light level alone.
     LightMeter::Histogram lit{}, uniform{};

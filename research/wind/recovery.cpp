@@ -35,6 +35,7 @@ Trial crash(const Terrain &t, ContactSurface surface, int id) {
         Airframe a;
         a.pose = attitude(heading, angle, (2 * sample() - 1.) * pi);
         a.location = p + zenith * (3. + sample() * 3.);
+        a.boost = 1.;
         a.velocity = a.pose * north * 1050.;
         auto b = a;
         b.location += a.velocity * Timeline::step;

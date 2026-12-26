@@ -3,6 +3,7 @@
 #include "shoreflora.glsl"
 layout(binding=3) uniform sampler2D depthTex;
 layout(binding=4) uniform sampler2D canopy;
+layout(binding=8) uniform sampler2D cloudLayer;
 layout(std430,binding=5) readonly buffer Foliage { vec4 centres[]; };
 layout(location=0) flat in vec4 centre;
 layout(location=1) flat in vec4 axisU;
@@ -87,5 +88,11 @@ void main() {
     ao*=(plant?.54:.83)*(1.-smoothstep(.85,2.1,radial/(sphere*sphere)));
     float amount=mix(ao,shadow,shadow>ao?correction.w:beam.w);
     vec3 sky=correction.rgb*(max(0.,shadow-ao)/max(.001,amount));
-    result=vec4(sky,clamp(amount,0.,.96));
+    // A shadow cast onto solid geometry cannot darken an intervening cloud.
+    float clear=1.;
+    if(weather.w>0. && grid.eye.z+max(0.,p.z*axial+dropAt(p.xy*axial))>=weather.z) {
+        vec4 veil=textureLod(cloudLayer,gl_FragCoord.xy*limits.zw,0.);
+        if(veil.w<veil.z*axial*length(p))clear=1.-veil.z;
+    }
+    result=vec4(sky,clear*clamp(amount,0.,.96));
 }

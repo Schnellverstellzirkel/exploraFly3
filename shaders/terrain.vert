@@ -1,4 +1,5 @@
 #version 460
+#define GRADE_BINDING 3
 #extension GL_GOOGLE_include_directive : require
 #include "view.glsl"
 #include "grid.glsl"

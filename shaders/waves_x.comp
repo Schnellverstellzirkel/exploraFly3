@@ -3,18 +3,22 @@
 #include "butterfly.glsl"
 layout(binding=0) uniform sampler2D seed;
 layout(binding=1,std430) writeonly buffer Rows { vec4 rows[]; };
-layout(push_constant) uniform Time { float cycle; };
+layout(push_constant) uniform Time { uint whole; float part; };
 
 vec4 frequency(ivec2 bin,int band) {
     ivec2 offset=ivec2(0,band*N);
-    vec3 mode=texelFetch(seed,offset+bin,0).xyz;
+    vec4 mode=texelFetch(seed,offset+bin,0);
     vec2 other=texelFetch(seed,offset+((-bin)&127),0).xy;
-    float phase=tau*fract(mode.z*cycle);
+    // Cycles per second in 16.32 fixed point. Unsigned multiplication
+    // discards whole cycles exactly, even after many hours.
+    uint tick=(uint(mode.z)<<16)|uint(mode.w);
+    float hz=dot(mode.zw,vec2(1./65536.,1./4294967296.));
+    float phase=tau*fract(float(tick*whole)*(1./4294967296.)+hz*part);
     vec2 rot=vec2(cos(phase),sin(phase));
     vec2 a=times(mode.xy,rot*vec2(1,-1));
     vec2 b=times(other*vec2(1,-1),rot);
     vec2 h=a+b;
-    float omega=mode.z*tau/240.;
+    float omega=hz*tau;
     vec2 k=vec2(((bin+64)&127)-64)*(tau/spans[band]);
     // h + i∂x h and ∂y h + i∂t h, with Hermitian-symmetric component spectra.
     return vec4(h*(1.-k.x),imagTimes(h)*k.y+omega*(a-b));

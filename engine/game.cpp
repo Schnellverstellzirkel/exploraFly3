@@ -183,7 +183,7 @@ void flyLive(Settings settings) {
     fflush(stdout);
     bool quit = false;
     auto events = [&] {
-        devices.cockpitLook(!trip.player && trip.rig.mount == 0);
+        devices.liveView(!trip.player);
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             host.handle(event);
@@ -289,8 +289,7 @@ void flyLive(Settings settings) {
                 trip.select(uint32_t(id));
             }
             if (action.forward) {
-                trip.rig.pan = trip.rig.tilt = 0.;
-                trip.cut = true;
+                trip.recenter();
             }
             trip.look(action.pan, action.tilt, action.zoom);
         }
@@ -373,8 +372,8 @@ void flyLive(Settings settings) {
 
 int main(int argc, char **argv) try {
     auto settings = fly::arguments(argc, argv);
-    puts("Adapted terrain © Kartverket CC BY 4.0 · Contains modified Copernicus Sentinel data 2018 "
-         "and 2026 "
+    puts("Adapted terrain © Kartverket and Náttúrufræðistofnun CC BY 4.0 · "
+         "Contains modified Copernicus Sentinel data 2018 and 2026 "
          "· assets/SOURCES.md");
     if (settings.offline()) {
         fly::exportFlight(settings);

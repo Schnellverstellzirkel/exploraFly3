@@ -10,6 +10,9 @@
 #include "cloudlight.glsl"
 #ifndef MIRRORED
 #include "caster.glsl"
+#include "grove.glsl"
+#include "erosion_cache.glsl"
+layout(binding=29) uniform sampler2DArray erosionAtlas;
 layout(binding=14) uniform sampler2D aircraftMap;
 #endif
 #include "mist.glsl"
@@ -87,10 +90,25 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         route+=apron*(1.-route);
         response=mix(response,vec2(1.),route);
         stand*=1.-route;
+#ifndef MIRRORED
+        // At close range the crowns have already been resolved as geometry.
+        // Leave the actual forest floor visible between their stems.
+        float local=groveWeight(point);
+        response.y*=1.-.52*cover*local;
+        stand*=1.-local;
+#endif
         g.specular*=1.-route;
     }else{
         g=regionalGeology(region,p,macro,shape,view,footprint,response);
     }
+#ifndef MIRRORED
+    // Keep ecological masks and optical response anchored to the survey.
+    // The local displacement only transports the material normal.
+    if(dot(point,point)<320.*320.) {
+        float pitch2=erosionPitch2(macro,view,lens.forward.xyz,rawFootprint);
+        g.normal=erosionCached(erosionAtlas,grid,point,shape.rg,macro,g.normal,pitch2);
+    }
+#endif
     vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
 #ifdef MIRRORED
     float lit=cloudLight(point.xy,h)*groundLight(occlusion,cell);
@@ -99,6 +117,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     float lit=cloudLight(point.xy,h)
         *receiverLight(occlusion,cell,macro,view,rawFootprint*axial*sqrt(axial));
     lit*=planeShade(aircraftMap,point,macro);
+    lit*=groveSun(point,groveWeight(point));
 #endif
     vec3 beam=direct.rgb*(lit/pi);
     vec3 surface=g.albedo*(diffuse*response.y+beam*max(0.,dot(g.normal,sun.xyz))*response.x)

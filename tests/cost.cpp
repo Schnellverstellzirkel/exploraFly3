@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <string_view>
 using namespace fly;
 using Clock = std::chrono::steady_clock;
 
@@ -23,7 +24,13 @@ int main(int argc, char **argv) try {
     Gpu gpu;
     gpu.open();
     Terrain field;
-    field.loadFjord();
+    const bool road = argc > 6 && std::string_view(argv[6]) == "road";
+    if (road) {
+        const char *path = "assets/olden.efh";
+        field.load({&path, 1}, 1);
+    } else {
+        field.loadFjord();
+    }
     Renderer renderer;
     renderer.create(gpu, field, size);
     Frames queue;
@@ -43,6 +50,12 @@ int main(int argc, char **argv) try {
         scene.camera.eye = {-4650. + 3700. * t, 9420. - 2430. * t, 730. + 425. * std::sin(pi * t)};
         scene.camera.axes = orientation(rad(118. - 48. * t), rad(-12. + 5. * std::sin(2 * pi * t)),
                                         rad(-13. * std::sin(4 * pi * t)));
+        if (road) {
+            scene.camera.eye = {4028.6 - 10. * t, 1040. + 63. * t, 6.4};
+            scene.camera.axes = orientation(rad(-9.), rad(-7.), rad(0.));
+            scene.camera.verticalFov = rad(50.);
+            scene.light.sun = orientation(rad(212.), rad(43.)).forward;
+        }
         renderer.record(cmd, frame.index, field, scene, &frame);
         frame.submit();
     };

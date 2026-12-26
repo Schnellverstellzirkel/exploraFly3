@@ -24,3 +24,15 @@ float trimScale(float d){
     return 1.-smoothstep(.095,.21,d);
 }
 const vec2 stackAnchor=vec2(46,15)/127.;
+
+// x is the skirt depth, y the door sill, z the full stair descent,
+// w half the height change across the terminal tread.
+vec4 villageFooting(float code){
+    uint q=floatBitsToUint(code);
+    float skirt=float((q>>24)&31u)*.25;
+    return vec4(skirt*skirt,float(bitfieldExtract(int(q),0,10))*(1./128.),
+                float((q>>10)&255u)*(1./128.),float(bitfieldExtract(int(q),18,6))*(1./64.));
+}
+bool hasAwning(uint use,vec4 m,float sill){
+    return hasPorch(use,m)&&m.z-sill>2.36;
+}

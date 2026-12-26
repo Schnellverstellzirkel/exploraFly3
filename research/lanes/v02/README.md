@@ -1,9 +1,6 @@
-# Staged lane update
+# Surveyed lane markings
 
-This is a private experiment for v0.2. The normal build uses the
-[shipped layer](../README.md). The experimental asset and shader
-interpret the paint field together. Keep the two versions paired
-when rendering. They use identical road clearance and list layouts.
+The marking and surface changes below were promoted into the main build. The staging instructions and measurements document the pre-access experiment. See [current reproduction](../README.md).
 
 ## Sources and scope
 

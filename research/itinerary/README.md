@@ -6,18 +6,20 @@ These routes exist only on the game's fictional islands. They are unsuitable for
 
 Use `./fly --route 2 --mount fin` for a left turn through the low fjord. Press **Tab** to change starts, **R** to try again, **1** for the cockpit and **2** for the fin. Add `--single` to alternate between the two views of one island. The game numbers routes from one. The research preview numbers them from zero.
 
-| Route | Local solar date and hour | Sun azimuth / elevation | Cloud base / cover | What to watch for |
-|---|---|---|---|---|
-| Oldedalen | Jun 21 12:30 | 193.1° / 51.4° | 2280 m / 0% | Start at the valley photograph's survey position. Descend between the two walls. |
-| Geiranger bend | Jul 15 08:00 | 108.2° / 33.0° | 2150 m / 18% | Follow the left curve into the glint on the channel. |
-| Storr coast | Aug 18 07:00 | 95.4° / 19.3° | 1440 m / 18% | Approach the Trotternish escarpment, then bank away over the coast. |
-| Namib dawn | Sep 22 07:00 | 83.0° / 13.3° | 2600 m / 6% | Turn east toward the rising sun and watch the light cross the right wing. |
-| Green River | Jun 21 08:00 | 87.9° / 37.3° | 2450 m / 15% | Cross the river, turning south between the low sandstone walls. |
-| Oldevatnet | Jul 15 11:00 | 160.7° / 48.6° | 2350 m / 18% | Look down the lake in a low right turn. |
-| Vatnedalsvatnet | Jun 21 15:00 | 241.0° / 41.0° | 2275 m / 40% | From the alpine photograph's position, bank 34° right above the lake toward snowfields. |
-| Quiraing | Aug 18 08:00 | 108.8° / 27.1° | 1800 m / 25% | Fly south past the cliffs, turning west across the ridge. |
-| Sossusvlei | Sep 22 17:00 | 277.0° / 13.3° | 2650 m / 8% | Follow a left arc past pale pans and sunlit dune crests. |
-| White Rim | Jun 21 17:00 | 280.6° / 25.7° | 2650 m / 7% | Bank 31° around the mesa and watch the river appear beneath the right wing. |
+| Game | Route | Local solar date and hour | Sun azimuth / elevation | Cloud base / cover | What to watch for |
+|---:|---|---|---|---|---|
+| 1 | Oldedalen | Jun 21 12:30 | 193.1° / 51.4° | 2280 m / 0% | Start at the valley photograph's survey position. Descend between the two walls. |
+| 2 | Geiranger bend | Jul 15 08:00 | 108.2° / 33.0° | 2150 m / 18% | Follow the left curve into the glint on the channel. |
+| 3 | Storr coast | Aug 18 07:00 | 95.4° / 19.3° | 1440 m / 18% | Approach the Trotternish escarpment, then bank away over the coast. |
+| 4 | Namib dawn | Sep 22 07:00 | 83.0° / 13.3° | 2600 m / 6% | Turn east toward the rising sun and watch the light cross the right wing. |
+| 5 | Green River | Jun 21 08:00 | 87.9° / 37.3° | 2450 m / 15% | Cross the river, turning south between the low sandstone walls. |
+| 6 | Morsardalur | Jun 21 17:00 | 267.4° / 27.5° | 2230 m / 14% | Follow a shallow right turn up the valley toward the glacier. |
+| 7 | Oldevatnet | Jul 15 11:00 | 160.7° / 48.6° | 2350 m / 18% | Look down the lake in a low right turn. |
+| 8 | Vatnedalsvatnet | Jun 21 15:00 | 241.0° / 41.0° | 2275 m / 40% | From the alpine photograph's position, bank 34° right above the lake toward snowfields. |
+| 9 | Quiraing | Aug 18 08:00 | 108.8° / 27.1° | 1800 m / 25% | Fly south past the cliffs, turning west across the ridge. |
+| 10 | Sossusvlei | Sep 22 17:00 | 277.0° / 13.3° | 2650 m / 8% | Follow a left arc past pale pans and sunlit dune crests. |
+| 11 | White Rim | Jun 21 17:00 | 280.6° / 25.7° | 2650 m / 7% | Bank 31° around the mesa and watch the river appear beneath the right wing. |
+| 12 | Icefall | Jun 21 07:00 | 92.6° / 27.5° | 1970 m / 27% | Descend along the ice and watch the outwash plain open ahead. |
 
 The two photograph starts retain the fitted positions and initial horizontal direction. The aircraft flies a shallow approach. The selected mount, bank and airframe angle of attack set its actual view.
 
@@ -76,6 +78,23 @@ The [survey of camera and trajectory optimization](https://www.mdpi.com/2078-248
 
 These are geometric diagnostics. Rotational motion, aircraft occlusion, atmospheric attenuation, cloud shadow, vegetation and adjacent tiles are omitted. Elevated lake surfaces count as terrain. Inspect actual rendered frames to decide which paths have a useful foreground, clear landmarks and room for the player to steer.
 
+Geiranger bend and Oldevatnet place similar amounts of nearby terrain and water in frame. The fjord gives much faster apparent motion and stronger alternation between sun and shadow. Oldedalen gives the longest, slowest valley view. The last two columns describe the approximate cloud base angle and green transmission at 5 km from the aircraft's initial altitude.
+
+| Route | Near | Unshaded | Motion p90 | Base at 5 km | Transmission |
+|---|---:|---:|---:|---:|---:|
+| Oldedalen | 3.6% | 85.2% | 2.79°/s | clear | 0.929 |
+| Geiranger bend | 45.1% | 69.6% | 14.63°/s | 22.4° | 0.877 |
+| Storr coast | 7.3% | 99.9% | 3.50°/s | 10.4° | 0.912 |
+| Namib dawn | 26.2% | 88.5% | 6.94°/s | 24.2° | 0.902 |
+| Green River | 28.3% | 82.9% | 6.46°/s | 24.0° | 0.891 |
+| Morsardalur | 29.9% | 91.5% | 6.94°/s | 21.4° | 0.895 |
+| Oldevatnet | 44.0% | 98.2% | 9.50°/s | 24.0° | 0.881 |
+| Vatnedalsvatnet | 9.0% | 98.8% | 4.18°/s | 7.7° | 0.940 |
+| Quiraing | 15.8% | 99.5% | 4.83°/s | 15.2° | 0.908 |
+| Sossusvlei | 15.0% | 90.3% | 4.26°/s | 23.0° | 0.913 |
+| White Rim | 22.9% | 79.1% | 6.45°/s | 23.6° | 0.909 |
+| Icefall | 30.2% | 95.5% | 8.52°/s | 13.8° | 0.922 |
+
 ### Measuring terrain visibility
 
 The [survey ray test](terrain-ray.hpp) uses a two-dimensional version of [Amanatides and Woo's traversal](https://www.cse.yorku.ca/~amana/research/grid.pdf). The four heights of a cell describe a [bilinear patch](https://www.pbr-book.org/4ed/Shapes/Bilinear_Patches). For a straight ray, both the local X and Y coordinates are linear functions of distance. The signed height above this patch is therefore quadratic. The quadratic curvature correction in [grid.glsl](../../shaders/grid.glsl) changes only the coefficients. Solve for the first contact in each crossed cell, expanding around its entry point. The highest corner bounds each patch, so most cells need no root calculation. The sea intersection limits traversal even beyond the survey edge.
@@ -92,11 +111,30 @@ For each group of sixteen ticks, retain the extrema of **every** simulated posit
 
 Each launch has four approximate waypoints spaced at 15-second intervals in the nominal atlas wind at time zero. Straight segments between them cut inside the turns. Test those chords independently using overlapping swept boxes with a maximum segment length of 10 m. Actual flight requires a continuous turn. The test also covers 15 seconds of neutral flight beyond the final marker, giving a total of 75 simulated seconds per trial.
 
-The 60 m minimum clearance requirement is a game design margin relative to the terrain grid or sea plane. It leaves space for the aircraft and ordinary scenery detail. The verifier does not bound individual trees, buildings, breaking waves, transient visual LOD changes, arbitrary pilot inputs or every possible wind. Time offsets in the extended test are 0, 5.75, 23, 91.4, 352.8, 1800 and 12998 seconds in both placements, plus a calm run. The bounds apply to those samples, with the current default strength and turbulence.
+The 60 m minimum clearance requirement is a game design margin relative to the terrain grid or sea plane. It leaves space for the aircraft and ordinary scenery detail. The verifier does not bound individual trees, buildings, breaking waves, transient visual LOD changes, arbitrary pilot inputs or every possible wind. Time offsets in the extended test are 0, 5.75, 23, 91.4, 352.8, 1800 and 12998 seconds in both placements, plus a calm run. The two placements coincide for Fjord, which is tested once per epoch. The bounds apply to those samples, with the current default strength and turbulence.
 
 The test checks the nominal marker error against 1 m and all sampled default-wind marker errors against 125 m, one second of cruise distance. Airspeed must stay between 110 and 140 m/s for the first minute. The aircraft centre must remain at least 150 m below cloud base. `--atlas` decodes the complete map and replays the seven wind epochs plus calm at the actual atlas positions. `--phases NUMBER` probes one route every 337.5 seconds over six game hours, with 64 launch times plus calm at the same atlas position on a single decoded tile. This sampling does not provide a probability of collision.
 
-[The integration check](compare.cpp) advances the actual game and the offline trial in parallel. On each jump it confirms the selected route, matched sun and clouds, pilot input and reset. It checks aircraft positions at every tick and compares all four physical camera mounts at 15-second intervals, including the pilot's glasses and head motion. At the end of each run, the test begins deploying the fictional exploration drive and checks that the next launch clears it. Single-island mode must cycle to the alternate and back. The test opens neither a window nor a sound device.
+The 166 extended launches, 96 full-atlas launches and 780 phase trials passed. They deliberately overlap at time zero and in calm air. First-minute airspeed ranged from 121.5 to 129.0 m/s, simulated load from 0.81 to 1.42 g and absolute bank reached 34.1°. Peak nominal marker error was 0.7 m. No launch entered separated flow. All 34 smoke trials and the ray test also passed with Clang 18 and the undefined-behaviour and float-cast-overflow sanitizers.
+
+The table reports metres. Centre and swept clearance are minima over the first minute. Reserve covers the next 15 seconds. Chord covers the straight segments between the start and the rounded markers. Drift is the largest three-dimensional displacement from a marker at its nominal time across the sampled default winds and placements.
+
+| Route | Centre | Swept | Reserve | Chord | Drift |
+|---|---:|---:|---:|---:|---:|
+| Oldedalen | 479.5 | 412.1 | 519.4 | 412.1 | 99.2 |
+| Geiranger bend | 88.7 | 88.7 | 88.9 | 89.0 | 58.8 |
+| Storr coast | 159.7 | 147.1 | 490.3 | 174.0 | 92.9 |
+| Namib dawn | 104.6 | 101.9 | 154.8 | 108.0 | 123.3 |
+| Green River | 105.0 | 99.5 | 106.6 | 102.4 | 119.1 |
+| Morsardalur | 139.4 | 138.4 | 113.0 | 139.8 | 105.9 |
+| Oldevatnet | 101.7 | 90.6 | 87.6 | 93.4 | 103.7 |
+| Vatnedalsvatnet | 133.0 | 124.5 | 133.5 | 119.6 | 91.2 |
+| Quiraing | 108.4 | 101.5 | 146.1 | 115.2 | 82.2 |
+| Sossusvlei | 121.0 | 97.0 | 97.9 | 99.9 | 68.2 |
+| White Rim | 117.5 | 114.4 | 178.8 | 123.3 | 88.1 |
+| Icefall | 109.5 | 106.1 | 95.9 | 109.6 | 85.6 |
+
+[The integration check](compare.cpp) advances the actual game and the offline trial in parallel. On each jump it confirms the selected route, matched sun and clouds, pilot input and reset. It checks aircraft positions at every tick and compares all four physical camera mounts at 15-second intervals, including the pilot's glasses and head motion. At the end of each run, the test begins deploying the fictional exploration drive and checks that the next launch clears it. Single-island mode must cycle to the alternate and back. The two paths agreed exactly at 216,012 sampled aircraft positions and 576 camera checks, testing both the physics tick and a half-tick ahead. The test opens neither a window nor a sound device.
 
 The `--turns` test feeds a single simulated key press through [the actual keyboard assist](../../engine/handling.hpp) with the [live roll response](../../engine/rates.hpp) enabled. For each turn it varies the onset by −1, 0 and +1 second and the duration by −25, 0 and +25 ms, with the seven default wind epochs in the atlas. This gives 63 cases per turn. It measures the same swept terrain clearance from one second before the nominal press. Power stays at default cruise. In the actual game the player makes all control inputs.
 
@@ -124,6 +162,18 @@ Over 71 launches per route at Olden's atlas coordinates, including calm, the 64 
 
 The launch table sends no new per-frame GPU data. Changing the sun invalidates [the terrain shadow](../../engine/shadow.cpp). A [full sweep](../../shaders/shadow.comp) writes one R32F value per source sample, 64 MiB on one island or 384 MiB on the six-region atlas. The R16 terrain textures already occupy 32 or 192 MiB. Changing nonzero cloud cover can regenerate [the cloud volume](../../engine/clouds.cpp), a 512 × 512 × 32 RGBA8 field of 32 MiB plus supporting textures. These are logical image sizes. Hardware traffic also depends on filtering, separate passes, compression and cache behaviour.
 
+The 12 routes occupy 1,536 bytes plus their names. On one pinned Ryzen 7 7840HS thread, nearest-rank p50 / p95 / p99 lookup took 3.37 / 3.45 / 5.09 ns, or 20.98 / 21.21 / 33.34 ns with the sun calculation. Across all routes the launch medians ranged from 1.302 to 1.553 μs. The highest route p99 was 2.044 μs.
+
+The following measurements are milliseconds per jump on the single Fjord tile, using an RTX 4060 Laptop GPU on Linux. Each cell gives p50 / p95 / p99. They describe a development build on a shared machine. These jumps deliberately force camera cuts and frequently invalidate cached lighting. Continuous flight and full-atlas cuts have different costs.
+
+| Sky change | CPU recording | GPU frame | Terrain shadow | Cloud lighting |
+|---|---:|---:|---:|---:|
+| None | 0.122 / 0.212 / 0.593 | 1.560 / 3.804 / 6.206 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Sun | 0.154 / 0.206 / 0.407 | 2.532 / 3.741 / 5.237 | 0.535 / 0.875 / 1.725 | 0.821 / 0.980 / 1.944 |
+| Sun and cloud settings | 0.182 / 0.253 / 0.308 | 3.824 / 5.100 / 6.198 | 0.541 / 0.558 / 1.537 | 2.097 / 2.585 / 3.293 |
+
+The Iceland measurements used the staged final height file. Route selection there used geometric camera and illumination measurements while the regional material was pending.
+
 ## Reproduction
 
 ```sh
@@ -132,7 +182,9 @@ The launch table sends no new per-frame GPU data. Changing the sun invalidates [
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --extended
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --atlas
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --turns
-env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --phases 2
+for route in $(seq 1 12); do
+    env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --phases "$route"
+done
 env FLY_JOB=cpu .cache/reserved build-itinerary/itinerary --waypoints
 .cache/reserved taskset -c 14 build-itinerary/itinerary-bench
 echo '-3650 9400 90 149 -17.5 76 80' | \

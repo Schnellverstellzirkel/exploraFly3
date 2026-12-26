@@ -14,6 +14,7 @@ layout(std140,binding=0) uniform SceneBlock {
     uvec4 regions;
     vec4 breeze; // m/s at 10m, cumulative displacement XY modulo 256m
     vec4 cloudBeam,cloudDiffuse;
+    vec4 groveCentre,groveX,groveY;
 };
 
 const int FJORD=0, OLDEN=1, SKYE=2, DUNES=3, CANYON=4, TUNDRA=5;

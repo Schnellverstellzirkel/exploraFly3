@@ -8,6 +8,7 @@
 namespace {
 using namespace fly;
 constexpr double root = .86602540378443864676;
+double radius=2./3.;
 
 struct Site {
     int x, y;
@@ -36,9 +37,16 @@ Patch coordinates(V3 p) {
     V3 dg = 1.5 * (x * y * e[0] + k[0].basis * y * e[1] + k[0].basis * x * e[2]), dn{};
     for (int i = 0; i < 3; i++) {
         auto &s = k[i];
-        double u = s.basis;
-        s.v = u * (u * u + mixed);
-        s.derivative = (3. * u * u + mixed) * e[i] + u * dg;
+        if(radius>0.) {
+            V3 q=p-V3{s.x+.5*s.y,root*s.y,0.};
+            double t=std::max(0.,radius*radius-norm2(q));
+            s.v=t*t;
+            s.derivative=q*(-4.*t);
+        }else {
+            double u = s.basis;
+            s.v = u * (u * u + mixed);
+            s.derivative = (3. * u * u + mixed) * e[i] + u * dg;
+        }
         ss += s.v * s.v;
         dn += s.v * s.derivative;
     }
@@ -107,19 +115,28 @@ int main() {
     std::printf("max opposite-edge value %.6g gradient %.6g at ±1e-8\n", value, derivative);
     slope /= 100000.;
     std::printf("mean gradient energy %.6g\n", slope);
-    for (double span : {.55, .625, .6875, .75, .8125, .875, 1., 1.125, 1.25}) {
-        double x = 0., y = 0., peak = 0.;
+    for (double support : {0.,.59,.60,.625,.64,.65,2./3.,.70,.75,.80,root}) {
+        constexpr double span=.75;
+        radius=support;
+        double x = 0., y = 0., peak = 0.,energy=0.,maxEnergy=0.,reads=0.;
         for (int n = 0; n < 100000; n++) {
             V3 p{sample() * 2., sample() * 2., 0};
             auto a = coordinates(p);
+            double local=0.;
+            for(auto w:a) {
+                local+=norm2(w.derivative);
+                reads+=w.w>0.;
+            }
+            energy+=local;
+            maxEnergy=std::max(maxEnergy,local);
             double u = common(a, coordinates(p + east / span)),
                    v = common(a, coordinates(p + north / span));
             x += u;
             y += v;
             peak = std::max({peak, u, v});
         }
-        std::printf("span %.4f  overlap x %.7f  y %.7f  peak %.6f  gradient energy %.5f\n", span,
-                    x / 100000., y / 100000., peak, slope / (span * span));
+        std::printf("radius %.4f  reads %.4f  overlap x %.7f  y %.7f  peak %.6f  gradient energy mean %.5f max %.5f\n", support,
+                    reads/100000.,x / 100000., y / 100000., peak, energy/(100000.*span*span),maxEnergy/(span*span));
     }
     return sum < 1.e-12 && err < 1.e-7 && value < 1.e-12 && derivative < 1.e-5 ? 0 : 1;
 }

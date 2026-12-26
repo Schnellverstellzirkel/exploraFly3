@@ -42,7 +42,7 @@ struct ShoreFlora {
     Buffer geometry, groups, stream, twigs;
     Image canopy;
     Pass place, contact, stone, shrub, mask;
-    bool hasPlots{};
+    bool hasPlots{}, hasBuildings{};
     std::array<shore::Parameters, framesInFlight> params{};
     std::array<uint32_t, framesInFlight> counts{};
     std::array<bool, framesInFlight> nearby{};
@@ -50,8 +50,9 @@ struct ShoreFlora {
     void create(const Gpu &gpu, Binding scene, const Image &heights, const Image &lakeMask,
                 const Image &vegetation, const Image &rock, const Image &climate,
                 const Image &shadow, const Image &clouds, const Image &scatter,
-                const Image &through, const Image &depth, const Buffer &lanes,
-                const Image *branchAtlas = nullptr, const Image *plots = nullptr);
+                const Image &through, const Image &depth, const Buffer &lanes, const Buffer &grades,
+                const Image *branchAtlas = nullptr, const Image *plots = nullptr,
+                const Buffer *villageCover = nullptr, const Image *cloudView = nullptr);
 
     // Prepare may overlap work before land. Draw immediately after land
     // while depth still contains only the terrain. Use the jittered camera.

@@ -1,8 +1,8 @@
 # ExploraFly3
 
-A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland Wyvern S.4 from the cockpit or five exterior mounts over Norwegian fjords, the Isle of Skye, the Namib dunes and Utah canyons.
+A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland Wyvern S.4 from the cockpit or five exterior mounts over Norwegian fjords, the Isle of Skye, the Namib dunes, Utah canyons and Icelandic glaciers.
 
-[Download v0.2.0 for Linux x86-64](https://github.com/Schnellverstellzirkel/exploraFly3/releases/tag/v0.2.0) · [Flight controls and release notes](RELEASE.md)
+[Download v0.3.0 for Linux x86-64](https://github.com/Schnellverstellzirkel/exploraFly3/releases/tag/v0.3.0) · [Flight controls and release notes](RELEASE.md)
 
 ![Wyvern in flight](work/frames/21-vz749.png)
 
@@ -10,7 +10,7 @@ A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland W
 
 Extract the Linux package and run `./fly`. Press **F1** for controls, **1** for the cockpit, **2** for the fin, **Tab** to change air start, **R** to reset and **Esc** to exit.
 
-Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In the cockpit, right-click to toggle free look and scroll to zoom. Crashes restart you near the impact.
+Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In all six views, right-click to toggle free look and scroll to zoom. Right-click again to recenter at the same zoom. Middle-click resets the lens too. Crashes restart you near the impact.
 
 ## Build from source
 
@@ -35,4 +35,4 @@ The source launcher can fetch missing Vulkan and SDL2 headers and the shader com
 
 Some experiments are separate from the playable build. Performance data apply to the individual workloads described in the studies. The comparisons use privately supplied photographs which are excluded from this repository.
 
-Terrain adapted from © Kartverket under CC BY 4.0. Contains modified Copernicus Sentinel data 2018 and 2026. Other sources include Statens vegvesen, NASA JPL and USGS. Contains public sector information licensed under the Open Government Licence v3.0. See [data, changes and licences](assets/SOURCES.md).
+Terrain adapted from © Kartverket and ÍslandsDEM v1.0 by © Náttúrufræðistofnun under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Contains modified Copernicus Sentinel data 2018 and 2026. Other sources include Statens vegvesen, NASA JPL and USGS. Contains public sector information licensed under the Open Government Licence v3.0. See [data, changes and licences](assets/SOURCES.md).

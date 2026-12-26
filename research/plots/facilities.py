@@ -75,6 +75,7 @@ def serial(fields):
 
 def main():
     directory = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT
+    directory.mkdir(exist_ok=True, parents=True)
     survey = Survey()
     barrier = barriers()
     fields = list(paddocks(survey))
@@ -106,7 +107,7 @@ def main():
         stance = LineString(poles)
         if approach.distance(stance) < .3:
             raise ValueError("Gate path conflicts with fence")
-        if not (np.all(lengths(poles) > 2.5) and np.all(lengths(poles) < 6.2) and
+        if not (np.all(lengths(poles) >= 3.) and np.all(lengths(poles) <= 6.) and
                 4.38 < np.linalg.norm(b-a) < 4.56):
             raise ValueError("Unsuitable post spacing")
         joins = sh.get_parts(centre.intersection(survey.road))

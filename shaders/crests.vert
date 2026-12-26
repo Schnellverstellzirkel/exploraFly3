@@ -3,9 +3,8 @@
 #include "scene.glsl"
 #include "ecology.glsl"
 #include "basins.glsl"
-#include "fetch.glsl"
-
 layout(binding=1) uniform sampler2DArray sea;
+#include "fetch.glsl"
 void main(){
     ivec2 ij=ivec2(gl_InstanceIndex%32,gl_InstanceIndex/32)*16+ivec2(gl_VertexIndex%17,gl_VertexIndex/17);
     float theta=-6.28318530718*float(ij.x&511)/512.;
@@ -20,7 +19,7 @@ void main(){
         float lod=log2(spacing*128.*waterBands[i].z);
         if(lod>=5.)continue;
         float w=1.-smoothstep(3.,5.,lod);
-        h+=w*gain[i]*textureLod(sea,vec3(waveUv(i,p),i),lod).x;
+        h+=w*gain[i]*waveHeight(sea,i,p,lod);
     }
     float fade=(1.-smoothstep(175.,310.,dist))*(1.-smoothstep(54.,128.,grid.eye.z));
     gl_Position=project(lens,vec3(p,h*fade-grid.eye.z-dropAt(p)));

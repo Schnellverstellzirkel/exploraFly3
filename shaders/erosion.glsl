@@ -13,6 +13,10 @@ vec3 erosionBilinear(vec4 z,vec2 p) {
     return vec3(mix(h.x,h.y,p.y),mix(z.y-z.x,z.w-z.z,p.y),h.y-h.x);
 }
 
+#ifdef GRADE_BINDING
+#include "grade.glsl"
+#endif
+
 // Tangents face into this patch. Reject opposite signs, then cap at
 // 3/2 of the smaller secant so all Bezier controls stay inside its range.
 // At full deformation a secant d becomes at least d²/2 up to d=1,
@@ -160,7 +164,11 @@ vec3 erosionPatch(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel,ve
 }
 
 vec3 erosionSurface(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel) {
-    return erosionPatch(heights,grid,cell,waterLevel,vec4(0));
+    vec3 surface=erosionPatch(heights,grid,cell,waterLevel,vec4(0));
+#ifdef GRADE_BINDING
+    surface=gradedSurface(heights,grid,cell,surface);
+#endif
+    return surface;
 }
 
 // Each corner carries a fixed 0/1 guard. The 5x5 positive filter of
@@ -171,7 +179,11 @@ vec4 erosionLakes(sampler2D lakes,GridFrame grid,vec2 cell) {
 }
 
 vec3 erosionSurface(sampler2D heights,GridFrame grid,vec2 cell,sampler2D lakes) {
-    return erosionPatch(heights,grid,cell,0.,erosionLakes(lakes,grid,cell));
+    vec3 surface=erosionPatch(heights,grid,cell,0.,erosionLakes(lakes,grid,cell));
+#ifdef GRADE_BINDING
+    surface=gradedSurface(heights,grid,cell,surface);
+#endif
+    return surface;
 }
 
 float erosionHeight(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel) {
@@ -183,9 +195,17 @@ float erosionHeight(sampler2D heights,GridFrame grid,vec2 cell,float waterLevel)
 
 float erosionHeight(sampler2D heights,GridFrame grid,vec2 cell,sampler2D lakes) {
     if(all(equal(cell,floor(cell))))return elevation(heights,grid,cell);
+#ifdef GRADE_BINDING
+    vec2 grade=gradeAt(cell);
+    if(grade.y==1.)return elevation(heights,grid,cell)+grade.x;
+#endif
     vec4 guard=erosionLakes(lakes,grid,cell);
-    if(all(greaterThan(guard,vec4(0))))return elevation(heights,grid,cell);
-    return erosionPatch(heights,grid,cell,0.,guard).x;
+    float h=all(greaterThan(guard,vec4(0)))?elevation(heights,grid,cell)
+                                         :erosionPatch(heights,grid,cell,0.,guard).x;
+#ifdef GRADE_BINDING
+    if(grade.y>0.)h=mix(h,elevation(heights,grid,cell)+grade.x,grade.y);
+#endif
+    return h;
 }
 
 // Exact contact with a regular, uncollapsed patch. stepCell is the vertex

@@ -149,11 +149,59 @@ Geology regionalCanyon(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
     return Geology(surface,n,0.,0.,0.);
 }
 
+// Avoid lattice repetition on open glacial plains. A single projection
+// suffices where the fourth-power side weights total less than one percent.
+Rock regionalBasalt(vec3 p,vec3 macro,float span,float footprint){
+    if(macro.z<.96)return sampleRock(p,macro,span,footprint,true);
+    vec4 r=irregular(p.xy/span,log2(max(.01,1024.*footprint/span))-.12);
+    vec3 slope=vec3(2.*(r.rg-vec2(130.,127.)/255.),0.);
+    float l=max(.01,r.b)*(255./128.);
+    return Rock(slope,l*l,r.a);
+}
+
+Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out vec2 gain){
+    // Late-summer NDSI separates ablation ice from the black outwash.
+    // Preserve independent visible brightness across the tributaries.
+    float index=(255.*survey.x-128.)/127.;
+    float ice=clamp(-index,0.,1.);
+    float moss=clamp(index,0.,1.);
+    float light=max(.012,survey.y*survey.y);
+    float firn=smoothstep(.28,.73,light);
+    vec3 stoneColor=vec3(.060,.055,.047);
+    vec3 vegetation=vec3(.055,.067,.028);
+    vec3 glacier=mix(vec3(.215,.261,.290),vec3(.801,.823,.835),firn);
+    vec3 rgb=mix(mix(stoneColor,vegetation,moss),glacier,ice);
+    rgb*=light/dot(rgb,vec3(.2126,.7152,.0722));
+    vec3 n=macro;
+    if(footprint<56.){
+        vec3 q=vec3(p.xy-20480.,p.z);
+        Rock rock=regionalBasalt(q,macro,58.,footprint);
+        float u=1.-smoothstep(14.,56.,footprint);
+        float exposed=1.-.71*ice-.43*moss;
+        vec3 g=rock.slope*(u*exposed);
+        float ratio=mix(1.,clamp(rock.ratio,.25,2.1),u*exposed);
+#ifndef MIRRORED
+        if(footprint<.76 && moss>.01){
+            float w=moss*(1.-smoothstep(.10,.76,footprint));
+            vec4 field=grassField(q.xy/2.5,log2(max(.01,204.8*footprint)),0.);
+            float leaf=max(.18,1.+field.b*(255./96.));
+            g+=vec3(field.rg*((255./128.)/leaf),0.)*w;
+            ratio*=mix(1.,leaf,w);
+        }
+#endif
+        rgb*=ratio;
+        n=normalize(macro+g-macro*dot(macro,g));
+    }
+    gain=vec2(regionalDiffuse(n,V,mix(.68,.27,ice)),1.);
+    return Geology(min(rgb,vec3(.985)),n,ice*firn,moss,0.);
+}
+
 Geology regionalGeology(int region,vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,
                          out vec2 response) {
     vec2 spectral=regionalSample(region,p.xy);
     if(region==DUNES)return regionalSand(p,macro,V,footprint,spectral,response);
     if(region==CANYON)return regionalCanyon(p,macro,V,footprint,spectral,response);
+    if(region==TUNDRA)return regionalTundra(p,macro,V,footprint,spectral,response);
     float index=spectral.x;
     float growth=smoothstep(.57,.93,index);
     float water=smoothstep(-.05,.20,.5-shape.a);
@@ -168,7 +216,7 @@ Geology regionalGeology(int region,vec3 p,vec3 macro,vec4 shape,vec3 V,float foo
         // Bedding, weathered seams and gravity all remain in island metres.
         vec2 xy=mod(p.xy,40960.)-20480.;
         float bed=p.z-.04*xy.x;
-        Rock mineral=sampleRock(vec3(xy,bed*.52),macro,74.,footprint,false);
+        Rock mineral=regionalBasalt(vec3(xy,bed*.52),macro,74.,footprint);
         vec3 g=mineral.slope*vec3(1.3,1.3,.68);
         vec3 rockN=normalize(macro+g-macro*dot(macro,g));
         float thickness=12.5;

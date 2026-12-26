@@ -1,6 +1,7 @@
 #include "contact.hpp"
 #include "contact.hull.hpp"
 #include "contact.surface.hpp"
+#include "sweep.hpp"
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -57,11 +58,11 @@ struct Pair {
             double angle = std::lerp(hinge.angle(a.actuators), hinge.angle(b.actuators), t);
             Rotation u = spin(hinge.axis * angle);
             V3 offset = hinge.pivot - u * hinge.pivot;
-            auto basis = (q * u).axes();
-            V3 r = q * offset;
+            double boost = std::lerp(a.boost, b.boost, t);
             for (int j = 0; j < p.count; ++j) {
                 V3 v = h.vertices[p.vertexStart + j].position();
-                value = std::max(value, test(r + basis.world(v)));
+                value =
+                    std::max(value, test(q * wyvern::sweptPoint(offset + u * v, boost, p.joint)));
             }
         }
         return value;
@@ -133,6 +134,8 @@ bool planes(Terrain &field) {
         a.pose = attitude(pi * sample(), pi * (sample() - .5), pi * sample());
         double angle = i % 10 ? sample() * .0183 : sample() * .95;
         b.pose = a.pose * spin(unit(draw()) * angle);
+        a.boost = (i % 2) * 1.;
+        b.boost = (i % 3) ? a.boost : (1. - a.boost);
         a.actuators = controls();
         b.actuators = i % 4 ? a.actuators : controls();
         V3 start = draw() * 10.;
@@ -141,7 +144,8 @@ bool planes(Terrain &field) {
         double expected = .05 + .9 * sample();
         double support = q.largest(expected, [&](V3 p) { return -dot(n, p); });
         // Descent exceeds any possible change in orientation support.
-        double drop = length(n) * (8 * angle + (i % 4 ? 0. : 2.)) + .3;
+        double drop =
+            length(n) * (8 * angle + (i % 4 ? 0. : 2.) + 1.5 * std::abs(a.boost - b.boost)) + .3;
         start.z = dot(grad, start) + support + expected * drop;
         shift.z = dot(grad, shift) - drop;
         a.location = anchor + start;
@@ -173,6 +177,7 @@ Pair generate(const Terrain &t, double h, int columns = 2, int rows = 3, double 
     a.location.z = contactHeight(t, a.location) + h;
     a.pose = attitude(2 * pi * sample(), .15 * sample() - .075, 1.3 * (sample() - .5));
     a.actuators = controls();
+    a.boost = speed > 500. ? 1. : 0.;
     q.b = a;
     q.b.location += a.pose * north * (speed / 240.);
     q.b.pose = a.pose * spin(draw() * .0075);

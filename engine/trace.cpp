@@ -41,6 +41,11 @@ constexpr auto lowBytes = [] {
 
 // Two routes can share one map. Use the high half of the same word for
 // route + 1, reserving zero for a trace made without itinerary metadata.
+template <class T, class F> struct ViewId {
+    T &mount;
+    F &roll;
+};
+
 template <class T> struct Place {
     T &region, &route;
 };
@@ -69,6 +74,7 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     auto &p = input.pilot;
     auto &v = input.view;
     auto &s = input.world;
+    ViewId viewId{v.mount, v.rollOffset};
     Place id{s.region, s.route};
     Mode sensor{s.sensor.automatic, s.sensor.compression};
     Mode meter{s.temporal, s.measuredCompression};
@@ -79,7 +85,7 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     auto &b = s.wind;
     auto &g = s.gustOffset;
     return visit(p.pitch, p.roll, p.yaw, p.boost, p.brake, mode, ice, wind.x, wind.y, wind.z,
-                 v.mount, v.pan, v.tilt, v.verticalFov, v.distance, id, l.sun.x, l.sun.y, l.sun.z,
+                 viewId, v.pan, v.tilt, v.verticalFov, v.distance, id, l.sun.x, l.sun.y, l.sun.z,
                  l.exposure, s.density, w.wind.x, w.wind.y, w.wind.z, w.offset.x, w.offset.y,
                  w.offset.z, w.base, w.cover, b.speed, b.fetch, b.direction.x, b.direction.y,
                  b.direction.z, g.x, g.y, g.z, s.timeOffset, s.strength, s.turbulence, sensor,
@@ -110,8 +116,8 @@ uint64_t encode(double v) {
     return std::bit_cast<uint64_t>(v);
 }
 
-uint64_t encode(uint32_t v) {
-    return v;
+template <class T, class F> uint64_t encode(ViewId<T, F> v) {
+    return v.mount | (uint64_t(std::bit_cast<uint32_t>(v.roll)) << 32);
 }
 
 template <class T> uint64_t encode(Place<T> v) {
@@ -144,7 +150,13 @@ template <bool check, size_t N> auto unpack(const std::array<uint64_t, N> &words
         size_t i = 0;
         auto get = [&]<class T>(T &v) {
             uint64_t bits = words[i++];
-            if constexpr (std::is_same_v<T, Place<uint32_t>>) {
+            if constexpr (std::is_same_v<T, ViewId<uint32_t, float>>) {
+                v.mount = uint32_t(bits);
+                v.roll = std::bit_cast<float>(uint32_t(bits >> 32));
+                if (check && !(std::abs(v.roll) <= float(pi))) {
+                    throw std::runtime_error("Invalid chase rotation");
+                }
+            } else if constexpr (std::is_same_v<T, Place<uint32_t>>) {
                 v.region = uint32_t(bits);
                 v.route = uint32_t(bits >> 32) - 1u;
             } else if constexpr (std::is_same_v<T, Mode<bool, float>>) {
@@ -358,6 +370,8 @@ void present(TraceInput &from, const TraceInput &to, double f) {
         v.tilt = std::lerp(v.tilt, u.tilt, f);
         v.verticalFov = std::lerp(v.verticalFov, u.verticalFov, f);
         v.distance = std::lerp(v.distance, u.distance, f);
+        double roll = v.rollOffset + std::remainder(double(u.rollOffset) - v.rollOffset, 2 * pi) * f;
+        v.rollOffset = float(std::remainder(roll, 2 * pi));
     }
     auto &a = from.world;
     const auto &b = to.world;

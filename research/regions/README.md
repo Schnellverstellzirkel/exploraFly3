@@ -110,3 +110,15 @@ The decimetre signal comes from a 512 × 512 periodic height field with 1 cm cel
 One-metre residual slopes come from terrain near [High Dune, Colorado](https://home.nps.gov/grsa/planyourvisit/hiking.htm). A simple height high-pass produced false crest lines on slopes. Following [normal-domain filtering](https://www.sciencedirect.com/science/article/pii/S0097849326001937), the final importer instead compares metric tangent slopes within 10 m, applying Gaussian distance weights and a rational range kernel with half-width about 7°. This decreases residual slope RMS from 0.0655 to 0.0233, preserving little forms without transferring entire ridges. Mipmaps store the paired slopes from LiDAR and simulation linearly. None of their 1,398,100 bytes clipped. A separate layer for the ordinary 4 m dry clay scan uses the same weighted-moment encoding as grass. Together they occupy 1,903,587 bytes on disk and 2,796,200 bytes in device memory. Arid materials reuse the same descriptor as pasture.
 
 For direct reflection we adapted the energy compensation principle of [EON, JCGT 2025](https://jcgt.org/published/0014/01/06/) to a material whose hemispherical reflectance is measured. The shader multiplies it by a normalized white lobe. Let `s = L·V − μL μV`, with μ the positive surface cosine. The directional factor is s divided by the greater cosine for positive s, and s otherwise. Its cosine-weighted directional mean G falls from 0.28779341 at grazing, with a hemispherical average of 0.07248821. We add the symmetric product of the two directional deficits divided by their mean before normalizing. This restores white-furnace energy independently for each measured channel. A fourth-degree polynomial evaluates the deficits without inverse trig. `python3 research/regions/rough-fit.py` reproduces the directional maximum error of 0.000957 and the maximum white-furnace discrepancy of 0.000742 at full roughness. The directional response can be large in the vanishing grazing cone. Its product with direct irradiance stays bounded, and the denominator is limited at 0.0001. The incident diffuse sky uses the corresponding isotropic integral.
+
+## Morsardalur and Icefall
+
+The Iceland window is centred at 64.091° N, 17.205° W. `tools/regions tundra`
+samples ÍslandsDEM v1.0 from the national ISN93 grid at pixel centres and
+transforms the height field into the local 40.96 km flight square. The
+material survey uses the blue, green, red, near-infrared and shortwave
+infrared bands B02, B03, B04, B08 and B11 from Sentinel-2B tile 27WXM.
+The two surveys have different dates. Ice boundaries, snow and drainage
+can disagree. The margins are artificial. See the [source credits and
+licences](../../assets/SOURCES.md#iceland) and the input hashes in
+`tools/regions`.

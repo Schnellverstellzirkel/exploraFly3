@@ -87,7 +87,9 @@ Pasture pasture(vec3 p,vec3 macro,vec3 V,float footprint,float vigor,float wetne
             if(footprint<1.25) {
                 // Shift the visible tips of the sward, keeping roots fixed.
                 vec2 sampleUv=(xy-bend*(.06*growth))*(1./2.5);
-                vec4 blades=grassField(sampleUv,lod+6.67807191,0.);
+                // A bilinear footprint has variance P²/6. Match the box
+                // pixel's P²/12 with a half-octave offset at the fine scale.
+                vec4 blades=grassField(sampleUv,lod+6.17807191,0.);
                 float micro=max(.15,1.+blades.b*(255./96.));
                 ratio*=micro*(1.+vec3(-1.543924,.598632,-1.383707)*blades.a*(255./384.));
                 slope+=blades.rg*((255./128.)/micro);

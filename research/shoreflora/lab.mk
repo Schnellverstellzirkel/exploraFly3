@@ -14,3 +14,5 @@ $(BUILD)/shoreflora-places: $(BUILD)/research/shoreflora/places.o $(GROUND) $(BU
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
 $(BUILD)/shoreflora-bushes: $(BUILD)/research/shoreflora/bushes.o $(BUILD)/engine/shoreflora_bush.o $(BUILD)/engine/branches_atlas.o
 	$(CXX) $(LDFLAGS) $^ -o $@
+$(BUILD)/shoreflora-bounce: $(BUILD)/research/shoreflora/bounce.o $(BUILD)/engine/shoreflora_mesh.o
+	$(CXX) $(LDFLAGS) $^ -o $@

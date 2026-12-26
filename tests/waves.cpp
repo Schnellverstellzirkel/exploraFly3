@@ -11,8 +11,9 @@ F4 direct(const Spectrum &sea, int x, int y, int b, double seconds) {
         for (int i = 0; i < N; i++) {
             auto mode = sea.modes[b * plane + j * N + i];
             double u = sea.signedIndex(i), w = sea.signedIndex(j);
-            double omega = mode.z * 2 * pi / loop;
-            double phase = (u * x + w * y) * 2 * pi / N - omega * seconds;
+            double frequency = sea.frequency(mode);
+            double omega = frequency * 2 * pi;
+            double phase = ((u * x + w * y) / N - std::remainder(frequency * seconds, 1.)) * 2 * pi;
             double re = mode.x * std::cos(phase) - mode.y * std::sin(phase);
             double im = mode.x * std::sin(phase) + mode.y * std::cos(phase);
             h += 2 * re;
@@ -33,7 +34,7 @@ int main() try {
     Waves waves;
     waves.create(gpu, sea, true);
     double maxH = 0, maxSlope = 0, maxVel = 0;
-    for (double t : {0., 17.313, 119., 239.9, 240.}) {
+    for (double t : {-.001, 0., 17.313, 119., 239.9, 240., 3600.125, 86399.999, 86400.}) {
         auto cmd = gpu.begin();
         waves.transform(cmd, t, true);
         gpu.finish(cmd);
