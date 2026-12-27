@@ -9,10 +9,11 @@ int main() {
     if (SDL_setenv("SDL_AUDIODRIVER", "dummy", 1) || SDL_Init(0) != 0) {
         return 1;
     }
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 3; ++pass) {
         Audio output;
         output.update({});
-        if (!output.open() || !output.open()) {
+        auto plant = pass == 2 ? Powerplant::traveler : Powerplant::wyvern;
+        if (!output.open(plant) || !output.open(plant)) {
             std::fprintf(stderr, "Audio open failed: %s\n", SDL_GetError());
             return 2;
         }

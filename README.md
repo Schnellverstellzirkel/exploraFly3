@@ -25,7 +25,7 @@ In the Wyvern cockpit, hold **N** to glance at the flight computer on the left c
 ./fly --airfield --film approach.mp4 --size 1920x1080 --fps 30 --seconds 31
 ```
 
-The same controls for `--start`, `--ev`, `--no-glasses` and `--hints` apply to headless exports. The film loops at 31 seconds and has a silent audio track. See [measurements and capture validation](research/traveler/README.md).
+The same controls for `--start`, `--ev`, `--no-glasses` and `--hints` apply to headless exports. The film loops at 31 seconds. The [four-cylinder engine, propeller and tyres](research/sound/piston.md) run in real time and in film exports. Use `--mute` for silence. See [measurements and capture validation](research/traveler/README.md).
 
 ## Build from source
 

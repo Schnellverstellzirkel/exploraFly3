@@ -38,9 +38,25 @@ first() {
     ffmpeg -v error -i "$1" -map 0:v -frames:v 1 -pix_fmt rgba -f hash -
 }
 [[ $(first "$scratch/cli.png") == "$(first "$scratch/master.mkv")" ]]
-ffmpeg -v error -i "$scratch/master.mkv" -map 0:a -f f32le "$scratch/silence"
-[[ $(stat -c%s "$scratch/silence") == $((48000 * 2 * 4 * 12 / 30)) ]]
-cmp -n "$(stat -c%s "$scratch/silence")" /dev/zero "$scratch/silence"
+pcm() {
+    ffmpeg -threads 1 -v error -i "$scratch/$1.mkv" -map 0:a -f f32le "$scratch/$1.pcm"
+}
+pcm master
+bytes=$((48000 * 2 * 4 * 12 / 30))
+[[ $(stat -c%s "$scratch/master.pcm") == "$bytes" ]]
+! cmp -s -n "$bytes" /dev/zero "$scratch/master.pcm" || exit 1
+capture --start 13 --seconds .4 --fps 30 --mute --film "$scratch/mute.mkv"
+pcm mute
+cmp -n "$bytes" /dev/zero "$scratch/mute.pcm"
+
+# Include both wheels picking up speed, each inside a video frame.
+for fps in 1 24 60 120; do
+    capture --start 26.5 --seconds 2 --fps "$fps" --film "$scratch/$fps.mkv"
+    pcm "$fps"
+    [[ $(stat -c%s "$scratch/$fps.pcm") == $((2 * 48000 * 2 * 4)) ]]
+    cmp "$scratch/1.pcm" "$scratch/$fps.pcm"
+done
+! cmp -s -n "$bytes" /dev/zero "$scratch/1.pcm" || exit 1
 if capture --record "$scratch/trace.eft" --capture "$scratch/invalid.png" 2>"$scratch/error"; then
     exit 1
 fi

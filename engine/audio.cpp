@@ -10,6 +10,8 @@ struct Audio::Device {
     SDL_AudioDeviceID id{};
     bool started{};
 
+    explicit Device(Powerplant engine) : sound(engine) {}
+
     enum : unsigned { running, stopping, stopped };
 
     std::atomic<unsigned> status{running};
@@ -60,11 +62,11 @@ struct Audio::Device {
 Audio::Audio() = default;
 Audio::~Audio() = default;
 
-bool Audio::open() {
+bool Audio::open(Powerplant engine) {
     if (device) {
         return true;
     }
-    auto d = std::make_unique<Device>();
+    auto d = std::make_unique<Device>(engine);
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
         return false;
     }

@@ -145,12 +145,18 @@ research/traveler/check-capture
 The start time is relative to the beginning of the take and wraps every
 31 seconds. The CLI keeps the tracked optics by default. Use `--no-glasses`
 for the clean view. `--record` and `--replay` handle Wyvern inputs only.
-The airfield track carries no sound. The encoder receives silent stereo PCM.
+The track carries no recorded sound. Live playback and exports use the
+same [piston and tyre synthesizer](../sound/piston.md). Engine speed and
+forward velocity follow the aircraft, even when looking around. Slowing
+the track advances its controls more slowly while the engine keeps its
+physical pitch. Pause and focus loss fade to silence. Use `--mute` to
+skip the audio device or write silent stereo PCM.
 
 For a packaged build, pass the extracted `fly` launcher as the argument to
 `check-capture`. It compares both CLI views to the probe on the same GPU
-after twelve warm-up frames and verifies a lossless film, its sample count
-and an MP4 that crosses the loop boundary. The checks require FFmpeg and ffprobe.
+after twelve warm-up frames. It verifies a lossless film, identical stereo
+PCM through wheel spin-up at 1, 24, 60 and 120 fps, exact mute, and an MP4
+that crosses the loop boundary. The checks require FFmpeg and ffprobe.
 
 ## Native video comparison
 

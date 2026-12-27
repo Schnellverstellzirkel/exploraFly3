@@ -1,5 +1,6 @@
 #include "journey.hpp"
 #include "approach.hpp"
+#include "traveler_sound.hpp"
 #include "film.hpp"
 #include "filmgpu.hpp"
 #include "flightdeck.hpp"
@@ -28,8 +29,8 @@ void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer,
     const bool airfield = settings.map == StartMap::airfield;
     std::optional<Film> film;
     std::optional<Sound> synthesis;
-    if (video && !airfield && !settings.mute) {
-        synthesis.emplace();
+    if (video && !settings.mute) {
+        synthesis.emplace(airfield ? Powerplant::traveler : Powerplant::wyvern);
     }
     FilmNV12 packed;
     Buffer image[framesInFlight];
@@ -165,21 +166,38 @@ void exportAirfield(const Settings &settings) {
     unsigned frames = settings.film.empty()
                           ? 1u
                           : std::max(1u, unsigned(std::lround(settings.seconds * settings.rate)));
+    // Derive every time from the 240 Hz tick, including the first
+    // sample of each video frame and any wrap inside the frame.
+    auto sample = [&](unsigned tick, bool audible) {
+        double seconds = settings.start + double(tick) / Timeline::hz;
+        double time = std::fmod(seconds, Approach::length);
+        auto view = approach.sample(time, settings.compensation);
+        SoundState sound;
+        if (audible) {
+            sound = traveler::listen(view, approach, uint32_t(seconds / Approach::length));
+        }
+        struct Instant {
+            double time;
+            ApproachView view;
+            SoundState sound;
+        };
+        return Instant{time, view, sound};
+    };
     capture(
         settings, gpu, camera, frames,
         [&](Frame &f, unsigned i, bool) {
-            // Derive every time from the frame index. Loop at the same seam as
-            // live playback, with a history cut when the track goes backwards.
-            double time = std::fmod(settings.start + double(i) / settings.rate, Approach::length);
-            auto view = approach.sample(time, settings.compensation);
+            auto [time, view, sound] = sample(i * (Timeline::hz / settings.rate),
+                                              !settings.mute && !settings.film.empty());
             f.begin();
             approach.record(f, camera, view, time, settings.airfieldGlasses);
             return RecordedFrame{{.hints = settings.hints || settings.help || settings.instruments,
                                   .glasses = settings.airfieldGlasses,
                                   .airfieldMode = true},
-                                 {}};
+                                 sound};
         },
-        [](unsigned, bool) { return SoundState{}; });
+        [&](unsigned tick, bool audible) {
+            return audible ? sample(tick, true).sound : SoundState{};
+        });
 }
 
 void exportWyvern(const Settings &settings) {

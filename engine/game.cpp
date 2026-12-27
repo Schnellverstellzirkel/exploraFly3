@@ -1,6 +1,7 @@
 #include "version.hpp"
 #include "approach.hpp"
 #include "audio.hpp"
+#include "traveler_sound.hpp"
 #include "devices.hpp"
 #include "flightdeck.hpp"
 #include "host.hpp"
@@ -326,6 +327,13 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         settings.size = extent;
     };
     buildScene(host.extent);
+    Audio audio;
+    const bool audible = !settings.mute && audio.open(Powerplant::traveler);
+    if (!settings.mute && !audible) {
+        fprintf(stderr, "Audio unavailable. %s\n", SDL_GetError());
+    }
+    SoundState sound;
+    uint32_t segment = 0;
     Telemetry stats;
     double elapsed = settings.start > 0. ? std::fmod(settings.start, Approach::length) : 0.;
     bool paused = false;
@@ -351,6 +359,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     };
     while (!quit && !openMenu && (!settings.frames || submitted < settings.frames)) {
         bool screenshot = false;
+        double previous = elapsed;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             host.handle(event);
@@ -426,6 +435,13 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         if (quit || openMenu) {
             break;
         }
+        if (previous != elapsed) {
+            ++segment;
+        }
+        if (audible && (paused || !host.focused() || host.minimized()) && sound.volume > 0) {
+            sound.volume = 0;
+            audio.update(sound);
+        }
         if (host.minimized()) {
             SDL_WaitEventTimeout(nullptr, 60);
             lastTick = Clock::now();
@@ -449,6 +465,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
             elapsed += dtNs * 1.e-9 * rate;
             if (elapsed >= Approach::length) {
                 elapsed = std::fmod(elapsed, Approach::length);
+                ++segment;
             }
         }
         auto view = approach->sample(elapsed, settings.compensation);
@@ -461,6 +478,10 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         if (zoomScale != 1.) {
             view.camera.verticalFov =
                 2. * std::atan(std::tan(view.camera.verticalFov * .5) / zoomScale);
+        }
+        if (audible && !paused && host.focused()) {
+            sound = traveler::listen(view, *approach, segment);
+            audio.update(sound);
         }
         if (screenshot) {
             f->screen.view = VK_NULL_HANDLE;
@@ -498,8 +519,10 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     host.drain();
     auto report = stats.stats();
     if (report.samples) {
-        printf("Kerrville · Wall ms median %.3f p99 %.3f · GPU mean %.3f ms · %u intervals\n",
-               report.p50, report.p99, stats.gpu().mean(), report.samples);
+        printf("Kerrville · Wall ms median %.3f p99 %.3f · GPU mean %.3f ms · %u intervals · "
+               "%llu stereo frames\n",
+               report.p50, report.p99, stats.gpu().mean(), report.samples,
+               (unsigned long long)audio.rendered());
     }
     return openMenu;
 }

@@ -42,7 +42,7 @@ class Audio {
   public:
     Audio();
     ~Audio();
-    bool open();
+    bool open(Powerplant engine = Powerplant::wyvern);
     void update(const SoundState &observation) noexcept;
     uint64_t rendered() const noexcept;
 };

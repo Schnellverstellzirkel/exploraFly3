@@ -13,7 +13,7 @@ or **1–5** to jump to a new point. Right-click toggles free look. **F4** toggl
 
 The airfield defaults to glasses. Use `--no-glasses` for the clean lens.
 The reconstructed glass surround, roof and hardware are 3D surfaces.
-Airfield films have a silent soundtrack. See the [camera study](research/traveler/README.md).
+Airfield flights and films synthesize the engine, blade passages, wind and landing gear. Use `--mute` for silence. See the [camera study](research/traveler/README.md).
 
 ## Wyvern free flight
 
