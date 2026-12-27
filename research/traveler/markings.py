@@ -1,0 +1,180 @@
+"""Build the surveyed paint as disjoint, linearly swept spans, in metres."""
+
+import argparse
+import struct
+import subprocess
+from itertools import pairwise
+from pathlib import Path
+
+import numpy as np
+
+
+def strokes(number):
+    # Sections of the filled stencils, in feet, rising from the baseline.
+    # Each cross section gives height and the left and right contour.
+    if number == 0:
+        yield (0, 0, 20), (10, 0, 20)
+        yield (10, 0, 5), (50, 0, 5)
+        yield (10, 15, 20), (50, 15, 20)
+        yield (50, 0, 20), (60, 0, 20)
+    elif number == 1:
+        yield (0, 0, 5), (50, 0, 5)
+        yield (50, -2, 5), (58, -2, 5), (60, 0, 5)
+    elif number == 2:
+        yield (0, 0, 20), (10, 0, 20)
+        yield (10, 0, 5), (18, 0, 5), (41, 15, 20), (50, 15, 20)
+        yield (44, 0, 5), (50, 0, 5)
+        yield (50, 0, 20), (60, 0, 20)
+    elif number == 3:
+        yield (0, 0, 20), (10, 0, 20)
+        yield (10, 15, 20), (19, 15, 20), (29, 3, 13), (36, 11.4, 20), (39, 15, 20), (50, 15, 20)
+        yield (50, 0, 20), (60, 0, 20)
+    else:
+        raise ValueError("Unsurveyed stencil")
+
+
+class Layout:
+    def __init__(self, length, offset, slope):
+        self.length = length
+        self.offset = offset
+        self.slope = slope
+        self.pieces = []
+
+    def span(self, y0, y1, l0, r0, l1, r1):
+        a, b = max(0.0, y0), min(y1, self.length)
+        if b <= a:
+            return
+        assert l0 <= r0 and l1 <= r1
+
+        def edge(y, x0, x1):
+            return self.offset + self.slope * y + x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+
+        self.pieces.append(
+            (a, b, edge(a, l0, l1), edge(a, r0, r1), edge(b, l0, l1), edge(b, r0, r1))
+        )
+
+    def stripe(self, x, y, width, length):
+        left, right = x - 0.5 * width, x + 0.5 * width
+        self.span(y, y + length, left, right, left, right)
+
+    def arrow(self, x, y):
+        # The two legs meet at a triangular cap, with no double coverage.
+        reach, outer, width = 12.192, 2.286, 0.9144
+        cap = width * reach / outer
+        self.span(y - reach, y - cap, x - outer, x - outer + width, x - width, x)
+        self.span(y - reach, y - cap, x + outer - width, x + outer, x, x + width)
+        self.span(y - cap, y, x - width, x + width, x, x)
+
+    def digit(self, number, x, base, sign=1):
+        for stations in strokes(number):
+            for a, b in pairwise(stations):
+                y, l, r = a
+                h, u, v = b
+                scale = 0.3048 * sign
+                if sign > 0:
+                    self.span(
+                        base + y * scale,
+                        base + h * scale,
+                        x + l * scale,
+                        x + r * scale,
+                        x + u * scale,
+                        x + v * scale,
+                    )
+                else:
+                    self.span(
+                        base + h * scale,
+                        base + y * scale,
+                        x + v * scale,
+                        x + u * scale,
+                        x + r * scale,
+                        x + l * scale,
+                    )
+
+    def spans(self):
+        return np.asarray(sorted(self.pieces), dtype="<f4")
+
+
+def main_strip():
+    design = Layout(1829.061294, 0.192, -0.000210)
+    for k in range(4):
+        tip = 188.62 - 60.96 * k
+        design.arrow(0.0, tip)
+        design.stripe(0.0, tip - 35.96, 0.4572, 23.768)
+    for x in (-11.43, -3.81, 3.81, 11.43):
+        design.arrow(x, 207.74)
+    design.stripe(0.0, 210.73, 30.48, 3.048)
+    for sign in (-1, 1):
+        for k in range(4):
+            for start in [219.93, 1776.99]:
+                design.stripe((2.633 + 3.51 * k) * sign, start, 1.755, 45.72)
+        for start in [525.05, 1472.54]:
+            design.stripe(sign * 10.4, start, 6.096, 45.72)
+    design.digit(1, -5.88, 278.07)
+    design.digit(2, 0.20, 278.07)
+    design.digit(3, 8.382, 1764.80, -1)
+    design.digit(0, -2.286, 1764.80, -1)
+    # The pitch is shortened symmetrically at midfield.
+    for k in range(11):
+        design.stripe(0.0, 308.63 + 60.96 * k, 0.9144, 36.576)
+        design.stripe(0.0, 1087.97 + 60.96 * k, 0.9144, 36.576)
+    for start in (979.18, 1033.54):
+        design.stripe(0.0, start, 0.9144, 30.48)
+    return design
+
+
+def cross_strip():
+    design = Layout(1095.658012, -0.130, -0.00078)
+    design.digit(3, -3.048, 5.86)
+    design.digit(2, 7.23, 1088.74, -1)
+    design.digit(1, -3.44, 1088.74, -1)
+    for k in range(5):
+        design.stripe(0.0, 36.84 + 60.96 * k, 0.762, 36.576)
+    # The midfield join interrupts the cadence in both directions.
+    design.stripe(0.0, 341.64, 0.762, 42.24)
+    design.stripe(0.0, 416.24, 0.762, 36.576)
+    design.stripe(0.0, 477.58, 0.762, 36.576)
+    design.stripe(0.0, 538.80, 0.762, 32.34)
+    for k in range(8):
+        design.stripe(0.0, 595.52 + 60.96 * k, 0.762, 36.576)
+    return design
+
+
+def validate(mark):
+    # Two strokes can share a contour, but cannot occupy the same area.
+    # If two intervals exchange order their swept polygons intersect.
+    for i, t in enumerate(mark):
+        for u in mark[:i]:
+            a, b = max(t[0], u[0]), min(t[1], u[1])
+            if a >= b:
+                continue
+
+            def span(row, endpoints=(a, b)):
+                return row[2:4] + (
+                    (np.asarray(endpoints)[:, None] - row[0]) / (row[1] - row[0])
+                ) * (row[4:] - row[2:4])
+
+            v, w = span(t), span(u)
+            if np.any(v[:, 1] > w[:, 0] + 0.0001) and np.any(w[:, 1] > v[:, 0] + 0.0001):
+                raise ValueError(f"Paint overlap {i} {t} and {u}")
+
+
+def pack(output):
+    sets = [layout.spans() for layout in (main_strip(), cross_strip())]
+    for spans in sets:
+        validate(spans)
+        area = (
+            (spans[:, 3] - spans[:, 2] + spans[:, 5] - spans[:, 4])
+            * 0.5
+            * (spans[:, 1] - spans[:, 0])
+        )
+        print(len(spans), "pieces", round(float(area.sum()), 1), "m²")
+    raw = struct.pack("<8sII", b"EFINK001", *map(len, sets)) + b"".join(s.tobytes() for s in sets)
+    packed = subprocess.check_output(["zstd", "-q", "-19", "-c"], input=raw)
+    output.write_bytes(packed)
+    print(len(packed), "bytes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    pack(parser.parse_args().output)

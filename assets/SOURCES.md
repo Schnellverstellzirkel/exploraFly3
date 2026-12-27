@@ -259,3 +259,7 @@ Texas quarter quad `tx_m_2909908_nw_14_060_20240820`, 60 cm, NAD83 UTM zone 14N.
 See [canopy reconstruction](../research/traveler/canopy.md) for tile
 identifiers and processing. The engine generates trunks, foliage and
 lighting. Tree species, branches and stem counts are inferred.
+
+`kerrville.paint.zst` contains [vector marking estimates](../research/traveler/markings.md)
+from the intensity of the same public USGS laser returns. The numeral
+shapes use [FAA AC 150/5340-1M, figure A-6](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=124).

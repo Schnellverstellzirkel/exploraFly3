@@ -56,8 +56,9 @@ Y down the runway and Z up, all in metres. The [surveyed endpoints,
 width and displaced threshold](https://www.airnav.com/airport/KERV) set
 the metric scale. Cross-check the [airport plan, page 7](https://www.dot.state.tx.us/avn/avninfo/notice/consult/rfq24mpkerrv00024.pdf#page=7)
 and [FAA marking dimensions](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf).
-Positions of the markings follow measurements on [USDA NAIP, via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer).
-The threshold is 209.55 m along the pavement. Transverse arrows on a
+The initial layout followed measurements on [USDA NAIP, via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer).
+The nominal displacement is 209.55 m. The [vector layout](markings.md)
+uses laser intensities to refine those positions. Transverse arrows on a
 7.62 m pitch, the bar and eight long stripes give independent baselines.
 The [pavement fit](grade.md) recovers both longitudinal grade and crossfall
 from USGS ground returns. The original seed in `runway.py` used the coarser
@@ -124,6 +125,7 @@ mkdir -p "$output"
 python3 research/traveler/ground_cover.py "$scratch/all"
 python3 research/traveler/grade.py "$scratch/all" --layout shaders/airfield_layout.inc
 python3 research/traveler/pack_ground.py "$match" "$scratch/all" "$output"
+python3 research/traveler/markings.py "$output/kerrville.paint.zst"
 cp "$scratch/site.zst" "$output/kerrville.props.zst"
 cp "$scratch/stand.zst" "$output/kerrville.stand.zst"
 ```
