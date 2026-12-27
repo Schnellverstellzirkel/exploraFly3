@@ -54,3 +54,7 @@ $(BUILD)/survey-planes: $(BUILD)/research/traveler/planes.o $(GPU) | $(BUILD)/sh
 $(BUILD)/survey-motion: $(BUILD)/research/traveler/motion.o $(addprefix $(BUILD)/engine/,approach_track.o height_mesh.o airfield_survey.o roadway.o)
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 -include $(BUILD)/research/traveler/motion.d
+
+$(BUILD)/survey-load: $(BUILD)/research/traveler/load.o $(BUILD)/engine/approach_track.o
+	$(CXX) $(LDFLAGS) $^ -o $@
+-include $(BUILD)/research/traveler/load.d

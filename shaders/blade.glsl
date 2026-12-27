@@ -33,9 +33,9 @@ float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
     vec3 tangent=(right*radial.y-up*radial.x)*hand;
     float slope=clamp(dot(ray,tangent)/c,-1.,1.);
     // Nominal 59 in pitch / (2 pi). Ease into the thick inner section.
-    float pitch=.2385/max(r,.40);
-    float along=max(0.,(r-.463)/.4641);
-    float tip=max(0.,(r-.908)/.0191);
-    float chord=(.1235-.053*along*sqrt(along))*(1.-pitch*slope)*sqrt(max(0.,1.-tip*tip));
+    float pitch=bladeLead/max(r,pitchRoot);
+    float along=max(0.,(r-bladeBreak)/(radius-bladeBreak));
+    float tip=max(0.,(r-tipStart)/(radius-tipStart));
+    float chord=(wideChord-taper*along*sqrt(along))*(1.-pitch*slope)*sqrt(max(0.,1.-tip*tip));
     return shutterInterval(vec2(a)+vec2(-.5,.5)*chord,travel,footprint);
 }
