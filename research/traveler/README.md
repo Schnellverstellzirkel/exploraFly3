@@ -59,8 +59,10 @@ and [FAA marking dimensions](https://www.faa.gov/documentLibrary/media/Advisory_
 Positions of the markings follow measurements on [USDA NAIP, via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer).
 The threshold is 209.55 m along the pavement. Transverse arrows on a
 7.62 m pitch, the bar and eight long stripes give independent baselines.
-The grade changes along the field according to
-[USGS 3DEP](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer).
+The [pavement fit](grade.md) recovers both longitudinal grade and crossfall
+from USGS ground returns. The original seed in `runway.py` used the coarser
+[USGS 3DEP](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer)
+centreline profile.
 
 Run `python3 research/traveler/runway.py` for the six-parameter initial
 estimate at 131 s. It minimizes a robust error in image coordinates
@@ -120,6 +122,7 @@ in `$match`. The commands below write into a staging directory.
 ```sh
 mkdir -p "$output"
 python3 research/traveler/ground_cover.py "$scratch/all"
+python3 research/traveler/grade.py "$scratch/all" --layout shaders/airfield_layout.inc
 python3 research/traveler/pack_ground.py "$match" "$scratch/all" "$output"
 cp "$scratch/site.zst" "$output/kerrville.props.zst"
 cp "$scratch/stand.zst" "$output/kerrville.stand.zst"

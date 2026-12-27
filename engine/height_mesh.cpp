@@ -48,6 +48,15 @@ struct Builder {
             return;
         }
         float delta = std::abs(mid.z - .5f * (samples[a].z + samples[b].z));
+        // Push the strictest tolerance up the same binary tree as the
+        // accumulated residual. An ancestor outside the band can still
+        // move a sample inside it. Replay measures absolute metres.
+        if constexpr (!replay) {
+            if (inner && hasChildren) {
+                mid.tolerance = std::min({mid.tolerance, samples[(a + c) / 2].tolerance,
+                                          samples[(b + c) / 2].tolerance});
+            }
+        }
         float e = delta / mid.tolerance;
         if (hasChildren) {
             e += std::max(samples[(a + c) / 2].error, samples[(b + c) / 2].error);
@@ -308,28 +317,40 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
                 }
             }
         }
-        // Pin every node within a grid diagonal of each interface.
-        // Marking the split before measuring the hierarchy propagates
-        // the constraint through the same shared midpoints as slope error.
-        for (auto seam : seams) {
-            float x0 = (seam.x - lattice.x) / lattice.z - near.x,
-                  y0 = (seam.y - lattice.y) / lattice.z - near.y;
-            float x1 = (seam.z - lattice.x) / lattice.z - near.x,
-                  y1 = (seam.w - lattice.y) / lattice.z - near.y;
-            auto in = [&](float a) { return a > 2 && a < width - 2; };
-            if (!in(x0) || !in(x1) || !in(y0) || !in(y1)) {
+        // Contacts live in survey metres. Expand by one grid diagonal
+        // so every triangle under the footprint respects its tolerance.
+        auto protect = [&](F4 axis, float radius, float tolerance) {
+            float x0 = (axis.x - lattice.x) / lattice.z - near.x,
+                  y0 = (axis.y - lattice.y) / lattice.z - near.y;
+            float x1 = (axis.z - lattice.x) / lattice.z - near.x,
+                  y1 = (axis.w - lattice.y) / lattice.z - near.y;
+            float reach = radius / lattice.z + std::sqrt(2.001f);
+            auto in = [&](float a) { return a > reach && a < width - reach; };
+            if (!(radius >= 0.) || !(tolerance >= 0.) || !in(x0) || !in(x1) || !in(y0) || !in(y1)) {
                 throw std::invalid_argument("Surface contact outside fine lattice");
             }
             float dx = x1 - x0, dy = y1 - y0, len2 = std::max(1e-10f, dx * dx + dy * dy);
-            for (int j = int(std::min(y0, y1)) - 1; j <= int(std::max(y0, y1)) + 2; ++j) {
-                for (int i = int(std::min(x0, x1)) - 1; i <= int(std::max(x0, x1)) + 2; ++i) {
+            for (int j = int(std::min(y0, y1) - reach); j <= int(std::max(y0, y1) + reach); ++j) {
+                for (int i = int(std::min(x0, x1) - reach); i <= int(std::max(x0, x1) + reach);
+                     ++i) {
                     float t = std::clamp(((i - x0) * dx + (j - y0) * dy) / len2, 0.f, 1.f);
                     float u = i - x0 - t * dx, v = j - y0 - t * dy;
-                    if (u * u + v * v <= 2.001f) {
-                        fine.samples[j * fine.row + i].error = INFINITY;
+                    if (u * u + v * v <= reach * reach) {
+                        auto &contact = fine.samples[j * fine.row + i];
+                        if (tolerance == 0.f) {
+                            contact.error = INFINITY;
+                        } else {
+                            contact.tolerance = std::min(tolerance, contact.tolerance);
+                        }
                     }
                 }
             }
+        };
+        for (auto seam : seams) {
+            protect(seam, 0., 0.);
+        }
+        for (auto band : inner.bands) {
+            protect(band.axis, band.radius, band.tolerance);
         }
         fine.generate();
         if (render) {

@@ -226,8 +226,10 @@ aligned to Runway 12 at Kerrville Municipal Airport (KERV):
 
 - Elevation grids (2 m near, 10 m valley, 40 m far) from the
   [USGS 3DEP Elevation ImageServer](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer)
-  (public domain / US Government work). Inside the runway corridor the grid blends
-  onto the surveyed longitudinal grade in `research/traveler/runway.py`.
+  (public domain / US Government work). On both paved runways the grid uses the
+  [measured longitudinal grade and crossfall](../research/traveler/grade.md)
+  from the USGS returns. The endpoints and widths follow the
+  [KERV airport data](https://www.airnav.com/airport/KERV).
 - Ground and cover use the same public USGS point clouds and four-band
   USDA NAIP survey as the trees and roofs below. The four terrain channels
   store estimates of ground reflectance, vegetation and water support,

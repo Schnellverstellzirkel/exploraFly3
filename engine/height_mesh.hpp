@@ -12,6 +12,11 @@ struct HeightSurvey {
     std::span<const uint8_t> data;
     int side;
     float x0, y0, pitch, low, range;
+    struct Band {
+        F4 axis;
+        float radius, tolerance;
+    };
+    std::span<const Band> bands{};
     float sample(float x, float y) const;
 };
 

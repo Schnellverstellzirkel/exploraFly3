@@ -100,6 +100,26 @@ int main(int argc, char **argv) try {
         grid(gen() % g.width, gen() % g.width);
     }
     check(maxGap < .0002 && maxNear <= epsilon + .0001, "Mesh tolerance or seam");
+    for (auto band : local.bands) {
+        auto a = band.axis;
+        V3 origin{a.x, a.y, 0.}, delta{a.z - a.x, a.w - a.y, 0.};
+        auto normal = unit(cross(delta, zenith));
+        double peak = 0.;
+        int count = 0;
+        for (int i = 0; i < int(length(delta)); i++) {
+            for (int j = -7; j <= 7; ++j) {
+                auto p = origin + i * unit(delta) + (j / 7.) * band.radius * normal;
+                double diff = mesh.height(p.x, p.y) - local.sample(p.x, p.y);
+                check(std::isfinite(diff), "Lost roll surface");
+                peak = std::max(peak, std::abs(diff));
+                ++count;
+            }
+        }
+        check(peak <= band.tolerance + .5 * local.range / 65535.,
+              "Graded surface lost contact precision");
+        printf("%d swath contacts, largest difference from filtered grid %.2f mm\n", count,
+               peak * 1.e3);
+    }
     check(!std::isfinite(mesh.height(mesh.lattice.x - 1, 0)), "Missing edge");
     start = Clock::now();
     double total = 0;

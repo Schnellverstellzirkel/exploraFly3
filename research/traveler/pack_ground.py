@@ -6,12 +6,12 @@ import subprocess
 from pathlib import Path
 
 import corridor
+import grade
 import ground_cover
 import numpy as np
 import tifffile
 from kerdata import across, along, sample, start
 from returns import SOUTH, WEST, N
-from runway import elevation as runway_elevation
 from scipy import ndimage
 
 MAGIC = b"EFKERR02"
@@ -111,12 +111,8 @@ def build_near_dem(match: Path, z0: float, cache: Path, roads) -> np.ndarray:
     decks = corridor.spans(roads, np.load(cache / "decks.npy"))
     z = corridor.grade(z, roads, X[0, 0], Y[0, 0], X[0, 1] - X[0, 0], decks)
 
-    # Blend smoothly onto the surveyed runway 12 longitudinal profile so rollout stays clean.
-    wx = 1.0 - smoothstep(16.0, 34.0, np.abs(X))
-    wy = smoothstep(-25.0, 5.0, Y) * (1.0 - smoothstep(1825.0, 1875.0, Y))
-    w_rwy = wx * wy
-    z_rwy = runway_elevation(np.clip(Y, 0.0, 1830.0))
-    z = z * (1.0 - w_rwy) + z_rwy * w_rwy
+    for strip in grade.strips:
+        strip.blend(X, Y, z, ground)
 
     print(
         f"nearDem: z=[{z.min():.2f}, {z.max():.2f}] m (quant [{NEAR_BOUNDS[4]}, {NEAR_BOUNDS[5]}])"

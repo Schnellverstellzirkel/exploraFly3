@@ -87,7 +87,13 @@ AirfieldSurvey::AirfieldSurvey(std::span<uint8_t> encoded) {
 }
 
 HeightSurvey AirfieldSurvey::local() const {
-    return grid(inner, localSide, header.nearBounds);
+    using vec4 = F4;
+#include "../shaders/airfield_layout.inc"
+    static const HeightSurvey::Band strips[]{{runway12, halfWidth12, .003f},
+                                             {runway03, halfWidth03, .003f}};
+    HeightSurvey result = grid(inner, localSide, header.nearBounds);
+    result.bands = strips;
+    return result;
 }
 
 HeightSurvey AirfieldSurvey::wide() const {
