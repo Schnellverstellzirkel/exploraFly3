@@ -28,5 +28,7 @@ def measure(path, test, rough):
     print('%-10s %6.2f %6.2f   '%(test,level,peak)+' '.join('%6.2f'%v for v in bands)+'   %6.3f %6.3f %6.3f'%(sharp,r,np.corrcoef(y.T)[0,1]),flush=True)
 if __name__=='__main__':
     print("sample       LUFS dBTP     25-200   -1k4   -3k2   -13k    sharp  rough    L/R")
-    for test in ('fin','cockpit','cut','bank','brake','speed','flight'):
+    cases = ('idle','cockpit','climb','cut','pull','turn','flight') if '--piston' in sys.argv else (
+        'fin','cockpit','cut','bank','brake','speed','flight')
+    for test in cases:
         measure(sys.argv[1],test,'--rough' in sys.argv and test!='flight')
