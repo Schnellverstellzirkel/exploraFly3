@@ -63,9 +63,11 @@ void windLattice(vec2 anchor,vec2 local,vec2 dir,float invL,float shift,out int 
 }
 
 // Evaluate one anisotropic pyramid level (lu, lv) of the Deliot & Belcour (HPG 2023)
-// distributed Binomial wave-crest glint model. Pure ALU, exact unit expectation.
+// distributed Binomial wave-crest glint model with physical facet multiplicity,
+// curvature-bounded Stokes tail physics, and per-row phase-staggered wave crests.
+// tail = vec4(tailEnv, tailCore, farSmooth, curvScale).
 float glintLevel(vec2 anchor,vec2 local,vec2 d,vec2 side,vec2 qSlope,float windSpeed,
-                 float pBase,float calmFade,float lu,float lv) {
+                 float pBase,vec2 invCorr,vec4 tail,float discreteMask,float lu,float lv) {
     float Lu=exp2(lu),Lv=exp2(lv);
     float invLu=exp2(-lu),invLv=exp2(-lv);
     // Physical capillary-gravity phase speed along wind + dispersion twinkle rate.
@@ -77,35 +79,26 @@ float glintLevel(vec2 anchor,vec2 local,vec2 d,vec2 side,vec2 qSlope,float windS
     windLattice(anchor,local,d,invLu,shift,ix,fx);
     windLattice(anchor,local,side,invLv,0.,iy,fy);
 
-    // Effective number of statistically independent wave-crest groups inside
-    // this anisotropic cell (JONSWAP dominant gravity-swell correlation lengths).
-    // Stays O(1) across 50-600 m flight distances (crisp discrete ripple heads)
-    // and grows toward N >> 1 at the far horizon for smooth silver convergence.
-    float Nc=(1.+Lu*(1./48.))*(1.+Lv*(1./115.));
+    // True physical number of statistically independent specular wave-crest facets
+    // inside this anisotropic (Lu, Lv) cell from capillary-gravity correlation scales.
+    float Nc=(1.+Lu*invCorr.x)*(1.+Lv*invCorr.y);
     float p=clamp(pBase,1.e-7,.995);
     float lp=p<1.e-3?p*(1.+.5*p):-log(1.-p);
     float x=Nc*lp;
     float pHit=x<1.e-3?x*(1.-.5*x):1.-exp(-x);
     float mu=Nc*p;
-    float sigB2=(1.-p)/max(1.e-7,mu);
-    float sigLN=sqrt(log(1.+sigB2));
-    float wDense=max(smoothstep(1.8,7.0,mu),smoothstep(.65,.96,p));
-    // Smoothly transition from discrete localized wave-crest heads to the exact
-    // partition-of-unity bilinear cell filter only at true far horizon or calm.
-    float ex=max(0.,Nc-1.);
-    float discrete=calmFade/(1.+.025*ex*ex);
-
-    // Shift origin by -0.5 so the 2x2 neighborhood (0..1, 0..1) covers every
-    // jittered crest ellipse with zero cell-border clipping.
-    float ux=fx-.5,uy=fy-.5;
-    if(ux<0.){ix-=1;ux+=1.;}
-    if(uy<0.){iy-=1;uy+=1.;}
-    vec2 cellPos=vec2(ux,uy)+.5; // in [0.5, 1.5)
-
-    // Twinkle phase drift in whitened slope space (faster for short ripples,
-    // slower for large swell crests).
-    float twinkle=clamp(.55*inversesqrt(max(Lu,.14)),.15,1.5)*activeWind*options.x;
-    uint levelKey=glintHash(uint(int(lu)+64)*0x9e3779b9u^uint(int(lv)+64)*0x85ebca77u);
+    // Spatial-statistical coupling: cells aggregating many physical wave crests
+    // (Nc >= 6 -> 28) transition simultaneously from narrow curved-crest kernels
+    // (wCrest) + sparse Binomial switching (bSparse) into partition-of-unity
+    // bilinear filtering (wTent) + CLT variance-bounded ensemble shimmer (bDense).
+    // Scaling sigLN by tailCore preserves exact E[exp(s*z - 0.5*s^2)] = 1 while
+    // smoothly feathering grazing sun-path edges with zero fireflies or stencil cutoffs.
+    float agg=1.-smoothstep(6.,28.,Nc);
+    float discrete=discreteMask*agg;
+    float sigB2=(1.-p)/max(1.e-7,mu+.15*Nc*tail.w+.07*max(0.,Nc-6.));
+    float sigLN=min(sqrt(log(1.+sigB2)),.82)*tail.y;
+    // Variance-matched handoff (Var(3 t^2) = 0.80 -> mu ~ 1.25) plus facet aggregation.
+    float wDense=max(max(smoothstep(1.0,4.5,mu),smoothstep(.60,.94,p)),1.-agg);
 
     // Sharp physical curved-crest specular kernel (1 - r^2)^4 (compact support,
     // exact integral over R^2 = 1): sleek ~3:1 cross-wind wave-crest highlights
@@ -114,21 +107,56 @@ float glintLevel(vec2 anchor,vec2 local,vec2 d,vec2 side,vec2 qSlope,float windS
     const float invRu=1./Ru,invRv=1./Rv;
     const float crestNorm=5./(pi*Ru*Rv);
 
+    // Curvature-area regularized sparse denominator: inside the core sun path
+    // curvScale == 0 (exact unit expectation and pure dark troughs); across the
+    // outer shoulder and tail pCurv prevents 1/pHit from algebraically cancelling
+    // exp(-value), so rare extreme-slope facets decay smoothly instead of firing
+    // at full core radiance.
+    float crestPeak=mix(1.,crestNorm,discrete);
+    float pCurv=(.04+.14*crestPeak)*tail.w;
+    float pDenom=max(1.e-12,pHit+pCurv);
+
+    // Shift cross-wind origin by -0.5 so oy in {0, 1} covers every jittered crest
+    // with zero border clipping; along-wind origin is staggered per row below.
+    float uy=fy-.5;
+    if(uy<0.){iy-=1;uy+=1.;}
+    float cellY=uy+.5; // in [0.5, 1.5)
+
+    // Twinkle phase drift in whitened slope space (faster for short ripples,
+    // slower for large swell crests).
+    float twinkle=clamp(.55*inversesqrt(max(Lu,.14)),.15,1.5)*activeWind*options.x;
+    uint levelKey=glintHash(uint(int(lu)+64)*0x9e3779b9u^uint(int(lv)+64)*0x85ebca77u);
+
     float acc=0.;
     for(int oy=0;oy<2;++oy){
+        int cy=iy+oy;
+        uint rowKey=glintHash(uint(cy)*0x85ebca77u^levelKey);
+        float wy=oy==0?1.-uy:uy;
+        // Per-row prime-hash phase stagger breaks all Cartesian and diagonal row
+        // alignment while preserving exact C0 bilinear partition-of-unity.
+        float xShift=float(rowKey&1023u)*(1./1024.);
+        float rx=fx+xShift;
+        int rix=ix;
+        if(rx>=1.){rix+=1;rx-=1.;}
+        float rux=rx-.5;
+        if(rux<0.){rix-=1;rux+=1.;}
+        float cellX=rux+.5; // in [0.5, 1.5)
+
         for(int ox=0;ox<2;++ox){
-            int cx=ix+ox,cy=iy+oy;
-            uint cellSeed=glintHash(uint(cx)*0x9e3779b9u^glintHash(uint(cy)*0x85ebca77u^levelKey));
-            vec2 jit=(vec2(float(cellSeed&1023u),float((cellSeed>>10u)&1023u))*(1./1023.)-.5)*.54;
+            int cx=rix+ox;
+            uint cellSeed=glintHash(uint(cx)*0x9e3779b9u^rowKey);
+            // Non-overlapping 8-bit fields for organic jitter, Donelan-Banner crest
+            // angle (+/-24 deg), and slope-space temporal twinkle drift.
+            vec2 jit=(vec2(float(cellSeed&255u),float((cellSeed>>8u)&255u))*(1./255.)-.5)*vec2(.80,.72);
             vec2 center=vec2(float(ox)+.5,float(oy)+.5)+jit*discrete;
-            vec2 dp=cellPos-center;
+            vec2 dp=vec2(cellX,cellY)-center;
 
-            // Bilinear partition-of-unity weight (for horizon/calm convergence).
-            float wTent=(ox==0?1.-ux:ux)*(oy==0?1.-uy:uy);
+            // Exact staggered bilinear partition-of-unity weight (sums to 1 over 2x2).
+            float wTent=(ox==0?1.-rux:rux)*wy;
 
-            // Organic per-crest angle jitter (+/- 15 deg, Donelan-Banner spread)
-            // eliminates any Cartesian grid regularity.
-            float ang=(float((cellSeed>>20u)&1023u)*(1./1023.)-.5)*.52*discrete;
+            // Organic per-crest angle jitter (+/-24 deg, Donelan-Banner spread)
+            // eliminates any lattice regularity while staying strictly inside support.
+            float ang=(float((cellSeed>>16u)&255u)*(1./255.)-.5)*.84*discrete;
             float ca=cos(ang),sa=sin(ang);
             vec2 rd=vec2(dp.x*ca+dp.y*sa,-dp.x*sa+dp.y*ca);
             vec2 er=rd*vec2(invRu,invRv);
@@ -147,24 +175,27 @@ float glintLevel(vec2 anchor,vec2 local,vec2 d,vec2 side,vec2 qSlope,float windS
             vec2 st=sc-sf;
             vec2 sh=st*st*(3.-2.*st);
             vec2 wx=vec2(1.-sh.x,sh.x);wx*=inversesqrt(dot(wx,wx));
-            vec2 wy=vec2(1.-sh.y,sh.y);wy*=inversesqrt(dot(wy,wy));
+            vec2 wyS=vec2(1.-sh.y,sh.y);wyS*=inversesqrt(dot(wyS,wyS));
             ivec2 si=ivec2(sf);
             uint s00=glintHash(cellSeed^(uint(si.x)*0x27d4eb2du)^(uint(si.y)*0x165667b1u));
             uint s10=glintHash(cellSeed^(uint(si.x+1)*0x27d4eb2du)^(uint(si.y)*0x165667b1u));
             uint s01=glintHash(cellSeed^(uint(si.x)*0x27d4eb2du)^(uint(si.y+1)*0x165667b1u));
             uint s11=glintHash(cellSeed^(uint(si.x+1)*0x27d4eb2du)^(uint(si.y+1)*0x165667b1u));
-            float z=wx.x*(wy.x*glintNormal(s00)+wy.y*glintNormal(s01))
-                   +wx.y*(wy.x*glintNormal(s10)+wy.y*glintNormal(s11));
+            float z=wx.x*(wyS.x*glintNormal(s00)+wyS.y*glintNormal(s01))
+                   +wx.y*(wyS.x*glintNormal(s10)+wyS.y*glintNormal(s11));
 
-            // Exact-expectation Distributed Binomial realization B (E[B] = 1).
+            // Curvature-bounded Distributed Binomial realization (E[B] = 1 in core,
+            // monotonically decaying Stokes-limited sparse tail, exact smooth NDF
+            // convergence in dense/far-tail regimes with zero fireflies or cutoffs).
             float zc=clamp(z,-5.5,5.5);
             float Q=1./(1.+exp(zc*(1.5976+.070566*zc*zc))); // upper-tail Phi(-z)
             float bSparse=0.;
             if(Q<pHit){
                 float tHit=1.-Q/max(1.e-12,pHit);
                 // Smooth peaked solar-crest glint profile (integral 0..1 of 3 t^2 = 1).
-                bSparse=(3.*tHit*tHit)/max(1.e-12,pHit);
+                bSparse=(3.*tHit*tHit*tail.x)/pDenom;
             }
+            bSparse=mix(bSparse,1.,tail.z);
             float bDense=exp(sigLN*zc-.5*sigLN*sigLN);
             float B=mix(bSparse,bDense,wDense);
             acc+=wSpatial*B;
@@ -245,21 +276,41 @@ float sunReflection(vec3 n,vec3 view,float nv,Ripples ripple,vec3 reflected,floa
                   smithWater(nv,view.xy*wind*n.z,alpha2);
     float smoothSpec=distribution*masking*fresnel/(4.*nv);
 
-    // Anisotropic multi-scale discrete wave-crest glint NDF (Deliot & Belcour 2023).
-    // Preserves mirror-calm lakes (disc) and exact area-averaged energy conservation.
+    // Anisotropic multi-scale discrete wave-crest glint NDF (Deliot & Belcour 2023)
+    // with Stokes hydrodynamic breaking limit and curvature-bounded tail physics.
+    // Preserves mirror-calm lakes (disc) and exact smooth NDF tail convergence.
     float calmFade=smoothstep(1.5e-5,2.5e-4,ripple.unresolved);
-    if(calmFade>0.&&value<11.5) {
+    float reqSlope=length(p);
+    if(calmFade>0.&&value<7.5&&reqSlope<.64) {
+        // Hydrodynamic Stokes breaking limit (|slope| -> ~0.58) and high-sigma
+        // capillary-cusp tail rolloff: coherent discrete spikes fade cleanly into
+        // exact smooth Beckmann (glint -> 1) beyond the outer glitter shoulder.
+        float stokesKeep=1.-smoothstep(.38,.62,reqSlope);
+        float tailEnv=stokesKeep*(1.-smoothstep(2.4,4.8,value));
+        float tailCore=stokesKeep*(1.-smoothstep(2.0,4.4,value));
+        float farSmooth=max(smoothstep(4.8,7.5,value),1.-stokesKeep);
         // Hydrodynamic wave-crest modulation: short ripples strain & cluster on
         // resolved wave crests while troughs stay darker and partially shadowed.
         // Log-normal factor preserves exact unit expectation E[crestMod] = 1.
         float cr=clamp(ripple.crest,-2.5,2.5);
-        float cBeta=.45*smoothstep(2.e-5,2.e-3,ripple.unresolved);
+        float cBeta=.45*smoothstep(2.e-5,2.e-3,ripple.unresolved)*tailCore;
         float crestMod=exp(cBeta*cr-.5*cBeta*cBeta);
 
         // Peak per-crest solar hit probability from the exact solar/slope area ratio.
         float sunShare=sqrt(clamp(detS/det,0.,1.));
         float p0=mix(.115,.995,smoothstep(.02,.65,sqrt(sunShare)));
         float pBase=p0*min(shape,1.25)*crestMod;
+
+        // Physical capillary-gravity specular crest correlation scales (m):
+        // wavelength scales superlinearly with sea state (rNorm^2), keeping calm
+        // sheltered lakes in the smooth multi-facet regime (~0.14 m capillary scale)
+        // while preserving crisp gravity-ripple crests (~0.5-0.95 m) on windy fjords.
+        float rmsSlope=sqrt(max(0.,ripple.unresolved));
+        float rNorm=smoothstep(.02,.16,rmsSlope);
+        float corrU=mix(.14,.95,rNorm*rNorm);
+        vec2 invCorr=vec2(1.,1./2.6)/corrU;
+        vec4 tail=vec4(tailEnv,tailCore,farSmooth,smoothstep(1.4,3.6,value)*exp(.75*max(0.,value-1.6)));
+        float discreteMask=calmFade*stokesKeep*(1.-smoothstep(1.8,3.6,value));
 
         // Exact screen-space Jacobian column-norm projection into wind axes:
         // guarantees consistent crisp pixel-scale ripple heads at every grazing
@@ -296,9 +347,9 @@ float sunReflection(vec3 n,vec3 view,float nv,Ripples ripple,vec3 reflected,floa
             lu1=lu0;lv1=lv0+1.;
         }
         float glint=0.,wSum=0.;
-        if(w0>.02){glint+=w0*glintLevel(anchor,local,d,side,qSlope,windSpeed,pBase,calmFade,lu0,lv0);wSum+=w0;}
-        if(w1>.02){glint+=w1*glintLevel(anchor,local,d,side,qSlope,windSpeed,pBase,calmFade,lu1,lv1);wSum+=w1;}
-        if(w2>.02){glint+=w2*glintLevel(anchor,local,d,side,qSlope,windSpeed,pBase,calmFade,lu0+1.,lv0+1.);wSum+=w2;}
+        if(w0>.02){glint+=w0*glintLevel(anchor,local,d,side,qSlope,windSpeed,pBase,invCorr,tail,discreteMask,lu0,lv0);wSum+=w0;}
+        if(w1>.02){glint+=w1*glintLevel(anchor,local,d,side,qSlope,windSpeed,pBase,invCorr,tail,discreteMask,lu1,lv1);wSum+=w1;}
+        if(w2>.02){glint+=w2*glintLevel(anchor,local,d,side,qSlope,windSpeed,pBase,invCorr,tail,discreteMask,lu0+1.,lv0+1.);wSum+=w2;}
         glint=wSum>0.?glint/wSum:1.;
         // Liouville radiance ceiling: no microfacet glint can exceed a 100%
         // mirror reflection of the solar disc (also prevents fp16 HDR overflow).

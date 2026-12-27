@@ -120,7 +120,7 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level){
     float nv=clamp(dot(n,-ray),0.,1.);
     vec3 reflected=reflect(ray,n);
     float halfPixel=.5*footprint*dot(lens.forward.xyz,ray)/max(.001,length(p));
-    float specular=sunReflection(n,-ray,nv,ripple,reflected,halfPixel);
+    float specular=sunlight>0.?sunReflection(n,-ray,nv,ripple,reflected,halfPixel):0.;
     reflected.z=abs(reflected.z);
     float terrainShadow=cloudLight(p.xy,level)*sunlight*planeShade(aircraftMap,p,n);
     vec3 beam=direct.rgb*terrainShadow;
