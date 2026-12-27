@@ -8,3 +8,6 @@ $(BUILD)/outcrop-scan: $(BUILD)/engine/png.o | $(BUILD)/shaders/outcrop-check.co
 
 $(BUILD)/outcrop-scan: $(BUILD)/research/outcrop/scan.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+
+$(BUILD)/outcrop-section: $(BUILD)/research/outcrop/section.o $(BUILD)/engine/joint.o
+	$(CXX) $(LDFLAGS) $^ -o $@

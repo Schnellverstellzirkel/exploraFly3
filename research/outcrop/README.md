@@ -90,3 +90,29 @@ SCAN_SAMPLES=36 build/outcrop-scan /tmp/walls.d32 /tmp/shape-
 With multiple samples the probe discards eight warm-up draws per site
 and reports median GPU time for the depth pass, excluding readback and
 the diagnostic lighting. These isolated draws are not game framerates.
+
+## Invertible sections
+
+A single height per plan coordinate loses the underside of a ledge.
+Retain the surveyed surface as the input domain and displace it in three
+dimensions. The [vector displacement approach in World Machine](https://www.world-machine.com/blog/2026/04/beyond-heightfields/)
+also starts with a heightfield. A useful additional constraint in flight
+is the ability to ask which side of a folded cliff an aircraft occupies.
+
+Use the near-vertical D1 and D2 joint directions (008°/87° and 249°/82°)
+from [Oppikofer et al., Åknes, Table 1](https://cgs.ca/docs/geohazards/GeoHazards4/geohazard/technologies/Oppikofer.pdf#page=4)
+as local axes. Both traces can vary along the face and across beds.
+Persistent fractures and variability in spacing motivate overlapping bands
+([NGU report 2008.042](https://static.ngu.no/upload/publikasjoner/rapporter/2008/2008_042.pdf#page=12)).
+The wavelengths, shear strengths and cross-cut angles are procedural.
+The survey gives a regional reference, with no registration to these walls.
+
+In oblique coordinates u and v, first add a function of (u,z) to v,
+then add a function of the new (v,z) to u. Both shears preserve volume
+and height, even though a vertical column can now cross the surface
+several times. Undo the steps in reverse order using the same two
+channels of a 256 KiB chart. This exact inverse assumes constant gain.
+A varying envelope or the planar approximation between moved vertices
+requires a separate contact check. Run `make -f Makefile -f research/outcrop/lab.mk build/outcrop-section && build/outcrop-section`
+to check wrapping, fixed-gain reversibility and the direction of
+100,000 short sections on a synthetic wall.
