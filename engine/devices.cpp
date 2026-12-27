@@ -119,6 +119,7 @@ void Devices::capture(bool enabled) {
 void Devices::release() {
     capture(false);
     freeLook = false;
+    packets.clear();
     actions = {.quit = actions.quit};
     keys.reset();
     live.buttons &= modes;
@@ -436,11 +437,11 @@ void Devices::handle(const SDL_Event &event) {
                 freeLook = !freeLook;
                 if (!freeLook) {
                     actions.forward = true;
-                    actions.pan = actions.tilt = 0.;
+                    packets.clear();
                 }
             } else if (event.button.button == SDL_BUTTON_MIDDLE && pressed) {
                 freeLook = false;
-                actions.pan = actions.tilt = 0.;
+                packets.clear();
                 actions.center = true;
             }
         }
@@ -448,8 +449,7 @@ void Devices::handle(const SDL_Event &event) {
     case SDL_MOUSEMOTION:
         if (freeLook && event.motion.windowID == windowId &&
             event.motion.which != SDL_TOUCH_MOUSEID) {
-            actions.pan += rad(profile.mouseDegrees) * event.motion.xrel;
-            actions.tilt -= rad(profile.mouseDegrees) * event.motion.yrel;
+            packets.push(event.motion.timestamp, event.motion.xrel, event.motion.yrel);
         }
         break;
     case SDL_MOUSEWHEEL:
@@ -567,6 +567,10 @@ DeviceActions Devices::frame(double seconds, bool active, Uint32 wallMs) {
     lastMs = wallMs;
     int64_t span = std::isfinite(seconds) ? std::llround(std::clamp(seconds, 0., .1) * 1e9) : 0;
     phase = (phase + span) % ms;
+    actions.mouse = packets.drain(wallMs, phase, rad(profile.mouseDegrees));
+    auto motion = actions.mouse.total();
+    actions.pan = motion.x;
+    actions.tilt = motion.y;
     // Integrate the right stick in wall time. Mouse events already describe
     // distances and never get multiplied by a frame interval.
     if (pad && focused) {

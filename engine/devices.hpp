@@ -1,5 +1,6 @@
 #pragma once
 #include "handling.hpp"
+#include "look_packets.hpp"
 #include <SDL2/SDL.h>
 #include <array>
 #include <bitset>
@@ -17,6 +18,7 @@ struct DeviceActions {
     bool glasses{}, hints{};
     bool slower{}, faster{}, step{}, record{}, play{};
     bool reset{}, region{}, camera{}, center{}, forward{}, looking{}, chart{};
+    LookPackets::Frame mouse{};
     int mount = -1;               // Direct selection, zero based. -1 leaves the camera unchanged.
     double pan{}, tilt{}, zoom{}; // Radians right/up and wheel steps inward.
 };
@@ -37,7 +39,8 @@ class Devices {
     // Drain UI edges and camera motion once after polling, including paused frames.
     DeviceActions frame(double wallSeconds, bool active) {
         // Only unscheduled transitions need a reading of SDL's clock.
-        return frame(wallSeconds, active, count > assigned ? SDL_GetTicks() : 0);
+        return frame(wallSeconds, active,
+                     (count > assigned || !packets.empty()) ? SDL_GetTicks() : 0);
     }
 
     DeviceActions frame(double wallSeconds, bool active, Uint32 wallMs);
@@ -67,6 +70,7 @@ class Devices {
 
     DeviceSettings profile;
     DeviceActions actions;
+    LookPackets packets;
     Handling handling;
     State live, current;
     V3 padInput{}, look{};

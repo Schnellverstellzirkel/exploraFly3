@@ -672,6 +672,7 @@ bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
             settings.size = host.extent;
             trip.resize(settings.size);
         }
+        bool steer = false;
         if (!trip.player) {
             if (action.center || action.camera || action.mount >= 0) {
                 // The number keys select filming mounts explicitly. C and
@@ -689,7 +690,10 @@ bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
             }
             bool inspecting = trip.inspectChart(action.chart, dt * 1.e-9);
             if (!inspecting) {
-                trip.look(action.pan, action.tilt, action.zoom);
+                steer = !paused && trip.scene.sensor.glasses && !action.mouse.data.empty();
+                if (!steer) {
+                    trip.look(action.pan, action.tilt, action.zoom);
+                }
             }
             if (paused && (trip.scene.sensor.glasses || trip.rig.mount == 0) &&
                 (inspecting || action.forward || action.pan != 0. || action.tilt != 0.)) {
@@ -699,7 +703,12 @@ bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
         bool frozen = paused || !host.focused() || trip.finished();
         auto simSpeed = frozen ? Speed::paused : speed;
         devices.prepare(timeline, dt, simSpeed);
+        LookPackets::Path sweep(action.mouse, timeline, dt, simSpeed);
         auto tick = [&](int64_t) {
+            if (steer) {
+                auto d = sweep.tick();
+                trip.look(d.x, d.y, 0.);
+            }
             auto resets = trip.resets;
             trip.step(devices.sample());
             if (resets != trip.resets) {
@@ -710,6 +719,11 @@ bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
             tick(timeline.tick++);
         } else {
             timeline.advance(dt, simSpeed, tick);
+        }
+        // Include unfinished-tick motion and the stick. Zoom applies
+        // once after the frame's relative counts at the old focal length.
+        if (steer) {
+            trip.look(action.pan - sweep.used.x, action.tilt - sweep.used.y, action.zoom);
         }
         if (trip.full) {
             stopRecording();

@@ -325,6 +325,69 @@ void dense() {
     require(!input.overruns() && near(area, 60), "Dense 1 kHz changes with a carry tick");
 }
 
+// Feed the same millisecond mouse stream in different display batches.
+// Cross timestamp wrap, unfinished ticks and many changes of direction.
+void sweeps() {
+    double worst = 0., coarse = 0.;
+    unsigned ticks = 0;
+    for (bool grouped : {false, true}) {
+        for (auto speed : {Speed::quarter, Speed::half, Speed::normal, Speed::twice}) {
+            for (int fps : {10, 25, 30, 50, 60, 90, 120, 144, 240, 480, 1000}) {
+                Devices input(nullptr, {.gamepad = false});
+                SDL_Event e{};
+                e.button.type = SDL_MOUSEBUTTONDOWN;
+                e.button.button = SDL_BUTTON_RIGHT;
+                input.handle(e);
+                Timeline time;
+                int packet = 1, seen = 1;
+                double pan = 0., tilt = 0., x = 0., y = 0.;
+                auto right = [&](int i) { return grouped ? 2 : (i / 47) % 2 ? 2 : -2; };
+                auto up = [&](int i) { return grouped ? 1 : (i / 83) % 2 ? 1 : -1; };
+                int64_t now = 0;
+                for (int frame = 1; frame <= fps; ++frame) {
+                    int64_t end = int64_t(frame) * 1'000'000'000 / fps;
+                    int64_t dt = end - now;
+                    Uint32 stamp = start + Uint32(end / ms);
+                    for (; packet * ms <= end; ++packet) {
+                        e = {};
+                        e.motion.type = SDL_MOUSEMOTION;
+                        e.motion.timestamp = grouped ? stamp : start + packet;
+                        e.motion.xrel = right(packet);
+                        e.motion.yrel = -up(packet);
+                        input.handle(e);
+                    }
+                    auto a = input.frame(dt * 1.e-9, true, stamp);
+                    LookPackets::Path sweep(a.mouse, time, dt, speed);
+                    double framePan = pan, frameTilt = tilt;
+                    time.advance(dt, speed, [&](int64_t tick) {
+                        auto d = sweep.tick();
+                        pan += d.x;
+                        tilt += d.y;
+                        while (seen * ms * Timeline::hz * int(speed) <=
+                               (tick + 1) * Timeline::denominator) {
+                            x += right(seen);
+                            y += up(seen);
+                            ++seen;
+                        }
+                        double error =
+                            std::max(std::abs(deg(pan) - .1 * x), std::abs(deg(tilt) - .1 * y));
+                        (grouped ? coarse : worst) = std::max(grouped ? coarse : worst, error);
+                        ++ticks;
+                    });
+                    pan += a.pan - sweep.used.x;
+                    tilt += a.tilt - sweep.used.y;
+                    require(std::abs(pan - framePan - a.pan) < 1e-12 &&
+                                std::abs(tilt - frameTilt - a.tilt) < 1e-12,
+                            "Lost relative motion");
+                    now = end;
+                }
+            }
+        }
+    }
+    printf("Mouse · %u ticks · timestamp error %.9f° · poll batches %.6f°\n", ticks, worst, coarse);
+    require(worst < 1e-8 && coarse < .201, "Mouse path depends on display cadence");
+}
+
 void mouse() {
     Devices input(nullptr, {.gamepad = false});
     SDL_Event e{};
@@ -737,6 +800,7 @@ int main() {
     pauses();
     dense();
     mouse();
+    sweeps();
     response();
     gamepad();
     dummyWindow();

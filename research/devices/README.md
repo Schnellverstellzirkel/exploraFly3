@@ -143,3 +143,25 @@ A separate bank response grows through steep turns and recedes near
 inversion. The parameters are specific to the Wyvern and its framing.
 The camera twist travels with recorded views. Run `build/chase` to check a
 bank sweep and vertical transitions at the flight tick rate.
+
+### Placing head commands on the flight clock
+
+[SDL2 mouse packets](https://wiki.libsdl.org/SDL2/SDL_MouseMotionEvent)
+carry relative counts and a wrapping millisecond timestamp. Keep prefix
+sums in a bounded window. Each tick consumes the difference between
+successive prefixes. The unfinished interval and the stick contribute to
+the final pose, and the wheel changes magnification once. If several
+packets share the same poll time with no other clock samples, interpolate
+the total across that frame. Their internal timing is unknowable.
+
+`build/devices` checks 19,800 ticks with four clock speeds, 10–1,000
+render frames a second and a timestamp wrap. Largest angular difference
+against the timed stream was under 1e-8 degrees. With just a poll time
+and constant hand speed, maximum error against the millisecond staircase
+was 0.1834 degrees at 200°/s. A turn entirely inside one millisecond can
+cancel. The test does not measure sensor or display latency.
+
+On the 7840HS, two pairs of `build/devices_bench` runs gave median
+121–130 ns before and 151–160 ns after retaining the times of 34 mouse
+events, 50 ns idle and no heap allocations. These are input reader costs
+and exclude the per-tick camera solve.
