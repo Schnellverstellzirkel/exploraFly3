@@ -39,6 +39,12 @@ struct HeightMesh {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<Patch> patches;
+
+    struct Bounds {
+        uint16_t x0, y0, x1, y1;
+    };
+
+    std::vector<Bounds> bounds;
     Region far{}, near{};
     F4 lattice{};
     // Construct once, independently of camera trajectory, field of view or time.

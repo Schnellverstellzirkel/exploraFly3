@@ -22,6 +22,7 @@ float HeightSurvey::sample(float x, float y) const {
 
 namespace {
 constexpr int page = 64;
+constexpr uint32_t block = 3 * 16;
 
 struct Sample {
     float z, tolerance;
@@ -256,6 +257,23 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
         }
         coarse.generate();
     }
+    // RTIN emits neighbouring faces together in depth-first order. Reuse
+    // that order for a compact contact index. A group can cross a page
+    // boundary, so intersect its candidate range with the page at query time.
+    bounds.clear();
+    bounds.reserve((indices.size() + block - 1) / block);
+    for (uint32_t first = 0; first < indices.size(); first += block) {
+        Bounds box{UINT16_MAX, UINT16_MAX, 0, 0};
+        auto end = std::min(first + block, uint32_t(indices.size()));
+        for (uint32_t k = first; k < end; ++k) {
+            const auto v = vertices[indices[k]];
+            box.x0 = std::min(box.x0, v.x);
+            box.y0 = std::min(box.y0, v.y);
+            box.x1 = std::max(box.x1, v.x);
+            box.y1 = std::max(box.y1, v.y);
+        }
+        bounds.push_back(box);
+    }
 }
 
 double HeightMesh::height(double x, double y) const {
@@ -273,18 +291,26 @@ double HeightMesh::height(double x, double y) const {
     int step = r.stride * page, n = r.width / step;
     int i = std::min(int(x - r.x) / step, n - 1), j = std::min(int(y - r.y) / step, n - 1);
     auto &tile = patches[r.first + n * j + i];
-    for (uint32_t k = tile.first; k < tile.end; k += 3) {
-        auto a = vertices[indices[k]], b = vertices[indices[k + 1]], c = vertices[indices[k + 2]];
-        if (x < std::min({a.x, b.x, c.x}) || x > std::max({a.x, b.x, c.x}) ||
-            y < std::min({a.y, b.y, c.y}) || y > std::max({a.y, b.y, c.y})) {
+    for (uint32_t first = tile.first / block * block; first < tile.end; first += block) {
+        const auto box = bounds[first / block];
+        if (x < box.x0 || y < box.y0 || x > box.x1 || y > box.y1) {
             continue;
         }
-        double bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y;
-        double den = bx * cy - cx * by;
-        double u = ((x - a.x) * cy - (y - a.y) * cx) / den;
-        double v = (bx * (y - a.y) - by * (x - a.x)) / den;
-        if (u >= -1e-10 && v >= -1e-10 && u + v <= 1. + 1e-10) {
-            return a.z + u * (b.z - a.z) + v * (c.z - a.z);
+        uint32_t end = std::min(first + block, tile.end);
+        for (uint32_t k = std::max(tile.first, first); k < end; k += 3) {
+            auto a = vertices[indices[k]], b = vertices[indices[k + 1]],
+                 c = vertices[indices[k + 2]];
+            if (x < std::min({a.x, b.x, c.x}) || x > std::max({a.x, b.x, c.x}) ||
+                y < std::min({a.y, b.y, c.y}) || y > std::max({a.y, b.y, c.y})) {
+                continue;
+            }
+            double bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y;
+            double den = bx * cy - cx * by;
+            double u = ((x - a.x) * cy - (y - a.y) * cx) / den;
+            double v = (bx * (y - a.y) - by * (x - a.x)) / den;
+            if (u >= -1e-10 && v >= -1e-10 && u + v <= 1. + 1e-10) {
+                return a.z + u * (b.z - a.z) + v * (c.z - a.z);
+            }
         }
     }
     return -INFINITY;
