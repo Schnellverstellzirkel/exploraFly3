@@ -1,0 +1,78 @@
+# Fitting a rigid cabin to a moving eye
+
+The engine needs the shape to survive a change of viewpoint. A point on a
+windscreen can project almost perfectly in the survey view at any depth.
+Its parallax during a head turn constrains the depth. In the first model
+the dashboard moved far too much relative to the engine cover. The near
+end of the side window was completely outside the survey frame.
+
+## Model
+
+Use the cabin pose estimate from [cabin.py](cabin.py) and separate that
+rigid frame from the runway solve. This is a particularly constrained
+case of [bundle adjustment for dynamic scenes](https://openaccess.thecvf.com/content/ICCV2025/papers/Chen_Back_on_Track_Bundle_Adjustment_for_Dynamic_Scene_Reconstruction_ICCV_2025_paper.pdf).
+[Direct Sparse Odometry](https://arxiv.org/abs/1607.02565) optimizes
+inverse depth attached to a reference view. Here the observations include
+broad, poorly textured curved surfaces. A normal constraint on the
+silhouette can slide tangentially. Corners give both components. The
+rotation of the propeller at different scan positions is a separate
+problem, as the [rolling shutter literature](https://openaccess.thecvf.com/content/CVPR2023/papers/Liao_Revisiting_Rolling_Shutter_Bundle_Adjustment_Toward_Accurate_and_Fast_Solution_CVPR_2023_paper.pdf)
+makes particularly clear for moving objects.
+
+* [lofts.tsv](lofts.tsv) gives approximate bearings in a 1920 × 1080 frame
+  and nominal depths. The eye at 131 s defines the survey. Keep a strong
+  scale prior on the bow and engine cover. The AA-5 [station drawing,
+  section 6-1-1, figure 1](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf#page=50)
+  places the firewall at FS 50 and gives the order of magnitude of the
+  blade-to-firewall gap. The [side view](https://www.aircraft.com/aircraft/201156777/n1329r-1975-grumman-slash-american-general-aa5-traveler)
+  helps disambiguate the deck and the windscreen. The fitted screen seam
+  is about 1.13 m behind the rotor plane at its nearest station. This
+  is a dimensional cross-check. The exact pilot eye position is unknown.
+* [contours.py](contours.py) resamples normal profiles in the original Y
+  plane. A signed multiscale derivative gives subpixel edges. Detect the
+  second boundary of the side surround relative to the first one. This
+  avoids alternating between two nearly parallel stripes. Estimate the
+  unseen end from robust offsets in views where it is visible. Two short
+  normalized-correlation searches on the visor hardware keep constraints
+  above the bow when the compass leaves the view.
+* [rigsolve.py](rigsolve.py) jointly fits one shared set of cubic sections
+  and six pose corrections per frame. Use a scalar reciprocal-depth
+  correction per assembly, a rake term across the bow and small depth
+  adjustments for the tie points. A shared section knot can move across
+  the edge with a penalty on both first and second differences along
+  the section. The 3D interpolation basis matches the engine loft.
+* Robust reweighting downweights occlusions. Temporal acceleration couples
+  cameras two frames apart. Eliminate all 5,580 pose variables with a
+  half-bandwidth of 12, then solve the small Schur complement for shape.
+  Only the correction is regularized in time, retaining measured motion.
+  The final exports contain motion and rigid control vertices. The
+  side-pane basis comes from the same spatial fit.
+
+## Reproduce
+
+Run the [tracking steps](README.md#camera-motion-within-the-cabin) first.
+Use the same Python environment with SciPy, NumPy and OpenCV.
+
+```sh
+python3 research/traveler/fit_rig.py .cache/traveler /tmp/rig \
+    --check .cache/rhythm/meta/track-118.csv
+```
+
+The check file is optional. The staging outputs correspond to
+`engine/traveler_sections.inc`, `shaders/traveler_pane.inc` and
+`assets/kerrville.track`. The latter preserves the world and rotor
+channels from the checkout. The script checks signed winding and
+minimum ribbon width, and samples the cover for blade clearance.
+
+| Third fastener, 524 sightings | median | p90 | p99 |
+| --- | ---: | ---: | ---: |
+| Nominal cabin | 1.41 px | 2.37 px | 4.38 px |
+| Joint sections and camera | 0.49 px | 0.96 px | 2.17 px |
+
+The third fastener is excluded from pose and shape estimation. The
+check fits its location on every 26th sighting, then measures reprojection
+on the others. We used the result to compare models, so it is a
+validation measure on this landing. The side-window edge has much larger
+residuals (median 1.70 px, p90 9.45 px). These are errors against the
+detector, including its outliers. Neither measure establishes metric
+accuracy in the hidden parts of the cabin or whole-frame image parity.

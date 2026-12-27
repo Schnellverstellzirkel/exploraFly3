@@ -274,13 +274,13 @@ def track(folder):
     np.savez(Path(folder) / "head.npz", head=result, obs=obs)
 
 
-def check(folder, other):
+def check(folder, other, head=None):
     # The third screw is above the image at t=131 and excluded from tracking.
     # Estimate its 3D location on every 26th sighting in the 720-line copy.
     # Score the other sightings without using them to update any camera pose.
     from scipy.optimize import least_squares
 
-    h = np.load(Path(folder) / "head.npz")["head"]
+    h = np.load(Path(folder) / "head.npz")["head"] if head is None else head
     data = np.loadtxt(other, delimiter=",")
     selected = np.flatnonzero(np.isfinite(data[:, 7]))
     train = np.arange(len(selected)) % 26 == 0
