@@ -6,6 +6,12 @@ const uint LAND_BIN_WATER=1u;
 const uint LAND_BIN_TERRAIN=2u;
 const uint LAND_BIN_MIXED=3u;
 
+// The four background bins are disjoint. A pair fits in one screen of
+// tile records if they grow in from opposite ends.
+uint landTileIndex(uint bin,uint capacity,uint i) {
+    return (bin>>1u)*capacity+((bin&1u)!=0u?capacity-1u-i:i);
+}
+
 struct LandTile {
     uint xy;
     uint occLo;

@@ -33,7 +33,7 @@ vec3 skyAt(vec3 ray) {
 #include "cloudview.glsl"
 
 void main() {
-    LandTile tile=tileList.entries[LAND_BIN_WATER*tileCapacity+gl_WorkGroupID.x];
+    LandTile tile=tileList.entries[landTileIndex(LAND_BIN_WATER,tileCapacity,gl_WorkGroupID.x)];
     if(landTileOccluded(tile,gl_LocalInvocationIndex)) return;
     ivec2 pixel=landTilePixel(tile);
     ivec2 dims=imageSize(result);

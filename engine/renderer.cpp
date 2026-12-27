@@ -158,7 +158,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         std::max<VkDeviceSize>(256, gpu.properties.limits.minStorageBufferOffsetAlignment);
     landTileCapacity = std::max(138240u, ((size.width + 7) / 8) * ((size.height + 7) / 8));
     landIndirectStride = alignUp(64 * sizeof(uint32_t), ssboAlign);
-    landTileStride = alignUp(VkDeviceSize(4) * landTileCapacity * 3 * sizeof(uint32_t), ssboAlign);
+    landTileStride = alignUp(tileBytes(landTileCapacity), ssboAlign);
     landIndirect.create(gpu, landIndirectStride * framesInFlight,
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                             VK_BUFFER_USAGE_TRANSFER_DST_BIT,

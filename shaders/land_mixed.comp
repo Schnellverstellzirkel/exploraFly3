@@ -15,7 +15,7 @@ layout(push_constant) uniform LandPush { vec2 meshLimits; uint tileCapacity; uin
 #include "cloudview.glsl"
 
 void main() {
-    LandTile tile=tileList.entries[LAND_BIN_MIXED*tileCapacity+gl_WorkGroupID.x];
+    LandTile tile=tileList.entries[landTileIndex(LAND_BIN_MIXED,tileCapacity,gl_WorkGroupID.x)];
     if(landTileOccluded(tile,gl_LocalInvocationIndex)) return;
     ivec2 pixel=landTilePixel(tile);
     ivec2 dims=imageSize(result);

@@ -68,6 +68,12 @@ struct Renderer : CameraPipeline {
     Pass crests, mist, reflection, shade, display;
     Pass landClassify, landSky, landWater, landTerrain;
     Buffer landIndirect, landTiles;
+
+    // Each of the two disjoint background pairs shares a range.
+    static constexpr VkDeviceSize tileBytes(uint32_t capacity) {
+        return VkDeviceSize(2) * capacity * 3 * sizeof(uint32_t);
+    }
+
     uint32_t landTileCapacity{};
     VkDeviceSize landIndirectStride{}, landTileStride{};
     Buffer uniforms;

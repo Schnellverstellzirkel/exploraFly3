@@ -126,7 +126,7 @@ void main() {
         uint idx=atomicAdd(indirect.slots[bin].cmd.x,1u);
         if(idx<tileCapacity) {
             uint xy=(gl_WorkGroupID.y<<16u)|gl_WorkGroupID.x;
-            tileList.entries[bin*tileCapacity+idx]=LandTile(xy,sOccLo,sOccHi);
+            tileList.entries[landTileIndex(bin,tileCapacity,idx)]=LandTile(xy,sOccLo,sOccHi);
         }
     }
 }

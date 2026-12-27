@@ -90,7 +90,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     if (neededTiles > r.landTileCapacity) {
         const VkDeviceSize ssboAlign =
             std::max<VkDeviceSize>(256, gpu.properties.limits.minStorageBufferOffsetAlignment);
-        VkDeviceSize bytes = VkDeviceSize(4) * neededTiles * 3 * sizeof(uint32_t);
+        VkDeviceSize bytes = r.tileBytes(neededTiles);
         newTileStride = (bytes + ssboAlign - 1) / ssboAlign * ssboAlign;
         newLandTiles.create(gpu, newTileStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                             false);
