@@ -182,3 +182,20 @@ of one core. In one isolated run the median and p99 time per 256-frame
 block were 29.1 and 38.9 μs. Concurrent tests competing on a single logical
 CPU produced wall-time outliers up to 12 ms. These are CPU cost and
 scheduling measurements, with no guarantee of device latency.
+
+### In the game
+
+Use the identical flight to listen while moving the camera. The trace
+opens in the cockpit, turns across the engine, banks under power, switches
+to chase at 8 s, accelerates and returns to the cockpit at 13 s.
+
+```sh
+make -f Makefile -f research/sound/lab.mk build/fly build/sound-pass
+build/sound-pass /tmp/sound.eft
+build/fly --single --route 7 --replay /tmp/sound.eft --film /tmp/sound.mp4 \
+    --size 1920x1080 --fps 60 --seconds 16
+```
+
+This uses route 7 in Olden. See [terrain credits](../../assets/SOURCES.md)
+when sharing the result. The raw mixer can also be auditioned without
+rendering using `listen turn` and `listen cuts` in the same format as above.
