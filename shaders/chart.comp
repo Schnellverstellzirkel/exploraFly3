@@ -1,0 +1,46 @@
+#version 460
+// North-up terrain tile. Every evaluation is tied to a survey coordinate.
+// No framebuffer or external cartographic imagery enters this pass.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D elevation;
+layout(binding=1) uniform sampler2D water;
+layout(binding=2,rgba8) uniform writeonly image2D atlas;
+layout(push_constant) uniform Tile {
+    vec4 origin; // survey centre xy, samples per texel, metres per texel
+};
+
+vec3 tint(float z) {
+    vec3 c=mix(vec3(.47,.68,.38),vec3(.76,.81,.45),smoothstep(20.,410.,z));
+    c=mix(c,vec3(.93,.8,.55),smoothstep(390.,860.,z));
+    c=mix(c,vec3(.78,.57,.37),smoothstep(840.,1380.,z));
+    return mix(c,vec3(.99,.97,.88),smoothstep(1300.,1950.,z));
+}
+float height(vec2 p) {
+    return textureLod(elevation,p,0.).x*(65535./16.)-128.;
+}
+
+void main() {
+    ivec2 texel=ivec2(gl_GlobalInvocationID.xy);
+    vec2 cell=origin.xy+(vec2(texel)+.5-.5*vec2(imageSize(atlas)))*origin.z;
+    vec2 texelSize=1./vec2(textureSize(elevation,0));
+    vec2 uv=(cell+.5)*texelSize;
+    bool off=any(notEqual(clamp(uv,vec2(0.),vec2(1.)),uv));
+    float h=height(uv);
+    vec2 dx=vec2(texelSize.x*origin.z,0.),dy=vec2(0.,texelSize.y*origin.z);
+    float e=height(uv+dx),w=height(uv-dx),n=height(uv+dy),s=height(uv-dy);
+    // Broad NW illumination with a cross light to keep shaded ridges legible.
+    vec3 normal=normalize(vec3(w-e,s-n,1.52*origin.w));
+    float shade=.56+.47*max(0.,dot(normal,vec3(-.65,.53,.545)))
+                    +.21*max(0.,dot(normal,vec3(.71,.2,.675)));
+    float span=max(1.,.5*length(vec2(e-w,n-s)));
+    float isoline=abs(fract(h*.005+.5)-.5)*200.;
+    float ink=(1.-smoothstep(.2*span,1.1*span,isoline))*(1.-smoothstep(70.,160.,span));
+    vec3 relief=tint(h)*shade*(1.-.19*ink);
+    // Area coverage on the source 10 m survey, including lakes higher than
+    // sea level. The chart texels are aligned to four such samples.
+    vec4 lake=textureGather(water,uv,0);
+    vec4 land=step(vec4(128.*16.+.5),textureGather(elevation,uv,0)*65535.);
+    float wet=off?1.:1.-.25*dot(land,1.-lake);
+    vec3 fill=mix(relief,vec3(.20,.64,.89),wet);
+    imageStore(atlas,texel,vec4(fill,wet));
+}

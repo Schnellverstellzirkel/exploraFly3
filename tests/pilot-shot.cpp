@@ -1,5 +1,6 @@
 #include "renderer.hpp"
 #include "flight.hpp"
+#include "contact.hpp"
 #include "eyewear.hpp"
 #include "png.hpp"
 #include <cstdio>
@@ -48,6 +49,8 @@ constexpr View views[]{
     {"pad", {.100, -.082, 1.484}, {.128, -.158, 1.325}, 39},
     {"clasp", {0, .127, 1.085}, {0, -.013, .959}, 62},
     {"hose", {.276, .112, 1.09}, {.110, -.110, 1.110}, 47},
+    {"chart", wyvern::eye, wyvern::chartCentre, 18, true},
+    {"panel", wyvern::eye, {-.055, .42, 1.155}, 56, true},
     {"hands", wyvern::eye, {0, .142, 1.005}, 63, true},
     {"pouch", {-.048, -.101, 1.27}, {-.125, .088, .952}, 46, true},
     {"glasses", wyvern::eye + V3{-.069, .021, .019}, {-.292, .056, 1.002}, 53, true},
@@ -96,6 +99,8 @@ int main(int argc, char **argv) try {
         scene.light.sun =
             orientation(rad(number("PILOT_SUN", -32)), rad(number("PILOT_ELEVATION", 43))).forward;
         scene.aircraft = airView(a, view->cockpit);
+        scene.aircraft.clearance = std::max(
+            0., a.location.z - contactHeight(field, a.location, {&renderer.contactLakes}));
         auto f = unit(view->target - view->origin);
         auto look = a.pose * attitude(std::atan2(f.x, f.y), std::asin(f.z));
         scene.camera = {a.location + a.pose * view->origin, look.axes(), rad(view->fov), .011};

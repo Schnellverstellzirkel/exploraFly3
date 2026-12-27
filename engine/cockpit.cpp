@@ -361,6 +361,62 @@ void sidePanel(Builder &b, int side) {
     b.detail = 0;
 }
 
+// A removable flight computer on the port access cover. Keep the two
+// pivots, panel and the actual emissive surface in the aircraft mesh so
+// every camera, the depth pass and the cockpit shadow see the same unit.
+void chartMount(Builder &b) {
+    auto base = console(-1).shifted(-.14, .063 + lift(.14), .002);
+    const Surface face(chartCentre, orientation(rad(-23), rad(-26)));
+    V3 joint = base.at(0, 0, .027);
+    V3 socket = face.at(0, 0, -.031);
+    rounded(b, instrument, base.shifted(0, 0, .006), .029, .028, .006, .006);
+    for (double s : {-1., 1.}) {
+        cockpitBolt(b, base.at(s * .021, s * .020, .006), base.n);
+    }
+    b.rod(steel, base.c, joint, .009);
+    b.rod(rocker, joint, socket, .012);
+    for (auto centre : {joint, socket}) {
+        Surface hinge(centre, north, zenith);
+        turned(b, instrument, hinge, .016, 16,
+               {{.87, -.69, 1, -.4},
+                {1, -.53, 1, 0},
+                {1, .53, 1, 0},
+                {.87, .69, .4, 1},
+                {.28, .69, 0, 1}});
+        cockpitBolt(b, hinge.at(0, 0, .011), hinge.n, .005);
+        disk(b, instrument, {hinge.at(0, 0, -.01104), -north, zenith}, .01392, 16);
+    }
+    b.rod(steel, socket, face.c - face.n * .014, .01);
+    auto cable = curve<12>([&](double u) {
+        V3 a = face.at(.027, -.056, -.017), c = base.at(.023, -.015, .003);
+        return (a + (c - a) * u) - (zenith * .028 + east * .012) * (4 * u * (1 - u));
+    });
+    b.sweep(dark, cable, east, .002, .002, 8);
+
+    // Rubber overmould, thin metal rim and recessed glass. The rear cover
+    // faces away from the pilot and remains visible through the canopy.
+    auto housing = face.shifted(0, -.002, 0);
+    rounded(b, dark, {housing.at(0, 0, -.018), -face.r, face.u}, .049, .066, .006, .007);
+    rounded(b, instrument, housing.shifted(0, 0, -.0015), .0515, .068, .011, .008);
+    rounded(b, steel, housing.shifted(0, 0, -.0008), .0505, .067, .0009, .007);
+    rounded(b, dark, housing, .050, .0665, .001, .007);
+    rounded(b, instrument, face.shifted(0, 0, .0003), .0446, .0590, .0004, .002);
+    for (double s : {-1., 1.}) {
+        for (double t : {-1., 1.}) {
+            cockpitBolt(b, housing.at(s * .045, t * .061, 0), face.n, .00165);
+        }
+    }
+    legend(b, face, 0, -.0633, .0035, "EXPLORA");
+    for (int i = 0; i < 5; ++i) {
+        rounded(b, rocker, face.shifted(.034 + .0018 * i, -.063, .0005), .00045, .0017, .0006,
+                .0004);
+    }
+    b.chartBegin = b.indices.size();
+    b.patch(instrument, 1, 1, [&](double u, double v) {
+        return face.at((u - .5) * .0864, (v - .5) * .1152, .00052);
+    });
+}
+
 void lowerPanel(Builder &b, int side) {
     Surface upper = console(side);
     Surface m(upper.at(side * .165, -.129 + lift(.165)),
@@ -515,6 +571,7 @@ void Builder::cockpit() {
     cockpitframe(*this);
     part = detail = 0;
     occlusion = 1;
+    chartMount(*this);
 }
 
 void Builder::cockpitGlass() {

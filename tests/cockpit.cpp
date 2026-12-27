@@ -150,6 +150,16 @@ void interior(bool timing) {
     }
     printf("Reversed %d, collapsed %d, motion radius at most %.6f m\n", reverse, collapsed, extent);
     require(!reverse && !collapsed, "bad cabin triangle");
+    require(b.chartBegin + 6 == b.indices.size(), "flight display batch");
+    for (size_t corner = b.chartBegin; corner < b.indices.size(); ++corner) {
+        V3 ray = b.vertices[b.indices[corner]].point.xyz() - eye;
+        for (size_t i = 0; i < b.chartBegin; i += 3) {
+            double t = hit(ray, b.vertices[b.indices[i]].point.xyz(),
+                           b.vertices[b.indices[i + 1]].point.xyz(),
+                           b.vertices[b.indices[i + 2]].point.xyz());
+            require(t > .9999, "obscured flight display");
+        }
+    }
     std::array<int, 40> count{};
     for (auto &v : b.vertices) {
         if (int(v.point.w) != dial || v.param.x != .5f || v.param.y != .5f) {

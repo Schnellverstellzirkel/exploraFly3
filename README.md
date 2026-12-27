@@ -12,6 +12,8 @@ Run `./fly` from this checkout to select a map. **M** returns to the menu. Use `
 
 Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In all six views, right-click to toggle free look and scroll to zoom. Right-click again to recenter at the same zoom. Middle-click resets the lens too. Crashes restart you near the impact. **F8** hides or restores the small controls guide. **F5** saves an unobstructed view. Use `--no-hints` to start with a clean display or `--hints` to include controls in an offline capture.
 
+The Wyvern carries a removable flight computer on the left console. The shaded map follows ground track, with north marked in red, distance rings every kilometre and a pink trail behind you. Read ground track in degrees, ground speed in km/h, altitude and height above ground in metres. The climb bar runs from −10 to +10 m/s. These are game instruments for exploring the fictional archipelago.
+
 **F4** toggles a wide-angle, compressed 1080p glasses feed (native on smaller screens). It keeps your field of view and zoom. The mouse sets a look target. The pilot turns, leans in for a panel check and braces under acceleration. Releasing free look turns the head back to centre. The bottom-right indicator and **F1** show the current state. Start in footage mode with `./fly --fjords --glasses --mount cockpit`.
 
 ## Kerrville approach

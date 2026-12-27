@@ -1,6 +1,7 @@
 #include "aircraft.hpp"
 #include "wyvern.hpp"
 #include "flight.hpp"
+#include "heights.hpp"
 #include "lettering.hpp"
 #include "cockpit_faces.hpp"
 #include "seat_fabric.hpp"
@@ -125,7 +126,8 @@ AirView airView(const Airframe &a, bool cockpit) {
             turn,
             -1.,
             a.lever,
-            a.boost};
+            a.boost,
+            a.velocity};
 }
 
 Camera cockpitCamera(const Airframe &a, double verticalFov) {
@@ -134,7 +136,8 @@ Camera cockpitCamera(const Airframe &a, double verticalFov) {
 }
 
 void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Image &shadow,
-                      const Image &cloudShade, const Image &paint, const Image &surround) {
+                      const Image &cloudShade, const Image &paint, const Image &surround,
+                      const Image &heights, const Image &lakes) {
     auto mesh = wyvern::build();
     exteriorEnd = mesh.hull;
     pilotEnd = mesh.pilot;
@@ -226,6 +229,24 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
                          slot(5, texture(cloudShade.view ? cloudShade : shadow, gpu.repeat))},
                         sizeof(State));
     Raster mode{VK_FORMAT_R16G16B16A16_SFLOAT};
+    if (heights.view && lakes.view) {
+        chartBegin = mesh.chartBegin;
+        chart.create(gpu, {MovingChart::side, MovingChart::side}, VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        chartStride = (sizeof(MovingChart::Display) + a - 1) / a * a;
+        chartData.create(gpu, chartStride * framesInFlight, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                         true);
+        chartRelief.compute(
+            gpu, "chart.comp",
+            {texture(heights, gpu.linear), texture(lakes, gpu.linear), output(chart)}, sizeof(F4));
+        chartPanel.graphics(gpu, "panel.vert", "chart.frag", mode,
+                            {scene, vertices, texture(chart, gpu.linear),
+                             texture(shadow, gpu.repeat), uniform(chartData, chartStride),
+                             texture(cloudShade.view ? cloudShade : shadow, gpu.repeat),
+                             texture(lettering, gpu.linear),
+                             slot(8, texture(surround.view ? surround : sky, gpu.linear))},
+                            sizeof(State));
+    }
     configure(hull, "wyvern.vert", "wyvern.frag", mode);
     configure(rear, "rearview.vert", "wyvern.frag", mode, true);
     configure(panel, "panel.vert", "panel.frag", mode);
@@ -245,6 +266,32 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
     mode.cull = VK_CULL_MODE_NONE;
     mode.prefiltered = true;
     configure(wires, "wyvern.vert", "rigging.frag", mode);
+}
+
+void Aircraft::updateChart(VkCommandBuffer cmd, uint32_t frame, Point origin, const Camera &eye,
+                           const AirView &craft, double time) {
+    chartVisible = false;
+    if (!chart.view || !craft.visible) {
+        course.located = false;
+        return;
+    }
+    course.observe(craft.centre, craft.velocity, craft.axes.forward, time);
+    // Keep recording the path in chase view without repainting a hidden map.
+    if (!craft.cockpit && norm2(eye.eye - craft.centre) > 16.) {
+        return;
+    }
+    if (course.centre(origin)) {
+        auto cell = (course.anchor - origin) / gridStep;
+        F4 centre{float(cell.x), float(cell.y), float(MovingChart::spacing / gridStep),
+                  float(MovingChart::spacing)};
+        chart.transition(cmd, storeOnly);
+        chartRelief.bind(cmd, frame, &centre);
+        vkCmdDispatch(cmd, MovingChart::side / 8, MovingChart::side / 8, 1);
+        chart.transition(cmd, sampled);
+    }
+    auto data = course.display(craft.velocity);
+    std::memcpy(static_cast<char *>(chartData.ptr) + chartStride * frame, &data, sizeof data);
+    chartVisible = true;
 }
 
 static State parameters(const Camera &eye, const AirView &craft) {
@@ -377,7 +424,12 @@ void Aircraft::drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye
         auto instruments = params;
         instruments.instruments.x = float(craft.speed);
         panelEqual.bind(cmd, frame, &instruments);
-        vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
+        uint32_t stop = chartVisible ? chartBegin : opaqueEnd;
+        vkCmdDrawIndexed(cmd, stop - pilotEnd, 1, pilotEnd, 0, 0);
+        if (chartVisible) {
+            chartPanel.bind(cmd, frame, &instruments);
+            vkCmdDrawIndexed(cmd, opaqueEnd - chartBegin, 1, chartBegin, 0, 0);
+        }
     }
     vkCmdEndRendering(cmd);
 }
@@ -450,7 +502,12 @@ void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
         auto instruments = params;
         instruments.instruments.x = float(craft.speed);
         panel.bind(cmd, frame, &instruments);
-        vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
+        uint32_t stop = chartVisible ? chartBegin : opaqueEnd;
+        vkCmdDrawIndexed(cmd, stop - pilotEnd, 1, pilotEnd, 0, 0);
+        if (chartVisible) {
+            chartPanel.bind(cmd, frame, &instruments);
+            vkCmdDrawIndexed(cmd, opaqueEnd - chartBegin, 1, chartBegin, 0, 0);
+        }
     }
     // Both layers transmit light. From aft, the glazing is in front
     // of the running propellers. Looking aft reverses that order.

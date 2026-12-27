@@ -2,6 +2,7 @@
 #include "pass.hpp"
 #include "camera.hpp"
 #include "controls.hpp"
+#include "chart.hpp"
 #include "rotorview.hpp"
 
 namespace fly {
@@ -16,6 +17,7 @@ struct AirView {
     double clearance{-1.}; // height over ground or water in metres, negative if unavailable
     double lever{-1.};     // commanded fraction before engine lag, falls back to power
     double boost{};        // 0..1 deployment of the fictional high-speed configuration
+    V3 velocity{};         // world ground velocity, including drift
 };
 
 struct Airframe;
@@ -35,6 +37,15 @@ struct RearProjection {
 RearProjection rearProjection(const Camera &eye, const AirView &craft, VkExtent2D window);
 
 struct Aircraft {
+    MovingChart course;
+    Image chart;
+    Buffer chartData;
+    Pass chartRelief, chartPanel;
+    uint32_t chartBegin{};
+    VkDeviceSize chartStride{};
+    bool chartVisible{};
+    void updateChart(VkCommandBuffer cmd, uint32_t frame, Point origin, const Camera &eye,
+                     const AirView &craft, double time);
     RotorView rotorView;
     Pass hull, panel, canopy, caster, wires, rear;
     Pass hullDepth, panelDepth, hullEqual, panelEqual, canopyInside, canopyOutside;
@@ -49,7 +60,8 @@ struct Aircraft {
     uint32_t beginRotors{}, endRotors{};
     void opaque(VkCommandBuffer cmd, uint32_t last, bool moving) const;
     void create(const Gpu &gpu, Binding scene, const Image &sky, const Image &shadow,
-                const Image &cloudShade = {}, const Image &paint = {}, const Image &surround = {});
+                const Image &cloudShade = {}, const Image &paint = {}, const Image &surround = {},
+                const Image &heights = {}, const Image &lakes = {});
     void drawDepth(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
                    Image &depth);
     void drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,

@@ -85,7 +85,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                     4);
-    aircraft.create(gpu, scene, sky.view, shadow.field, clouds.shade, paint, panorama);
+    aircraft.create(gpu, scene, sky.view, shadow.field, clouds.shade, paint, panorama,
+                    relief.heights, lakeMask);
     VkExtent2D fogSize{96, 54};
     for (auto img : {&scatter, &through}) {
         img->create(gpu, fogSize, VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -318,6 +319,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "grove");
     }
     memcpy(static_cast<char *>(uniforms.ptr) + frame * sceneStride, &data, sizeof data);
+    aircraft.updateChart(cmd, frame, field.origin, state.camera, state.aircraft, state.time);
     aircraft.cast(cmd, frame, state.camera, state.aircraft);
     if (state.aircraft.visible) {
         measure(timer, "hull shadow");
