@@ -1,6 +1,7 @@
 #include "aircraftlight.hpp"
 #include "cockpit.hpp"
 #include "frames.hpp"
+#include "glass.hpp"
 #include "material.hpp"
 #include "png.hpp"
 #include "scene.hpp"
@@ -76,7 +77,8 @@ int main(int argc, char **argv) try {
     vertices.buffer.range = offset;
     auto scene = uniform(uniforms, sizeof(lighting));
     scene.stride = 0;
-    Image lettering, depth, hdr, result, blank, surroundings, paint;
+    Image lettering, depth, hdr, result, blank, surroundings, paint, wear;
+    GlassWear(0x8a4c02).upload(gpu, wear);
     blank.create(gpu, {1024, 1024}, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     // Constant neutral room. No terrain, clouds or external airframe.
@@ -105,16 +107,17 @@ int main(int argc, char **argv) try {
                    texture(paint, gpu.repeat),
                    texture(surroundings, gpu.linear),
                    slot(11, type),
-                   slot(14, texture(surroundings, gpu.nearest))};
+                   slot(14, texture(surroundings, gpu.nearest)),
+                   slot(18, texture(wear, gpu.repeat))};
     Raster mode{hdr.format};
     Pass hardware, glassPass, baseline, show;
     hardware.graphics(gpu, "wyvern.vert", "cockpit.frag", mode, inputs, sizeof(State));
     mode.cull = VK_CULL_MODE_NONE;
     mode.writeDepth = false;
     mode.blend = true;
-    glassPass.graphics(gpu, "wyvern.vert", "glazing.frag", mode, inputs, sizeof(State));
+    glassPass.graphics(gpu, "glazing.vert", "glazing.frag", mode, inputs, sizeof(State));
     if (compare) {
-        baseline.graphics(gpu, "wyvern.vert", "../sights-exterior/shaders/glazing.frag", mode,
+        baseline.graphics(gpu, "glazing.vert", "../sights-exterior/shaders/glazing.frag", mode,
                           inputs, sizeof(State));
     }
     show.compute(gpu, "print.comp", {scene, texture(hdr, gpu.linear), output(result)});

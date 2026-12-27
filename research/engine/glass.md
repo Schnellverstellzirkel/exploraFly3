@@ -76,3 +76,17 @@ six-run alternating comparison with efc606e the median of mean GPU pass
 times fell from 0.625 to 0.533 ms at 2560 × 1440 on an RTX 4060 Laptop.
 Full-frame medians varied by more than this across the runs. Recheck
 with `build/flight-cameras 2560 480 1 1` at stable power.
+
+## Isolating the work
+
+The updated timers attribute about 0.019 ms to rotors at 1440p. A single
+canopy-centre sample has always represented distant illumination across
+the sheet. Move it to the static glazing vertex pass, flat-interpolated,
+and keep the changing aircraft shadow, specular and transmission at
+each fragment. On the six poses above plus an F4 cockpit view, before
+and after PNGs match byte for byte on RADV. In two interleaved pairs
+against aaa2800 the remaining canopy pass was 0.329 and 0.332 ms
+versus 0.483 and 0.485 ms. Whole-frame rates were 201.5 and 199.7
+versus 194.4 and 193.6 FPS. These were headless route 1 runs on the
+laptop with a 480-frame window. Timing marks inside the pass may
+include adjacent work. Use end-to-end times to judge the result.

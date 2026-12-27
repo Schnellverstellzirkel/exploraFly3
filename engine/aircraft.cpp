@@ -262,11 +262,11 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
     mode.cull = VK_CULL_MODE_NONE;
     mode.writeDepth = false;
     mode.blend = true;
-    configure(canopy, "wyvern.vert", "glazing.frag", mode);
+    configure(canopy, "glazing.vert", "glazing.frag", mode);
     mode.cull = VK_CULL_MODE_FRONT_BIT;
-    configure(canopyInside, "wyvern.vert", "glazing.frag", mode);
+    configure(canopyInside, "glazing.vert", "glazing.frag", mode);
     mode.cull = VK_CULL_MODE_BACK_BIT;
-    configure(canopyOutside, "wyvern.vert", "glazing.frag", mode);
+    configure(canopyOutside, "glazing.vert", "glazing.frag", mode);
     mode.cull = VK_CULL_MODE_NONE;
     mode.prefiltered = true;
     configure(wires, "wyvern.vert", "rigging.frag", mode);

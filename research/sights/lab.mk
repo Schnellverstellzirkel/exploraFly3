@@ -8,7 +8,7 @@ $(BUILD)/sightsglass: $(BUILD)/tests/sightsglass.o $(BUILD)/engine/gpu.o $(BUILD
 $(BUILD)/sights: $(BUILD)/tests/sights.o $(PLANE)
 	$(CXX) $(LDFLAGS) $^ -o $@
 
-SIGHT_SPV := $(addprefix $(BUILD)/shaders/,sky.comp.spv print.comp.spv wyvern.vert.spv cockpit.frag.spv glazing.frag.spv)
+SIGHT_SPV := $(addprefix $(BUILD)/shaders/,sky.comp.spv print.comp.spv wyvern.vert.spv cockpit.frag.spv glazing.vert.spv glazing.frag.spv)
 $(BUILD)/sightsview: $(BUILD)/tests/sightsview.o $(PLANE) $(BUILD)/engine/frames.o $(BUILD)/engine/material.o $(SKY) $(AIR_LIGHT) | $(SIGHT_SPV) $(AIR_LIGHT_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 

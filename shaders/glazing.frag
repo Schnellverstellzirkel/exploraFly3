@@ -6,7 +6,7 @@
 #include "abrasion.glsl"
 #include "scattering.glsl"
 layout(binding=18) uniform sampler2D paneMarks;
-layout(location=5) in float skyShift;
+layout(location=5) flat in float canopyMacroVis;
 layout(early_fragment_tests) in;
 
 // Average unpolarised light AFTER the multiple internal reflections
@@ -64,15 +64,6 @@ void main(){
     }else{
         reflection=environment(reflected,front?.054:.082);
     }
-    // The entire canopy dome lies within 0.65 m of canopyCtr (< 0.015 cloud texels,
-    // < 0.065 terrain shadow texels). Evaluating macro cloud+terrain transmittance at
-    // this warp-uniform point hits a single L1 texel across all 2.5M sky pixels and
-    // lets shadowed domes skip backlit scratch/dust/glint evaluation cleanly.
-    vec3 canopyCtr=craft.origin.xyz+craft.up.xyz*1.28+craft.forward.xyz*.20;
-    float canopyZ=grid.eye.z+canopyCtr.z;
-    float canopyMacroVis=cloudLight(canopyCtr.xy,canopyZ);
-    if(canopyMacroVis>.001)canopyMacroVis*=airLight(occlusion,gridPoint(grid,canopyCtr.xy),canopyZ);
-
     // Metric arc-length canopy coordinates + exact UV-aligned world tangent basis (T, B)
     // so concentric chamois swirls always align radially around the sun at every bank/pitch.
     vec2 archXZ=vec2(localPos.x,max(.05,localPos.z-1.02));

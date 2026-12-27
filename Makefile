@@ -70,7 +70,7 @@ PLANE := $(BUILD)/engine/rotor.o $(BUILD)/engine/tail.o $(BUILD)/engine/foil.o $
 -include wyvern.mk
 -include $(wildcard addons/*.mk)
 RENDER := $(ADDON_OBJECTS) $(PLANE) $(BUILD)/engine/aircraft.o $(BUILD)/engine/lakes.o $(WAVES) $(BUILD)/engine/material.o $(BUILD)/engine/frames.o $(BUILD)/engine/shadow.o $(SKY) $(RELIEF) $(BUILD)/engine/renderer.o
-SHADERS := $(BUILD)/shaders/rear.comp.spv $(BUILD)/shaders/panorama.comp.spv $(ADDON_SHADERS) $(EXTRA_PLANE_SHADERS) $(addprefix $(BUILD)/shaders/,wyvern.vert.spv wyvern.frag.spv glazing.frag.spv) $(BUILD)/shaders/crests.vert.spv $(FFT) $(BUILD)/shaders/mirror.comp.spv $(BUILD)/shaders/mist.comp.spv $(BUILD)/shaders/relief.comp.spv $(BUILD)/shaders/shadow.comp.spv $(addprefix $(BUILD)/shaders/,sky.comp.spv terrain.vert.spv land.comp.spv land_classify.comp.spv land_sky.comp.spv land_water.comp.spv land_terrain.comp.spv land_mixed.comp.spv print.comp.spv)
+SHADERS := $(BUILD)/shaders/rear.comp.spv $(BUILD)/shaders/panorama.comp.spv $(ADDON_SHADERS) $(EXTRA_PLANE_SHADERS) $(addprefix $(BUILD)/shaders/,wyvern.vert.spv wyvern.frag.spv glazing.vert.spv glazing.frag.spv) $(BUILD)/shaders/crests.vert.spv $(FFT) $(BUILD)/shaders/mirror.comp.spv $(BUILD)/shaders/mist.comp.spv $(BUILD)/shaders/relief.comp.spv $(BUILD)/shaders/shadow.comp.spv $(addprefix $(BUILD)/shaders/,sky.comp.spv terrain.vert.spv land.comp.spv land_classify.comp.spv land_sky.comp.spv land_water.comp.spv land_terrain.comp.spv land_mixed.comp.spv print.comp.spv)
 $(BUILD)/look: $(BUILD)/tests/look.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 $(BUILD)/shadow: $(BUILD)/tests/shadow.o $(BUILD)/engine/shadow.o $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o | $(BUILD)/shaders/shadow.comp.spv
