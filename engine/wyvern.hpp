@@ -13,6 +13,7 @@ constexpr double rearOffset = rad(42.);
 constexpr V3 pipeCenter{.824, -1.047, -.125};
 constexpr double pipeRadius = .188;
 constexpr V3 eye{0, -.17, 1.52};
+constexpr V3 spectacleCamera{-.069, .021, .007};
 constexpr V3 chartCentre{-.218, .355, 1.280};
 constexpr double finTip = 3.275;
 constexpr V3 finCamera{0, -5.75, finTip + .129};
@@ -52,7 +53,8 @@ enum Finish {
     screws,
     reflector,
     seatFrame,
-    cornea
+    cornea,
+    frameResin = 34
 };
 
 struct Vertex {
@@ -65,7 +67,7 @@ struct Model {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     uint32_t hull{}, pilot{}, chartBegin{}, inside{}, transparent{};
-    uint32_t headBegin{}, headCount{};
+    uint32_t headBegin{}, headCount{}, faceEnd{};
     uint32_t beginRotors{}, endRotors{};
 };
 

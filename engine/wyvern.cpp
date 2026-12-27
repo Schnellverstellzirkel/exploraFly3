@@ -1,5 +1,6 @@
 #include "framing.hpp"
 #include "loft.hpp"
+#include "spectacles.hpp"
 #include "empennage.hpp"
 #include "fold.hpp"
 #include "rigging.hpp"
@@ -170,6 +171,7 @@ Model build() {
     b.glazing();
     b.cockpitGlass();
     b.transparent = b.indices.size();
+    spectacles::lenses(b);
     return b;
 }
 } // namespace fly::wyvern

@@ -36,7 +36,7 @@ inline double lookGain(double ratio) {
 // Estimate relative to the midpoint of the two eyes, in the pilot's head.
 // Camera in the left corner of the spectacles.
 // Pan and tilt rotate the lens around the head, not its entrance pupil.
-constexpr V3 corner{-.069, .021, .019};
+constexpr V3 corner = wyvern::spectacleCamera;
 constexpr V3 pivot{0., -.070, 0.};
 
 // Smooth a non-repeating succession of head positions. This is a function

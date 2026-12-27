@@ -35,7 +35,7 @@ $(BUILD)/naval: $(BUILD)/tests/naval.o $(BUILD)/engine/lettering.o $$(GPU) | $(B
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(BUILD)/rearview: $(BUILD)/tests/rearview.o
 	$(CXX) $(LDFLAGS) $^ -o $@
-EXTRA_PLANE_SHADERS += $(addprefix $(BUILD)/shaders/,rearview.vert.spv rigging.frag.spv)
+EXTRA_PLANE_SHADERS += $(addprefix $(BUILD)/shaders/,rearview.vert.spv rigging.frag.spv spectacles.frag.spv)
 check: $(BUILD)/rearview.ok $(BUILD)/fillet.ok
 $(BUILD)/fillet: $(BUILD)/tests/fillet.o $(BUILD)/engine/hinges.o $(BUILD)/engine/foil.o $(BUILD)/engine/tail.o $(BUILD)/engine/loft.o
 	$(CXX) $(LDFLAGS) $^ -o $@

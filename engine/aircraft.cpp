@@ -145,6 +145,7 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
     pilotEnd = mesh.pilot;
     opaqueEnd = mesh.inside;
     end = mesh.transparent;
+    lensCount = uint32_t(mesh.indices.size()) - end;
     beginRotors = mesh.beginRotors;
     endRotors = mesh.endRotors;
     uint32_t firstGlass = opaqueEnd + wyvern::riggingIndices;
@@ -262,6 +263,8 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
     mode.cull = VK_CULL_MODE_NONE;
     mode.writeDepth = false;
     mode.blend = true;
+    configure(spectacles, "wyvern.vert", "spectacles.frag", mode);
+    configure(rearSpectacles, "rearview.vert", "spectacles.frag", mode, true);
     configure(canopy, "glazing.vert", "glazing.frag", mode);
     mode.cull = VK_CULL_MODE_FRONT_BIT;
     configure(canopyInside, "glazing.vert", "glazing.frag", mode);
@@ -430,6 +433,8 @@ void Aircraft::drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye
             vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
             opaque(cmd, pilotEnd, true);
         }
+        rearSpectacles.bind(cmd, frame, &surface);
+        vkCmdDrawIndexed(cmd, lensCount, 1, end, 0, 0);
         vkCmdEndRendering(cmd);
     }
     if (!rearImage.use.stage || reflected.centre.w > 0.f) {
@@ -461,6 +466,10 @@ void Aircraft::drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera
     State params = parameters(eye, craft);
     beginDrawing(cmd, &hdr, &depth, false);
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+    if (!craft.cockpit) {
+        spectacles.bind(cmd, frame, &params);
+        vkCmdDrawIndexed(cmd, lensCount, 1, end, 0, 0);
+    }
     // Both layers transmit light. From aft, the glazing is in front
     // of the running propellers. Looking aft reverses that order.
     bool behind = dot(eye.eye - craft.centre, craft.axes.forward) < 1.6;
@@ -511,6 +520,8 @@ void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
             vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
             opaque(cmd, pilotEnd, true);
         }
+        rearSpectacles.bind(cmd, frame, &surface);
+        vkCmdDrawIndexed(cmd, lensCount, 1, end, 0, 0);
         vkCmdEndRendering(cmd);
     }
     if (!rearImage.use.stage || reflected.centre.w > 0.f) {
@@ -530,6 +541,10 @@ void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
             chartPanel.bind(cmd, frame, &instruments);
             vkCmdDrawIndexed(cmd, opaqueEnd - chartBegin, 1, chartBegin, 0, 0);
         }
+    }
+    if (!craft.cockpit) {
+        spectacles.bind(cmd, frame, &params);
+        vkCmdDrawIndexed(cmd, lensCount, 1, end, 0, 0);
     }
     // Both layers transmit light. From aft, the glazing is in front
     // of the running propellers. Looking aft reverses that order.

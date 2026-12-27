@@ -93,6 +93,16 @@ void main(){
             base=vec3(.014,.011,.010);rough=.66;
         }
     }
+    else if(material==FRAME_RESIN){
+        base=vec3(.006,.0068,.0086);
+        rough=.195;
+        if(details.w==1.){ base=vec3(.27,.26,.23);metal=.90;rough=.23; }
+        else if(details.w>1.5){
+            base=details.w>2.5?vec3(.028,.020,.019):vec3(.012,.006,.029);
+            rough=.115;
+            metal=.38;
+        }
+    }
     else if(material==CLOTHING||material==SEAT)pilotMaterial(p,n,base,rough,metal);
     else if(material==COMPLEXION||material==HAIR||material==CORNEA)
         portraitMaterial(material,n,v,base,rough);

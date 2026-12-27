@@ -67,3 +67,30 @@ takes precedence. `FLY_PILOT=default` forces the public asset. Only the
 renderer loads this override, after the common light cache lookup.
 Flight and camera traces contain motion, so a replay uses the current
 local pilot. Screen and film captures include visible reflections.
+
+## Clear wearable and its shadow
+
+The reference is the [RW4006, size 50](https://www.ray-ban.com/uk/electronics/0RW4006-RAY-BAN%20%7C%20META%20WAYFARER%20-%20GEN%201-Black/8056597982788)
+with a 22 mm bridge. I measured the lens opening and outside curve separately
+in [the frontal product view](https://assets.opsm.com/is/image/OPSM/8056597982788__STD__shad__fr.png?imwidth=2000).
+Paired curves leave material at the camera corner. The two temples bend
+around the sampled ear supports at load time. The shared anchor for the
+left camera and its visible housing is 69 mm left, 21 mm forward and 7 mm
+above the neutral eye centre. Fit, thickness, hinge depth and coating are
+estimates. The lens shader models reflection and attenuation at both
+interfaces with the canopy's optical sheet function. The lower hemisphere
+uses an approximate dark cabin. The clear lenses have no corrective power.
+
+The full-craft 1536-square light map spans 15.75 m. Its 10.25 mm cells
+regularly miss a rim. [Filtering depth comparisons](https://developer.nvidia.com/gpugems/gpugems/part-ii-lighting-and-shadows/chapter-11-shadow-map-antialiasing)
+cannot recover a missing caster. The pilot now remains in the sun pass
+even when hidden at the eye. A second rigid light grid samples 1.10 mm
+in the cockpit or 0.405 mm around the head in exterior close-ups. The latter
+fades in when a main-map texel reaches one vertical pixel near the pilot.
+Only the weight depends on viewing distance and focal length. Both
+projections keep the whole aircraft depth range, including the rotors.
+
+To inspect the reflected pose, run `PILOT_GLASSES=1 build/pilot-shot ./ mirror`
+after building the pilot lab. Compare the direct and reflected views with
+`build/pilot-motion` and check the cache with
+`build/pack-aircraftlight assets/aircraftlight.efa --check` after geometry edits.

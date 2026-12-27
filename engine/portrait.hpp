@@ -1,5 +1,5 @@
 #pragma once
-#include "wyvern.hpp"
+#include "spectacles.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -105,8 +105,9 @@ inline bool fit(Model &mesh, const char *path, bool optional = false) {
         return false;
     }
     auto first = mesh.headBegin;
-    bool ok = mesh.headCount == a.samples.size() && mesh.pilot == mesh.hull + a.indices.size() &&
-              mesh.pilot <= mesh.indices.size() && first + a.samples.size() <= mesh.vertices.size();
+    bool ok = mesh.headCount == a.samples.size() && mesh.faceEnd == mesh.hull + a.indices.size() &&
+              mesh.faceEnd <= mesh.pilot && mesh.pilot <= mesh.indices.size() &&
+              first + a.samples.size() <= mesh.vertices.size();
     if (ok) {
         for (size_t i = 0; i < a.indices.size(); ++i) {
             ok &= (mesh.indices[mesh.hull + i] == first + a.indices[i]);
@@ -120,7 +121,9 @@ inline bool fit(Model &mesh, const char *path, bool optional = false) {
     if (!ok) {
         throw std::runtime_error("Mismatched pilot topology");
     }
+    auto supports = spectacles::flex(mesh);
     a.write(mesh.vertices.data() + first);
+    spectacles::conform(mesh, supports);
     return true;
 }
 

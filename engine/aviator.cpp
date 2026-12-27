@@ -1,6 +1,7 @@
 #include "loft.hpp"
 #include "aviator.hpp"
 #include "portrait.hpp"
+#include "spectacles.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -953,6 +954,8 @@ void flyingBoot(Builder &b, double side) {
 
 void Builder::aviator() {
     portrait::append(*this);
+    faceEnd = indices.size();
+    spectacles::mount(*this);
 }
 
 void Builder::crew() {

@@ -51,6 +51,8 @@ struct Aircraft {
                      const AirView &craft, double time);
     RotorView rotorView;
     Pass hull, panel, canopy, caster, wires, rear;
+    Pass spectacles, rearSpectacles;
+    uint32_t lensCount{};
     Pass hullDepth, panelDepth, hullEqual, panelEqual, canopyInside, canopyOutside;
     Image map, cockpitMap, lettering, scales, stencils, hides, fabric, glass, rearImage, rearDepth;
     Buffer rearCamera, rearIndices;
