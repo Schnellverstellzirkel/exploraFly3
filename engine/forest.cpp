@@ -58,8 +58,9 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     terrain = &field;
     woodland = std::make_unique<ForestPages>(field, std::move(cover));
     close.reserve(closeScratchCap);
-    visiblePages.reserve(1024);
+    visiblePages.reserve(2048);
     cutoffScratch.reserve(closeScratchCap);
+    closeOrder.reserve(liveLimit);
     auto library = branches::build();
     int m = 0;
     for (auto &species : library.draw) {
@@ -374,40 +375,39 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         }
         return true;
     };
-    const float targetPageCutoff = pageNearCutoff * targetScale;
-    const float targetPageCutoff2 = targetPageCutoff * targetPageCutoff;
+    const float range2 = range * range;
+    const float eyeZ = float(camera.eye.z);
     forVisiblePages(grid, camera, aspect, range, ForestPages::padding, [&](uint32_t id) {
         const int x = id % stream.width, y = id / stream.width;
         const float ax = float(stream.origin.x + x * pageMetres - camera.eye.x);
         const float ay = float(stream.origin.y + y * pageMetres - camera.eye.y);
-        const float dx = std::max(0.f, std::abs(ax + 64.f) - 64.f);
-        const float dy = std::max(0.f, std::abs(ay + 64.f) - 64.f);
+        const float cx = std::abs(ax + 64.f);
+        const float cy = std::abs(ay + 64.f);
+        const float dx = std::max(0.f, cx - 64.f);
+        const float dy = std::max(0.f, cy - 64.f);
         const auto b = stream.bounds[id];
-        const float dz = float(camera.eye.z) - std::clamp(float(camera.eye.z), b.minZ, b.maxZ);
+        const float dz = eyeZ - std::clamp(eyeZ, b.minZ, b.maxZ);
         const float pageD2 = dx * dx + dy * dy + dz * dz;
-        if (pageD2 > range * range) {
+        if (pageD2 > range2) {
             return;
         }
         ++stats.pages;
-        uint32_t page = key(x, y);
-        stream.visit(x, y, [&](crown_stream::Run p) {
-            stats.candidates += p.count;
-            for (uint32_t first = 0; first < p.count; first += batch) {
-                uint32_t n = std::min<uint32_t>(p.count - first, batch);
-                visible[stats.groups++] = {p.first + first, page | (n << 22)};
-            }
-        });
-        if (pageD2 <= targetPageCutoff2) {
-            visiblePages.push_back({id, ax, ay, pageD2});
-        }
+        const float maxDx = cx + 64.f;
+        const float maxDy = cy + 64.f;
+        const float maxDz = std::max(std::abs(b.minZ - eyeZ), std::abs(b.maxZ - eyeZ));
+        const float pageMaxD2 = maxDx * maxDx + maxDy * maxDy + maxDz * maxDz;
+        visiblePages.push_back({id, ax, ay, pageD2, pageMaxD2});
     });
-    if (!stats.groups) {
+    if (visiblePages.empty()) {
         return 0;
     }
-    // Visit candidate pages front-to-back so budget clamping tightens the
-    // normalized LOD cutoff radially without dropping a directional sector.
+    // Sort ALL visible pages front-to-back so:
+    //  1) 3D budget clamping tightens the normalized LOD cutoff radially, and
+    //  2) impostor groups submit front-to-back to maximize reversed-Z Early-Z / Hi-Z culling.
     std::sort(visiblePages.begin(), visiblePages.end(),
-              [](const VisiblePage &a, const VisiblePage &b) { return a.d2 < b.d2; });
+              [](const VisiblePage &a, const VisiblePage &b) {
+                  return a.d2 != b.d2 ? a.d2 < b.d2 : a.maxD2 < b.maxD2;
+              });
     float effectiveScale = targetScale;
     bool budgetClamped = false;
     auto clampBudget = [&]() {
@@ -496,10 +496,57 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         }
     }
     clampBudget();
+    // Emit impostor groups in strict front-to-back page order, skipping pages whose farthest
+    // 3D corner lies strictly inside the pure-3D zone (100% culled in forest.vert).
+    const float minLimit = baseLimitMin * effectiveScale;
+    const float minFadeSpan = std::max(minFadeMeters, minLimit * fadeFraction);
+    const float minFadeStart = std::max(0.f, minLimit - minFadeSpan);
+    const float pure3dRadius = std::max(0.f, minFadeStart - 0.5f);
+    const float pure3dD2 = pure3dRadius * pure3dRadius;
+    const bool reverseRuns = camera.axes.forward.y < 0.;
+    for (const auto &vp : visiblePages) {
+        if (vp.maxD2 < pure3dD2) {
+            continue;
+        }
+        const int x = vp.id % stream.width, y = vp.id / stream.width;
+        const uint32_t page = key(x, y);
+        stream.visit(x, y, [&](crown_stream::Run p) {
+            if (!p.count) {
+                return;
+            }
+            stats.candidates += p.count;
+            if (!reverseRuns) {
+                for (uint32_t first = 0; first < p.count; first += batch) {
+                    uint32_t n = std::min<uint32_t>(p.count - first, batch);
+                    visible[stats.groups++] = {p.first + first, page | (n << 22)};
+                }
+            } else {
+                const uint32_t last = ((p.count - 1u) / batch) * batch;
+                for (uint32_t first = last;; first -= batch) {
+                    uint32_t n = std::min<uint32_t>(p.count - first, batch);
+                    visible[stats.groups++] = {p.first + first, page | (n << 22)};
+                    if (first == 0) {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    // Keep 3D LOD0 micro-triangle density angularly consistent above 1080p (unchanged at <=1080p
+    // and still scaling linearly with telephoto FOV zoom), while leaving LOD1 and the 3D <-> impostor
+    // transition boundary completely untouched.
+    const float resScale = std::max(1.f, float(size.height) / 1080.f);
+    const float activeLod0Ratio = lod0Ratio / resScale;
     uint32_t totalMeshInstances = 0;
+    // O(N) 256-bin radial front-to-back counting sort of close 3D trees (zero heap alloc, ~5 us).
+    const float maxCloseDist = std::max(1.f, (baseLimitMin + baseLimitSpan) * effectiveScale);
+    const float invBinScale = 255.f / maxCloseDist;
+    std::array<uint32_t, 257> binOffset{};
     for (const auto &c : close) {
+        const uint32_t bin = std::min<uint32_t>(255u, uint32_t(c.dist * invBinScale));
+        ++binOffset[bin + 1];
         float limit = c.baseLimit * effectiveScale;
-        float l0End = limit * lod0Ratio;
+        float l0End = limit * activeLod0Ratio;
         float l1End = limit * lod1Ratio;
         float l0Start = l0End * lodFadeStartRatio;
         float l1Start = l1End * lodFadeStartRatio;
@@ -516,55 +563,117 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
             ++totalMeshInstances;
         }
     }
+    for (int b = 1; b <= 256; ++b) {
+        binOffset[b] += binOffset[b - 1];
+    }
+    closeOrder.resize(close.size());
+    std::array<uint32_t, 256> binCursor{};
+    std::copy_n(binOffset.begin(), 256, binCursor.begin());
+    for (uint32_t i = 0; i < uint32_t(close.size()); ++i) {
+        const uint32_t bin = std::min<uint32_t>(255u, uint32_t(close[i].dist * invBinScale));
+        closeOrder[binCursor[bin]++] = i;
+    }
     stats.lodScale = effectiveScale;
     stats.budgetClamped = budgetClamped;
     Packet packet{relative,
                   {1.f / size.width, 1.f / size.height, 1.f / focal, range},
                   {effectiveScale, fadeFraction, minFadeMeters, float(ditherFrame)},
-                  {lod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}};
+                  {activeLod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}};
     auto offset = stats.groups;
     for (int m = 0; m < models; ++m) {
         start[m] = offset;
         offset += count[m];
     }
     auto next = start;
-    for (const auto &c : close) {
+    // Partition LOD0 into 4 radial front-to-back rings (and LOD1 into 2 rings) across all 12
+    // species/variant models so close foreground birches/pines populate Hi-Z before rear spruces.
+    // Thresholds align to counting-sort bin boundaries so ring spans are strictly monotonic.
+    constexpr int lod0Rings = 4;
+    constexpr int lod1Rings = 2;
+    constexpr int modelVariants = branches::speciesCount * branches::variants;
+    static_assert(modelVariants * branches::levels == Forest::models);
+    std::array<std::array<uint32_t, modelVariants>, lod0Rings> ringCount0{};
+    std::array<std::array<uint32_t, modelVariants>, lod1Rings> ringCount1{};
+    const uint32_t bin0a = std::min<uint32_t>(255u, uint32_t(activeLod0Ratio * 0.32f * 255.f));
+    const uint32_t bin0b = std::min<uint32_t>(255u, uint32_t(activeLod0Ratio * 0.56f * 255.f));
+    const uint32_t bin0c = std::min<uint32_t>(255u, uint32_t(activeLod0Ratio * 0.78f * 255.f));
+    const uint32_t bin1a = std::min<uint32_t>(255u, uint32_t(lod1Ratio * 0.62f * 255.f));
+    for (uint32_t idx : closeOrder) {
+        const auto &c = close[idx];
+        const uint32_t bin = std::min<uint32_t>(255u, uint32_t(c.dist * invBinScale));
         float limit = c.baseLimit * effectiveScale;
-        float l0End = limit * lod0Ratio;
+        float l0End = limit * activeLod0Ratio;
         float l1End = limit * lod1Ratio;
         float l0Start = l0End * lodFadeStartRatio;
         float l1Start = l1End * lodFadeStartRatio;
+        const int mv = c.baseModel / branches::levels;
         if (c.dist < l0End) {
             visible[next[c.baseModel + 0]++] = c.g;
+            const int ring = (bin >= bin0a) + (bin >= bin0b) + (bin >= bin0c);
+            ++ringCount0[ring][mv];
         }
         if (c.dist > l0Start && c.dist < l1End) {
             visible[next[c.baseModel + 1]++] = {c.g.first, c.g.key | (1u << 29)};
+            const int ring = bin >= bin1a ? 1 : 0;
+            ++ringCount1[ring][mv];
         }
         if (c.dist > l1Start) {
             visible[next[c.baseModel + 2]++] = {c.g.first, c.g.key | (2u << 29)};
         }
     }
     stats.meshes = totalMeshInstances;
+    if (!stats.meshes && !stats.groups) {
+        return 0;
+    }
     beginDrawing(cmd, &hdr, &depth, false);
     if (stats.meshes) {
         boughs.bind(cmd, frame, &packet);
         vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
-        for (int lod = 0; lod < branches::levels; ++lod) {
-            for (int m = lod; m < models; m += branches::levels) {
-                if (count[m]) {
-                    auto d = modelsByType[m];
-                    vkCmdDrawIndexed(cmd, d.indexCount, count[m], d.firstIndex, int(d.firstVertex),
-                                     start[m]);
+        std::array<uint32_t, modelVariants> cursor{};
+        for (int mv = 0; mv < modelVariants; ++mv) {
+            cursor[mv] = start[mv * branches::levels + 0];
+        }
+        for (int ring = 0; ring < lod0Rings; ++ring) {
+            for (int mv = 0; mv < modelVariants; ++mv) {
+                if (uint32_t n = ringCount0[ring][mv]) {
+                    auto d = modelsByType[mv * branches::levels + 0];
+                    vkCmdDrawIndexed(cmd, d.indexCount, n, d.firstIndex, int(d.firstVertex),
+                                     cursor[mv]);
+                    cursor[mv] += n;
                     ++stats.draws;
                 }
             }
         }
+        for (int mv = 0; mv < modelVariants; ++mv) {
+            cursor[mv] = start[mv * branches::levels + 1];
+        }
+        for (int ring = 0; ring < lod1Rings; ++ring) {
+            for (int mv = 0; mv < modelVariants; ++mv) {
+                if (uint32_t n = ringCount1[ring][mv]) {
+                    auto d = modelsByType[mv * branches::levels + 1];
+                    vkCmdDrawIndexed(cmd, d.indexCount, n, d.firstIndex, int(d.firstVertex),
+                                     cursor[mv]);
+                    cursor[mv] += n;
+                    ++stats.draws;
+                }
+            }
+        }
+        for (int m = 2; m < models; m += branches::levels) {
+            if (count[m]) {
+                auto d = modelsByType[m];
+                vkCmdDrawIndexed(cmd, d.indexCount, count[m], d.firstIndex, int(d.firstVertex),
+                                 start[m]);
+                ++stats.draws;
+            }
+        }
     }
-    canopy.bind(cmd, frame, &packet);
-    vkCmdBindIndexBuffer(cmd, geometry.handle, batchOffset, VK_INDEX_TYPE_UINT16);
-    vkCmdDrawIndexed(cmd, 6 * batch, stats.groups, 0, 0, 0);
-    ++stats.draws;
+    if (stats.groups) {
+        canopy.bind(cmd, frame, &packet);
+        vkCmdBindIndexBuffer(cmd, geometry.handle, batchOffset, VK_INDEX_TYPE_UINT16);
+        vkCmdDrawIndexed(cmd, 6 * batch, stats.groups, 0, 0, 0);
+        ++stats.draws;
+    }
     vkCmdEndRendering(cmd);
-    return stats.candidates;
+    return stats.candidates ? stats.candidates : stats.meshes;
 }
 } // namespace fly

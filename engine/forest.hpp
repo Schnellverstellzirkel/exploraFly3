@@ -30,7 +30,7 @@ struct Forest {
 
     struct VisiblePage {
         uint32_t id;
-        float ax, ay, d2;
+        float ax, ay, d2, maxD2;
     };
 
     struct Packet {
@@ -53,6 +53,7 @@ struct Forest {
     std::vector<Close> close;
     std::vector<VisiblePage> visiblePages;
     std::vector<float> cutoffScratch;
+    std::vector<uint32_t> closeOrder;
     Buffer stems, groups, geometry;
     VkDeviceSize indexOffset{}, batchOffset{}, stride{};
     Image atlas;

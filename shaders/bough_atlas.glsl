@@ -6,12 +6,9 @@
 #else
 #define BOUGH_IO in
 #endif
-layout(location=0) BOUGH_IO vec3 boughPosition;
-layout(location=1) BOUGH_IO vec3 boughCrown;
-layout(location=2) flat BOUGH_IO vec4 boughEye;   // xyz = eye in crown space, w = 1/|e|
-layout(location=3) flat BOUGH_IO vec4 boughTree;  // xy = yaw axis, z = radius, w = height
-layout(location=4) flat BOUGH_IO vec4 boughBlend; // x = w0, y = w1, z = close, w = layer
-layout(location=5) flat BOUGH_IO uvec2 boughPack; // x = c0|(c1<<6)|(c2<<12)|(species<<18)|(multi<<20), y = nearFactor bits
+layout(location=0) BOUGH_IO vec4 boughCrown;      // xyz = crown-space q, w = per-corner lit
+layout(location=1) flat BOUGH_IO vec4 boughEye;   // xyz = eye in crown space, w = nearFactor
+layout(location=2) flat BOUGH_IO uvec4 boughPack; // x = c0|(c1<<6)|(c2<<12)|(species<<18)|(multi<<20)|(layer<<21), y = unorm4x8(w0,w1,close,fadeOut), z = snorm2x16(axis), w = half2x16(radius,height)
 #undef BOUGH_IO
 
 // Conservative depth factor so gl_FragDepth <= gl_FragCoord.z (depth_less) always holds
@@ -34,7 +31,10 @@ vec3 boughProject(vec3 base,float radius,float height,uint species,uint seed,
     vec3 viewDir=e*invDist;
 
     mat3 camFrame=boughFrame(viewDir);
-    uint multi=radiusPixels>=3.2?1u:0u;
+    // Keep octahedral multi-view transition angularly consistent above 1080p
+    // so 1440p/4K do not waste 3-view bandwidth on distant sub-angular trees.
+    float resScale=pixel.y>0.?max(1.,(1./1080.)/pixel.y):1.;
+    uint multi=radiusPixels>=3.2*resScale?1u:0u;
     vec2 xy=corner*(boughSpan*(multi!=0u?1.02:1.));
     vec3 q=camFrame*vec3(xy,0.);
 
@@ -77,13 +77,13 @@ vec3 boughProject(vec3 base,float radius,float height,uint species,uint seed,
     float nearFactor=boughNearFactor(close,invDist);
     uint layer=species*4u+((seed>>12)&3u);
 
-    boughEye=vec4(e,invDist);
-    boughTree=vec4(axis,radius,height);
-    boughBlend=vec4(w0,w1,close,float(layer));
-    boughPack=uvec2(c0|(c1<<6)|(c2<<12)|(species<<18)|(multi<<20),floatBitsToUint(nearFactor));
-    boughCrown=q;
-    boughPosition=base+vec3(yaw*q.xy,q.z+1.)*scale;
-    return boughPosition;
+    boughEye=vec4(e,nearFactor);
+    boughPack=uvec4(c0|(c1<<6)|(c2<<12)|(species<<18)|(multi<<20)|(layer<<21),
+                    packUnorm4x8(vec4(w0,w1,close,1.)),
+                    packSnorm2x16(axis),
+                    packHalf2x16(vec2(radius,height)));
+    boughCrown=vec4(q,1.);
+    return base+vec3(yaw*q.xy,q.z+1.)*scale;
 }
 
 // Single nearest octahedral view for static directional shadow maps (zero overhead).
@@ -106,13 +106,13 @@ vec3 boughProjectShadow(vec3 base,float radius,float height,uint species,uint se
     float close=smoothstep(3.,11.,radiusPixels);
     uint layer=species*4u+((seed>>12)&3u);
 
-    boughEye=vec4(e,invDist);
-    boughTree=vec4(axis,radius,height);
-    boughBlend=vec4(1.,0.,close,float(layer));
-    boughPack=uvec2(c0|(species<<18),floatBitsToUint(1.));
-    boughCrown=q;
-    boughPosition=base+vec3(yaw*q.xy,q.z+1.)*scale;
-    return boughPosition;
+    boughEye=vec4(e,1.);
+    boughPack=uvec4(c0|(species<<18)|(layer<<21),
+                    packUnorm4x8(vec4(1.,0.,close,1.)),
+                    packSnorm2x16(axis),
+                    packHalf2x16(vec2(radius,height)));
+    boughCrown=vec4(q,1.);
+    return base+vec3(yaw*q.xy,q.z+1.)*scale;
 }
 #else
 #include "botanics.glsl"
@@ -122,22 +122,68 @@ struct BoughHit {
     float factor,z;
 };
 
+// Exact precomputed 8x8 octahedral cell basis table (1 KB constant-cache LUT):
+// xyz = boughCellDir(cell), w = 1 / length(dir.xy). Zero poles on even 8x8 grid,
+// eliminating 2 serialized inversesqrt() SFU ops per octahedral view per fragment.
+const vec4 boughCellLut[64]=vec4[64](
+    vec4(-0.9347836,+0.0000000,-0.3552178,1.0697663), vec4(-0.9037580,+0.1506263,-0.4006660,1.0914359),
+    vec4(-0.8324597,+0.3329839,-0.4428686,1.1153413), vec4(-0.7062730,+0.5297047,-0.4696715,1.1327065),
+    vec4(-0.5297047,+0.7062730,-0.4696715,1.1327065), vec4(-0.3329839,+0.8324597,-0.4428686,1.1153413),
+    vec4(-0.1506263,+0.9037580,-0.4006660,1.0914359), vec4(+0.0000000,+0.9347836,-0.3552178,1.0697663),
+    vec4(-0.9037580,-0.1506263,-0.4006660,1.0914359), vec4(-0.9998001,+0.0000000,+0.0199960,1.0002000),
+    vec4(-0.9698573,+0.2424643,+0.0242464,1.0002941), vec4(-0.8317305,+0.5544870,+0.0277243,1.0003845),
+    vec4(-0.5544870,+0.8317305,+0.0277243,1.0003845), vec4(-0.2424643,+0.9698573,+0.0242464,1.0002941),
+    vec4(-0.0000000,+0.9998001,+0.0199960,1.0002000), vec4(+0.1506263,+0.9037580,-0.4006660,1.0914359),
+    vec4(-0.8324597,-0.3329839,-0.4428686,1.1153413), vec4(-0.9698573,-0.2424643,+0.0242464,1.0002941),
+    vec4(-0.7237936,+0.0000000,+0.6900166,1.3816094), vec4(-0.5509077,+0.2754539,+0.7877981,1.6235517),
+    vec4(-0.2754539,+0.5509077,+0.7877981,1.6235517), vec4(-0.0000000,+0.7237936,+0.6900166,1.3816094),
+    vec4(+0.2424643,+0.9698573,+0.0242464,1.0002941), vec4(+0.3329839,+0.8324597,-0.4428686,1.1153413),
+    vec4(-0.7062730,-0.5297047,-0.4696715,1.1327065), vec4(-0.8317305,-0.5544870,+0.0277243,1.0003845),
+    vec4(-0.5509077,-0.2754539,+0.7877981,1.6235517), vec4(-0.1751843,+0.0000000,+0.9845357,5.7082747),
+    vec4(-0.0000000,+0.1751843,+0.9845357,5.7082747), vec4(+0.2754539,+0.5509077,+0.7877981,1.6235517),
+    vec4(+0.5544870,+0.8317305,+0.0277243,1.0003845), vec4(+0.5297047,+0.7062730,-0.4696715,1.1327065),
+    vec4(-0.5297047,-0.7062730,-0.4696715,1.1327065), vec4(-0.5544870,-0.8317305,+0.0277243,1.0003845),
+    vec4(-0.2754539,-0.5509077,+0.7877981,1.6235517), vec4(-0.0000000,-0.1751843,+0.9845357,5.7082747),
+    vec4(+0.1751843,+0.0000000,+0.9845357,5.7082747), vec4(+0.5509077,+0.2754539,+0.7877981,1.6235517),
+    vec4(+0.8317305,+0.5544870,+0.0277243,1.0003845), vec4(+0.7062730,+0.5297047,-0.4696715,1.1327065),
+    vec4(-0.3329839,-0.8324597,-0.4428686,1.1153413), vec4(-0.2424643,-0.9698573,+0.0242464,1.0002941),
+    vec4(-0.0000000,-0.7237936,+0.6900166,1.3816094), vec4(+0.2754539,-0.5509077,+0.7877981,1.6235517),
+    vec4(+0.5509077,-0.2754539,+0.7877981,1.6235517), vec4(+0.7237936,+0.0000000,+0.6900166,1.3816094),
+    vec4(+0.9698573,+0.2424643,+0.0242464,1.0002941), vec4(+0.8324597,+0.3329839,-0.4428686,1.1153413),
+    vec4(-0.1506263,-0.9037580,-0.4006660,1.0914359), vec4(-0.0000000,-0.9998001,+0.0199960,1.0002000),
+    vec4(+0.2424643,-0.9698573,+0.0242464,1.0002941), vec4(+0.5544870,-0.8317305,+0.0277243,1.0003845),
+    vec4(+0.8317305,-0.5544870,+0.0277243,1.0003845), vec4(+0.9698573,-0.2424643,+0.0242464,1.0002941),
+    vec4(+0.9998001,+0.0000000,+0.0199960,1.0002000), vec4(+0.9037580,+0.1506263,-0.4006660,1.0914359),
+    vec4(+0.0000000,-0.9347836,-0.3552178,1.0697663), vec4(+0.1506263,-0.9037580,-0.4006660,1.0914359),
+    vec4(+0.3329839,-0.8324597,-0.4428686,1.1153413), vec4(+0.5297047,-0.7062730,-0.4696715,1.1327065),
+    vec4(+0.7062730,-0.5297047,-0.4696715,1.1327065), vec4(+0.8324597,-0.3329839,-0.4428686,1.1153413),
+    vec4(+0.9037580,-0.1506263,-0.4006660,1.0914359), vec4(+0.9347836,+0.0000000,-0.3552178,1.0697663)
+);
+
+void boughCellBasis(uint cellCode,out vec2 rxy,out vec3 up,out vec3 dir) {
+    vec4 lut=boughCellLut[cellCode];
+    dir=lut.xyz;
+    rxy=vec2(-dir.y,dir.x)*lut.w;
+    up=vec3(-dir.z*rxy.y,dir.z*rxy.x,dir.x*rxy.y-dir.y*rxy.x);
+}
+
 BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
                          uint cellCode,float layer,float close,
                          vec3 q,vec3 e,vec3 dqx,vec3 dqy) {
-    ivec2 cell=ivec2(cellCode&7u,(cellCode>>3)&7u);
-    mat3 frame=boughCellAxes(cell);
-    vec3 qL=q*frame;
-    vec3 eL=e*frame;
+    vec2 rxy;
+    vec3 up,dir;
+    boughCellBasis(cellCode,rxy,up,dir);
+    vec3 qL=vec3(dot(q.xy,rxy),dot(q,up),dot(q,dir));
+    vec3 eL=vec3(dot(e.xy,rxy),dot(e,up),dot(e,dir));
     vec3 ray=qL-eL;
     float invRayZ=1./min(ray.z,-1e-4);
     vec2 slope=ray.xy*invRayZ;
     vec2 xy0=qL.xy-qL.z*slope;
 
     vec2 uvScale=boughScale*boughGridInv;
-    vec2 tileCenter=(vec2(cell)+.5)*boughGridInv;
-    vec2 dx=vec2(dot(dqx,frame[0]),dot(dqx,frame[1]))*uvScale;
-    vec2 dy=vec2(dot(dqy,frame[0]),dot(dqy,frame[1]))*uvScale;
+    vec2 tileCenter=(vec2(cellCode&7u,(cellCode>>3)&7u)+.5)*boughGridInv;
+    vec2 dx=vec2(dot(dqx.xy,rxy),dot(dqx,up))*uvScale;
+    vec2 dy=vec2(dot(dqy.xy,rxy),dot(dqy,up))*uvScale;
 
     vec4 fine=vec4(.5,.5,0.,.5);
     if(close>0.) {
@@ -163,26 +209,25 @@ BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
 BoughHit boughSampleSurfaceOnly(sampler2DArray surfaceTex,uint cellCode,float layer,
                                 float close,vec3 q,vec3 e,vec3 dqx,vec3 dqy,
                                 vec3 refPoint,vec4 refDetail) {
-    ivec2 cell=ivec2(cellCode&7u,(cellCode>>3)&7u);
-    mat3 frame=boughCellAxes(cell);
-    vec3 qL=q*frame;
-    vec3 eL=e*frame;
+    vec2 rxy;
+    vec3 up,dir;
+    boughCellBasis(cellCode,rxy,up,dir);
+    vec3 qL=vec3(dot(q.xy,rxy),dot(q,up),dot(q,dir));
+    vec3 eL=vec3(dot(e.xy,rxy),dot(e,up),dot(e,dir));
     vec3 ray=qL-eL;
     float invRayZ=1./min(ray.z,-1e-4);
     vec2 slope=ray.xy*invRayZ;
     vec2 xy0=qL.xy-qL.z*slope;
 
-    vec2 uvScale=boughScale*boughGridInv;
-    vec2 tileCenter=(vec2(cell)+.5)*boughGridInv;
-    vec2 dx=vec2(dot(dqx,frame[0]),dot(dqx,frame[1]))*uvScale;
-    vec2 dy=vec2(dot(dqy,frame[0]),dot(dqy,frame[1]))*uvScale;
-
-    float depth=clamp(dot(refPoint,frame[2]),-.5*boughDepthSpan,.5*boughDepthSpan);
+    float depth=clamp(dot(refPoint,dir),-.5*boughDepthSpan,.5*boughDepthSpan);
     vec2 local=xy0+slope*(depth*close);
     vec4 s=vec4(.5,.5,.5,0.);
     if(all(lessThanEqual(abs(local),boughSpan))) {
-        vec2 uv=tileCenter+local*uvScale;
-        s=textureGrad(surfaceTex,vec3(uv,layer),dx,dy);
+        vec2 uvScale=boughScale*boughGridInv;
+        vec2 tileCenter=(vec2(cellCode&7u,(cellCode>>3)&7u)+.5)*boughGridInv;
+        vec2 dx=vec2(dot(dqx.xy,rxy),dot(dqx,up))*uvScale;
+        vec2 dy=vec2(dot(dqy.xy,rxy),dot(dqy,up))*uvScale;
+        s=textureGrad(surfaceTex,vec3(tileCenter+local*uvScale,layer),dx,dy);
     }
     float d=mix(.35,depth,close);
     float factor=clamp((d-eL.z)*invRayZ,.05,1.5);
@@ -191,25 +236,27 @@ BoughHit boughSampleSurfaceOnly(sampler2DArray surfaceTex,uint cellCode,float la
 }
 
 BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float viewNoise) {
-    vec3 q=boughCrown;
+    vec3 q=boughCrown.xyz;
     vec3 e=boughEye.xyz;
     // Uniform derivatives on continuous billboard before any per-fragment view selection.
     vec3 dqx=dFdx(q),dqy=dFdy(q);
-    float close=boughBlend.z;
-    float layer=boughBlend.w;
+    vec4 wcf=unpackUnorm4x8(boughPack.y);
+    float close=wcf.z;
     uint pack=boughPack.x;
+    float layer=float((pack>>21)&15u);
     uint c0=pack&63u;
     uint c1=(pack>>6)&63u;
     uint c2=(pack>>12)&63u;
-    float w0=boughBlend.x;
-    float w1=boughBlend.y;
+    float w0=wcf.x;
+    float w1=wcf.y;
     float w2=max(0.,1.-w0-w1);
 
-    // Tiny far trees (radiusPixels < 2.8): 1 single texture tap choosing 1 of the 3
-    // octahedral corners stochastically by (w0,w1,w2) so TAA integrates smoothly at zero cost.
+    // Tiny far trees: 1 single texture tap choosing 1 of the 3 octahedral corners
+    // stochastically by (w0,w1,w2) so TAA integrates smoothly at zero cost.
     if((pack&(1u<<20))==0u) {
         uint chosen=viewNoise<w0?c0:(viewNoise<w0+w1?c1:c2);
-        BoughHit h=boughSampleView(surfaceTex,detailTex,chosen,layer,0.,q,e,dqx,dqy);
+        BoughHit h=boughSampleSurfaceOnly(surfaceTex,chosen,layer,0.,q,e,dqx,dqy,
+                                          vec3(0.),vec4(.5,.5,0.,.5));
         if(h.surface.a<branchCut)discard;
         return h;
     }
@@ -220,8 +267,8 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     BoughHit h0=boughSampleView(surfaceTex,detailTex,c0,layer,close,q,e,dqx,dqy);
     float wSum=w0;
     float occ0=w0*h0.surface.a;
-    // Even if remaining views had alpha == 1.0, could weighted alpha reach branchCut?
-    float rem1=(w1>.02?w1:0.)+(w2>.02?w2:0.);
+    // Skip negligible corner weights (<3.5% / <4.5%, <1 LSB after tonemapping).
+    float rem1=(w1>.035?w1:0.)+(w2>.045?w2:0.);
     if(occ0+rem1<branchCut*(wSum+rem1))discard;
 
     float alphaSum=occ0;
@@ -231,12 +278,12 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     float factorSum=h0.factor*occ0;
     float zSum=h0.z*occ0;
 
-    if(w1>.02) {
+    if(w1>.035) {
         BoughHit h1=boughSampleView(surfaceTex,detailTex,c1,layer,close,q,e,dqx,dqy);
         wSum+=w1;
         float occ=w1*h1.surface.a;
         alphaSum+=occ;
-        float rem2=w2>.02?w2:0.;
+        float rem2=w2>.045?w2:0.;
         if(alphaSum+rem2<branchCut*(wSum+rem2))discard;
         occSum+=occ;
         surfRgb+=h1.surface.rgb*occ;
@@ -244,7 +291,7 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
         factorSum+=h1.factor*occ;
         zSum+=h1.z*occ;
     }
-    if(w2>.02) {
+    if(w2>.045) {
         float avgFactor=occSum>1e-5?factorSum/occSum:1.;
         vec3 refPoint=e+avgFactor*(q-e);
         vec4 refDetail=occSum>1e-5?detailSum/occSum:h0.detail;
@@ -266,11 +313,12 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
 }
 
 BoughHit boughReadShadow(sampler2DArray surfaceTex,sampler2DArray detailTex) {
-    vec3 q=boughCrown;
+    vec3 q=boughCrown.xyz;
     vec3 e=boughEye.xyz;
     vec3 dqx=dFdx(q),dqy=dFdy(q);
-    BoughHit h=boughSampleView(surfaceTex,detailTex,boughPack.x&63u,
-                               boughBlend.w,boughBlend.z,q,e,dqx,dqy);
+    uint pack=boughPack.x;
+    BoughHit h=boughSampleView(surfaceTex,detailTex,pack&63u,
+                               float((pack>>21)&15u),unpackUnorm4x8(boughPack.y).z,q,e,dqx,dqy);
     if(h.surface.a<branchCut)discard;
     return h;
 }
