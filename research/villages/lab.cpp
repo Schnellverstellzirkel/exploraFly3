@@ -22,7 +22,7 @@ double drawUs = 0, createMs = 0;
 
 void createVillageLab(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                       const Image &cloudShade, const Image &scatter, const Image &through,
-                      const Image &view, const ContactLakes &lakes) {
+                      const Image &view, const Image &grove, const Image &aircraft) {
     auto begin = Clock::now();
     std::vector<village::Structure> extras;
 #if __has_include("lanes_bridge.hpp")
@@ -30,8 +30,8 @@ void createVillageLab(const Gpu &gpu, const Terrain &field, Binding scene, const
         extras = std::getenv("VILLAGE_RAILS") ? lanes::structures(field) : lanes::bridges(field);
     }
 #endif
-    candidate->create(gpu, field, scene, shadow, cloudShade, scatter, through, extras, &view,
-                      &lakes);
+    candidate->create(gpu, scene, shadow, cloudShade, scatter, through, grove, aircraft,
+                      extras, &view);
     createMs = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
 }
 
@@ -124,7 +124,7 @@ int main(int argc, char **argv) try {
     printf(
         "Device %s %u x %u. Scene from © Kartverket CC BY 4.0, see research/villages/README.md\n",
         gpu.properties.deviceName, size.width, size.height);
-    printf("Creation %.3f ms, immutable %zu bytes, mapped %zu bytes, host %zu bytes, %u + %u "
+    printf("GPU creation after land layout %.3f ms, immutable %zu bytes, mapped %zu bytes, host %zu bytes, %u + %u "
            "triangles per LOD\n",
            createMs, size_t(town.geometry.size), size_t(town.instances.size),
            town.roofs.capacity() * sizeof(Villages::Building) +

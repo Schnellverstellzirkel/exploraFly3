@@ -144,12 +144,15 @@ below the ground. Very steep slopes and the simplified coast remain
 approximations.
 
 The call sites in the renderer follow the screen-sized cloud views and
-the land pass respectively. The final arguments to `create` can be omitted
-for a standalone renderer. The reference mask skips all structures.
+the land pass respectively. Settle the land before uploading the canopy and
+creating forest resources. The reference mask skips all structures.
 
 ```cpp
-villages.create(gpu, field, scene, shadow.field, clouds.shade,
-                scatter, through, lanes::bridges(field), &clouds.view);
+villages.settle(gpu, field, contactLakes, cover);
+// Upload the vegetation and create the forest here.
+villages.create(gpu, scene, shadow.field, clouds.shade, scatter, through,
+                forest.grove.view ? forest.grove : shadow.field,
+                aircraft.map, lanes::structures(field), &clouds.view);
 if (!state.surfaceMask && villages.draw(cmd, frame, camera, hdr, depth)) {
     measure(timer, "villages");
 }

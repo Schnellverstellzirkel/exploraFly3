@@ -3267,32 +3267,28 @@ struct Pattern {
 };
 } // namespace
 
-void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
-                      const Image &cloudShade, const Image &scatter, const Image &through,
-                      std::span<const village::Structure> structures, const Image *cloudLayer,
-                      const ContactLakes *lakes, Survey *land) {
+void Villages::settle(const Gpu &gpu, const Terrain &field, const ContactLakes &lakes,
+                      Survey &land) {
+    std::vector<village::Enclosure> boxes;
+    std::vector<village::Meadow> fields;
+    land.planted.clear();
+    populate(field, roofs, roofClusters, &boxes, &lakes, stairs, &props, &propClusters, access,
+             &fields, &land);
+    farNoShadow.reserve(roofs.size());
+    land.clearance = village::makeClearance(boxes, fields);
+    access.parcels = uint32_t(fields.size());
+    access.bytes = uint32_t(land.clearance.size() * sizeof(uint32_t));
+    cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, land.clearance.data(), access.bytes);
+    std::stable_sort(land.planted.begin(), land.planted.end(),
+                     [](auto &a, auto &b) { return a.key < b.key; });
+    access.planted = uint32_t(land.planted.size());
+}
+
+void Villages::create(const Gpu &gpu, Binding scene, const Image &shadow, const Image &cloudShade,
+                      const Image &scatter, const Image &through, const Image &grove,
+                      const Image &aircraft, std::span<const village::Structure> structures,
+                      const Image *cloudLayer) {
     extensions.clear();
-    {
-        std::vector<village::Enclosure> boxes;
-        std::vector<village::Meadow> fields;
-        if (land) {
-            land->planted.clear();
-        }
-        populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters, access,
-                 &fields, land);
-        farNoShadow.reserve(roofs.size());
-        auto table = village::makeClearance(boxes, fields);
-        access.parcels = uint32_t(fields.size());
-        access.bytes = uint32_t(table.size()*4);
-        cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(),
-                     table.size() * sizeof(uint32_t));
-        if (land) {
-            std::stable_sort(land->planted.begin(), land->planted.end(),
-                             [](auto &a, auto &b) { return a.key < b.key; });
-            access.planted = uint32_t(land->planted.size());
-            land->clearance = std::move(table);
-        }
-    }
     if (roofs.empty() && structures.empty() && props.empty()) {
         return;
     }
@@ -3342,7 +3338,8 @@ void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const
     surface.graphics(gpu, "villages.vert", "villages.frag", {VK_FORMAT_R16G16B16A16_SFLOAT},
                      {scene, mesh, storage(instances, stride), texture(shadow, gpu.repeat),
                       texture(cloudShade, gpu.repeat), texture(scatter, gpu.linear),
-                      texture(through, gpu.linear), clouds},
+                      texture(through, gpu.linear), clouds, texture(aircraft, point),
+                      slot(31, texture(grove, point))},
                      sizeof(F4));
 }
 

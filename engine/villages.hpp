@@ -93,11 +93,12 @@ struct Villages {
     bool shadows = true;
     bool useCloudLayer{};
 
-    void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
-                const Image &cloudShade, const Image &scatter, const Image &through,
-                std::span<const village::Structure> structures = {},
-                const Image *cloudLayer = nullptr, const ContactLakes *lakes = nullptr,
-                Survey *land = nullptr);
+    // Layout feeds the forest before we bind its light map to structures.
+    void settle(const Gpu &gpu, const Terrain &field, const ContactLakes &lakes, Survey &land);
+    void create(const Gpu &gpu, Binding scene, const Image &shadow, const Image &cloudShade,
+                const Image &scatter, const Image &through, const Image &grove,
+                const Image &aircraft, std::span<const village::Structure> structures = {},
+                const Image *cloudLayer = nullptr);
     uint32_t draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
                   Image &depth, double density = 180., double clearanceSquared = 0.);
 

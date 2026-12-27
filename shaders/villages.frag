@@ -3,6 +3,9 @@
 #include "villages.glsl"
 #include "air.glsl"
 #include "shadow.glsl"
+#include "grove.glsl"
+#include "caster.glsl"
+layout(binding=8) uniform sampler2D aircraftMap;
 #define CLOUD_LIGHT_BINDING 4
 #include "cloudlight.glsl"
 #include "mist.glsl"
@@ -471,6 +474,13 @@ void main(){
     vec3 diffuse=cloudAmbient(relative.xy,h);
     float sunlight=airLight(occlusion,cell,h)*cloudLight(relative.xy,h);
     float lit=sunlight*mat.lit;
+    // The projected crown and aircraft shadow receivers share the ground's
+    // world space. Only the beam is attenuated. The sky still lights a wall.
+    if(lit>.001){
+        float coverage;
+        float trees=groveSun(relative,n,coverage);
+        lit*=mix(1.,trees,coverage)*planeShade(aircraftMap,relative,n);
+    }
     float nl=max(0.,dot(n,sun.xyz)),nv=max(.0001,dot(n,v));
     vec3 halfVector=v+sun.xyz;
     halfVector*=inversesqrt(max(1.e-10,dot(halfVector,halfVector)));

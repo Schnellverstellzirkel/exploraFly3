@@ -101,11 +101,13 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     mirror.create(gpu, reflected, VK_FORMAT_R16G16B16A16_SFLOAT,
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 4);
     clouds.createViews(gpu, scene, size, reflected, &depth);
-    villages.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through,
-                    lanes::structures(field), &clouds.view, &contactLakes, &cover);
+    villages.settle(gpu, field, contactLakes, cover);
     cover.upload(gpu, vegetation);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
                   std::move(cover));
+    villages.create(gpu, scene, shadow.field, clouds.shade, scatter, through,
+                    forest.grove.view ? forest.grove : shadow.field, aircraft.map,
+                    lanes::structures(field), &clouds.view);
     auto illumination = [&](Pass &pass, const char *shader, Binding surface, Image &target,
                             Mip *levels) {
         bool planar = &target == &mirror;
