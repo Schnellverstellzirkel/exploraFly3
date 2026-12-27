@@ -5,6 +5,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+import corridor
 import numpy as np
 from returns import SOUTH, WEST
 from scipy import ndimage as nd
@@ -190,6 +191,7 @@ def main():
         raise ValueError("Nonfinite site survey")
     np.save(args.cache / "footprints", roofs)
     caps = reconcile(load("crowns"), roofs)
+    caps = corridor.road_clearance(caps, roofs, corridor.read(args.cache))
     if args.check:
         scale = np.array([16, 16, 256, 256])
         print(f"{len(roofs)} roof sections, {len(fences)} barriers")

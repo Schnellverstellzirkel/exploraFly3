@@ -169,7 +169,7 @@ def support(profile, known, shift, size):
     return ((profile - 0.5) * middle).sum(axis=1), middle.sum(axis=1)
 
 
-def continuity(score, known, half, form):
+def continuity(score, known, half, form, xy, ground):
     # Lack of returns under foliage is weak evidence. Keep short shaded
     # spans on supported routes but respect long stretches of open grass.
     confidence = np.minimum(1.0, known / (4 * half))
@@ -184,6 +184,13 @@ def continuity(score, known, half, form):
             and (np.mean(confidence[i:j]) < 0.55 or np.mean(score[i:j]) > 0.31)
         ):
             active[i:j] = True
+        if i and j < len(score) and np.all(active[i:j]):
+            # Only carry through an occlusion when the measured grade can
+            # support a road. A deep channel needs a separate bridge.
+            z = sample(ground, xy[i - 1 : j + 1, None], 0)[:, 0]
+            line = np.linspace(z[0], z[-1], len(z))
+            if not np.all(np.isfinite(z)) or np.max(np.abs(z - line)) > 1.5:
+                active[i:j] = False
     return active
 
 
@@ -204,8 +211,8 @@ def grade(cache, source, check, verbose):
                 np.column_stack([before, n0, after, n1, (profile * known).sum(axis=1)])[test]
             )
         score = (after + 0.5 * n1) / np.maximum(1, n1)
-        active = continuity(score, n1, size, form)
         smooth = xy + lateral(xy) * shift[:, None]
+        active = continuity(score, n1, size, form, smooth, ground)
         active &= np.all((smooth >= ORIGIN) & (smooth < ORIGIN + N), axis=1)
         for i, j in groups(active):
             if j - i < 5:

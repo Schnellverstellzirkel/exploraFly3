@@ -21,13 +21,13 @@ or across a wide concrete yard.
    2D dynamic program. Penalize rapid changes of alignment or width.
    Resume across short gaps when tall vegetation obscures the ground.
 4. Retain the locations and widths independently of any mesh. At this
-   site the full fit yields 90 stretches covering 36.27 km. Neither
+   site the full fit yields 89 stretches covering 36.60 km. Neither
    the 17 m arterial nor a 6 m side street uses a painted-in image.
 
 Withhold every fifth spectral profile, before either fitting boundary.
 Over all 1,992 withheld sections, mean pavement score in the predicted
-corridor rose from 0.697 to 0.773, and soft Dice overlap over the entire
-48 m cross-section rose from 0.524 to 0.588. Both comparisons use all
+corridor rose from 0.705 to 0.777, and soft Dice overlap over the entire
+48 m cross-section rose from 0.527 to 0.591. Both comparisons use all
 candidate sections including those subsequently rejected. The baseline
 uses the same smoothed centerline with a constant width for each class.
 This checks cross-sectional consistency. The score is a spectral proxy
@@ -41,3 +41,50 @@ Use pyshp 2.3.1 and pyproj with the other survey dependencies.
 python3 research/traveler/routes.py "$scratch/all" "$roads_zip" --check
 python3 research/traveler/routes.py "$scratch/all" "$roads_zip"
 ```
+
+## Grade, drainage and bridges
+
+Within each road take a robust cross-section through nine elevations.
+Fit a longitudinal height with a squared curvature penalty, measured
+in metres so changing the spacing of survey stations does not change
+stiffness. Downweight isolated residuals above 18 cm. The two smoothing
+lengths are 8 m on local roads and 13 m on arterials. Solve a common
+surface in overlap regions, with 0.9% crown drainage and a smooth verge.
+Each tree, curb, lane and house must refer to that same surface.
+
+[USGS elevation rules](https://www.usgs.gov/ngp-standards-and-specifications/lidar-base-specification-digital-elevation-model-surface)
+explain why the ground at a bridge can follow the water. Group class 17
+returns separately, require a supporting centerline and a plane consistent
+with at least 70% of the measurements to 16 cm. The two resulting spans
+measure 38.3 and 9.8 m. Restore the channel below each crossing and blend
+towards the fitted plane only at its abutments.
+
+On 7,347 station intervals, the 99th percentile of absolute road curvature
+in the height field fell from 0.00646 to 0.00370 per metre. The maximum
+fell from 0.05315 to 0.01599. Both use the fitted deck where present.
+These figures precede resampling onto the triangle mesh. Width estimates
+and classification are still approximate. A road crossing between lidar
+passes may differ from both surveys.
+
+## Surface parameters
+
+[Joint colour and depth fitting](https://openaccess.thecvf.com/content/ICCV2025/papers/Chen_InvRGBL_Inverse_Rendering_of_Complex_Scenes_with_Unified_Color_and_ICCV_2025_paper.pdf)
+motivated separating occlusion, surface response and geometry. A single
+orthophoto cannot uniquely determine albedo and illumination. Use the
+airborne laser returns to suppress canopy and roof colours, then fill in
+missing ground from nearby trusted measurements at three scales. This is
+a prior on local material continuity. It can miss hidden paths.
+
+Preserve four fields at 2 m. The first is a neutral reflectance estimate.
+The second combines a vegetation index and measured water support. The
+third is signed distance to the nearest compacted surface within a 4 m
+band. The last is the cosine-weighted fraction of open sky above the
+estimated landscape, integrated over 16 azimuths. Local direct sunlight
+comes from separate shadow queries.
+
+The 25,763,936 byte payload delta-codes successive rows independently
+for each material channel and each 16-bit elevation grid. An offline
+comparison against unpredicted data recovered every base sample exactly.
+The runtime builds the mip pyramid from these quantized values by box
+integration and unbiased rounding. The archive is 11,449,369 bytes.
+The centreline and deck file occupies another 71,866 bytes.

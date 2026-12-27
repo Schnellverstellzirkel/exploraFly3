@@ -14,15 +14,20 @@ from kerdata import across, along, start
 from scipy import ndimage as nd
 
 TILES = (
+    "890135",
     "890150",
     "890165",
+    "905120",
     "905135",
     "905150",
     "905165",
     "905180",
+    "920120",
     "920135",
     "920150",
     "920165",
+    "920180",
+    "935135",
     "935150",
     "935165",
 )
@@ -34,6 +39,8 @@ def collect(directory, names, check):
     n = N * N
     total = np.zeros(n, np.float32)
     count = np.zeros(n, np.uint16)
+    water = np.zeros(n, np.uint16)
+    decks = []
     top = np.full(n, -np.inf, np.float32)
     single = np.zeros(n, np.uint16)
     multiple = np.zeros(n, np.uint16)
@@ -70,6 +77,13 @@ def collect(directory, names, check):
                     )
                     np.maximum.at(validation, k[test], h[test])
                     valid &= ~withheld
+                water_hit = valid & (cls == 9)
+                deck = valid & (cls == 17)
+                if np.any(deck):
+                    ptsx = dx[deck] * across[0] + dy[deck] * across[1]
+                    ptsy = dx[deck] * along[0] + dy[deck] * along[1]
+                    decks.append(np.column_stack([ptsx, ptsy, h[deck]]).astype("<f4"))
+                np.add.at(water, k[water_hit], 1)
                 land = valid & ((cls == 2) | (cls == 9))
                 np.add.at(total, k[land], h[land])
                 np.add.at(count, k[land], 1)
@@ -78,17 +92,20 @@ def collect(directory, names, check):
                 np.add.at(single, k[obj & (pts.number_of_returns == 1)], 1)
                 np.add.at(multiple, k[obj & (pts.number_of_returns > 1)], 1)
         print(name, flush=True)
-    return {
+    data = {
         key: value.reshape(N, N)
         for key, value in {
             "total": total,
             "count": count,
             "top": top,
+            "water": water,
             "single": single,
             "multiple": multiple,
             "validation": validation,
         }.items()
     }
+    data["decks"] = np.vstack(decks) if decks else np.empty((0, 3), dtype="<f4")
+    return data
 
 
 def ground(total, count):

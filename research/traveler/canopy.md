@@ -1,7 +1,7 @@
 # Fitting woodland from laser returns
 
 Source data come from [USGS 3DEP lidar](https://data.usgs.gov/datacatalog/data/USGS%3Ab7e353d2-325f-4fc6-8d95-01254705638a),
-Texas Hurricane B1 2018. The eleven tiles cover the KERV approach, adjacent
+Texas Hurricane B1 2018. The sixteen tiles cover the KERV approach, adjacent
 woods and much of the surrounding 4096 m square. Coverage ends at the survey
 edges. The flight and the survey are from different years.
 
@@ -9,7 +9,7 @@ edges. The flight and the survey are from different years.
 show the importance of point density and vegetation type. We also considered
 [urban roof segmentation](https://www.isprs.org/resources/datasets/benchmarks/UrbanSemLab/results/papers/MON_remotesensing-06-03716c.pdf)
 and [multispectral airborne laser segmentation](https://www.sciencedirect.com/science/article/pii/S0924271626001929).
-The 96,216,037 returns include ground and water classes. Most above-ground
+The 138,902,931 returns include ground and water classes. Most above-ground
 objects share an unclassified code. They lack individual tree labels.
 
 ## Method
@@ -30,14 +30,14 @@ objects share an unclassified code. They lack individual tree labels.
    spreading tree have several lobes. The output count describes modelling
    primitives, not the number of botanical individuals.
 4. Resolve conflicts with [built structures](#structures-and-openings).
-   This is the last operation before quantizing the vegetation.
+   Clear stem positions against the [graded road network](roads.md).
 5. Sort by page and pack XY, height and horizontal extent in eight bytes.
    Ground elevation is evaluated on the engine's live triangle surface.
 
 ## Reproduction
 
 Use Python 3.12 with NumPy, SciPy, tifffile, laspy 2.7.0 and lazrs 0.9.0,
-plus the zstd CLI. Download the [LAZ files](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/TX_Hurricane_2018_D18_SUPPLEMENTAL_DRRA/TX_Hurricane_B1_2018/LAZ/)
+plus the zstd CLI, pyproj and pyshp 2.3.1. Use the [roads archive](roads.md) as `$roads_zip`. Download the [LAZ files](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/TX_Hurricane_2018_D18_SUPPLEMENTAL_DRRA/TX_Hurricane_B1_2018/LAZ/)
 named `USGS_LPC_TX_Hurricane_2018_D18_SUPPLEMENTAL_DRRA_14RMU`
 followed by each identifier in `returns.TILES` and `.laz`. Keep the scans
 and both caches outside the checkout. Use the four-band GeoTIFF in the
@@ -52,6 +52,7 @@ python3 research/traveler/stand.py "$scratch/all"
 for cache in "$scratch/test" "$scratch/all"
 do
     python3 research/traveler/spectra.py "$naip_tile" "$cache"
+    python3 research/traveler/routes.py "$cache" "$roads_zip"
 done
 python3 research/traveler/site.py "$scratch/test" --check
 python3 research/traveler/site.py "$scratch/all" "$scratch/site.zst" "$scratch/stand.zst"
@@ -65,11 +66,11 @@ no elevated test return within its surrounding 5×5 square.
 
 | Method | Caps | Covered elevated cells | Height MAE | p90 | False open cover |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Initial fit | 54,848 | 66.845% | 2.542 m | 5.670 m | 0.085% |
-| Constrained residual fit | 128,188 | 94.808% | 1.221 m | 2.925 m | 0.104% |
-| Final site, quantized | 127,092 | 94.252% | 1.247 m | 2.985 m | 0.103% |
+| Initial fit | 58,772 | 66.745% | 2.532 m | 5.640 m | 0.085% |
+| Constrained residual fit | 136,988 | 94.800% | 1.214 m | 2.910 m | 0.103% |
+| Final site, quantized | 135,089 | 93.772% | 1.264 m | 3.033 m | 0.100% |
 
-The test covers 1,332,871 elevated cells and 3,305,552 open cells. The extra
+The test covers 1,419,889 elevated cells and 3,465,851 open cells. The extra
 caps buy more coverage with a small increase in false positives. Some
 withheld rays reached inside real crowns. Height error includes that
 penetration. This tests geometric approximation within a site. It cannot
@@ -94,15 +95,17 @@ The surveys are six years apart. Neither measures the openings directly.
 
 Tree centres are snapped to the final sixteenth of a metre before the
 oriented clearance check. Constrain the full mesh envelope or remove the
-lobe if the shrinkage would be too severe. This costs 0.56 percentage
-points of measured crown coverage. On the full scan, 1,119 lobes are
-removed and the minimum envelope clearance to a wall is 0.547 m.
+lobe if the shrinkage would be too severe. Wall and road constraints cost
+1.03 percentage points of measured crown coverage. On the full scan,
+1,136 lobes conflict with roofs and another 805 with roadways. Minimum
+wall clearance is 0.547 m and every surviving stem is at least 0.51 m
+outside a fitted pavement edge. Branches may overhang streets.
 
-The full survey contains 127,718 lobes (913,804 bytes),
-396 roof sections and eight fence spans (10,785 bytes). Uncompressed SHA-256
+The full survey contains 135,735 lobes (969,009 bytes),
+406 roof sections and eight fence spans (11,051 bytes). Uncompressed SHA-256
 
-* Stand `af70906dc447e19c66058cd45fa9902da60462e960de3466d362c72cffd864c9`
-* Site `08747112662bde344d737fabd6f3024c4b5d08d243a4b280b071870971140618`
+* Stand `48d754bead50a04d0c6d72b0f546ee59257996ebba88da9cc66602a11d5d6627`
+* Site `5deaa595049dfa4d90e5d49a21f628b0dc7c6e33308063315c5621a1c279c8be`
 
 ## Runtime
 
