@@ -8,28 +8,7 @@ struct Pane {
     vec2 uv;
     float cosine;
     float footprint;
-    float side;
 };
-
-// Front pane y + rake*z + curvature*x^2 = offset. Solving in cabin space
-// keeps a blemish attached to the aircraft during head turns and zoom.
-Pane curvedScreen(vec3 eye, vec3 ray, float anglePerPixel,
-                  float offset, float rake, float curvature, float halfWidth) {
-    float a = curvature * ray.x * ray.x;
-    float b = ray.y + rake*ray.z + 2.*curvature*eye.x*ray.x;
-    float c = offset - eye.y - rake*eye.z - curvature*eye.x*eye.x;
-    float depth = 2.*c/max(.01,b + sqrt(max(0.,b*b + 4.*a*c)));
-    float wall = (halfWidth-sign(ray.x)*eye.x)/max(.001,abs(ray.x));
-    // A rounded shoulder joins the flat side pane to the curved screen.
-    float side = smoothstep(-.075,.075,depth-wall);
-    float t = clamp(min(depth, wall),.04,2.);
-    vec3 hit = eye + ray*t;
-    vec3 n = normalize(vec3(2.*curvature*hit.x,1.,rake));
-    vec2 uv = vec2(hit.x + sign(ray.x)*max(0.,offset-rake*hit.z-curvature*hit.x*hit.x-hit.y),
-                   hit.z*sqrt(1.+rake*rake));
-    float cosine = mix(abs(dot(n,ray)), abs(ray.x), side);
-    return Pane(uv,cosine,anglePerPixel*t/max(.16,cosine),side);
-}
 
 // A planar light with a polished edge, measured in the plane's own
 // right/up basis. Intersect the actual observer ray to preserve parallax.
@@ -39,7 +18,7 @@ Pane flatScreen(vec3 eye,vec3 ray,float anglePerPixel,vec3 centre,vec3 normal,
     float t=clamp(dot(centre-eye,normal)/max(.04,cosine),.04,2.);
     vec3 local=eye+ray*t-centre;
     return Pane(vec2(dot(local,right),dot(local,up)),abs(cosine),
-                anglePerPixel*t/max(.16,abs(cosine)),1.);
+                anglePerPixel*t/max(.16,abs(cosine)));
 }
 
 // Finite-radius scatter from a backlit metal return in the plane of

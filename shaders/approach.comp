@@ -364,6 +364,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     // Exterior layers arrive in camera radiance. A thin object can cover
     // part of a terrain (or sky) pixel without changing its depth.
     z=depth>0.?lens.forward.w/depth:65000.;
+    if(surface.a>=skinCoverage)z=-z;
     if(surface.a>=1.)return surface.rgb;
     if(depth<=0.){
         return surface.rgb+(1.-surface.a)*skyLight(dir);

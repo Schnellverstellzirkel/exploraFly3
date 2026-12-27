@@ -483,7 +483,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // The window rebate has a dark seal, a thin rolled metal retainer
         // and a much broader moulded land. Both faces see the same edge.
         vec3 p=local-portBend;
-        Pane sheet=Pane(vec2(dot(p,portRight),dot(p,portUp)),1.,length(fwidth(local)),1.);
+        Pane sheet=Pane(vec2(dot(p,portRight),dot(p,portUp)),1.,length(fwidth(local)));
         float bend=rolledEdgeLight(sheet,light);
         float offset=tex.y+.062*(tg.toneMult-1.);
         float rounding=smoothstep(.03,.24,offset);
@@ -537,5 +537,8 @@ void main(){
     vec3 v=normalize(pilot()-local);
     vec3 n=normalize(normal);
     vec3 l=sunlight.xyz*cabinAxes();
-    hdr=vec4(sceneScale*finishPart(n,v,l),-1./gl_FragCoord.w);
+    vec3 color=finishPart(n,v,l);
+    // Exterior skin is resolved through the same optical path as the
+    // runway. Coverage values in [0,1] belong to the world.
+    hdr=part==Cowling?vec4(color,skinCoverage):vec4(sceneScale*color,-1./gl_FragCoord.w);
 }

@@ -37,7 +37,7 @@ struct Approach {
     Buffer groundPoints, groundFaces;
     Image depth;
     F4 nearBounds{}, coverBounds{};
-    Image nearDem, farDem, airfield, glass;
+    Image nearDem, farDem, airfield, glass, screen;
     uint32_t count{}, propCount{}, thinCount{};
     Pass runway, worldProps, wire, cabin, land;
     void create(const Gpu &gpu, CameraPipeline &imager);

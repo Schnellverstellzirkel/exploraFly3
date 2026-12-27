@@ -258,3 +258,13 @@ planes alone to 78 µm. On the 780M it falls from 844 µm to 54 µm.
 The largest observed normal error on either GPU is 4.74 mrad or less.
 These are numerical errors relative to the fit, independent of its
 accuracy against the real windshield.
+
+The cabin raster now identifies exterior aircraft skin in the intermediate
+coverage channel. Resolve it through the same glass as the landscape and
+retain signed depth for body-space reprojection. The physical propeller
+casts a shadow on the cowling but does not pass in front of it. In 14
+1080p RADV stills, the native RGB channel MAE on cowling pixels (8 px
+sampling interval) fell from 14.6 to 12.8. The eight check views went
+from 11.215 to 11.033 over the whole view. On the RTX 4060, the median
+airport pass across three 930-frame runs increased from 0.344 to 0.366
+ms at 1080p. The end-to-end medians were 643.7 and 640.2 FPS.

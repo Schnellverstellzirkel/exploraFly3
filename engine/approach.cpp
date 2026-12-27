@@ -3,6 +3,7 @@
 #include "airfield_survey.hpp"
 #include "traveler.hpp"
 #include "glass.hpp"
+#include "windscreen.hpp"
 #include "rotation.hpp"
 #include <array>
 #include <cstring>
@@ -90,6 +91,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                 woodland, crowns);
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
+    windscreen::prepare(gpu, screen, windscreen::traveler::support);
     land.graphics(gpu, "height_mesh.vert", nullptr,
                   {.depth = depth.format, .cull = VK_CULL_MODE_NONE},
                   {uniform(parameters, sizeof(ExposureSample)), storage(groundPoints)}, sizeof(F4));
@@ -113,7 +115,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
                     texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow,
                     slot(8, texture(sun.directory, gpu.nearest)),
-                    slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads))});
+                    slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads)),
+                    slot(11, texture(screen, gpu.linear))});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {

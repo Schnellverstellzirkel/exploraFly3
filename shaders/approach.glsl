@@ -20,3 +20,4 @@ mat3 cabinAxes(){
 }
 
 const float sceneScale=1./12.;
+const float skinCoverage=2.;
