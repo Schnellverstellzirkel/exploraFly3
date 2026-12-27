@@ -32,7 +32,8 @@ layout(push_constant) uniform Reprojection {
 };
 
 // Reversible compression keeps sun glints from dominating a whole pixel.
-// Chroma stays signed in the history. Axial metres are never averaged.
+// Only reconstruction, rejection and accumulation use this space. Store
+// radiance so every bilinear fetch integrates light. Depth stays independent.
 const float referenceExposure=12.;
 vec3 compact(vec3 rgb) {
     float y=dot(rgb,vec3(.25,.5,.25));
@@ -97,7 +98,7 @@ void main(){
         if(taps.z>=1.||raw.a==0.){
             outDepth=raw.a;
             outLinear=raw.rgb;
-            imageStore(nextFrame,pixel,vec4(c,raw.a));
+            imageStore(nextFrame,pixel,raw);
 #ifndef HISTORY_ONLY
             imageStore(result,pixel,vec4(displayRGB(raw.rgb,taps.w,pixel,sensor.x),1));
             return;
@@ -138,7 +139,7 @@ void main(){
                 float reject=smoothstep(.04,.18,difference)*smoothstep(.05,.65,motion);
                 float weight=max(taps.z,max(reject,smoothstep(12.,96.,motion)));
                 float variance;
-                vec3 previous=previousColor(prev,scale,variance);
+                vec3 previous=compact(max(vec3(0.),previousColor(prev,scale,variance)));
                 // Half-texel reprojection attenuates fine detail most strongly.
                 // Reduce the effective sample count from 15 to 5 at that phase.
                 weight=max(weight,mix(.125,1./3.,4.*variance));
@@ -148,7 +149,7 @@ void main(){
             }
             outDepth=prop?raw.a:depth;
             outLinear=expandColor(signal);
-            imageStore(nextFrame,pixel,vec4(signal,outDepth));
+            imageStore(nextFrame,pixel,vec4(outLinear,outDepth));
 #ifndef HISTORY_ONLY
             imageStore(result,pixel,vec4(displayRGB(outLinear,taps.w,pixel,sensor.x),1));
 #endif

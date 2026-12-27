@@ -248,11 +248,6 @@ layout(binding=5,std140) uniform DofParams {
 };
 layout(binding=6,std430) readonly buffer DofHalf { uvec2 halfPlanes[]; };
 
-vec3 expandColor(vec3 c) {
-    float r=c.x-c.z;
-    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
-}
-
 vec3 bokehDecode(vec3 c, float expGain) {
     float m=max(0.,max(c.r,max(c.g,c.b)))*expGain;
     return c/max(.04,1.-.25*m);
@@ -297,7 +292,7 @@ void main() {
     } else {
         vec4 s=imageLoad(resolvedImg,pixel);
         rawDepth=s.a;
-        sharpLin=abs(rawDepth)<1e-4?texelFetch(hdr,pixel,0).rgb:expandColor(s.rgb);
+        sharpLin=s.rgb;
     }
 
     // Fast bypass: 0 bokeh lookups when entire 16x16 neighborhood is cleanly in focus.

@@ -4,11 +4,6 @@
 // The glare pyramid, lens and encoder all see the same resolved signal.
 const vec3 weights=vec3(.2126,.7152,.0722);
 
-vec3 expandColor(vec3 c) {
-    float r=c.x-c.z;
-    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
-}
-
 // Circle of confusion in delivered pixels. A fixed hyperfocal lens has
 // no far blur. The wider interactive mount follows the measured diopter.
 // The support bounds must be identical at dilation and at the final gather.
