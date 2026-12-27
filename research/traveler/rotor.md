@@ -16,8 +16,10 @@ python3 research/traveler/fit_rotor.py .cache/traveler /tmp/rig /tmp/rig/prior.t
 python3 research/traveler/fit_rotor.py .cache/traveler /tmp/rig /tmp/rig/prior.track
 ```
 
-The second run writes `rotor.track` in the staging directory and prints
-the corresponding hub, shaft axes and centreline sweep for `blade.glsl`.
+The second run writes `rotor.track` and `traveler_axis.inc` in the staging
+directory. Install them together as `assets/kerrville.track` and
+`shaders/traveler_axis.inc`. The body, audio and shutter all use that
+shaft. The blade centreline shares the same calibration.
 The original four rotor channels initialize each solve. Only three of them
 change. The world and camera motion come from the staged rig.
 

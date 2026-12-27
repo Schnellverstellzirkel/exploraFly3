@@ -1,8 +1,5 @@
-// Rigid survey in cabin coordinates. Metres, right/forward/up.
-// Blade phase uses the zero-roll tangent to the shaft, not the wing axis.
-const vec3 hub=vec3(.1397132,2.2502174,-.6259806);
-const vec3 axis=vec3(-.0843907,.9964279,.0031116);
-const vec3 right=vec3(.9964327,.0843911,0.);
+// Blade phase uses the zero-roll tangent to the shaft.
+#include "traveler_axis.inc"
 const float radius=.9271;
 const float pitchRoot=.40;
 const float bladeLead=.2385;

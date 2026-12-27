@@ -27,7 +27,7 @@ float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
     // Half the maximum projected chord plus the largest centre offset.
     if(abs(a)>.11+.5*(travel+footprint))return 0.;
     float offset=r-.72;
-    a-=(-.0016787+.0184443*offset)*offset;
+    a-=(centreSlope+centreBend*offset)*offset;
     // A pitched section has axial extent. Project its endpoints along
     // the viewing ray onto the rotor disk before integrating the shutter.
     vec3 tangent=(right*radial.y-up*radial.x)*hand;
