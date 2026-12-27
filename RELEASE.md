@@ -1,4 +1,20 @@
-# ExploraFly3 v0.3.0
+# ExploraFly3 for Linux
+
+Choose **Free flight** or **Kerrville Airfield** at launch. Press **M** to switch maps.
+Use `./fly --fjords` to skip straight to the Wyvern or `./fly --airfield` for the
+31-second Grumman Traveler approach to Runway 12. The approach follows a recorded path.
+Press **Space** to pause, **comma / period** to step, **left / right** to seek
+or **1–5** to jump to a new point. Right-click toggles free look. **F4** toggles the glasses.
+
+```sh
+./fly --airfield --capture runway.png --size 1920x1080 --start 13
+./fly --airfield --film approach.mp4 --size 1920x1080 --fps 30 --seconds 31
+```
+
+The airfield defaults to glasses. Use `--no-glasses` for the clean lens.
+Airfield films have a silent soundtrack. See the [camera study](research/traveler/README.md).
+
+## Wyvern free flight
 
 **Try the roads in Oldedalen, then press Tab for Geiranger and 5 for the new chase view.** The camera keeps the horizon nearly level through gentle turns and leans progressively in steeper banks. Right-click once to look around in any of the six views. Click again to recenter at the same zoom.
 
@@ -32,11 +48,12 @@ Press **F1** for controls, **1** for the cockpit, **2** for the fin, **Tab** for
 | Increase / decrease throttle | Page Up / Page Down |
 | Airbrake / hold level | Space / hold L |
 | Cruise or glide / keyboard assist | G / H |
-| Cockpit, fin, port, starboard, chase, orbit | 1–6, C to cycle |
+| Cockpit, fin, port, starboard, chase, orbit | 1–6, C switches cockpit and chase |
 | Free look in all views | Right-click to toggle |
 | Reset view / zoom | Middle click / wheel |
 | Pause / advance a tick | P / period |
 | Timing / instruments | F2 / F3 |
+| Glasses / controls guide | F4 / F8 |
 | Save screenshot / record / play | F5 / F6 / F7 |
 | Fullscreen / vertical sync | F11 / V |
 

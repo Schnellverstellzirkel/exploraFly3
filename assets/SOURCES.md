@@ -234,3 +234,10 @@ aligned to Runway 12 at Kerrville Municipal Airport (KERV):
   variance proxy in the alpha channel.
 
 Processed by `research/traveler/pack_ground.py`. Unsuitable for navigation.
+
+The [Kerrville study](../research/traveler/README.md) describes the
+measurements used to reconstruct `kerrville.track` from the approach in
+[Kick Ass Adventure’s Grumman Traveler flight](https://youtu.be/SvJ_o_QdmI0?t=118).
+The track contains motion parameters only. Hangars, trees and runway lights
+in `kerrville.props.zst` are generated game geometry. The source models are
+in `kerrville_archetypes.blend`.

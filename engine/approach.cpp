@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <zstd.h>
 
@@ -25,6 +26,29 @@ struct GroundHeader {
 };
 
 static_assert(sizeof(GroundHeader) == 96);
+
+// Limit both the file and frame size before allocating. The DEM is a
+// streaming zstd frame without a declared size. Its dimensions are fixed.
+std::vector<uint8_t> readPack(const std::string &name, size_t limit, bool fixed = false) {
+    std::ifstream file(name, std::ios::binary | std::ios::ate);
+    const auto n = file.tellg();
+    if (n <= 0 || size_t(n) > ZSTD_compressBound(limit)) {
+        throw std::runtime_error("Missing or invalid " + name);
+    }
+    std::vector<uint8_t> packed(static_cast<size_t>(n));
+    if (!file.seekg(0).read(reinterpret_cast<char *>(packed.data()), n)) {
+        throw std::runtime_error("Short read of " + name);
+    }
+    auto size = fixed ? limit : ZSTD_getFrameContentSize(packed.data(), packed.size());
+    if (!size || size > limit) {
+        throw std::runtime_error("Invalid decompressed size of " + name);
+    }
+    std::vector<uint8_t> data(size);
+    if (ZSTD_decompress(data.data(), data.size(), packed.data(), packed.size()) != size) {
+        throw std::runtime_error("Corrupt " + name);
+    }
+    return data;
+}
 } // namespace
 
 void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
@@ -43,29 +67,23 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     constexpr size_t demBytes = size_t(demSide) * demSide * sizeof(uint16_t);
     constexpr size_t airBytes = (4ull * airSide * airSide - 1) / 3 * 4;
     constexpr size_t rawBytes = sizeof(GroundHeader) + 2 * demBytes + airBytes;
-    std::ifstream groundFile("assets/kerrville.ground.zst", std::ios::binary | std::ios::ate);
-    if (!groundFile) {
-        throw std::runtime_error("Missing Kerrville terrain pack assets/kerrville.ground.zst");
+    {
+        auto raw = readPack("assets/kerrville.ground.zst", rawBytes, true);
+        GroundHeader hdr{};
+        std::memcpy(&hdr, raw.data(), sizeof(hdr));
+        if (std::memcmp(hdr.magic, "EFKERR01", 8) != 0 || hdr.nearSize != demSide ||
+            hdr.farSize != demSide || hdr.airfieldSize != airSide ||
+            hdr.airfieldLevels != airLevels) {
+            throw std::runtime_error("Unexpected Kerrville terrain pack header");
+        }
+        const uint8_t *cursor = raw.data() + sizeof(hdr);
+        nearDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
+        cursor += demBytes;
+        farDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
+        cursor += demBytes;
+        airfield.upload(gpu, {airSide, airSide}, VK_FORMAT_R8G8B8A8_UNORM, cursor, airBytes,
+                        airLevels);
     }
-    auto compressedSize = size_t(groundFile.tellg());
-    groundFile.seekg(0);
-    std::vector<uint8_t> compressed(compressedSize), raw(rawBytes);
-    if (!groundFile.read(reinterpret_cast<char *>(compressed.data()), std::streamsize(compressedSize)) ||
-        ZSTD_decompress(raw.data(), rawBytes, compressed.data(), compressedSize) != rawBytes) {
-        throw std::runtime_error("Corrupt Kerrville terrain pack assets/kerrville.ground.zst");
-    }
-    GroundHeader hdr{};
-    std::memcpy(&hdr, raw.data(), sizeof(hdr));
-    if (std::memcmp(hdr.magic, "EFKERR01", 8) != 0 || hdr.nearSize != demSide ||
-        hdr.farSize != demSide || hdr.airfieldSize != airSide || hdr.airfieldLevels != airLevels) {
-        throw std::runtime_error("Unexpected Kerrville terrain pack header");
-    }
-    const uint8_t *cursor = raw.data() + sizeof(hdr);
-    nearDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
-    cursor += demBytes;
-    farDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
-    cursor += demBytes;
-    airfield.upload(gpu, {airSide, airSide}, VK_FORMAT_R8G8B8A8_UNORM, cursor, airBytes, airLevels);
 
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
@@ -73,37 +91,22 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     count = vertices.size();
     cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
                    vertices.size() * sizeof(vertices.front()));
-    std::ifstream propFile("assets/kerrville.props.zst", std::ios::binary | std::ios::ate);
-    if (propFile) {
-        auto compBytes = size_t(propFile.tellg());
-        propFile.seekg(0);
-        std::vector<uint8_t> comp(compBytes);
-        if (propFile.read(reinterpret_cast<char *>(comp.data()), std::streamsize(compBytes))) {
-            unsigned long long rawSize = ZSTD_getFrameContentSize(comp.data(), compBytes);
-            if (rawSize != ZSTD_CONTENTSIZE_ERROR && rawSize != ZSTD_CONTENTSIZE_UNKNOWN &&
-                rawSize >= 12) {
-                std::vector<uint8_t> propRaw(static_cast<size_t>(rawSize));
-                if (ZSTD_decompress(propRaw.data(), propRaw.size(), comp.data(), compBytes) ==
-                        rawSize &&
-                    std::memcmp(propRaw.data(), "EFKPRP01", 8) == 0) {
-                    uint32_t nVerts = 0;
-                    std::memcpy(&nVerts, propRaw.data() + 8, sizeof(nVerts));
-                    if (nVerts > 0 && size_t(12) + size_t(nVerts) * 48 == propRaw.size()) {
-                        propCount = nVerts;
-                        props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, propRaw.data() + 12,
-                                     size_t(nVerts) * 48);
-                    }
-                }
-            }
-        }
+    auto mesh = readPack("assets/kerrville.props.zst", 32u << 20);
+    constexpr size_t header = 12, stride = 3 * sizeof(F4);
+    if (mesh.size() < header || std::memcmp(mesh.data(), "EFKPRP01", 8) != 0) {
+        throw std::runtime_error("Invalid Kerrville prop header");
     }
+    std::memcpy(&propCount, mesh.data() + 8, sizeof(propCount));
+    if (!propCount || propCount % 3 || mesh.size() - header != size_t(propCount) * stride) {
+        throw std::runtime_error("Invalid Kerrville prop triangles");
+    }
+    props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, mesh.data() + header,
+                 mesh.size() - header);
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-    if (propCount) {
-        worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
-                            {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
-                            {uniform(parameters, sizeof(ExposureSample)), storage(props)});
-    }
+    worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
+                        {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
+                        {uniform(parameters, sizeof(ExposureSample)), storage(props)});
     cabin.graphics(gpu, "traveler.vert", "traveler.frag",
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
                    {uniform(parameters, sizeof(ExposureSample)), storage(cockpit)});
@@ -178,13 +181,11 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     runway.bind(cmd, slot);
     vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     frame.mark("airport");
-    if (propCount) {
-        beginDrawing(cmd, &imager.hdr, &depth, true);
-        worldProps.bind(cmd, slot);
-        vkCmdDraw(cmd, propCount, 1, 0, 0);
-        vkCmdEndRendering(cmd);
-        frame.mark("props");
-    }
+    beginDrawing(cmd, &imager.hdr, &depth, true);
+    worldProps.bind(cmd, slot);
+    vkCmdDraw(cmd, propCount, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    frame.mark("props");
     beginDrawing(cmd, &imager.hdr, &depth, true);
     cabin.bind(cmd, slot);
     vkCmdDraw(cmd, count, 1, 0, 0);

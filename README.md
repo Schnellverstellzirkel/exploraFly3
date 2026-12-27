@@ -8,11 +8,22 @@ A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland W
 
 ## First flight
 
-Run `./fly` from this checkout to start in chase view. Press **C** or gamepad **A** to switch between cockpit and chase. Keys **1–6** still select cockpit, fin, port, starboard, chase and orbit directly. Press **F1** for controls, **Tab** to change air start, **R** to reset and **Esc** to exit.
+Run `./fly` from this checkout to select a map. **M** returns to the menu. Use `./fly --fjords` to start in chase view. Press **C** or gamepad **A** to switch between cockpit and chase. Keys **1–6** still select cockpit, fin, port, starboard, chase and orbit directly. Press **F1** for controls, **Tab** to change air start, **R** to reset and **Esc** to exit.
 
 Hold **Shift** for Mach 3 exploration boost. Use **Page Up / Page Down** for throttle. In all six views, right-click to toggle free look and scroll to zoom. Right-click again to recenter at the same zoom. Middle-click resets the lens too. Crashes restart you near the impact. **F8** hides or restores the small controls guide. **F5** saves an unobstructed view. Use `--no-hints` to start with a clean display or `--hints` to include controls in an offline capture.
 
-**F4** toggles a wide-angle, compressed 1080p glasses feed (native on smaller screens). It keeps your field of view and zoom. The mouse sets a look target. The pilot turns, leans in for a panel check and braces under acceleration. Releasing free look turns the head back to centre. The bottom-right indicator and **F1** show the current state. Start in footage mode with `./fly --glasses --mount cockpit`.
+**F4** toggles a wide-angle, compressed 1080p glasses feed (native on smaller screens). It keeps your field of view and zoom. The mouse sets a look target. The pilot turns, leans in for a panel check and braces under acceleration. Releasing free look turns the head back to centre. The bottom-right indicator and **F1** show the current state. Start in footage mode with `./fly --fjords --glasses --mount cockpit`.
+
+## Kerrville approach
+
+`./fly --airfield` plays a 31-second reconstruction of the approach to Runway 12 in a Grumman Traveler. **Space** pauses, **comma / period** step by one recorded frame, the **arrow keys** seek by a second, **1–5** jump between stations, and **F4** switches between the glasses view and clean optics. You can look around with the mouse. The aircraft follows a measured track.
+
+```sh
+./fly --airfield --capture runway.png --size 1920x1080 --start 13
+./fly --airfield --film approach.mp4 --size 1920x1080 --fps 30 --seconds 31
+```
+
+The same controls for `--start`, `--ev`, `--no-glasses` and `--hints` apply to headless exports. The film loops at 31 seconds and has a silent audio track. See [measurements and capture validation](research/traveler/README.md).
 
 ## Build from source
 

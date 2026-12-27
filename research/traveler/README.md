@@ -112,3 +112,22 @@ To rebuild from the cached GeoTIFFs (`kernear`, `kerfield`, `kerz`,
 D=/path/to/scratch PYTHONPATH="$D/match:research/traveler" \
     python3 research/traveler/pack_ground.py
 ```
+
+## Capture from the game
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/fly build/traveler-probe
+build/fly --airfield --start 13 --capture runway.png --size 1920x1080
+build/fly --airfield --film approach.mp4 --fps 30 --seconds 31 --size 1920x1080
+research/traveler/check-capture
+```
+
+The start time is relative to the beginning of the take and wraps every
+31 seconds. The CLI keeps the tracked optics by default. Use `--no-glasses`
+for the clean view. `--record` and `--replay` handle Wyvern inputs only.
+The airfield track carries no sound. The encoder receives silent stereo PCM.
+
+For a packaged build, pass the extracted `fly` launcher as the argument to
+`check-capture`. It compares both CLI views to the probe on the same GPU
+after twelve warm-up frames and verifies a lossless film, its sample count
+and an MP4 that crosses the loop boundary. The checks require FFmpeg and ffprobe.
