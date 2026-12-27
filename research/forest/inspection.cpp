@@ -44,6 +44,19 @@ constexpr Run shoots[]{
     {"glade", 3979.094, 1423.844, 8.75, 294., 7., 47.39, 15.},
 };
 
+// The same foot from several sides and through the projected transition.
+constexpr Run collars[]{
+    {"face", 3979.094, 1423.844, 3.2, 262., -9., 47.39, 2.5},
+    {"profile", 3979.094, 1423.844, 3.2, 352., -20., 47.39, 2.5},
+    {"heel", 3979.094, 1423.844, 3.2, 82., -9., 47.39, 2.5},
+    {"edge", 3979.094, 1423.844, 3.2, 172., -18., 47.39, 2.5},
+    {"plan", 3979.094, 1423.844, 3.2, 262., -68., 47.39, 2.75},
+    {"bark", 3979.094, 1423.844, 3.65, 262., -11., 27., 1.5},
+    {"tree20", 3979.094, 1423.844, 3.2, 262., -7., 47.39, 20.},
+    {"tree30", 3979.094, 1423.844, 3.2, 262., -7., 47.39, 30.},
+    {"tree40", 3979.094, 1423.844, 3.2, 262., -7., 47.39, 40.},
+};
+
 // Observe the same crook in the western wall from a sequence of distances,
 // then vary only the focal length at 2 km. Horizontal coordinates are
 // relative to the Olden survey centre. Keep the timing suite independent.
@@ -85,12 +98,17 @@ int main(int argc, char **argv) try {
     copy.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     bool relief = only == "relief" || std::any_of(std::begin(reliefCases), std::end(reliefCases),
                                                   [&](auto &c) { return only == c.name; });
-    bool foliage = only == "shoots" || std::any_of(std::begin(shoots), std::end(shoots),
+    bool collar = only == "collars" || std::any_of(std::begin(collars), std::end(collars),
                                                    [&](auto &c) { return only == c.name; });
-    for (auto camera : foliage  ? std::span<const Run>(shoots)
-                       : relief ? std::span<const Run>(reliefCases)
-                                : std::span<const Run>(cases)) {
-        if (!only.empty() && only != "shoots" && only != "relief" && only != camera.name) {
+    bool foliage =
+        collar || only == "shoots" ||
+        std::any_of(std::begin(shoots), std::end(shoots), [&](auto &c) { return only == c.name; });
+    for (auto camera : collar    ? std::span<const Run>(collars)
+                       : foliage ? std::span<const Run>(shoots)
+                       : relief  ? std::span<const Run>(reliefCases)
+                                 : std::span<const Run>(cases)) {
+        if (!only.empty() && only != "shoots" && only != "collars" && only != "relief" &&
+            only != camera.name) {
             continue;
         }
         Scene scene = ref.scene;
