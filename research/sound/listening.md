@@ -97,3 +97,88 @@ pull audible. Sharpness at matched loudness rose from 0.762 to 0.852.
 The mixer took 77.8 ns per stereo frame on a 7840HS in one 20,000-block
 run. The previous mix took about 70 ns. See [the acoustic
 background](README.md) for the initial source models and earlier measurements.
+
+## Both ears hear every source
+
+[The structural binaural model](https://users.umiacs.umd.edu/~ramani/cmsc828d_audio/BrownDuda.pdf)
+and [finite-distance extensions of Woodworth](https://pubmed.ncbi.nlm.nih.gov/25234890/)
+motivate separating timing and spectral shadow. The listener is centred
+on the camera, including the small left offset of the glasses. The rotor
+hub and two exhaust tips each get a mono pressure history and two read
+heads. The turbine core excites both outlets in phase. Their individual
+turbulent jets each radiate to both ears. Split coherent amplitude in
+half and uncorrelated amplitude by the square root of two.
+
+For head radius a and range d put q = a/d. Let p be the dot product of
+the source direction and the ear's outward axis. For p ≥ q there is
+line of sight. Rationalizing the distance difference gives
+
+    (path - d)/a = (q - 2p) / (1 + sqrt(1 + q(q - 2p))).
+
+Otherwise the shortest ray touches the sphere, then follows a great
+circle. Removing d before adding the arc gives
+
+    (path - d)/a = asin(q) - asin(p) - q / (1 + sqrt(1 - q²)).
+
+This form retains small interaural differences when d is large. Add d
+back relative to the closest centre distance minus a. Only delay common
+to all six paths is discarded. At the coldest simulated speed of sound,
+2,048 samples per emitter allow over 12 m of path difference. The
+Wyvern's largest source separation is about 6.1 m. Limit external inputs
+before converting to sample indices.
+
+Controls move the delay continuously, except on abrupt path changes over
+1 ms. For a cut, crossfade two reads of the same source history over 12 ms, retaining the mechanical clocks. A one-pole shelf at each
+ear approximates the head shadow. The cabin adds low-frequency structural
+transmission and short, diffuse returns from each side. Their times use
+the distance to the canopy rails and projection of the ear axis across
+the wing. This is an approximation to [multiple transmission paths](https://pub.dega-akustik.de/DAS-DAGA_2025/files/upload/paper/427.pdf).
+Gains and the 86 mm head radius are listening choices. No individual ear
+shape, diffraction solver or measured Wyvern room response is assumed.
+
+```sh
+make -f Makefile -f research/sound/lab.mk build/listen build/sound build/soundcost
+build/sound
+build/soundcost
+python3 research/sound/spatial.py build/listen --cruise
+```
+
+With a fixed aircraft and the pilot looking 83° right, high-frequency
+pressure (>1.2 kHz) in the left channel led by 31 frames and 3.23 dB.
+Looking left reversed the delay and gave 3.53 dB. Looking ahead gave
+zero lag. The maximum absolute timing error against direct double
+geometry over 20,010 source/ear pairs was 0.000005 sample. Inverting the
+phase of a 1 kHz test wave by changing the path by 504 samples produced
+a largest inter-sample step of 0.1305, the same as the uncut wave.
+
+[Phase and roughness experiments](https://pubmed.ncbi.nlm.nih.gov/10335629/)
+suggest testing relative pressure phase separately. We tried reducing
+the once-per-passage envelope of the first three orders by opposing
+successive complex cross terms, keeping the second phase and rotating
+the third. This reduced estimated roughness only slightly and lost the
+geometric phase of one interaction. We kept both geometric phases and
+reduced the blade modulation of the turbulent bands instead.
+
+### Longer listening check
+
+Render 19 s, discard 1 s and match loudness over the remaining 18 s.
+Report the mean DIN sharpness and mean of six three-second ECMA
+roughness estimates for the left channel. Concentration is the median
+of 18 one-second windows. Baseline uses the same steady observation
+with the mixer from 4649bcf and the extended duration.
+
+| View | Mix | LUFS | Concentration | Sharpness | Roughness |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Cockpit | Start | −30.43 | 44.2% | .757 | .291 |
+| Cockpit | With travel and enclosure | −33.26 | 21.2% | .755 | .290 |
+| Fin | Start | −27.67 | 39.0% | 1.083 | .207 |
+| Fin | With travel and enclosure | −29.86 | 17.9% | 1.074 | .198 |
+
+The pull rises 10.1 LU and releases within 0.1 LU of its opening level.
+Small differences in roughness are below the variation between intervals.
+No claim of listener preference follows from the model. The mixer including
+control changes cost 113.9 ns per stereo frame on the same laptop, 0.55%
+of one core. In one isolated run the median and p99 time per 256-frame
+block were 29.1 and 38.9 μs. Concurrent tests competing on a single logical
+CPU produced wall-time outliers up to 12 ms. These are CPU cost and
+scheduling measurements, with no guarantee of device latency.

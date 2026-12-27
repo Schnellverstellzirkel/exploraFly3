@@ -13,8 +13,8 @@ RATE = 48000
 METER = pyln.Meter(RATE)
 
 
-def render(binary, condition):
-    raw = subprocess.check_output([binary.resolve(), condition])
+def render(binary, condition, *args):
+    raw = subprocess.check_output([binary.resolve(), condition, *args])
     x = np.frombuffer(raw, dtype="<f4").astype(float).reshape(-1, 2)
     if not np.isfinite(x).all():
         raise ValueError(f"{condition} has nonfinite output")

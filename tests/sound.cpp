@@ -1,4 +1,7 @@
 #include "sound.hpp"
+#include "spatial_sound.hpp"
+#include "flight.hpp"
+#include "camera.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -152,12 +155,87 @@ bool machinery() {
            last < first - 4 && last > -83;
 }
 
+// Compare the fractional arrival times against independent source-to-ear
+// distances. The far ear's shortest path wraps around a rigid sphere.
+bool head() {
+    using namespace acoustics;
+    constexpr double radius = .086;
+    double worst = 0;
+    for (float distance : {.51f, 1.f, 2.5f, 7.f, 90.f}) {
+        for (int j = -1000; j <= 1000; j++) {
+            float pan = j * .001f;
+            auto path = image({distance, pan}, distance, 330, 1);
+            auto direct = [&](double cosine) {
+                double d = distance, theta = std::acos(cosine), limit = std::acos(radius / d);
+                if (theta > limit) {
+                    return std::sqrt(d * d - radius * radius) + radius * (theta - limit);
+                }
+                return std::sqrt(d * d + radius * radius - 2 * d * radius * cosine);
+            };
+            auto error = [&](Tap ear, double cosine) {
+                return std::abs((direct(cosine) - distance + radius) * rate / 330 - ear.delay);
+            };
+            if (pan * (path.left.delay - path.right.delay) < 0 ||
+                pan * (path.left.high - path.right.high) > 0) {
+                return false;
+            }
+            worst = std::max({worst, error(path.left, -pan), error(path.right, pan)});
+        }
+    }
+    std::printf("Head · 20,010 ear paths · peak error %.6f sample\n", worst);
+    return worst < .00004;
+}
+
+bool outlets() {
+    Airframe a{};
+    Camera c{a.location + wyvern::eye, a.pose.axes()};
+    auto front = soundOf(a, c, true, 200, false);
+    c.axes = attitude(rad(90)).axes();
+    auto side = soundOf(a, c, true, 200, false);
+    c.eye += east * .12;
+    auto lean = soundOf(a, c, true, 200, false);
+    std::printf("Head turn · front outlets %+.2f/%+.2f · facing right, hub %+.2f outlets "
+                "%+.2f/%+.2f\n",
+                front.port.pan, front.starboard.pan, side.pan, side.port.pan, side.starboard.pan);
+    return front.port.pan < -.3f && front.starboard.pan > .3f &&
+           front.port.range == front.starboard.range && side.pan < -.8f && side.port.pan > .3f &&
+           side.starboard.pan > .3f && lean.port.range > lean.starboard.range;
+}
+
+bool cut() {
+    using namespace acoustics;
+    // 1 kHz pressure wave, 504 samples (10.5 cycles) of sudden path
+    // change. An instantaneous read-head jump would flip its polarity.
+    Arrival ray;
+    float peak = 0;
+    float prior = 0;
+    for (int i = 0; i < 8192; i++) {
+        float delay = i < 4096 ? 0 : 504;
+        if (i % 8 == 0) {
+            ray.aim({{delay, 1, 0}, {delay, 1, 0}}, i == 0);
+        }
+        float x = float(std::cos(i * 2 * std::numbers::pi / 48));
+        auto pressure = ray.sample(x);
+        if (i > 0) {
+            peak = std::max(peak, std::abs(prior - pressure.l));
+        }
+        if (pressure.r != pressure.l || (i > 4700 && std::abs(pressure.r + x) > 1.e-5)) {
+            return false;
+        }
+        prior = pressure.l;
+    }
+    std::printf("Camera cut · maximum inter-sample step %.4f\n", peak);
+    return peak < .14f;
+}
+
 bool continuity() {
     Sound whole, pieces;
-    SoundState s{.speed = 125};
+    SoundState s{.rpm = 1200, .power = .65f, .speed = 125};
     std::array<float, 1600> a, b;
     for (int i = 0; i < 120; ++i) {
         s.speed = 125 + float(i) * .1f;
+        s.range = i < 72 ? 5.f : 18.f;
+        s.port.pan = std::sin(i * .15f);
         s.windUp = std::sin(i * .05f);
         s.volume = (i >= 30 && i < 60) ? 0.f : 1.f;
         whole.render(s, a.data(), 800);
@@ -196,5 +274,8 @@ int main() {
     }
     if (!loading()) {
         return 7;
+    }
+    if (!head() || !outlets() || !cut()) {
+        return 8;
     }
 }

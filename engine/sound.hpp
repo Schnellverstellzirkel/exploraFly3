@@ -5,6 +5,12 @@ namespace fly {
 struct Airframe;
 struct Camera;
 
+// Source range to the head centre, bearing projected onto the listener's
+// right axis. Each source supplies both ears, even when its pan is ±1.
+struct SoundSource {
+    float range{12}, pan{};
+};
+
 // One coherent observation. SI units apart from rpm and the load factor in g.
 // Zero rpm and zero airspeed represent rest. The control signals are smoothed
 // except phase, which only seeds the running propeller when sound starts.
@@ -16,7 +22,9 @@ struct SoundState {
     float windEast{}, windNorth{}, windUp{};
     float range{16}, pan{}, axial{-1}, wingPan{1};
     float azimuth{}, phase{}; // turns about the hub, clockwise from above the aircraft
-    float jetRange{12}, jetPan{}, jetRear{};
+    SoundSource port{}, starboard{};
+    float jetRear{};
+    float portWall{.375f}, starboardWall{.375f}; // metres from the listener
     float clearance{1000}, water{}, volume{1};
 };
 

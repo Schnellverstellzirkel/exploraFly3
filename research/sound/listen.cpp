@@ -13,9 +13,10 @@ using namespace fly;
 // A repeatable array of conditions plus an actual 240 Hz manoeuvre. Write
 // floating stereo to stdout. No SDL output device and no microphone input.
 int main(int argc, char **argv) try {
-    if (argc != 2) {
+    const bool extended = argc == 3 && std::string_view(argv[2]) == "--long";
+    if (argc != 2 && !extended) {
         throw std::invalid_argument(
-            "listen cockpit|fin|bank|speed|brake|cut|flight|quiet|pull|orbit");
+            "listen cockpit|fin|bank|speed|brake|cut|flight|quiet|pull|orbit|turn|cuts [--long]");
     }
     const std::string_view mode = argv[1];
     constexpr int n = Sound::rate / Timeline::hz;
@@ -24,13 +25,15 @@ int main(int argc, char **argv) try {
     float samples[2 * n];
     Airframe a = launch({0., 0., 1300.}, 0.);
     bool motion = mode == "flight";
-    bool cockpit = mode == "cockpit" || mode == "quiet" || motion || mode == "pull";
+    bool cockpit = mode == "cockpit" || mode == "quiet" || motion || mode == "pull" ||
+                   mode == "turn" || mode == "cuts";
     bool orbit = mode == "orbit";
     if (!cockpit && !orbit && mode != "fin" && mode != "bank" && mode != "speed" &&
         mode != "brake" && mode != "cut") {
         throw std::invalid_argument("Unknown listening condition");
     }
-    const int duration = motion ? 14 : (orbit || mode == "pull" ? 9 : 4);
+    const bool study = orbit || mode == "pull" || mode == "turn";
+    const int duration = motion ? 14 : study ? 9 : (extended ? 19 : 4);
     for (int tick = 0; tick < duration * Timeline::hz; ++tick) {
         double t = tick * Timeline::step;
         Pilot input;
@@ -56,6 +59,18 @@ int main(int argc, char **argv) try {
             camera.axes.forward = -unit(bearing);
             camera.axes.right = unit(cross(camera.axes.forward, zenith));
             camera.axes.up = cross(camera.axes.right, camera.axes.forward);
+        }
+        if (mode == "turn") {
+            // Centre, right, left, then behind. Keep the aircraft fixed.
+            double pan = rad(83.) * (ramp(1., 2., t) - 2 * ramp(3., 4.1, t) + 3 * ramp(5., 6.8, t) -
+                                     2 * ramp(7.5, 8.6, t));
+            camera = eyewear::view(craft, rad(68), pan);
+        }
+        if (mode == "cuts") {
+            cockpit = int(t * 2) % 2 == 0;
+            camera = cockpit
+                         ? eyewear::view(craft, rad(68))
+                         : mount(int(t) % 2 ? Mount::starboard : Mount::fin).camera(craft, rad(52));
         }
         auto s = soundOf(a, camera, cockpit, mode == "quiet" ? 12. : 1100., mode == "quiet");
         if (mode == "pull") {
