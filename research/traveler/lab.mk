@@ -1,5 +1,5 @@
 TRAVELER := $(addprefix $(BUILD)/engine/,frames.o optics.o camera_pipeline.o approach.o approach_track.o airfield_survey.o markings.o roadway.o height_mesh.o site.o solar_pages.o sun_field.o stand.o branches.o branches_atlas.o bough_atlas.o traveler.o)
-TRAVELER_SHADERS := $(SHADERS) $(addprefix $(BUILD)/shaders/,approach.comp.spv height_mesh.vert.spv solar_ground.vert.spv solar_site.vert.spv solar_tree.vert.spv solar_tree.frag.spv solar_patch.vert.spv solar_crown.vert.spv solar_resolve.comp.spv solar_share.comp.spv stand.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv wire.frag.spv traveler.vert.spv traveler.frag.spv)
+TRAVELER_SHADERS := $(SHADERS) $(addprefix $(BUILD)/shaders/,approach.comp.spv height_mesh.vert.spv solar_ground.vert.spv solar_site.vert.spv solar_tree.vert.spv solar_tree.frag.spv solar_patch.vert.spv solar_crown.vert.spv solar_resolve.comp.spv solar_share.comp.spv stand.comp.spv stand_prefix.comp.spv stand_emit.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv wire.frag.spv traveler.vert.spv traveler.frag.spv)
 $(BUILD)/traveler-probe: $(BUILD)/research/traveler/preview.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/traveler/preview.d
@@ -58,3 +58,7 @@ $(BUILD)/survey-motion: $(BUILD)/research/traveler/motion.o $(addprefix $(BUILD)
 $(BUILD)/survey-load: $(BUILD)/research/traveler/load.o $(BUILD)/engine/approach_track.o
 	$(CXX) $(LDFLAGS) $^ -o $@
 -include $(BUILD)/research/traveler/load.d
+
+$(BUILD)/survey-order: $(BUILD)/research/traveler/order.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/traveler/order.d

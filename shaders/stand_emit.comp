@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define STAND_COMPUTE
+#include "stand.glsl"
+
+layout(local_size_x=128) in;
+void emitCrown(uint bin,uint rank,uint code){
+    entries[bins[bin].base+entries[row(bin)]+rank]=code;
+}
+void main(){
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=uint(pixel.z))return;
+    uint code=entries[id],tag=code&63u;
+    if(tag==absent)return;
+    uint weight=code>>21;
+    emitCrown(layer(tag),(code>>6)&127u,id|(weight<<20));
+    if((code&8192u)!=0u){
+        uint complement=0u-max(1u,weight);
+        emitCrown(incoming(tag),(code>>14)&127u,id|(complement<<20));
+    }
+}

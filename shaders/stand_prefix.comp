@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define STAND_COMPUTE
+#include "stand.glsl"
+
+// One independent exclusive scan per draw. At most 64 contiguous
+// packets per invocation at the full 20-bit tree identifier limit.
+layout(local_size_x=128) in;
+shared uint sums[128], groups[16];
+
+void main(){
+    uint n=uint(pixel.z), packets=(n+127u)/128u;
+    uint k=gl_LocalInvocationID.x, bin=gl_WorkGroupID.x;
+    uint chunk=(packets+127u)/128u;
+    uint start=n+bin*packets;
+    uint a=start+k*chunk,b=min(a+chunk,start+packets);
+    uint count=0u;
+    for(uint i=a;i<b;++i)count+=entries[i];
+    sums[k]=count;
+    barrier();
+    if(k<16u){
+        uint value=0u;
+        for(uint i=0u;i<8u;++i)value+=sums[8u*k+i];
+        groups[k]=value;
+    }
+    barrier();
+    uint before=0u;
+    for(uint i=0u;i<k/8u;++i)before+=groups[i];
+    for(uint i=k&~7u;i<k;++i)before+=sums[i];
+    if(k==0u){
+        uint base=n+37u*packets;
+        for(uint i=0u;i<bin;++i)base+=bins[i].instances;
+        bins[bin].base=base;
+        if(pixel.w==0.)bins[bin].start=base;
+    }
+    for(uint i=a;i<b;++i){
+        uint here=entries[i];
+        entries[i]=before;
+        before+=here;
+    }
+}

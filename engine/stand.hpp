@@ -25,7 +25,7 @@ struct Stand {
     bool multi{};
     Image strips;
     BoughAtlas atlas;
-    Pass select, branchesPass, canopy;
+    Pass select, prefix, emit, branchesPass, canopy;
 
     struct {
         F4 pixel, origin;

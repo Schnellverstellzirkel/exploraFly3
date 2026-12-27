@@ -123,14 +123,10 @@ The full survey contains 134,370 lobes (958,769 bytes),
 
 At startup each packed crown gets a root elevation from the same
 [triangles](README.md#one-surface-for-sight-and-contact) used for visibility.
-The GPU needs one 16-byte record per crown. [Multi-draw indirect](https://docs.vulkan.org/samples/latest/samples/performance/multi_draw_indirect/README.html)
-allows the renderer to submit a compacted list without a readback. The
-number of stems belonging to each model is already known when loading.
-Reserve exactly that many entries per model per level, plus one distant
-slot per stem. Even if every tree becomes visible, a bin cannot overflow.
-A frame slot contains an 888-byte command header and 16 bytes of index
-and coverage capacity per tree. A device lacking either indirect feature
-uses the same compute lists with separate commands and a pushed offset.
+The GPU needs one 16-byte record per crown and one 16-byte enclosing sphere
+per 128 contiguous records. The survey already has spatially coherent runs.
+Reject a packet using a conservative bound on the same homogeneous clip
+planes as the individual test, including projection jitter.
 
 The selection pass projects the larger of horizontal radius and a third
 of canopy height into pixels. Zoom and render resolution both affect the
@@ -139,12 +135,51 @@ distant projections use the same light response and the same twelve
 [measured-size procedural trees](../branches/README.md#forked-spreading-forms).
 No track sample or approach time is involved in placement or selection.
 
-`tools/validate research/traveler/check-capture` compares the two submission
-modes over the opening woods. The AMD 780M and RTX 4060 Laptop both returned
-identical pixels within each device. In two 930-frame 1920×1080 runs on
-the latter, compute selection averaged 0.017 ms and the two vegetation
-draws together averaged 0.192–0.194 ms. Measure again after lighting and
-visibility changes. This test excludes display and video output.
+### Stable ordering
+
+Appending visible stems to indirect lists with atomics makes an exact
+depth tie depend on scheduling. At the start of the approach, independently
+replayed HDR frames disagreed at individual branch and atlas samples.
+Instrumenting the winning primitive showed two different tree identifiers
+at the same depth. A single sample can affect several pixels after optics.
+
+The [multisplit](https://github.com/owensgroup/GpuMultisplit) and
+[parallel sort](https://gpuopen.com/fidelityfx-parallel-sort/) approaches
+suggest a stable split by destination. Here an input has at most two
+destinations and its key space fits in six bits. Within a packet use
+37 shared 128-bit masks and popcount the preceding bits in source order.
+One word per crown holds both ranks, a class, a second-draw flag and an
+11-bit transition. Only counts use an unordered global add. Scan packet
+counts independently per destination, then scatter directly to the final
+offsets. There is no subgroup width assumption or cross-workgroup wait.
+
+[Multi-draw indirect](https://docs.vulkan.org/samples/latest/samples/performance/multi_draw_indirect/README.html)
+uses the computed offsets as first instances. A device lacking either
+indirect feature submits individual commands with a pushed bin index.
+Both paths keep the lists on the GPU. The 888-byte header precedes
+one rank and two possible outputs per tree, plus 37 words per packet.
+For 134,370 crowns this takes 1,768,728 bytes per frame slot before
+alignment. Reserving one slot per stem per level used 2,150,808 bytes.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-order build/traveler-probe build/fly
+tools/validate build/survey-order
+tools/validate build/survey-order fallback
+tools/validate research/traveler/check-capture
+```
+
+The readback study checks every list for bounds, strict order, ownership
+and complementary coverage. Across 207 poses at 0.55× to 64× magnification
+it exercised all 37 lists and 10,443 transitions on the AMD 780M. A
+double-precision projection of each crown agreed on 27,814,563 decisions.
+It sets aside 27 cases at floating-point classification boundaries.
+Both draw paths matched at 14 full-HD viewpoints. Repeating 13 subpixel
+offsets four times each produced identical HDR on this device.
+
+On the RTX 4060 Laptop the extra passes cost 4 microseconds in two
+alternating 930-frame runs at 1920×1080 with glasses. Selection averaged
+0.0213 ms versus 0.0173 ms originally. End-to-end GPU throughput was
+686.9–687.0 versus 681.3–687.6 frames/s, excluding display and encoding.
 
 ## Inspecting a footprint
 

@@ -4,44 +4,83 @@
 #include "stand.glsl"
 
 layout(local_size_x=128) in;
+shared uint membership[37*4];
 
-void emitCrown(uint bin,uint id,float fade){
-    // CPU sized every bin for its complete template population. An
-    // individual crown can occur at most once in any given bin.
-    uint cursor=atomicAdd(bins[bin].instances,1u);
-    // Reserve zero for fully present meshes. Keep a negative first step
-    // when an incoming transition is narrower than one quantization unit.
-    int code=int(round(fade*2047.));
-    uint weight=uint(fade<0.?min(-1,code):code);
-    entries[bins[bin].base+cursor]=id|(weight<<20);
-}
-
-void main(){
-    uint id=gl_GlobalInvocationID.x;
-    if(id>=uint(pixel.z))return;
+uint classify(uint id,out float weight){
+    weight=0.;
+    if(id>=uint(pixel.z))return absent;
     Tree t=decodeTree(id);
     vec3 mid=t.base+vec3(0.,0.,.5*t.height);
     vec4 clip=project(lens,mid);
     float pad=length(vec2(1.51*t.radius,.63*t.height));
     vec2 slope=1./vec2(lens.right.w,lens.up.w);
     if(clip.w+pad<lens.forward.w||
-       any(greaterThan(abs(clip.xy),vec2(clip.w)+pad*(1.01+slope))))return;
+       any(greaterThan(abs(clip.xy),vec2(clip.w)+pad*(1.01+slope))))return absent;
     float px=max(t.radius,.33*t.height)/max(.001,length(mid)*2.*lens.up.w*pixel.y);
     // Stagger the transition between neighbours, with exactly complementary
     // coverage for the two representations of one tree.
     px*=.92+float((t.seed>>4)&255u)*(.16/255.);
     uint base=3*((t.seed&3u)*4+((t.seed>>12)&3u));
     if(px<38.){
-        float w=smoothstep(26.,38.,px);
-        emitCrown(36,id,w);
-        if(w>0.)emitCrown(base+2,id,-w);
-    }else if(px<103.){
-        float w=smoothstep(78.,103.,px);
-        emitCrown(base+2,id,w);
-        if(w>0.)emitCrown(base+1,id,-w);
-    }else{
-        float w=smoothstep(175.,220.,px);
-        if(w<1.)emitCrown(base+1,id,w);
-        if(w>0.)emitCrown(base,id,w==1.?0.:-w);
+        weight=smoothstep(26.,38.,px);
+        return proxy+base/3u;
     }
+    if(px<103.){
+        weight=smoothstep(78.,103.,px);
+        return base+2u;
+    }
+    float w=smoothstep(175.,220.,px);
+    if(w==1.)return base;
+    weight=w;
+    return base+1u;
+}
+
+void mark(uint b,uint k){
+    atomicOr(membership[4*b+(k>>5)],1u<<(k&31u));
+}
+uint preceding(uint b,uint k){
+    uint sum=0u;
+    for(uint i=0u;i<4u;++i){
+        uint mask=i<(k>>5)?~0u:i==(k>>5)?(1u<<(k&31u))-1u:0u;
+        sum+=bitCount(membership[4u*b+i]&mask);
+    }
+    return sum;
+}
+void main(){
+    uint k=gl_LocalInvocationID.x;
+    uint id=gl_GlobalInvocationID.x;
+    // Every invocation here reads the same envelope and takes the
+    // same branch. Reject a whole survey block before any shared work.
+    vec4 envelope=uintBitsToFloat(trees[uint(pixel.z)+gl_WorkGroupID.x]);
+    vec4 clip=project(lens,envelope.xyz-observer.xyz);
+    float r=envelope.w;
+    vec2 spread=1.01+abs(lens.offset.xy)+1./vec2(lens.right.w,lens.up.w);
+    if(clip.w+r<lens.forward.w||any(greaterThan(abs(clip.xy),vec2(clip.w)+r*spread))){
+        if(k<37u)entries[row(k)]=0u;
+        if(id<uint(pixel.z))entries[id]=absent;
+        return;
+    }
+    membership[k]=0u;
+    if(k<20u)membership[k+128u]=0u;
+    float w;
+    uint tag=classify(id,w);
+    barrier();
+    if(tag!=absent){
+        mark(layer(tag),k);
+        if(w>0.)mark(incoming(tag),k);
+    }
+    barrier();
+    if(k<37u){
+        uint count=preceding(k,128u);
+        entries[row(k)]=count;
+        // Only totals are unordered. No slot depends on arrival order.
+        if(count>0u)atomicAdd(bins[k].instances,count);
+    }
+    if(id>=uint(pixel.z))return;
+    // Rank in each 128-bit set fits in seven bits. The extra flag
+    // distinguishes tiny positive coverage from no second draw.
+    uint code=tag;
+    if(tag!=absent)code|=preceding(layer(tag),k)<<6;
+    if(w>0.)code|=8192u|(preceding(incoming(tag),k)<<14)|(uint(round(w*2047.))<<21);
+    entries[id]=code;
 }
