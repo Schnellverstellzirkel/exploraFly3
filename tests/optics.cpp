@@ -12,6 +12,14 @@ V3 previousPixel(Reprojection m, double x, double y, double depth) {
 }
 
 bool checkVision() {
+    double pupil = Autofocus::pupilMM(1473.);
+    double field = Autofocus::eyeScale(12., 1080);
+    printf("Observer pupil at 1473 cd/m² %.3f mm, reference %.3f px/D\n", pupil, field);
+    if (std::abs(pupil - 2.39) > .1 || pupil >= Autofocus::pupilMM(75.) ||
+        pupil <= Autofocus::pupilMM(10000.) || field < 1.4 || field > 1.8 ||
+        Autofocus::eyeScale(12., 2160) != 2. * field || Autofocus::eyeScale(12., 0) != 0.) {
+        return false;
+    }
     SkyFrame day{};
     day.sun.z = 1;
     day.direct = pack(V3{1, .982, .965} * (100000. / 133100.));

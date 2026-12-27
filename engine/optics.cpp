@@ -309,6 +309,22 @@ double settle(double error, double dt, bool pilot) {
 }
 } // namespace
 
+// Stanley-Davies light-adapted binocular diameter. The virtual lens is
+// independent of the display. Zoom changes the apparent leaf size but
+// neither the angular size of the monitor nor the observer's aperture.
+double Autofocus::pupilMM(double luminance) {
+    constexpr double field = pi * 22.5 * 22.5;
+    return 2. + 11.5 / (std::pow(std::max(0., luminance) * (field / 846.), .41) + 2.);
+}
+
+double Autofocus::eyeScale(double gain, uint32_t height) {
+    // Reconstruct the luminance of the adapted field from the same
+    // middle grey used by the direct-view meter (recorded or live).
+    double level = solar * (.18 / .82) / std::max(1.e-9, gain);
+    constexpr double screen = .4142135623730950488; // tan(45 degrees / 2)
+    return (height * .5 / screen) * (.0005 * pupilMM(level));
+}
+
 Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histogram *samples,
                              double dt, bool pilot, MeterProfile profile) {
     double gain = source.ambient.w;
@@ -386,8 +402,10 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     // Losing correspondence between successive images invalidates temporal
     // antialiasing and focus. A continuous observer keeps adapting through
     // a rapid glance. Scene changes and seeks still explicitly reset().
-    const bool reset = !sensor.automatic || !metering || observing != profile.vision ||
-                       (sampling.cut() && !profile.vision) || dt < 0 || dt > .15;
+    const bool track = sensor.automatic || (profile.vision && sensor.lockedEye);
+    const bool reset = !track || !metering || observing != profile.vision ||
+                       live != sensor.automatic || (sampling.cut() && !profile.vision) || dt < 0 ||
+                       dt > .15;
     observing = profile.vision;
     if (reset) {
         for (auto &valid : ready) {
@@ -395,7 +413,8 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
         }
     }
     seconds = time;
-    metering = sensor.automatic;
+    metering = track;
+    live = sensor.automatic;
     // Renderer::record reuses a frame slot only after its fence has signalled.
     MeterPacket packet{};
     const bool hasReading = ready[frame];
@@ -412,10 +431,15 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     ready[frame] = false;
 
     const uint32_t viewportHeight = history[0].extent.height;
-    const double coc = Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
+    const double coc = profile.vision
+                           ? Autofocus::eyeScale(exposure.gain, viewportHeight)
+                           : Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
+    if (track && !live) {
+        meter.reference = exposure.gain / (.18 / .82);
+    }
     cocScalePx = float(coc);
     maxCocPx = Autofocus::maxCoc(viewportHeight);
-    autofocus = sensor.automatic && !profile.fixedFocus && !sensor.glasses;
+    autofocus = track && !profile.fixedFocus && !sensor.glasses;
     if (autofocus) {
         const bool afValid = hasReading && packet.afWeight > 1e-4f;
         af.advance(double(packet.afDiopter), afValid, reset || sampling.cut() ? -1. : dt, coc,
@@ -542,7 +566,8 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     const float infT = 1.f - std::clamp(float(af.focusDiopter) / 1.0f, 0.f, 1.f);
     const float smoothInf = infT * infT * (3.f - 2.f * infT);
     const float wideDeadzone = std::lerp(0.95f, 2.35f, smoothInf);
-    const float deadzonePx = std::lerp(dofDeadzonePx, wideDeadzone, smoothWide) * scaleY;
+    const float deadzonePx =
+        (observing ? .95f : std::lerp(dofDeadzonePx, wideDeadzone, smoothWide)) * scaleY;
     DofUniform params{
         {float(af.focusDiopter), dofActive ? cocScalePx : 0.f, maxCocPx,
          sampling.data.filter.z >= 1.f ? 1.f : 0.f},

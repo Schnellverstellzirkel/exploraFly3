@@ -103,3 +103,36 @@ coding can propagate.
 
 Terrain adapted from [© Kartverket](https://www.kartverket.no/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## Field focus in the unaided view
+
+The angular field displayed by a monitor stays fixed as the virtual camera
+zooms. A changing focal length should not grow a 55 mm pupil. For the
+unaided view take a nominal 45° vertical display, infer a field luminance
+from the adapted gain and use the binocular
+[Stanley–Davies formula](https://pubmed.ncbi.nlm.nih.gov/8594531/)
+used in [Watson and Yellott](https://doi.org/10.1167/12.10.12).
+For luminance L in cd/m² and circular field area A in square degrees,
+
+    D = 2 + 11.5 / (2 + (LA/846)^0.41) mm
+    R = height * (D/2000) * abs(1/z - 1/focus) / (2 tan(22.5°)) pixels
+
+The 45° disk extrapolates the original fit and is a display assumption.
+At 1473 cd/m² this gives 2.414 mm against a mean of 2.39 mm in
+[87 outdoor observers](https://pubmed.ncbi.nlm.nih.gov/30045115/).
+That is one population check. It cannot predict an individual response.
+Adapted mean grey already includes the two brightness time constants.
+Use the estimate for blur only, with no second exposure multiplier.
+Accommodation still uses a robust centre-weighted depth and a deadband.
+No gaze tracker, direct pupil measurements, age correction or independent
+reflex delay are assumed. In recorded flights locking exposure now leaves
+accommodation active. F4 retains its calibrated glasses lens.
+
+The downy birch at 1920 × 1179 dropped from 6.58 to 1.73 px per diopter
+on the same pose. The 1 m target in `build/optics_gpu` has the same focus
+and radius with automatic and recorded gain. Repeating the 24 Hz, 960 × 540
+F4 sight test on AMD produced a maximum difference of eight codes and
+mean absolute peak-channel difference of 0.0065 over 24 images, including
+the predictive codec. The optical change versus a matched control was
+0.0058–0.0084 on this measure. This test does not establish bitwise pixel
+repeatability.

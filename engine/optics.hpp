@@ -54,6 +54,8 @@ struct LightMeter {
 // Center-weighted diopter (1/m) autofocus with anti-hunting hysteresis,
 // refresh-rate-independent exponential lens-motor damping, and thin-lens CoC scaling.
 struct Autofocus {
+    static double pupilMM(double luminance);
+    static double eyeScale(double gain, uint32_t height);
     static double cocScale(double tanHalfFovY, uint32_t height);
     static float maxCoc(uint32_t height);
 
@@ -150,6 +152,6 @@ struct Optics {
     VkDeviceSize dofTileStride{}, dofParamStride{};
     float cocScalePx{}, maxCocPx{};
     double seconds{};
-    bool autofocus{}, metering{}, observing{}, priming{}, ready[framesInFlight]{};
+    bool autofocus{}, metering{}, observing{}, live{}, priming{}, ready[framesInFlight]{};
 };
 } // namespace fly

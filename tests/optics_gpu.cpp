@@ -200,15 +200,15 @@ int main() try {
     source.direct = pack({.3125, .3125, .3125});
     Sensor camera{.automatic = true};
     auto expose = [&](unsigned index, float value, bool still = false, bool mixed = false,
-                      int cabin = 0, bool pilot = false) {
+                      int cabin = 0, bool pilot = false, bool vision = false) {
         auto slot = index % framesInFlight;
         double time = still ? 0. : index / 60.;
         optics.sampling.advance(size, {}, {}, {}, time);
-        optics.expose(slot, source, camera, time, pilot);
+        optics.expose(slot, source, camera, time, pilot, {.vision = vision});
         if (source.lens.offset.z != float(optics.exposure.shutter) ||
             source.ambient.w != optics.sampling.data.filter.w ||
             source.lens.offset.w != optics.sampling.data.sensor.x ||
-            source.lens.offset.w != optics.exposure.compression) {
+            source.lens.offset.w != (vision ? -1.f : optics.exposure.compression)) {
             return -1.;
         }
         auto cmd = gpu.begin();
@@ -321,6 +321,32 @@ int main() try {
     if (!std::isfinite(forward + down + combined) || std::abs(forward) > 1e-6 ||
         std::abs(down - 3.) > 1e-6 || combined < .1 || combined > 1.) {
         return 17;
+    }
+    // A trace locks gain and shutter while accommodation continues to
+    // use the actual geometry under the centre of the field.
+    optics.reset();
+    for (unsigned i = 0; i <= framesInFlight; ++i) {
+        if (i == framesInFlight) {
+            optics.prime();
+        }
+        expose(i, .015625f, true, false, w, true, true);
+    }
+    auto liveEye = optics.exposure;
+    float focus = optics.focusDiopter(), blur = optics.cocScale();
+    optics.reset();
+    camera = {.shutter = liveEye.shutter, .lockedEye = true};
+    for (unsigned i = 0; i <= framesInFlight; ++i) {
+        source.ambient.w = float(liveEye.gain);
+        if (i == framesInFlight) {
+            optics.prime();
+        }
+        expose(i, .015625f, true, false, w, true, true);
+    }
+    printf("Eye at 1 m, automatic and locked %.4f/%.4f D, %.4f/%.4f px/D\n", focus,
+           optics.focusDiopter(), blur, optics.cocScale());
+    if (std::abs(focus - 1.) > .01 || focus != optics.focusDiopter() ||
+        std::abs(blur - optics.cocScale()) > 1.e-5 || optics.exposure.gain != float(liveEye.gain)) {
+        return 18;
     }
     printf("Temporal resolve, %d partial edge pixels over 8 phases and %d/255 worst trail outside "
            "a moving silhouette\n",
