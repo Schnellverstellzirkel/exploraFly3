@@ -132,6 +132,28 @@ int main() try {
         mesh.indices.size(), (render.size() - mesh.indices.size()) * 4);
     require(std::equal(mesh.indices.begin(), mesh.indices.end(), render.begin()), "Base mismatch");
     verify(mesh, render);
+    auto packed = mesh.pack(render);
+    size_t bytes = mesh.indexOffset() + packed.indices.size() * 2 + packed.vertices.size() * 8;
+    printf("%zu bytes packed, %zu vertices, %zu bytes saved\n", bytes, packed.vertices.size(),
+           render.size() * 4 + mesh.vertices.size() * 8 - bytes);
+    auto check = [&](uint32_t first, uint32_t n, uint32_t base) {
+        for (uint32_t i = first; i < first + n; ++i) {
+            auto a = mesh.vertices.at(render[i]),
+                 b = packed.vertices.at(base + packed.indices.at(i));
+            require(a.x == b.x && a.y == b.y && a.z == b.z, "Address changed a vertex");
+        }
+    };
+    mesh.fullResolution(check);
+    for (size_t i = 0; i < mesh.patches.size(); ++i) {
+        auto &patch = mesh.patches[i];
+        auto entry = packed.directory[i];
+        require(entry.start == mesh.indexOffset() / 2 + patch.first &&
+                    entry.base == patch.vertexBase,
+                "Page key");
+        for (auto &r : patch.alternate) {
+            check(r.first, r.end - r.first, entry.base);
+        }
+    }
     std::array<std::array<float, 16>, 930> path;
     std::ifstream track("assets/kerrville.track", std::ios::binary);
     require(bool(track.read(reinterpret_cast<char *>(&path), sizeof(path))), "Camera input");
@@ -146,7 +168,7 @@ int main() try {
                          .025};
                 mesh.visible(
                     c, 16. / 9,
-                    [&](uint32_t first, uint32_t n) {
+                    [&](uint32_t first, uint32_t n, uint32_t) {
                         require(first + n <= render.size(), "Draw bounds");
                         ++draws;
                         tris += n / 3;

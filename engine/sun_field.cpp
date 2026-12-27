@@ -75,8 +75,10 @@ void SunField::capture(const Gpu &gpu, const HeightMesh &ground, const Buffer &p
     auto cmd = gpu.begin();
     beginDrawing(cmd, nullptr, &surface, true);
     land.bind(cmd, 0, &data);
-    vkCmdBindIndexBuffer(cmd, faces.handle, 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(cmd, ground.indices.size(), 1, 0, 0, 0);
+    vkCmdBindIndexBuffer(cmd, faces.handle, ground.indexOffset(), VK_INDEX_TYPE_UINT16);
+    ground.fullResolution([&](uint32_t first, uint32_t n, uint32_t base) {
+        vkCmdDrawIndexed(cmd, n, 1, first, base, 0);
+    });
     site.bind(cmd, 0, &data);
     vkCmdDraw(cmd, structures.size(), 1, 0, 0);
     trees.bind(cmd, 0, &data);

@@ -151,11 +151,14 @@ void SolarPages::build(V3 light, const HeightMesh &terrain, std::span<const Site
     for (auto &p : terrain.vertices) {
         points.push_back(project(l.x + p.x * l.z, l.y + p.y * l.z, p.z));
     }
-    for (uint32_t i = 0; i < terrain.indices.size(); i += 3) {
-        const auto *idx = terrain.indices.data() + i;
-        Bounds box;
-        box.include(points[idx[0]], points[idx[1]], points[idx[2]]);
-        add(triangles, i, box);
+    for (uint32_t j = 0; j < terrain.patches.size(); ++j) {
+        auto &patch = terrain.patches[j];
+        for (uint32_t i = patch.first; i < patch.end; i += 3) {
+            const auto *idx = terrain.indices.data() + i;
+            Bounds box;
+            box.include(points[idx[0]], points[idx[1]], points[idx[2]]);
+            add(triangles, (j << 16) | (i - patch.first), box);
+        }
     }
     for (uint32_t i = 0; i < canopy.size(); ++i) {
         auto t = canopy[i];

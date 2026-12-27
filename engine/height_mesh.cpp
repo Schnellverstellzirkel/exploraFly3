@@ -400,6 +400,67 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
     }
 }
 
+HeightMesh::Packed HeightMesh::pack(std::span<const uint32_t> render) {
+    static_assert(sizeof(Packed::Entry) == 8 && sizeof(Vertex) == 8);
+    if (render.size() < indices.size() || patches.size() > 32768) {
+        throw std::runtime_error("Invalid terrain draw stream");
+    }
+    Packed data;
+    data.directory.reserve(patches.size());
+    data.vertices.reserve(vertices.size() + vertices.size() / 16);
+    data.indices.resize((render.size() + 1) & ~size_t(1));
+    std::vector<uint32_t> mapped(vertices.size(), UINT32_MAX);
+    uint32_t base = 0;
+    for (auto &patch : patches) {
+        if (patch.end - patch.first > 65536) {
+            throw std::runtime_error("Oversize terrain page");
+        }
+        // New vertices enter the dictionary in triangle traversal order.
+        // If a page straddles the boundary, restart it as one piece.
+        auto append = [&] {
+            for (uint32_t i = patch.first; i < patch.end; ++i) {
+                auto k = indices[i];
+                auto &address = mapped[k];
+                if (address < base || address == UINT32_MAX) {
+                    address = data.vertices.size();
+                    if (address - base > UINT16_MAX) {
+                        return false;
+                    }
+                    data.vertices.push_back(vertices[k]);
+                }
+                data.indices[i] = uint16_t(address - base);
+            }
+            return true;
+        };
+        uint32_t start = data.vertices.size();
+        if (!append()) {
+            for (uint32_t i = patch.first; i < patch.end; ++i) {
+                mapped[indices[i]] = UINT32_MAX;
+            }
+            data.vertices.resize(start);
+            base = start;
+            if (!append()) {
+                throw std::runtime_error("Oversize terrain vertex set");
+            }
+        }
+        patch.vertexBase = base;
+        data.directory.push_back({uint32_t(indexOffset() / 2) + patch.first, base});
+        for (auto &r : patch.alternate) {
+            if (r.end > render.size()) {
+                throw std::runtime_error("Missing alternate indices");
+            }
+            for (uint32_t i = r.first; i < r.end; ++i) {
+                uint32_t local = mapped[render[i]] - base;
+                if (local > UINT16_MAX) {
+                    throw std::runtime_error("Unknown alternate vertex");
+                }
+                data.indices[i] = uint16_t(local);
+            }
+        }
+    }
+    return data;
+}
+
 double HeightMesh::height(double x, double y) const {
     if (patches.empty()) {
         return -INFINITY;

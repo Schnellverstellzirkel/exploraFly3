@@ -50,11 +50,13 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
                      grid.size() * sizeof(uint32_t));
         decks = std::move(network.decks);
-        groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ground.vertices.data(),
-                            ground.vertices.size() * sizeof(HeightMesh::Vertex));
+        auto packed = ground.pack(render);
+        groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, packed.vertices.data(),
+                            packed.vertices.size() * sizeof(HeightMesh::Vertex));
         groundFaces.upload(gpu,
                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                           render.data(), render.size() * sizeof(uint32_t));
+                           packed.directory.data(), ground.indexOffset(), packed.indices.data(),
+                           packed.indices.size() * sizeof(uint16_t));
         nearDem.upload(gpu, {AirfieldSurvey::localSide, AirfieldSurvey::localSide},
                        VK_FORMAT_R16_UNORM, local.data.data(), local.data.size(), 1);
         farDem.upload(gpu, {AirfieldSurvey::farSide, AirfieldSurvey::farSide}, VK_FORMAT_R16_UNORM,
@@ -190,10 +192,13 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     frame.mark("cull");
     beginDrawing(cmd, nullptr, &depth, true);
     land.bind(cmd, slot, &ground.lattice);
-    vkCmdBindIndexBuffer(cmd, groundFaces.handle, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(cmd, groundFaces.handle, ground.indexOffset(), VK_INDEX_TYPE_UINT16);
     ground.visible(
         sampledView, double(size.width) / size.height,
-        [&](uint32_t first, uint32_t n) { vkCmdDrawIndexed(cmd, n, 1, first, 0, 0); }, size.height);
+        [&](uint32_t first, uint32_t n, uint32_t base) {
+            vkCmdDrawIndexed(cmd, n, 1, first, base, 0);
+        },
+        size.height);
     vkCmdEndRendering(cmd);
     frame.mark("terrain");
     beginDrawing(cmd, &imager.hdr, &depth, false, {}, true);

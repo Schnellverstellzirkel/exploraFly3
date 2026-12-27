@@ -36,6 +36,7 @@ struct HeightMesh {
         uint32_t first, end;
         uint16_t x, y, width;
         float low, high;
+        uint32_t vertexBase{};
         Range alternate[reductions]{};
     };
 
@@ -43,6 +44,39 @@ struct HeightMesh {
         int x, y, width, stride;
         uint32_t first;
     };
+
+    // The global CPU mesh retains shared indices. Consecutive draw
+    // ranges reuse a 16-bit vertex address space on the GPU. Only
+    // vertices crossing between address spaces need a second copy.
+    struct Packed {
+        struct Entry {
+            uint32_t start, base;
+        };
+
+        std::vector<Entry> directory;
+        std::vector<Vertex> vertices;
+        std::vector<uint16_t> indices;
+    };
+
+    Packed pack(std::span<const uint32_t> render);
+
+    size_t indexOffset() const { return patches.size() * sizeof(Packed::Entry); }
+
+    template <class Draw> void fullResolution(Draw draw) const {
+        uint32_t first = 0, base = 0;
+        for (auto &p : patches) {
+            if (base != p.vertexBase) {
+                if (p.first != first) {
+                    draw(first, p.first - first, base);
+                }
+                first = p.first;
+                base = p.vertexBase;
+            }
+        }
+        if (first != indices.size()) {
+            draw(first, uint32_t(indices.size()) - first, base);
+        }
+    }
 
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
@@ -79,7 +113,7 @@ struct HeightMesh {
         page_detail::Plane planes[5];
         page_detail::cameraPlanes(camera, aspect, .1, planes);
         // Coalesce adjacent pages, including empty ones, into a single draw.
-        uint32_t first = 0, end = 0;
+        uint32_t first = 0, end = 0, base = 0;
         for (const Patch &p : patches) {
             if (p.first == p.end) {
                 continue;
@@ -110,17 +144,18 @@ struct HeightMesh {
                         }
                     }
                 }
-                if (start != end) {
+                if (start != end || p.vertexBase != base) {
                     if (first != end) {
-                        draw(first, end - first);
+                        draw(first, end - first, base);
                     }
                     first = start;
+                    base = p.vertexBase;
                 }
                 end = finish;
             }
         }
         if (first != end) {
-            draw(first, end - first);
+            draw(first, end - first, base);
         }
     }
 };

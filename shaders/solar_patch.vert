@@ -16,7 +16,12 @@ void main(){
         Vertex v=vertices[i];
         p=vec3(v.x,v.y,v.z);
     }else{
-        uvec2 a=points[indices[i]];
+        // Per-page address and 16-bit index stream share one SSBO.
+        uint entry=(i>>16u)*2u;
+        uint address=indices[entry]+(i&65535u);
+        uint pair=indices[address>>1u];
+        uint id=indices[entry+1u]+((pair>>(16u*(address&1u)))&65535u);
+        uvec2 a=points[id];
         vec2 grid=vec2(a.x&65535u,a.x>>16);
         p=vec3(lattice.xy+lattice.z*grid,uintBitsToFloat(a.y));
     }

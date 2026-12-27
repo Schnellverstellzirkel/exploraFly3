@@ -67,3 +67,29 @@ Relative to a2b796e, the initial alternating A/B/B/A RTX 4060 Laptop
 runs took 1.465/1.379/1.376/1.462 ms median per frame over 930 frames
 at 1080p with glasses. Mean terrain cost was 0.192/0.116/0.117/0.195 ms.
 Display, readback and encoding were excluded.
+
+## One index stream for cameras and sunlight
+
+The contact mesh uses global vertex identities. Intern consecutive
+pages in an address range of at most 65,536 vertices. If an entire page
+will not fit, restart its dictionary at the next available vertex.
+This duplicates 21,851 boundary vertices across the full mesh and
+allows all levels of that page to share the same 16-bit address space.
+The indexed draw uses the dictionary base as its vertex offset. The
+global sun pass draws only the original triangles. The sparse sun pass
+addresses triangles individually by a 16-bit page and an offset within
+that page. A table at the front of the same allocation maps those
+references to the packed data. There is no 32-bit fallback copy on the GPU.
+
+The packed vertex and index payload including the table is 38,185,824
+bytes. Keeping global addresses for every reduction would use 66,244,372.
+The single-level mesh alone used 39,027,232. These figures exclude CPU
+working storage and allocation rounding. The progressive check compares
+every drawn vertex with its original. All 29,030,400 rendered comparison
+pixels matched the 32-bit variant exactly on the 780M. All 882,944
+neighbouring solar apron samples matched within each tested GPU.
+
+The first 32/16/16/32-bit sequence gave 1.399/1.399/1.411/1.418 ms
+GPU median. The savings are in storage. There is no convincing timing
+difference at this sample size. The packed version averages 75.9 draws
+instead of 71.4.
