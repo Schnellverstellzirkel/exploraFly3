@@ -48,19 +48,22 @@ std::vector<uint32_t> makeClearance(std::span<const Enclosure> boxes) {
     std::vector<Item> items;
     items.reserve(boxes.size() * 4);
     for (auto &q : boxes) {
-        if (!(q.region >= 0 && q.region < regions && q.flag >= 0 && q.flag <= 3 && q.length > 0. &&
-              q.length <= 120 && q.width > 0. && q.width <= 120 && std::abs(q.x) <= 20480 &&
-              std::abs(q.y) <= 20480 && std::isfinite(q.angle))) {
+        if (!(q.region >= 0 && q.region < regions && q.flag >= 0 && q.flag <= 4 && q.length > 0. &&
+              q.length <= 120 && q.width > 0. && q.width <= (q.flag == 4 ? 12 : 120) &&
+              std::abs(q.x) <= 20480 && std::abs(q.y) <= 20480 && std::isfinite(q.angle))) {
             throw std::runtime_error("Invalid settlement enclosure");
         }
         double x = q.x + 20480, y = q.y + 20480;
         double c = std::cos(q.angle), s = std::sin(q.angle);
-        double rx = .5 * (std::abs(c) * q.length + std::abs(s) * q.width) + saturation + .01;
-        double ry = .5 * (std::abs(s) * q.length + std::abs(c) * q.width) + saturation + .01;
+        double rx = .5 * (std::abs(c) * q.length + (q.flag == 4 ? 1. : std::abs(s)) * q.width) +
+                    saturation + .01;
+        double ry = .5 * (std::abs(s) * q.length + (q.flag == 4 ? 1. : std::abs(c)) * q.width) +
+                    saturation + .01;
         auto coord = [](double p) { return std::clamp(int(p / tile), 0, side - 1); };
         auto axis = pair(int(std::lround(32767 * c)), int(std::lround(32767 * s)));
+        // Two fourteen-bit dimensions leave room for shape and surface type.
         auto extent = pair(int(std::lround(q.length * 128)), int(std::lround(q.width * 128))) |
-                      (uint32_t(q.flag) << 30);
+                      ((uint32_t(q.flag) & 3u) << 30) | ((uint32_t(q.flag) & 4u) << 13);
         auto &r = bounds[q.region];
         for (int j = coord(y - ry); j <= coord(y + ry); j++) {
             for (int i = coord(x - rx); i <= coord(x + rx); i++) {
@@ -138,7 +141,12 @@ double clearance(std::span<const uint32_t> table, int region, double x, double y
         uint32_t centre = table[at], axis = table[at + 1], extent = table[at + 2];
         double dx = x - int16_t(centre) / 256., dy = y - int16_t(centre >> 16) / 256.;
         double c = int16_t(axis) / 32767., s = int16_t(axis >> 16) / 32767.;
-        double a = std::abs(dx * c + dy * s) - (extent & 65535) / 256.;
+        double a = std::abs(dx * c + dy * s) - (extent & 16383) / 256.;
+        if (extent & 0x8000u) {
+            double distance = std::hypot(std::max(a, 0.), dy * c - dx * s);
+            result = std::min(result, distance - ((extent >> 16) & 16383) / 256.);
+            continue;
+        }
         double b = std::abs(dy * c - dx * s) - ((extent >> 16) & 16383) / 256.;
         result = std::min(result, a > 0 && b > 0 ? std::sqrt(a * a + b * b) : std::max(a, b));
     }

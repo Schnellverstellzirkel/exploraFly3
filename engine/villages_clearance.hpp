@@ -6,7 +6,9 @@
 namespace fly::village {
 // Dimensions in metres, centre relative to island centre, angle CCW from east.
 // Flags reserve a roof (0), entrance (1), separate structure (2),
-// or a service building with a vehicle door along its positive axis (3).
+// a service building with a vehicle door along its positive axis (3),
+// or a drive with semicircular end caps (4). A drive length measures
+// its centreline. Its width is the complete disturbed strip.
 struct Enclosure {
     double x, y, angle, length, width;
     int flag = 2, region = 1;

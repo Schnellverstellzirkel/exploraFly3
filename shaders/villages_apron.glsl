@@ -6,9 +6,9 @@
 // steps and vehicle doors. Mapped roads and approach surfaces go on top.
 float villageApron(int region,vec2 metres,vec3 macro,float footprint,float snow,
                    inout vec3 albedo,inout vec3 normal){
-    if(footprint>2.25 || snow>=1.)return 0.;
-    vec3 gap=villageFootprint(region,metres);
-    if(gap.x>2.45)return 0.;
+    if(footprint>5.5 || snow>=1.)return 0.;
+    vec4 gap=villageFootprint(region,metres);
+    if(gap.x>2.45 && gap.w>3.75)return 0.;
     float aggregate=1.,rake=0.,drift=0.;
     vec3 rough=macro;
 #ifndef MIRRORED
@@ -36,6 +36,17 @@ float villageApron(int region,vec2 metres,vec3 macro,float footprint,float snow,
     float fade=(1.-snow)*(1.-smoothstep(.65,2.25,footprint));
     float disturbed=max(.57*skirt*(1.-.41*landing),.91*path)*fade;
     vec3 tint=mix(vec3(.103,.087,.064),vec3(.161,.141,.111),path);
+    // The continuous strip remains visible when individual wheel marks merge.
+    // Tyres compact the aggregate and push loose material to either side.
+    float drive=(1.-smoothstep(-.19-span,.27+span,gap.w-drift-rake))*
+                (1.-smoothstep(1.05,5.5,footprint))*(1.-snow);
+    float tyre=(1.-smoothstep(.07,.31,abs(gap.w+.63+drift*.42)))*
+               (1.-smoothstep(.09,.62,footprint));
+    float verge=smoothstep(-.37,.19,gap.w-drift);
+    vec3 fill=vec3(.238,.210,.169)*(1.-.26*tyre-.27*verge);
+    float strip=.94*drive;
+    tint=mix(tint,fill,strip);
+    disturbed=max(disturbed,strip);
     albedo=mix(albedo,tint*clamp(aggregate,.43,1.75),disturbed);
     normal=normalize(mix(normal,rough,disturbed));
     return disturbed;

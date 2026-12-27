@@ -36,6 +36,9 @@ Expected measure(const std::vector<Site> &sites, Point2D p) {
         double a = std::abs(dx * q.c + dy * q.s) - q.w;
         double b = std::abs(dy * q.c - dx * q.s) - q.h;
         double d = (a > 0 && b > 0) ? std::hypot(a, b) : std::max(a, b);
+        if (q.flag == 4) {
+            d = std::hypot(std::max(a, 0.), dy * q.c - dx * q.s) - q.h;
+        }
         r.any = std::min(r.any, d);
         if (q.flag == 1) {
             r.landing = std::min(r.landing, d);
@@ -75,6 +78,8 @@ std::vector<Enclosure> initial() {
     // Include a box across a page corner, a large diagonal and both island edges.
     boxes.push_back({0., 0., .5, 4., 6., 2, 0});
     boxes.push_back({20476., 20470., .785398, 120., 120., 1, 2});
+    boxes.push_back({-2., 125., .64, 86., 3.1, 4, 0});
+    boxes.push_back({-8., 126., 1.57, .33, 7.25, 4, 0});
     boxes.push_back({-20477., -20477., 1., .55, 4., 0, 5});
     return boxes;
 }
