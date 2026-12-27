@@ -141,6 +141,14 @@ def motion_penalty(n, stiffness, reference):
     return band
 
 
+def eliminate(band, coupled, shape, rhs):
+    """Solve a time-banded system coupled to a small dense global model."""
+    solved = solveh_banded(band, coupled, lower=True)
+    cross = coupled[:, 1:]
+    layout = np.linalg.solve(shape - cross.T @ solved[:, 1:], rhs - cross.T @ solved[:, 0])
+    return solved[:, 0] - solved[:, 1:] @ layout, layout
+
+
 def solve(K, nominal, profiles, penalties, reference, stiffness=1.2, iterations=10):
     """Eliminate the time-banded pose system before the small dense layout."""
     n = len(nominal)
@@ -184,8 +192,6 @@ def solve(K, nominal, profiles, penalties, reference, stiffness=1.2, iterations=
                 row = 6 * frame[lo]
                 cross[row : row + 6] = J[lo:hi].T @ block[lo:hi]
             coupled[:, 1:][:, idx] += cross
-        solved = solveh_banded(pose, coupled, lower=True)
-        cross = coupled[:, 1:]
-        layout = np.linalg.solve(shape - cross.T @ solved[:, 1:], rhs - cross.T @ solved[:, 0])
-        delta = (solved[:, 0] - solved[:, 1:] @ layout).reshape(n, 6)
+        correction, layout = eliminate(pose, coupled, shape, rhs)
+        delta = correction.reshape(n, 6)
     return compose(nominal, delta), layout

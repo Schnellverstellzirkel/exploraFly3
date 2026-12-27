@@ -212,6 +212,7 @@ def emit(output, measured, shapes, scales):
     inv = 1 - scales["bow"] - scales["rake"] * np.clip((980 - trim[:, 0]) / 840.0, 0.0, 1.0)
     shapes["trim"] = np.vstack((shapes["trim"], cabin.unproject(trim) / inv[:, None]))
     output.mkdir(exist_ok=True, parents=True)
+    np.savez(output / "profiles.npz", **shapes)
     attribution = (
         "// Derived from the rigid fit in research/traveler/fit_rig.py. Metres, right/forward/up.\n"
     )
