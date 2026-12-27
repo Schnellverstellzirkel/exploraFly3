@@ -1,5 +1,6 @@
 #include "loft.hpp"
 #include "aviator.hpp"
+#include "portrait.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -103,32 +104,24 @@ Twill::Twill() : atlas(4 * (width * width * 4 - 1) / 3) {
 }
 
 namespace {
-// Kit numbers are also used by pilotMaterial(). Head fittings are laid
-// out in millimetres from the midpoint of the eyes in the neutral pose.
+// Kit numbers are also used by pilotMaterial().
 enum Kit {
     suit,
     liner,
     web,
     rubber,
-    mask,
-    tape,
+    tape = 5,
     vest,
     glove,
     boot,
     badge,
-    hose,
-    sleeves,
+    sleeves = 11,
     slacks,
     gaunt,
     finger,
     thumbSkin,
     safety,
-    gauze,
-    bronze,
-    vent,
-    microphone,
-    chin,
-    lapel,
+    lapel = 22,
     placket,
     gloveBag,
     pencils,
@@ -139,10 +132,6 @@ enum Kit {
     keeper
 };
 
-V3 head(double x, double y, double z) {
-    return eye + V3{x, y, z} * .001;
-}
-
 double blend(double lo, double hi, double x) {
     double t = std::clamp((x - lo) / (hi - lo), 0., 1.);
     return t * t * (3 - 2 * t);
@@ -150,240 +139,6 @@ double blend(double lo, double hi, double x) {
 
 double bell(double x) {
     return std::exp(-x * x);
-}
-
-// AP 1182E, Vol 1 §1 Ch 5, Fig 8 (1955). The hard shell clears the
-// receivers and nape strap of the separate F-type communications cap.
-// Parametrize the edge by its azimuth, then loft to a smooth pole.
-V3 shell(double u, double v) {
-    static const Loft<9> edge({{{-1, {-30}},
-                                {-.71, {-48}},
-                                {-.22, {-69}},
-                                {.18, {-74}},
-                                {.37, {-63}},
-                                {.47, {-9}},
-                                {.59, {25}},
-                                {.79, {35}},
-                                {1, {37}}}});
-    double a = 2 * pi * u;
-    double c = std::cos(a), s = std::sin(a);
-    double angle = std::acos((edge(c).x - 22.) / 123.) * (1. - v);
-    double z = 22 + 123 * std::cos(angle);
-    double r = std::sin(std::min(angle, .5 * pi)) * (1 - .045 * blend(20, -78, z));
-    double y = -79 + r * c * (c < 0 ? 123 : 116);
-    double ears = 17 * bell((y + 85) / 55) * blend(92, 54, z);
-    return head((97 + ears) * r * s, y, z);
-}
-
-void dome(Builder &b) {
-    b.detail = liner;
-    b.ellipsoid(clothing, head(0, -77, -16), {.087, .097, .106}, 16, 10);
-    b.patch(helmet, 52, 15, shell, true, true);
-    b.detail = rubber;
-    b.sweep(clothing, curve<52>([](double t) { return shell(t, 0); }), north, .004, .004, 6);
-    for (double side : {-1., 1.}) {
-        for (double f : {.024, .08, .14, .21, .29, .39, .472}) {
-            V3 cap = shell(side * f, .064);
-            b.ellipsoid(steel, cap, {.0037, .0037, .0037}, 7, 4);
-        }
-    }
-}
-
-// Doubly curved acrylic Mk 2 glare screen, dark hard edge and the
-// adjustable centre rail of the Mk 1A shell.
-V3 shield(double u, double v) {
-    double t = 2 * u - 1;
-    double a = t * (1.105 + .14 * v);
-    double z =
-        std::lerp(-43. + 25 * bell(t / .26) + 12 * blend(.75, 1., std::abs(t)), 48. - 6 * t * t, v);
-    return head(111 * std::sin(a), -73 + (137. - .0038 * z * z) * std::cos(a), z);
-}
-
-void screen(Builder &b) {
-    b.patch(visor, 28, 8, shield, true);
-    b.detail = rubber;
-    for (double v : {0., 1.}) {
-        b.sweep(clothing, curve<28>([&](double u) { return shield(u, v); }), north, .0021, .0021,
-                5);
-    }
-    for (double side : {0., 1.}) {
-        b.sweep(clothing, curve<8>([&](double v) { return shield(side, v); }), north, .0021, .0021,
-                5);
-    }
-    auto rail = [](double t) {
-        auto p = shell(0., t * .74);
-        return p + unit(p - head(0, -79, 22)) * .003;
-    };
-    b.sweep(clothing, curve<12>(rail), north, .011, .004, 8, true);
-    b.sweep(steel, curve<12>(rail), north, .003, .0044, 6);
-    b.ellipsoid(steel, rail(1), {.009, .008, .006}, 8, 5);
-    b.box(dark, head(0, 48, 46), {.013, .014, .008});
-    b.rod(steel, head(0, 50, 52), head(0, 69, 57), .004, .005, 8);
-    b.ellipsoid(dark, head(0, 70, 57), {.010, .005, .010}, 10, 6);
-}
-
-// Fasteners, grille and microphone refer to one metric chart on the
-// front of each fitting. A fan retains a sharp edge at the face.
-struct Socket {
-    V3 centre;
-    Axes frame;
-
-    Socket(V3 p, V3 outward) : centre(p) {
-        frame.forward = unit(outward);
-        frame.right = unit(cross(frame.forward, zenith), east);
-        frame.up = cross(frame.right, frame.forward);
-    }
-
-    V3 at(double x, double y, double z) const { return centre + frame.world(V3{x, y, z} * .001); }
-
-    void rim(Builder &b, Finish m, double from, double to, double base, double radius) const {
-        b.rod(m, at(0, from, 0), at(0, to, 0), base * .001, radius * .001, 20);
-    }
-
-    void disk(Builder &b, Finish m, double radius) const {
-        uint32_t first = b.vertices.size();
-        auto emit = [&](double x, double y) {
-            b.vertices.push_back({pack(at(x, 0, y), m),
-                                  pack(frame.forward, 1),
-                                  {float(x * .001), float(y * .001), b.part, b.detail}});
-        };
-        emit(0, 0);
-        constexpr unsigned count = 20;
-        for (unsigned i = 0; i < count; ++i) {
-            double t = 2 * pi * i / count;
-            emit(radius * std::sin(t), radius * std::cos(t));
-            b.indices.insert(b.indices.end(), {first, first + i + 1, first + (i + 1) % count + 1});
-        }
-    }
-};
-
-// AP 1182E §4 Chapter 4 figs. 1–3. The left inspiratory valve has a
-// gauze filter. The two expiratory valves vent below the microphone.
-void valves(Builder &b) {
-    Socket filter(head(-59, 43, -75), {-1, .59, -.15});
-    b.detail = mask;
-    filter.rim(b, clothing, -18, -4, 20, 15);
-    filter.rim(b, clothing, -4, -2, 15, 14.8);
-    b.detail = bronze;
-    filter.rim(b, clothing, -2, 0, 14.8, 14.7);
-    b.detail = gauze;
-    filter.disk(b, clothing, 14.7);
-
-    Socket exit(head(0, 82, -122), {0, .23, -1});
-    b.detail = mask;
-    // The outlet is a moulded trunk turning away from the face. The
-    // rolled edge shares its last radius with the bore and guard.
-    const Loft<6> tube({{{-44, {15, 52}},
-                         {-32, {20, 66}},
-                         {-19, {18, 77}},
-                         {-6, {15, 81}},
-                         {-3, {15.2, 81.7}},
-                         {0, {16.6, 82}}}});
-    b.patch(
-        clothing, 20, 7,
-        [&](double u, double v) {
-            double y = tube.position(v), a = u * 2 * pi;
-            auto d = tube(y);
-            V3 p = head(0, d.y, -122 - y);
-            return p + exit.frame.world(V3{std::sin(a), 0, std::cos(a)} * .001 * d.x);
-        },
-        false, true);
-    b.detail = vent;
-    exit.disk(b, clothing, 16.6);
-
-    Socket mic(head(0, 86, -66), {0, 1, .092});
-    b.detail = mask;
-    mic.rim(b, clothing, -27, -6, 24, 19.8);
-    b.detail = rubber;
-    mic.rim(b, clothing, -6, -2, 19.8, 19.8);
-    mic.rim(b, clothing, -2, 0, 19.8, 18.9);
-    b.detail = microphone;
-    mic.disk(b, clothing, 18.9);
-    b.box(dark, mic.at(0, 1, 0), {.009, .002, .006}, mic.frame);
-    b.box(dark, mic.at(0, 4, -1), {.012, .003, .003}, mic.frame);
-    b.detail = bronze;
-    b.ellipsoid(clothing, mic.at(-7, 7, -1), {.002, .0008, .0019}, 7, 4);
-    for (double s : {-1., 1.}) {
-        b.ellipsoid(steel, mic.at(8 * s, 0, 10 * s), {.0019, .0012, .0019}, 6, 4);
-    }
-}
-
-// Type H. Roll the seal around the cheeks and taper the bridge over
-// the nose. Each section gives half-width and front/back ordinates.
-void breathingMask(Builder &b) {
-    const Loft<8> profile({{{-127, {12, 59, 25}},
-                            {-114, {27, 69, 2}},
-                            {-99, {43, 74, -26}},
-                            {-74, {57, 75, -41}},
-                            {-49, {56, 68, -31}},
-                            {-37, {46, 65, -16}},
-                            {-18, {24, 56, 1}},
-                            {-9, {8, 31, 9}}}});
-    b.detail = mask;
-    b.patch(
-        clothing, 20, 14,
-        [&](double u, double v) {
-            double z = profile.position(v), angle = u * 2 * pi;
-            auto d = profile(z);
-            return head(d.x * std::sin(angle), std::lerp(d.z, d.y, .5 + .5 * std::cos(angle)), z);
-        },
-        true, true);
-    valves(b);
-    for (double side : {-1., 1.}) {
-        // The narrow upper tape follows the individual face sections.
-        // Generate the lower sling and cheek strap in the same chart.
-        b.detail = chin;
-        auto wrap = [&](double angle, double z, double lift) {
-            auto d = profile(z);
-            return head(side * (d.x + lift) * std::sin(angle),
-                        .5 * (d.y + d.z) + (.5 * (d.y - d.z) + lift) * std::cos(angle), z);
-        };
-        size_t first = b.vertices.size();
-        b.patch(
-            clothing, 2, 9,
-            [&](double u, double v) {
-                double angle = 1.70 * v;
-                return wrap(angle, -31 - 27 * v * v + (u - .5) * 19, 1.52);
-            },
-            side < 0);
-        for (size_t i = first; i < b.vertices.size(); ++i) {
-            auto &v = b.vertices[i];
-            v.param.x = (v.param.x - .5f) * .019f;
-            v.param.y *= .094f;
-        }
-        auto strap = [&](auto path, V3 ref) {
-            size_t start = b.vertices.size();
-            b.sweep(clothing, path, ref, .0098, .0022, 6, true);
-            for (size_t i = start; i < b.vertices.size(); ++i) {
-                auto &v = b.vertices[i];
-                v.param.x = .010f * std::sin(2 * pi * v.param.x);
-            }
-        };
-        std::array sling{head(0, 21, -122),        head(20 * side, 17, -116),
-                         head(39 * side, 9, -104), head(53 * side, 7, -90),
-                         head(59 * side, 4, -72),  head(61 * side, 5, -58)};
-        strap(sling, -zenith);
-        std::array cheek{head(59 * side, 8, -61), head(66 * side, -6, -64),
-                         head(76 * side, -32, -53), head(84 * side, -55, -43)};
-        strap(cheek, V3{side, 0, 0});
-        // The fitting lies across the short elastic strap, with an open
-        // centre so that the webbing remains visible under the rollers.
-        V3 along = unit(cheek[2] - cheek[0]), across = unit(cross(along, east));
-        Axes fit{across, cross(along, across), along};
-        V3 p = cheek[1] + east * (side * .0025);
-        for (double s : {-1., 1.}) {
-            b.rod(steel, p + fit.world({s * .011, 0, -.008}), p + fit.world({s * .011, 0, .008}),
-                  .0016, .0016, 5);
-            b.rod(steel, p + fit.world({-.012, 0, s * .007}), p + fit.world({.012, 0, s * .007}),
-                  .002, .002, 6);
-        }
-        b.detail = mask;
-        b.rod(clothing, wrap(1.05, -31, 2), wrap(1.05, -54, 2), .0025, .0025, 6);
-        b.ellipsoid(steel, cheek.back(), {.003, .006, .006}, 8, 5);
-    }
-    b.detail = rubber;
-    b.rod(clothing, head(0, 42, -106), head(0, 66, -132), .020, .016, 12);
-    b.rod(steel, head(0, 63, -128), head(0, 68, -135), .0165, .0165, 12);
 }
 
 // Seated pilot. Dimensions in metres, measured up from the airframe datum.
@@ -400,8 +155,8 @@ const Loft<13> trunk({{{.731, {.119, -.112, -.304}},
                        {1.320, {.185, -.153, -.399}},
                        {1.351, {.129, -.165, -.363}},
                        {1.372, {.079, -.181, -.332}},
-                       {1.421, {.067, -.177, -.304}},
-                       {1.454, {.063, -.180, -.297}}}});
+                       {1.387, {.073, -.175, -.322}},
+                       {1.406, {.072, -.178, -.319}}}});
 
 V3 torso(double u, double v) {
     double z = trunk.position(v);
@@ -426,7 +181,7 @@ void coverall(Builder &b) {
     b.detail = liner;
     // A close scarf closes the neck inside the collar, including when
     // the camera looks back over the shoulders from the pilot position.
-    V3 neck{0., -.239, 1.454};
+    V3 neck{0., -.249, 1.406};
     b.patch(
         clothing, 24, 2,
         [&](double u, double v) {
@@ -723,60 +478,6 @@ void harness(Builder &b) {
     b.box(dark, centre + north * .023, {.012, .003, .003}, orientation(0., 0., -.45));
 }
 
-void connections(Builder &b) {
-    // The mask line loops forward to allow head travel, passes the
-    // starboard thigh clip and terminates on the cockpit regulator line.
-    const Loft<14> breathing({{{0., head(0, 66, -132)},
-                               {.024, {.001, -.088, 1.365}},
-                               {.085, {-.004, -.055, 1.311}},
-                               {.171, {-.022, -.043, 1.228}},
-                               {.253, {-.056, -.016, 1.152}},
-                               {.326, {-.093, .011, 1.097}},
-                               {.386, {-.105, .021, 1.041}},
-                               {.435, {-.095, .029, 1.000}},
-                               {.485, {-.056, .036, .968}},
-                               {.537, {-.009, .035, .954}},
-                               {.600, {.053, .027, .946}},
-                               {.704, {.148, -.006, .937}},
-                               {.756, {.194, -.040, .929}},
-                               {.810, {.228, -.086, .930}}}});
-    // Encode deformation by distance along the hose. Its terminal
-    // ring stays fixed on the seat, even if it is above the shoulder.
-    auto bind = [&](size_t first, double fixed) {
-        for (auto i = first; i < b.vertices.size(); ++i) {
-            auto &vertex = b.vertices[i];
-            vertex.param.z = float(6 + .25 * blend(.01, fixed, vertex.param.y));
-        }
-    };
-    b.detail = hose;
-    auto tube = [&](double t) { return breathing(.810 * t); };
-    size_t start = b.vertices.size();
-    b.sweep(clothing, curve<46>(tube), east, .013, .013, 10);
-    b.detail = rubber;
-    bind(start, .341);
-    b.part = 0;
-    b.rod(steel, tube(.855), tube(.89), .017, .016, 12);
-    b.rod(clothing, tube(.96), tube(1.), .019, .016, 12);
-    b.box(steel, tube(.97), {.019, .009, .019}, orientation(-.55));
-    b.part = 6;
-    // The microphone lead loops under the left cheek. A separate
-    // intercom cable leaves the liner and crosses the port shoulder.
-    const Loft<7> mic({{{0., head(-12, 72, -75)},
-                        {.030, head(-27, 78, -97)},
-                        {.074, head(-52, 64, -124)},
-                        {.127, head(-72, 17, -135)},
-                        {.179, head(-82, -32, -119)},
-                        {.221, head(-84, -70, -94)},
-                        {.255, head(-82, -80, -64)}}});
-    b.sweep(clothing, curve<16>([&](double t) { return mic(.255 * t); }), east, .0036, .0036, 6);
-    b.rod(clothing, head(-11, 67, -69), head(-27, 78, -97), .007, .0044, 7);
-    std::array cable{head(-86, -85, -65),     head(-90, -91, -93),     head(-97, -102, -122),
-                     V3{-.112, -.304, 1.381}, V3{-.120, -.381, 1.375}, V3{-.139, -.421, 1.338}};
-    start = b.vertices.size();
-    b.sweep(clothing, cable, east, .0051, .0051, 7);
-    bind(start, b.vertices.back().param.y - .018);
-}
-
 // The same bind pose is used in aviator_motion.glsl. Body lengths,
 // gripping poses and pedal alignment are checked in tests/pilot-motion.cpp.
 struct Limb {
@@ -886,7 +587,7 @@ void sleeve(Builder &b, const Limb &arm) {
         clothing, 16, 36,
         [&](double u, double v) {
             double x = range(v), angle = u * 2 * pi;
-            double h = .145;
+            double h = .207;
             double t = std::clamp(.5 + .5 * x / h, 0., 1.);
             double y = h * t * t + std::max(0., x - h);
             V3 centre = arm.joint + upper * (x - y) + lower * y;
@@ -904,7 +605,7 @@ void sleeve(Builder &b, const Limb &arm) {
         auto &v = b.vertices[i];
         double d = range(v.param.y);
         v.param.y = float(d);
-        double weight = blend(-.119, .119, d) + blend(c - .083, c - .015, d);
+        double weight = blend(-.167, .167, d) + blend(c - .083, c - .015, d);
         v.param.z = float(arm.index + .25 * weight);
     }
     if (arm.index == 8) {
@@ -1251,15 +952,7 @@ void flyingBoot(Builder &b, double side) {
 } // namespace
 
 void Builder::aviator() {
-    part = 6;
-    occlusion = 1;
-    dome(*this);
-    screen(*this);
-    breathingMask(*this);
-    connections(*this);
-    part = 0;
-    detail = 0;
-    occlusion = 1;
+    portrait::append(*this);
 }
 
 void Builder::crew() {

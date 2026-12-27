@@ -1,4 +1,5 @@
 #include "aircraftlight.hpp"
+#include "portrait.hpp"
 #include "frames.hpp"
 #include "aircraftlight_cache.hpp"
 #include <cstdio>
@@ -290,6 +291,7 @@ bool lighting::read(Model &mesh, const char *path) {
 
 void uploadAircraftLight(const Gpu &gpu, Model &mesh, Buffer &geometry) {
     bool loaded = lighting::read(mesh, "assets/aircraftlight.efa");
+    portrait::personalize(mesh);
     geometry.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex),
                     mesh.indices.data(), mesh.indices.size() * sizeof(uint32_t));

@@ -1,6 +1,14 @@
 # The Wyvern pilot
 
-The reference date is late 1955 to 1956. This is an original, anonymous Fleet Air Arm pilot. The photographs and drawings serve as measurements. The delivered geometry, colours and movement are generated locally from dimensions in metres. The choices of equipment are plausible for that date. A precise stores issue for one airframe and sortie would need a primary record.
+The current [pilot and geometry pipeline](portrait.md) use a bare head. The
+[shoulder and gaze study](../rhythm/GLANCES.md) covers the moving seat
+pose, camera and mirror. The public pilot is generic. Captures can show
+a local fitted pilot.
+
+The studies below document the original 1955–56 equipment, including the
+now retired helmet, mask, breathing hose and intercom. The crew still
+wear the period-inspired suit, life preserver, harness, gloves and boots.
+Measurements in each study describe its own revision.
 
 ## 1 · Silhouette of the two-piece helmet
 

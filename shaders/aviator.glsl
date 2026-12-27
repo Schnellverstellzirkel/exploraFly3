@@ -1,27 +1,5 @@
 #include "cockpit_cloth.glsl"
 
-// Sweep v is the arc length in metres. Integrate the bellows' first
-// harmonic over the pixel, retaining unresolved slopes as roughness.
-void hoseSurface(inout vec3 n,inout vec3 base,inout float rough){
-    float turns=details.y*(1./.0052);
-    vec2 freq=vec2(dFdx(turns),dFdy(turns));
-    float keep=exp2(-2.3732*dot(freq,freq));
-    float angle=6.2831853*turns;
-    float c=cos(angle);
-    vec3 dx=dFdx(relative),dy=dFdy(relative);
-    vec3 a=cross(dy,n),b=cross(n,dx);
-    vec3 slope=(freq.x*a+freq.y*b)*sign(dot(dx,a));
-    vec3 tangent=slope*inversesqrt(max(1.e-24,dot(slope,slope)));
-    // Chalky talc/dust bloom in bellows valleys vs satin rub-polish on crests.
-    vec3 rub=microNoiseGrad(vec2(details.x*19.,details.y*68.));
-    float valley=max(0.,-c)*keep;
-    float crest=max(0.,c)*keep;
-    float bloom=(.35+.65*(.5+.5*rub.x))*valley;
-    n=normalize(n+tangent*(.82*keep*sin(angle)));
-    base=vec3(.012,.014,.014)*(1.+.49*keep*c)+vec3(.019,.020,.017)*bloom;
-    rough=clamp(.66-.23*keep*keep+.15*bloom-.08*crest*(.5+.5*rub.x),.28,.92);
-}
-
 // Fixed material coordinates survive both hinge rotation and the bend
 // blends. Widths below are in metres, including the thread pitch.
 float pilotLine(float d, float halfWidth, float pixel){
@@ -378,79 +356,41 @@ void gloveLeather(int kind,inout vec3 n,inout vec3 base,inout float rough){
     pilotBump(n,h,max(atten,keepPebble));
 }
 
-// Antiderivative of a periodic wire. Integrating a footprint over a
-// crossing converges to the mean wire area when the gauze is tiny.
-vec2 wireIntegral(vec2 x){
-    return floor(x)*.257+min(fract(x),.257);
+// The only eyes in the scene are observed through the canopy or the
+// convex rear glass. Intersect the refracted view with the moving iris,
+// leaving the wet highlight on the outer sphere. Unit radius is 11.12 mm.
+void eyeSurface(vec3 n,vec3 v,inout vec3 base,inout float rough){
+    vec2 a=pilotEyes.xy;
+    vec3 local=vec3(sin(a.x)*cos(a.y),cos(a.x)*cos(a.y),sin(a.y));
+    vec3 axis=bodyAxes()*(local+2.*cross(pilotHead.xyz,pilotHead.w*local+cross(pilotHead.xyz,local)));
+    vec3 ray=refract(-v,n,1./1.36);
+    float t=max(0.,dot(n,axis)-.83)/max(.18,-dot(axis,ray));
+    vec3 plane=n+t*ray;
+    float r=length(plane-dot(axis,plane)*axis);
+    float w=max(.01,.5*fwidth(r));
+    float pupil=smoothstep(.15-w,.15+w,r);
+    vec3 brown=mix(vec3(.002,.001,.001),vec3(.029,.012,.007),pupil);
+    brown*=1.-.72*smoothstep(.30,.49,r);
+    float iris=smoothstep(.514-w,.514+w,r);
+    base=mix(brown,vec3(.30,.244,.21),iris);
+    rough=.14;
 }
-void fittings(int kind,inout vec3 base,inout float rough,inout float metal){
-    vec2 p=details.xy;
-    float r=length(p);
-    float w=fwidth(r);
-    if(kind==21){
-        // Herringbone webbing. Opposing twill directions meet at the
-        // centre of the tape and fade to their area average.
-        vec2 pixel=fwidth(p);
-        float pmax=max(pixel.x,pixel.y);
-        float pitch=.00132;
-        float twill=pilotWave((p.y+.77*abs(p.x))/pitch,(pixel.y+.77*pixel.x)/pitch);
-        float seam=pilotStitch(.009-abs(p.x),p,pixel);
-        float edgeProx=exp2(-(.009-abs(p.x))*(.009-abs(p.x))*32000.);
-        float fSh=0.,fuzz=0.;
-        vec2 fSl=vec2(0.);
-        float fib=clothStrayFibers(p,pmax,edgeProx,fSh,fuzz,fSl);
-        cockpitClothFuzz=clamp(fuzz+.25*edgeProx,0.,1.2);
-        base=vec3(.236,.176,.117)*(1.+.204*twill)*seam*(1.-.36*fSh);
-        base=mix(base,vec3(.38,.31,.22),.52*fib);
-        rough=0.;
-    }else if(kind==17){
-        vec2 s=mat2(.973,-.231,.231,.973)*p/.00117;
-        vec2 width=max(vec2(.001),fwidth(s));
-        vec2 ab=(wireIntegral(s+.5*width)-wireIntegral(s-.5*width))/width;
-        float coverage=ab.x+ab.y-ab.x*ab.y;
-        float lip=pilotLine(r-.0137,.001,w);
-        metal=1.;
-        base=mix(vec3(.006,.007,.006)+vec3(.143,.151,.142)*coverage,
-                 vec3(.261,.199,.114),lip);
-        rough=.49-.19*lip;
-    }else if(kind==18){
-        vec3 tarn = microNoiseGrad(p * 190.);
-        base=vec3(.261,.199,.114) * (.86 + .22 * tarn.x);
-        rough=.34 + .09 * tarn.x;
-        metal=.87;
-    }else if(kind==19){
-        float band=pilotLine(r-.0154,.0012,w);
-        vec3 dust = microNoiseGrad(p * 260.);
-        base=mix(vec3(.003,.004,.003)+vec3(.008,.009,.007)*max(0.,dust.x),vec3(.086,.082,.041),band);
-        rough=.8;
+
+void portraitMaterial(int kind,vec3 n,vec3 v,inout vec3 base,inout float rough){
+    if(kind==CORNEA) {
+        eyeSurface(n,v,base,rough);
     }else{
-        float bead=pilotLine(r-.0173,.00051,w);
-        base=vec3(.009,.011,.014)*(1.+bead);
-        rough=.335-.103*bead;
+        base=details.xyw;
+        float skin=smoothstep(.017,.19,base.r);
+        rough=kind==HAIR?.66:mix(.76,.49,skin);
     }
 }
 
 // Equipment colours are linear reflectances. Material IDs are in
 // wyvern.glsl and the textile chart is Kit in engine/aviator.cpp.
-void pilotMaterial(int material, vec3 p, inout vec3 n, vec3 view, inout vec3 base,
-                   inout float rough, inout float metal, inout float ao) {
+void pilotMaterial(vec3 p, inout vec3 n, inout vec3 base, inout float rough, inout float metal) {
     cockpitClothFuzz = 0.;
-    if (material == HELMET) {
-        float stepM = max(1.e-5, length(fwidth(p)));
-        vec3 shellN = microNoiseGrad(p.xy * 180. + p.z * 95.);
-        float scuff = stepM < .003
-            ? microScratchLayer(mat2(.82, -.57, .57, .82) * p.xz, vec2(.012, .052), .00022, stepM, .24).x : 0.;
-        base = vec3(.51,.535,.536) * (1. + .035 * shellN.x - .14 * scuff);
-        rough = clamp(.285 + .04 * shellN.x + .20 * scuff, .20, .62);
-    } else if (material == VISOR) {
-        float stepM = max(1.e-5, length(fwidth(p)));
-        float vSc = stepM < .0025
-            ? microScratchLayer(mat2(.90, -.44, .44, .90) * p.xz, vec2(.009, .044), .00016, stepM, .28).x : 0.;
-        base = vec3(.006,.009,.009) + vec3(.032,.034,.032) * vSc;
-        rough = clamp(.109 + .18 * vSc, .09, .38);
-    } else if (int(details.w+.5)==10) {
-        hoseSurface(n,base,rough);
-    } else if (int(details.w+.5)==27) {
+    if (int(details.w+.5)==27) {
         oxidisedSlide(details.xy,base,rough,metal);
     } else if (int(details.w+.5)==30) {
         vec2 p=details.xy*vec2(.031,1.);
@@ -464,8 +404,6 @@ void pilotMaterial(int material, vec3 p, inout vec3 n, vec3 view, inout vec3 bas
         base=vec3(.033,.039,.047);
         rough=0.;
         cockpitClothFuzz=.18;
-    } else if (int(details.w+.5)>=17&&int(details.w+.5)<=21) {
-        fittings(int(details.w+.5),base,rough,metal);
     } else {
         const vec3 swatch[] = vec3[](
             vec3(.081,.099,.119), vec3(.042,.054,.062), vec3(.34,.303,.21),

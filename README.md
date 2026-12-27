@@ -16,6 +16,8 @@ In the Wyvern cockpit, hold **N** to glance at the flight computer on the left c
 
 **F4** toggles a wide-angle, compressed 1080p glasses feed (native on smaller screens). It keeps your field of view and zoom. The mouse sets a look target. The pilot turns, leans in for a panel check and braces under acceleration. Releasing free look turns the head back to centre. The bottom-right indicator and **F1** show the current state. Start in footage mode with `./fly --fjords --glasses --mount cockpit`.
 
+The bare-headed pilot in the rear mirror follows the same head and shoulder motion as your viewpoint. The [pilot model](research/pilot/portrait.md) can be overridden locally. Set `FLY_PILOT=default` to capture footage with the stock pilot.
+
 ## Kerrville approach
 
 `./fly --airfield` plays a 31-second reconstruction of the approach to Runway 12 in a Grumman Traveler. **Space** pauses, **comma / period** step by one recorded frame, the **arrow keys** seek by a second, **1–5** jump between stations, and **F4** switches between the glasses view and clean optics. You can look around with the mouse. The aircraft follows a measured track.

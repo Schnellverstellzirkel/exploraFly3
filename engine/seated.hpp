@@ -48,9 +48,13 @@ inline PilotPose solve(const HeadMotion &h, V3 carry = {}, V3 motion = {}, V3 se
     V3 joint = base + lower * (PilotPose::skull - PilotPose::neck);
     // Keep an oriented cranial envelope forward of the head pad.
     V3 back = p.head.inverse() * north;
-    V3 support{.111 * back.x, .119 * back.y, .135 * back.z};
-    V3 centre = {0., -.014, .019};
-    double rear = joint.y + dot(centre, back) - length(support);
+    // Oriented bounds for the jaw and the hair. Max of two support
+    // functions gives the support of their convex hull in pad space.
+    V3 jaw{.105 * back.x, .127 * back.y, .121 * back.z};
+    V3 crown{.133 * back.x, .142 * back.y, .14 * back.z};
+    double reachBack = std::max(length(jaw) - dot(V3{0., .008, -.015}, back),
+                                length(crown) - dot(V3{0., .015, .078}, back));
+    double rear = joint.y - reachBack;
     joint.y += positive(-.384 - rear, .008);
     p.headShift = joint - p.head * PilotPose::skull;
     p.eyePan = rad(12.) * HeadMotion::soft(h.pan.rate / rad(120.)) +

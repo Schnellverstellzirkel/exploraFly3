@@ -1,4 +1,5 @@
 #include "loft.hpp"
+#include "portrait.hpp"
 #include "aviator.hpp"
 #include <algorithm>
 #include <chrono>
@@ -42,10 +43,10 @@ bool clothLevels() {
     return i == tile.atlas.size() && last < .00001;
 }
 
-using fly::V3;
 using fly::cross;
 using fly::dot;
 using fly::norm2;
+using fly::V3;
 
 struct Tri {
     V3 a, b, c, lo, hi;
@@ -99,8 +100,8 @@ double pointTriDist2(V3 p, const Tri &t) {
         double d = dot(p - t.a, n);
         return d * d / norm2(n);
     }
-    return std::min({pointSegDist2(p, t.a, t.b), pointSegDist2(p, t.b, t.c),
-                     pointSegDist2(p, t.c, t.a)});
+    return std::min(
+        {pointSegDist2(p, t.a, t.b), pointSegDist2(p, t.b, t.c), pointSegDist2(p, t.c, t.a)});
 }
 
 double segSegDist2(V3 p0, V3 p1, V3 q0, V3 q1) {
@@ -175,12 +176,13 @@ PairCheck meshPair(const std::vector<Tri> &a, const std::vector<Tri> &b) {
 // from engine/column.cpp.
 double stickBarrelGapMm(V3 world) {
     V3 p = (world - V3{0., .145, 1.097}) * 1e3;
+
     struct Ring {
         double z, rx, ry, cx, cy;
     };
-    static constexpr Ring rings[]{{-51, 24, 22, 6, 0},   {-40, 20, 19, 5.5, 0},
-                                  {-17, 20, 19, 2.5, 0}, {0, 20, 19, 0, 0},
-                                  {32, 19, 19, -5, 2},   {52, 18, 19, -8, 6}};
+
+    static constexpr Ring rings[]{{-51, 24, 22, 6, 0}, {-40, 20, 19, 5.5, 0}, {-17, 20, 19, 2.5, 0},
+                                  {0, 20, 19, 0, 0},   {32, 19, 19, -5, 2},   {52, 18, 19, -8, 6}};
     if (p.z < rings[0].z || p.z > rings[5].z) {
         return 1e3;
     }
@@ -202,10 +204,12 @@ double stickBarrelGapMm(V3 world) {
 double stickHardwareGapMm(V3 world) {
     V3 p = (world - V3{0., .145, 1.097}) * 1e3;
     double best = stickBarrelGapMm(world);
+
     // Asymmetric head casting (superellipse p=4, column.cpp:178-188).
     struct HeadRing {
         double z, rx, ry, cx, cy;
     };
+
     static constexpr HeadRing head[]{{40, 19, 20, -11, 8},  {44, 21, 23, -11, 8},
                                      {53, 24, 29, -13, 9},  {63, 24, 32, -13, 10},
                                      {79, 24, 31, -13, 10}, {84, 22, 29, -13, 10}};
@@ -228,8 +232,8 @@ double stickHardwareGapMm(V3 world) {
         best = std::min(best, dz > 0. ? std::hypot(std::max(0., d), dz) : d);
     }
     // Forward brake lever sweep (column.cpp:168-171, half-width 2.2 x 4.5 mm).
-    static constexpr V3 lever[]{{0, 26, -72},   {4, 26, -55},  {2, 22, -32},
-                                {-1, 21.5, -9}, {-4, 22, 14},  {-6, 23, 26}};
+    static constexpr V3 lever[]{{0, 26, -72},   {4, 26, -55}, {2, 22, -32},
+                                {-1, 21.5, -9}, {-4, 22, 14}, {-6, 23, 26}};
     if (p.z >= -72. && p.z <= 27.) {
         size_t k = 0;
         while (k + 2 < std::size(lever) && lever[k + 1].z < p.z) {
@@ -240,11 +244,10 @@ double stickHardwareGapMm(V3 world) {
         double ox = std::abs(p.x - c.x) - 2.2;
         double oy = std::abs(p.y - c.y) - 4.5;
         double oz = std::max(-72. - p.z, p.z - 26.);
-        double d = (ox > 0. || oy > 0. || oz > 0.)
-                       ? std::sqrt(std::max(0., ox) * std::max(0., ox) +
-                                   std::max(0., oy) * std::max(0., oy) +
-                                   std::max(0., oz) * std::max(0., oz))
-                       : std::max({ox, oy, oz});
+        double d = (ox > 0. || oy > 0. || oz > 0.) ? std::sqrt(std::max(0., ox) * std::max(0., ox) +
+                                                               std::max(0., oy) * std::max(0., oy) +
+                                                               std::max(0., oz) * std::max(0., oz))
+                                                   : std::max({ox, oy, oz});
         best = std::min(best, d);
     }
     // Lower rim of metal button guard (column.cpp:215-219, wire radius 1.7 mm).
@@ -260,9 +263,11 @@ double stickHardwareGapMm(V3 world) {
 // flanges, inboard collar, and central vertical stalk (column.cpp:325-347).
 double throttleBarrelGapMm(V3 world) {
     V3 p = (world - V3{-.292, .056, 1.002}) * 1e3;
+
     struct Ring {
         double x, r;
     };
+
     static constexpr Ring rings[]{{-45, 21}, {-43, 25}, {-39, 26}, {-36, 24}, {-33, 23},
                                   {33, 23},  {36, 24},  {39, 26},  {43, 25},  {45, 21},
                                   {46, 22},  {48, 21},  {56, 16},  {58, 14},  {64, 6}};
@@ -288,11 +293,10 @@ double throttleHardwareGapMm(V3 world) {
     double ox = std::abs(p.x) - 5.;
     double oy = std::abs(p.y) - 10.;
     double oz = std::max(-138. - p.z, p.z - (-6.));
-    double stalk = (ox > 0. || oy > 0. || oz > 0.)
-                       ? std::sqrt(std::max(0., ox) * std::max(0., ox) +
-                                   std::max(0., oy) * std::max(0., oy) +
-                                   std::max(0., oz) * std::max(0., oz))
-                       : std::max({ox, oy, oz});
+    double stalk = (ox > 0. || oy > 0. || oz > 0.) ? std::sqrt(std::max(0., ox) * std::max(0., ox) +
+                                                               std::max(0., oy) * std::max(0., oy) +
+                                                               std::max(0., oz) * std::max(0., oz))
+                                                   : std::max({ox, oy, oz});
     return std::min(best, stalk);
 }
 
@@ -331,12 +335,14 @@ bool handAnatomy(const fly::wyvern::Builder &b) {
                 unite(b.indices[i + 1], b.indices[i + 2]);
             }
         }
+
         struct PartMesh {
             int root, kit;
             std::vector<Tri> tris;
             std::vector<size_t> verts;
             double meanAxis = 0.;
         };
+
         std::vector<PartMesh> parts;
         for (size_t idx : digitTris) {
             int r = find(b.indices[idx]);
@@ -441,6 +447,8 @@ int main() {
     Builder b;
     auto start = std::chrono::steady_clock::now();
     b.aviator();
+    b.pilot = b.indices.size();
+    portrait::personalize(b);
     size_t exterior = b.indices.size();
     b.crew();
     double ms =
@@ -470,32 +478,28 @@ int main() {
         }
     }
     V3 lo{9, 9, 9}, hi{-9, -9, -9};
-    double brow = 1.;
+    unsigned eyes = 0, curls = 0;
     for (auto &v : b.vertices) {
         auto p = v.point.xyz();
         if (!(std::abs(norm2(v.normal.xyz()) - 1) < 1e-5 && norm2(p) < 4.)) {
             return 1;
         }
-        if (v.point.w == float(helmet)) {
+        if (int(v.param.z) == 6 && v.param.z < 6.5f) {
             p = p - eye;
-            if (std::abs(p.x) < .001 && p.y > 0) {
-                brow = std::min(brow, p.z);
-            }
+            eyes += v.point.w == float(cornea);
+            curls += v.point.w == float(hair);
             lo = {std::min(p.x, lo.x), std::min(p.y, lo.y), std::min(p.z, lo.z)};
             hi = {std::max(p.x, hi.x), std::max(p.y, hi.y), std::max(p.z, hi.z)};
         }
     }
-    double pixelsPerM = 146 / .064;
     std::printf("Aviator · %zu vertices · %zu/%zu exterior/interior triangles · %zu bytes · %.2f "
                 "ms build · %u inverted\n",
                 b.vertices.size(), exterior / 3, (b.indices.size() - exterior) / 3,
                 b.vertices.size() * sizeof(Vertex) + b.indices.size() * 4, ms, bad);
-    std::printf("Shell · %.1f × %.1f × %.1f mm · brow and crown %.1f / %.1f px above eyes · width "
-                "%.1f px\n",
-                1000 * (hi.x - lo.x), 1000 * (hi.y - lo.y), 1000 * (hi.z - lo.z), brow * pixelsPerM,
-                hi.z * pixelsPerM, (hi.x - lo.x) * pixelsPerM);
-    if (!(std::abs((hi.x - lo.x) * pixelsPerM - 524) < 20 &&
-          std::abs(hi.z * pixelsPerM - 338) < 20 && std::abs(brow * pixelsPerM - 78) < 20)) {
+    std::printf("Head · %.1f × %.1f × %.1f mm · %u ocular samples · %u fibre samples\n",
+                1000 * (hi.x - lo.x), 1000 * (hi.y - lo.y), 1000 * (hi.z - lo.z), eyes, curls);
+    if (hi.x - lo.x < .15 || hi.x - lo.x > .27 || lo.y < -.21 || hi.y > .07 || hi.z < .1 ||
+        hi.z > .174 || eyes < 48 || !curls || b.headCount > 65535) {
         return 2;
     }
     for (size_t i = 0; i < angles.size(); ++i) {

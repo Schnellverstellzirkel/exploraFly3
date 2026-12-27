@@ -11,7 +11,7 @@ inline constexpr double hoodLip(double y) {
 
 // Vertex of the convex mirror and the sight line from its centre.
 inline constexpr V3 mirrorCentre{-.046, .319, 1.635};
-inline constexpr V3 mirrorAim{-.41, -1, .014};
+inline constexpr V3 mirrorAim{-.315, -1, -.084};
 inline constexpr double mirrorRadius = .310;
 
 inline V3 mirrorNormal() {

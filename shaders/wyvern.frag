@@ -93,7 +93,9 @@ void main(){
             base=vec3(.014,.011,.010);rough=.66;
         }
     }
-    else if(material>=SEAT&&material<=VISOR)pilotMaterial(material,p,n,v,base,rough,metal,ao);
+    else if(material==CLOTHING||material==SEAT)pilotMaterial(p,n,base,rough,metal);
+    else if(material==COMPLEXION||material==HAIR||material==CORNEA)
+        portraitMaterial(material,n,v,base,rough);
     if(material==BODY||material==WING||material==TAIL)serviceMarks(base,rough,p,localN,pixel,n);
     bool paintedSkin=material<=SPINNER||material==RAIL||(material==PAINT&&metal==0.&&details.w<7.5);
     if(paintedSkin){
@@ -142,7 +144,8 @@ void main(){
         rough=clamp(rough+an.roughDelta,.12,.72);
     }
     if(material<=FINLET)skin(base,rough,metal,n,ao,p,localN,pixel);
-    vec3 f0=mix(vec3(.042),base,metal);
+    float fresnel=material==HAIR?.014:material==COMPLEXION?.019:material==CORNEA?.024:.042;
+    vec3 f0=mix(vec3(fresnel),base,metal);
     float nv=max(.001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
     vec3 diffuse=base*((1.-metal)*.96);
     float skyEnergy=aircraftSky(n.z,details.z,skyShift);
@@ -176,6 +179,14 @@ void main(){
         }
         if(vis>0.)vis*=aircraftSunFast(relative,geomN,shadowCoord,shadowSize,shadowArea);
         if(vis>0.)beam=(direct.rgb*(vis*nl))*(diffuse/pi+specular(n,v,f0,rough));
+    }
+    if(material==COMPLEXION||material==CORNEA) {
+        // A little incident light from the suit and inside the nacelle
+        // reaches even shadowed creases. Forward scattering fills red
+        // farther than blue on the skin.
+        vec3 fill=vec3(.27,.20,.17)*horizontal/pi;
+        skyIrradiance+=fill*(1.-ao);
+        ao=mix(ao,sqrt(max(0.,ao)),.72);
     }
     vec3 reflected=reflect(-v,n);
     vec3 image=environment(reflected,rough);

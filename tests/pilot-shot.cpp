@@ -30,6 +30,7 @@ constexpr View views[]{
     {"side", {-.340, -.234, 1.52}, {0, -.234, 1.495}, 62},
     {"gear", {-.317, .141, 1.395}, {0, -.188, 1.337}, 80},
     {"profile", {-.676, .157, 1.496}, {0, -.190, 1.413}, 44},
+    {"portrait", {0, .24, 1.52}, {0, -.17, 1.52}, 52},
     {"visor", {.223, .139, 1.543}, {0, -.189, 1.518}, 36},
     {"mask", {.213, .093, 1.454}, {0, -.143, 1.423}, 29},
     {"filter", {-.199, .067, 1.438}, {-.024, -.114, 1.438}, 34},
@@ -112,6 +113,14 @@ int main(int argc, char **argv) try {
         auto f = unit(view->target - view->origin);
         auto look = a.pose * attitude(std::atan2(f.x, f.y), std::asin(f.z));
         scene.camera = {a.location + a.pose * view->origin, look.axes(), rad(view->fov), .011};
+        if (name == "portrait") {
+            V3 at{number("PORTRAIT_X", view->origin.x), number("PORTRAIT_Y", view->origin.y),
+                  number("PORTRAIT_Z", view->origin.z)};
+            look = a.pose * attitude(rad(number("PORTRAIT_YAW", 180)), rad(number("PORTRAIT_TILT")),
+                                     rad(number("PORTRAIT_ROLL")));
+            scene.camera = {a.location + a.pose * at, look.axes(),
+                            rad(number("PORTRAIT_FOV", view->fov)), .011};
+        }
         if (view->rig) {
             scene.camera = eyewear::view(scene.aircraft, rad(view->fov), rad(view->origin.x),
                                          rad(view->origin.y + 6.5));

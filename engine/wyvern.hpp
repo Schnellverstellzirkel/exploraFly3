@@ -39,8 +39,8 @@ enum Finish {
     glass,
     seat,
     clothing,
-    helmet,
-    visor,
+    complexion,
+    hair,
     panel,
     dial,
     instrument,
@@ -51,7 +51,8 @@ enum Finish {
     placard,
     screws,
     reflector,
-    seatFrame
+    seatFrame,
+    cornea
 };
 
 struct Vertex {
@@ -64,6 +65,7 @@ struct Model {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     uint32_t hull{}, pilot{}, chartBegin{}, inside{}, transparent{};
+    uint32_t headBegin{}, headCount{};
     uint32_t beginRotors{}, endRotors{};
 };
 

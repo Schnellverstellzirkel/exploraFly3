@@ -1,4 +1,6 @@
 #include "cockpit.hpp"
+#include "portrait.hpp"
+#include "seated.hpp"
 #include <chrono>
 #include <cstdio>
 #include <stdexcept>
@@ -15,36 +17,53 @@ void require(bool ok, const char *text) {
     }
 }
 
-// Continuous conservative support bounds for the hard cap. The
-// aircraft shader rotates the head in xy and subsequently tilts in xz.
-// Any yaw is allowed. Bound sin and cos of tilt independently, then
-// maximize over the original xy circle by Cauchy-Schwarz.
-constexpr V3 pivot{0, -.25, 1.425};
-
+// Test the actual combinations of turn, pitch and shoulder translation.
+// Retain the rearmost point in every half-millimetre height band. Each
+// support bound rounds up so that reducing the sample set cannot hide a hit.
 struct Envelope {
     V3 axis;
-    double support = -1, lowest = 10;
+    double support = -10., lowest = 10.;
 
-    void fit(double angle, const Builder &pilot) {
-        axis = {0, -std::cos(angle), std::sin(angle)};
-        double tilt = .033 + .120;
-        double radiusScale = std::hypot(axis.y, axis.z * std::sin(tilt));
-        for (auto &v : pilot.vertices) {
-            if (v.point.w != float(helmet)) {
-                continue;
-            }
-            auto p = v.point.xyz() - pivot;
-            double height = std::max(p.z, p.z * std::cos(tilt));
-            double radius = std::hypot(p.x, p.y);
-            support = std::max(support, radius * radiusScale + height * axis.z);
-            lowest = std::min(lowest, pivot.z + std::min(p.z, p.z * std::cos(tilt)) -
-                                          radius * std::sin(tilt));
-        }
-        require(support > 0, "empty hard cap");
-    }
-
-    double gap(V3 p) const { return dot(axis, p - pivot) - support; }
+    double gap(V3 p) const { return dot(axis, p) - support; }
 };
+
+auto headEnvelope(const Builder &pilot) {
+    constexpr int divisions = 2000;
+    std::array<double, divisions> rear;
+    rear.fill(10.);
+    double lowest = 10.;
+    for (int i = -12; i <= 12; ++i) {
+        for (int j = -7; j <= 7; ++j) {
+            HeadMotion look(HeadMotion::panStop * i / 12.,
+                            (j >= 0 ? HeadMotion::highStop : -HeadMotion::lowStop) * j / 7.);
+            auto pose = seated::solve(look);
+            for (auto &v : pilot.vertices) {
+                if (v.param.z != 6.f) {
+                    continue;
+                }
+                V3 p = pose.onHead(v.point.xyz());
+                require(p.z >= 1. && p.z < 2., "head outside seat volume");
+                auto &y = rear[int((p.z - 1.) * divisions)];
+                y = std::min(y, p.y);
+                lowest = std::min(lowest, p.z);
+            }
+        }
+    }
+    std::array<Envelope, 91> cap{};
+    for (size_t i = 0; i < cap.size(); ++i) {
+        auto &e = cap[i];
+        e.axis = {0., -std::cos(rad(i)), std::sin(rad(i))};
+        e.lowest = lowest;
+        for (int k = 0; k < divisions; ++k) {
+            if (rear[k] < 10.) {
+                V3 p{0., rear[k], 1. + double(k + 1) / divisions};
+                e.support = std::max(e.support, dot(p, e.axis));
+            }
+        }
+        require(e.support > 0, "empty head");
+    }
+    return cap;
+}
 
 // Clip the actual triangle, including its height, successively by the
 // three edges of a projected glass facet. The height difference is
@@ -140,12 +159,11 @@ bool blocked(V3 a, V3 c, V3 d, double y, double z) {
 void audit(const Builder &b) {
     Builder pilot;
     pilot.aviator();
-    std::array<Envelope, 91> cap;
-    for (size_t i = 0; i < cap.size(); ++i) {
-        cap[i].fit(rad(i), pilot);
-    }
+    pilot.pilot = pilot.indices.size();
+    portrait::personalize(pilot);
+    auto cap = headEnvelope(pilot);
     auto hood = hoodMesh();
-    double roof = 10, glassGap = 10, helmetGap = 10, outer = 0, base = 10;
+    double roof = 10, glassGap = 10, headGap = 10, outer = 0, base = 10;
     std::array<std::array<unsigned, 2>, 3> plate{};
     std::array<double, 3> levels{.7615, .7820, .8012};
     size_t handle = 0, heads = 0;
@@ -229,11 +247,11 @@ void audit(const Builder &b) {
             }
         }
         double gap = cap[0].lowest - box.hi.z;
-        if (gap < helmetGap) {
+        if (gap < headGap) {
             for (auto &e : cap) {
                 gap = std::max(gap, std::min({e.gap(p), e.gap(q), e.gap(r)}));
             }
-            helmetGap = std::min(gap, helmetGap);
+            headGap = std::min(gap, headGap);
         }
         if (a.point.w == float(seatFrame)) {
             for (size_t k = 0; k < levels.size(); ++k) {
@@ -250,14 +268,14 @@ void audit(const Builder &b) {
     size_t bytes = b.indices.size() * sizeof(uint32_t) + b.vertices.size() * sizeof(Vertex);
     std::printf("Mk. 2B | %zu vertices, %zu triangles, %zu bytes, %d invalid faces\n",
                 b.vertices.size(), b.indices.size() / 3, bytes, bad);
-    std::printf("Minimum gaps in mm | analytic roof %.3f, glass mesh %.3f, hard cap %.3f, console "
+    std::printf("Minimum gaps in mm | analytic roof %.3f, glass mesh %.3f, head %.3f, console "
                 "%.3f, floor %.3f\n",
-                1000 * roof, 1000 * glassGap, 1000 * helmetGap, 1000 * (.221 - outer),
+                1000 * roof, 1000 * glassGap, 1000 * headGap, 1000 * (.221 - outer),
                 1000 * (base - .292));
     require(!bad, "inconsistent normals");
     require(!sealed && flange, "screen keeper aperture");
-    require(roof > .006 && glassGap > .006 && glassGap < 10 && helmetGap > .005,
-            "helmet or hood collision");
+    require(roof > .006 && glassGap > .006 && glassGap < 10 && headGap > .005,
+            "head or hood collision");
     require(outer < .221 && std::abs(base - .292) < .00001, "tub clash or unsupported");
     for (auto &p : plate) {
         require(!p[0] && p[1] == 3, "control lock slot");

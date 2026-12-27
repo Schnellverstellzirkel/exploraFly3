@@ -75,9 +75,26 @@ void pilotMotion(float bindValue,inout vec3 p,inout vec3 n){
         float w=smoothstep(.988,1.30,p.z);
         p=mix(p,rotatePilot(pilotChest,p)+pilotTrunkShift.xyz,w);
         n=mix(n,rotatePilot(pilotChest,n),w);
+    } else if(bindValue>6.) {
+        // A swept surface between the moving collar and the base of
+        // the skull. Parallel transport keeps a circular throat open
+        // even at the full shoulder check.
+        const vec3 base=vec3(0.,-.251,1.366);
+        const vec3 top=vec3(0.,-.251,1.494);
+        vec3 root=rotatePilot(pilotChest,base)+pilotTrunkShift.xyz;
+        vec3 tip=rotatePilot(pilotHead,top)+pilotHeadShift.xyz;
+        vec3 axis=tip-root;
+        float L=length(axis);
+        vec3 k=vec3(-axis.y,axis.x,0.)/L;
+        float r=1./(1.+axis.z/L);
+        vec3 a=p-base;
+        a.z*=L/.128;
+        n.z*=.128/L;
+        vec3 da=cross(k,a),dn=cross(k,n);
+        p=root+a+da+r*cross(k,da);
+        n=normalize(n+dn+r*cross(k,dn));
     } else {
-        float w=1.-4.*fract(bindValue);
-        p=mix(p,rotatePilot(pilotHead,p)+pilotHeadShift.xyz,w);
-        n=mix(n,rotatePilot(pilotHead,n),w);
+        p=rotatePilot(pilotHead,p)+pilotHeadShift.xyz;
+        n=rotatePilot(pilotHead,n);
     }
 }
