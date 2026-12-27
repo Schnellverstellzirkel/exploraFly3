@@ -7,7 +7,6 @@ layout(location=1) in vec3 worldRel;
 layout(location=2) in vec3 worldNormal;
 layout(location=3) in vec4 coords;
 layout(location=4) flat in int part;
-layout(location=5) noperspective in vec2 scan;
 layout(location=0) out vec4 hdr;
 
 void main(){
@@ -84,8 +83,6 @@ void main(){
         }
     }
 
-    col=aerialPerspective(col,dir,dist);
-
-    float pixelWidth=length(dFdy(dir));
-    hdr=throughCabin(dir,scan,col,1./max(1e-5,gl_FragCoord.w),pixelWidth);
+    // Leave atmosphere, propeller and transmission to the nearest-hit pass.
+    hdr=vec4(col,1.);
 }

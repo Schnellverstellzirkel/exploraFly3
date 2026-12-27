@@ -104,19 +104,19 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, mesh.data() + header,
                  mesh.size() - header);
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
-                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
-                        {uniform(parameters, sizeof(ExposureSample)), storage(props), film});
+                        {uniform(parameters, sizeof(ExposureSample)), storage(props)});
     cabin.graphics(gpu, "traveler.vert", "traveler.frag",
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
                    {uniform(parameters, sizeof(ExposureSample)), storage(cockpit), film});
     runway.compute(gpu, "approach.comp",
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
-                    texture(airfield, gpu.linear), film});
+                    texture(airfield, gpu.linear), film, texture(depth, gpu.nearest)});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {
@@ -187,20 +187,23 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
              view.radiansPerSecond * sky.lens.offset.z)};
     std::memcpy(static_cast<char *>(parameters.ptr) + slot * sizeof(sampleData), &sampleData,
                 sizeof(sampleData));
-    imager.hdr.transition(cmd, storeOnly);
-    runway.bind(cmd, slot);
-    vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
-    frame.mark("airport");
-    beginDrawing(cmd, &imager.hdr, &depth, true);
+    // Rasterize opaque surfaces first. Negative axial distance denotes
+    // cabin, positive denotes exterior, and clear zero leaves the ray open.
+    beginDrawing(cmd, &imager.hdr, &depth, true, {}, true);
+    cabin.bind(cmd, slot);
+    vkCmdDraw(cmd, count, 1, 0, 0);
+    frame.mark("cabin");
     worldProps.bind(cmd, slot);
     vkCmdDraw(cmd, propCount, 1, 0, 0);
     vkCmdEndRendering(cmd);
     frame.mark("props");
-    beginDrawing(cmd, &imager.hdr, &depth, true);
-    cabin.bind(cmd, slot);
-    vkCmdDraw(cmd, count, 1, 0, 0);
-    vkCmdEndRendering(cmd);
-    frame.mark("cabin");
+    depth.transition(cmd, sampled);
+    imager.hdr.transition(
+        cmd, {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+              VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+    runway.bind(cmd, slot);
+    vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
+    frame.mark("airport");
     imager.resolve(cmd, slot, true, recording, {}, &frame, Projection::rectified);
 }
 

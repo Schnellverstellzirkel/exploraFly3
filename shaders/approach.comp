@@ -4,7 +4,8 @@
 #include "approach_optics.glsl"
 #include "runway.glsl"
 layout(local_size_x=8,local_size_y=8) in;
-layout(binding=1,rgba16f) uniform writeonly image2D target;
+layout(binding=1,rgba16f) uniform image2D target;
+layout(binding=6) uniform sampler2D opaqueDepth;
 layout(binding=2) uniform sampler2D nearDem;
 layout(binding=3) uniform sampler2D farDem;
 layout(binding=4) uniform sampler2D airfield;
@@ -366,16 +367,26 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
     n=normalize(n+vec3(-ng.x,-ng.y,0.)*w);
 }
 
-vec3 landscape(vec3 ray,vec2 pitch,out float z){
+vec3 nearestExterior(vec4 surface,vec3 ray,vec3 dir,out float z) {
+    if(surface.a<=0.) {
+        z=65000.;
+        return skyLight(dir);
+    }
+    z=surface.a;
+    return aerialPerspective(surface.rgb,dir,z*length(ray));
+}
+
+vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,out float z){
     vec3 eye=observer.xyz;
     vec3 dir=normalize(ray);
     // Above the steepest ridge line from the approach corridor we can return sky directly.
     if(dir.z>.095 || (dir.z>.02 && eye.z>90.)){
-        z=65000.;
-        return skyLight(dir);
+        return nearestExterior(surface,ray,dir,z);
     }
-    const float tMax=34000.;
-    float t=0.5;
+    // Stop exactly at the nearest rasterized fragment, including the
+    // final interval. Use D32 for the comparison, not half-float history.
+    float tMax=surface.a>0.?surface.a*length(ray):34000.;
+    float t=min(.5,tMax);
     float hPrev=eye.z+dir.z*t-groundHeight(eye.xy+dir.xy*t);
     float tPrev=t;
     bool hit=false;
@@ -393,10 +404,7 @@ vec3 landscape(vec3 ray,vec2 pitch,out float z){
         hPrev=h;
         if(t>=tMax)break;
     }
-    if(!hit){
-        z=65000.;
-        return skyLight(dir);
-    }
+    if(!hit)return nearestExterior(surface,ray,dir,z);
     float lo=tPrev,hi=t;
     // Secant-seeded 5-step bisection gives sub-centimetre ground intersection precision.
     float hHi=eye.z+dir.z*hi-groundHeight(eye.xy+dir.xy*hi);
@@ -490,11 +498,17 @@ void main(){
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
     ivec2 dims=imageSize(target);
     if(any(greaterThanEqual(pixel,dims)))return;
+    vec4 surface=imageLoad(target,pixel);
+    if(surface.a<0.)return;
+    if(surface.a>0.) {
+        float depth=texelFetch(opaqueDepth,pixel,0).r;
+        surface.a=lens.forward.w/max(1e-9,depth);
+    }
     vec2 pitch=2./vec2(dims);
     vec2 screen=(vec2(pixel)+.5)*pitch-1.+lens.offset.xy;
     vec3 r=lens.forward.xyz+lens.right.xyz*(screen.x*lens.right.w)
                                -lens.up.xyz*(screen.y*lens.up.w);
     float z;
-    vec3 light=landscape(r,pitch,z);
+    vec3 light=landscape(r,pitch,surface,z);
     imageStore(target,pixel,throughCabin(normalize(r),screen*.5,light,z,lens.up.w*pitch.y));
 }

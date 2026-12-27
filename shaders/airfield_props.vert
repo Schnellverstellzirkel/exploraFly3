@@ -8,7 +8,6 @@ layout(location=1) out vec3 worldRel;
 layout(location=2) out vec3 worldNormal;
 layout(location=3) out vec4 coords;
 layout(location=4) flat out int part;
-layout(location=5) noperspective out vec2 scan;
 void main(){
     Vertex v=mesh[gl_VertexIndex];
     worldPos=v.point.xyz;
@@ -17,5 +16,4 @@ void main(){
     coords=v.coordinates;
     part=int(round(v.point.w));
     gl_Position=project(lens,worldRel);
-    scan=.5*gl_Position.xy/gl_Position.w;
 }

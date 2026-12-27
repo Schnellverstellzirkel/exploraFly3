@@ -157,3 +157,26 @@ The quick test reads PNGs called `f118.png` and so on. Capture these with
 126, 127, 129, 133, 135, 136, 138 and 148 s sample other instants from
 the same landing. This tests interpolation on one shot. Camera tracking
 already used the whole sequence.
+
+## Occlusion and timing
+
+Draw opaque cabin, scenery and vegetation into the same depth attachment.
+Use the sign of the spare HDR component to distinguish cabin, exterior and
+open rays. Compare exterior distance in D32 precision against the terrain
+interval, including the point at the far end. Apply aerial attenuation,
+the rotor and the curved screen once to the winning radiance. Skip
+already shaded cabin interiors. No second colour allocation is needed.
+This retains the limitations of the height solver itself at long range.
+
+Run `make -f Makefile -f research/traveler/lab.mk build/traveler-timing`
+and `build/traveler-timing 1920 0 930 1`. The arguments are width, first
+frame, frame count and whether to use the glasses. There are 96 warmup
+frames, no capture or presentation, and one 30 Hz pose step per timed
+frame. Queue measurements are retired in order with the same harness as
+the Wyvern. Timestamp boundaries inside a draw can be pipelined. Prefer
+total frame times to inferring the time of a short draw in isolation.
+
+Two interleaved pairs on an RTX 4060 Laptop at 1080p measured median
+GPU times of 1.756 and 1.744 ms at e5b500a and 1.450 and 1.456 ms
+with shared visibility. The 99th percentiles fell from 1.932 and 1.984
+to 1.590 and 1.597 ms. These timings predate the dense lidar forest.
