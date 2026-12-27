@@ -21,6 +21,7 @@ struct TraceView {
     double pan{}, tilt{}, verticalFov{rad(65)}, distance{};
     float rollOffset{}; // Chase rotation about the body forward axis at this tick.
     bool snap{};        // Transfer a paused inspection or explicit cut to the next tick.
+    bool pursuit{};     // The worn camera's motor response, independent of playback optics.
 };
 
 struct TraceWorld {

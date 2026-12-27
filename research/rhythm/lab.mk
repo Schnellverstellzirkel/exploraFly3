@@ -13,3 +13,5 @@ $(BUILD)/rhythm-continuity: $(BUILD)/research/rhythm/continuity.o $(RHYTHM_SCENE
 
 $(BUILD)/rhythm-glasses: $(BUILD)/research/rhythm/glasses_flight.o $(WIND) $(GROUND) $(FLIGHT)
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+$(BUILD)/pursuit: $(BUILD)/research/rhythm/pursuit.o $(FLIGHT)
+	$(CXX) $(LDFLAGS) $^ -o $@

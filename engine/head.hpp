@@ -31,17 +31,24 @@ struct HeadMotion {
     // target. Replanning uses position, velocity AND acceleration at the
     // current tick. Evaluate only the short prefix in normalized time.
     static void reach(Spring<double> &joint, double &accel, double error, double squaredReach,
-                      double dt) {
-        double d = deg(std::sqrt(squaredReach));
+                      double dt, bool pursuit) {
+        // Limit the change in planning horizon for very large opposing
+        // commands. The restoring drive still grows with the error.
+        double reach2 = pursuit ? squaredReach / (1. + .09 * squaredReach) : squaredReach;
+        double d = deg(std::sqrt(reach2));
         // At rest j(0) = 60*error/t^3. Making t^3 affine in angular
         // reach keeps the initial drive increasing all the way to the
         // stop. A steeper law steers *away* from a sweeping target when
         // alternating updates straddle the current look direction.
-        double t = std::cbrt(.022 * .022 * .022 + .00026 * d);
+        // A camera on the skull has a finite response even to a single
+        // mouse count. The faster control law remains the naked-eye
+        // steering mode and the decoder for earlier recordings.
+        double t = pursuit ? std::cbrt(.14 * .14 * .14 + .000532 * d)
+                           : std::cbrt(.022 * .022 * .022 + .00026 * d);
         // Foreshorten the next reach as kinetic energy builds. Keep
         // full braking authority for a reversal.
         if (error * joint.rate > 0.) {
-            double w = joint.rate / rad(243.);
+            double w = joint.rate / (pursuit ? rad(206.) : rad(243.));
             double w2 = w * w;
             error /= std::sqrt(1. + w2 * w2 * w2);
         }
@@ -55,23 +62,35 @@ struct HeadMotion {
         accel = (k + u * (6. * b + u * (12. * c + u * 20. * e))) / (t * t);
     }
 
-    void aim(double yaw, double pitch, double dt, bool seated = true) {
+    void aim(double yaw, double pitch, double dt, bool seated = true, bool pursuit = false) {
         if (dt <= 0.) {
             return;
         }
         double dx = seated ? std::clamp(yaw, -panStop, panStop) - pan.value
                            : std::remainder(yaw - pan.value, 2. * pi);
         double dy = (seated ? std::clamp(pitch, lowStop, highStop) : pitch) - tilt.value;
-        // A shared reach time pins every diagonal to a straight line.
-        // Couple the axes through effort but let elevation arrive first.
-        constexpr double coast = .030;
+        // Predict excursion even when the target has just stopped. A
+        // change of mind can still brake the reach immediately.
+        const double coast = pursuit ? .19 : .030;
         double x = dx * dx + coast * coast * pan.rate * pan.rate;
         double y = dy * dy + coast * coast * tilt.rate * tilt.rate;
         // Release that coupling as one axis arrives. Otherwise a wide
         // pan keeps the pitch horizon long even after a small nod.
         double product = x * y;
-        reach(pan, panAcceleration, dx, x + .55 * product / (x + .18 * y + 1e-18), dt);
-        reach(tilt, tiltAcceleration, dy, y + .18 * product / (y + .18 * x + 1e-18), dt);
+        double azimuth = x + (pursuit ? .30 : .55) * product / (x + .18 * y + 1e-18);
+        double elevation = y + .18 * product / (y + .18 * x + 1e-18);
+        if (pursuit && seated) {
+            // A crossing glance recruits the fast yaw first. Extend
+            // the nod while both axes are doing work. Sharing *kinetic*
+            // excursion keeps the drive odd in the target error even
+            // under alternating commands. Pure scans are unaffected.
+            double vx = coast * pan.rate, vy = coast * tilt.rate;
+            double swing = vx * vx / (1. + vx * vx / (rad(38.) * rad(38.)));
+            double nod = vy * vy / (vy * vy + .03 * vx * vx + rad(.75) * rad(.75));
+            elevation += 150. * swing * nod;
+        }
+        reach(pan, panAcceleration, dx, azimuth, dt, pursuit);
+        reach(tilt, tiltAcceleration, dy, elevation, dt, pursuit);
         if (!seated) {
             pan.value = std::remainder(pan.value, 2. * pi);
         }
@@ -88,11 +107,11 @@ struct HeadMotion {
     }
 
     void advance(const Airframe &before, const Airframe &after, double yaw, double pitch,
-                 bool cockpit, double dt = Timeline::step) {
+                 bool cockpit, double dt = Timeline::step, bool pursuit = false) {
         if (dt <= 0.) {
             return;
         }
-        aim(yaw, pitch, dt, cockpit);
+        aim(yaw, pitch, dt, cockpit, pursuit);
         if (!cockpit) {
             return;
         }
@@ -119,10 +138,13 @@ struct HeadMotion {
         double horizon = dot(up, right);
         double tiltBack = soft(after.rates.y * .72);
         double lookIn = soft(-after.rates.z * 3. + after.rates.y * .25);
-        // Unload the neck by drawing the chin in during a fast sweep.
-        // Elevation and cant recover on their own time scales.
-        V3 rotation{rad(-1.9 * drop - 7.7 * sweep * sweep - 1.25 * surge + 2.0 * nod),
-                    rad(11.5 * horizon - 3.5 * tiltBack + 2.5 * leftRight + 8.2 * sweep +
+        // A level scan recruits the shoulders with only a small dip
+        // of the chin. In a nod the upper neck trails the lower neck.
+        double tuck = pursuit ? .66 : 7.7;
+        double followPitch = pursuit ? -2.4 : 2.;
+        double cant = pursuit ? 3.6 : 8.2;
+        V3 rotation{rad(-1.9 * drop - tuck * sweep * sweep - 1.25 * surge + followPitch * nod),
+                    rad(11.5 * horizon - 3.5 * tiltBack + 2.5 * leftRight + cant * sweep +
                         2.8 * side - 9.5 * across),
                     rad(-3.9 * lookIn - 1.25 * side)};
         turn.approach(rotation * brace, 26., dt);

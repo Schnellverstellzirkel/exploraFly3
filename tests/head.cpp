@@ -114,6 +114,49 @@ void seat() {
     }
     check(h.turn.value.y < rad(-4) && h.turn.value.y > rad(-15.), "Missing partial counter-bank");
 }
+
+// Neither an alternating motor command nor a changing pitch sign
+// may bias a steady centre. Exercise full neck travel and shorter
+// reversals as well as roll coupling at the diagonal.
+void pursuit() {
+    Airframe a;
+    double drift = 0., coast = 0., residual = 0.;
+    for (int period : {1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 144, 240, 480, 980}) {
+        for (double yaw : {.01, .1, 1., 2., 5., 15., 32., 60., 90., 124.}) {
+            for (double pitch : {-69., -25., -7., 0., 13., 77.}) {
+                HeadMotion h;
+                for (int i = 0; i < 2400; ++i) {
+                    double sign = (i / period) % 2 ? 1. : -1.;
+                    h.advance(a, a, rad(sign * yaw), rad(sign * pitch), true, Timeline::step, true);
+                    check(std::abs(h.pan.value) < rad(126.) && std::abs(h.tilt.value) < rad(86.),
+                          "Unbounded motor response");
+                    if (period == 1) {
+                        drift = std::max(drift, std::abs(deg(h.pan.value)));
+                    }
+                }
+                for (int i = 1; i <= 480; ++i) {
+                    h.advance(a, a, 0., 0., true, Timeline::step, true);
+                    if (i > 300) {
+                        residual = std::max(residual, deg(std::hypot(h.pan.value, h.tilt.value)));
+                    }
+                }
+            }
+        }
+    }
+    HeadMotion h;
+    for (int i = 0; i < 96; ++i) {
+        h.advance(a, a, rad(41. * (i + 1) / 96.), 0., true, Timeline::step, true);
+    }
+    double at = h.pan.value;
+    for (int i = 0; i < 24; ++i) {
+        h.advance(a, a, rad(41.), 0., true, Timeline::step, true);
+    }
+    coast = deg(h.pan.value - at);
+    printf("Glasses · alternating %.3f° · residual %.6f° · 100 ms travel %.2f°\n", drift, residual,
+           coast);
+    check(drift < 2. && residual < .01 && coast > 4. && coast < 14.,
+          "Pursuit or release outside envelope");
+}
 } // namespace
 
 int main() {
@@ -124,4 +167,5 @@ int main() {
     measure(96., .27, .42);
     reversal();
     seat();
+    pursuit();
 }

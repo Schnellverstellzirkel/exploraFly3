@@ -199,3 +199,57 @@ The mirror close-up in [pilot-shot](../../tests/pilot-shot.cpp)
 aims the test sensor back at the glass while keeping the lens at
 its physical point. In play the mirror leaves the field during a
 full shoulder check.
+
+## Following a mouse drag with the spectacles on
+
+[Head-free pursuit](https://pubmed.ncbi.nlm.nih.gov/26979437/) depends
+on where the target is as well as how fast it moves. [Head and eye
+motions during fixation](https://pubmed.ncbi.nlm.nih.gov/25232108/) can
+partially cancel on the retina. The physical camera travels with the head.
+This motivates using the mouse to move a point of regard, then solving the
+neck motion on the physics clock. The following numbers are fitted design
+choices. They do not measure a specific person's reflexes.
+
+A finite time horizon for the smallest corrections keeps a single count
+from immediately stopping. Its 10–90% time goes from 21 to 100 ms. Keep
+the joint's present acceleration and velocity when replanning. Include
+the kinetic excursion over 190 ms in each axis. A level pan now produces
+very little chin drop. During a crossing look both muscles are already
+active. Extend the elevation horizon in proportion to the bounded yaw
+excursion times the fraction of activity in elevation. Sharing kinetic
+effort in either direction keeps the restoring drive symmetric. An
+earlier prototype that delayed only downward commands drifted by 71°
+under alternating left-down, right-up commands every tick. With the new
+coupling the largest pan excursion was 1.26° in that test. The voluntary
+motion left 200 ms after a steady 410-count sweep over 400 ms is 0.77°.
+
+Record the motor law in bit 35 of the sensor word. It stays fixed even
+when playback overrides the optics. Earlier files use the previous
+response. There are no extra state variables for an arbitrary seek.
+
+### Check against the Grumman
+
+Use the same flow cache as above. The simulated pilot sweeps through
+rounded, uniformly spaced mouse counts for half a second on a stationary
+airframe, starting at an estimated window bearing. Resolve the delivered
+lens motion in its instantaneous axes. Keep the span between first and
+last 7% of peak speed at a 25 ms Gaussian scale. Integrate the *unfiltered*
+increments in degrees. Lag is the time between crossing half of net
+horizontal and vertical travel. Positive values mean horizontal first.
+Bend is the range of motion perpendicular to the net path.
+
+| Video start | Measured lag | Direct lag | Worn lag | Bend video / direct / worn | Image roll video / direct / worn |
+|---|---:|---:|---:|---|---|
+| 59.22 s | 115 ms | −73 ms | 105 ms | 7.4 / 5.6 / 6.5 | −10.4 / −42.2 / −26.4 |
+| 70.77 s | 128 ms | −73 ms | 108 ms | 4.4 / 2.9 / 4.2 | 6.2 / −13.7 / −8.4 |
+| 72.60 s | 100 ms | −63 ms | 109 ms | 3.9 / 2.1 / 3.6 | −5.4 / −14.1 / −10.5 |
+
+These are three calibration examples. The video gives neither an input
+trace nor the aircraft's motion. Roll still differs substantially,
+including the wrong sign on the second glance.
+
+```sh
+make -f Makefile -f research/rhythm/lab.mk build/pursuit
+python3 research/rhythm/pursuit.py --flow .cache/rhythm/meta
+```
+Omit the flow argument to run the engine measurements alone.

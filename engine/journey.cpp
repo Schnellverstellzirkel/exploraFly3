@@ -297,7 +297,11 @@ TraceInput Journey::input() const {
     state.route = route;
     state.strength = wind.strength;
     state.turbulence = wind.turbulence;
-    return {command, rig, state};
+    auto view = rig;
+    if (!player) {
+        view.pursuit = scene.sensor.glasses;
+    }
+    return {command, view, state};
 }
 
 void Journey::beginRecording() {
@@ -427,7 +431,8 @@ void Journey::step(Pilot p) {
         if (rig.snap) {
             head = HeadMotion(rig.pan, rig.tilt);
         } else {
-            head.advance(prior, aircraft, rig.pan, rig.tilt, rig.mount == 0);
+            head.advance(prior, aircraft, rig.pan, rig.tilt, rig.mount == 0, dt,
+                         scene.sensor.glasses);
         }
     }
     append(false);
@@ -463,7 +468,8 @@ void Journey::sample(double fraction) {
     if ((scene.sensor.glasses || view.mount == 0) && lead > 0.) {
         // Predict once from the canonical neck state, just as for
         // the airframe. Rendering cannot feed back into the next tick.
-        rider.advance(aircraft, shown, view.pan, view.tilt, view.mount == 0, lead);
+        rider.advance(aircraft, shown, view.pan, view.tilt, view.mount == 0, lead,
+                      player ? view.pursuit : scene.sensor.glasses);
     }
     if (view.mount == 0) {
         scene.camera = eyewear::cockpit(a, view.verticalFov, rider, stable, scene.time);

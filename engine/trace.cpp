@@ -60,7 +60,7 @@ template <class T> struct Place {
 template <class B, class F> struct Mode {
     B &flag;
     F &compression;
-    B *glasses = nullptr, *snap = nullptr;
+    B *glasses = nullptr, *snap = nullptr, *pursuit = nullptr;
 };
 
 // EFT3 stores cruise and level in separate words. Keep both low bits:
@@ -82,7 +82,7 @@ template <class I, class W, class F> auto inputs(I &input, W &wind, F visit) {
     auto &s = input.world;
     ViewId viewId{v.mount, v.rollOffset};
     Place id{s.region, s.route};
-    Mode sensor{s.sensor.automatic, s.sensor.compression, &s.sensor.glasses, &v.snap};
+    Mode sensor{s.sensor.automatic, s.sensor.compression, &s.sensor.glasses, &v.snap, &v.pursuit};
     Mode meter{s.temporal, s.measuredCompression};
     auto &l = s.light;
     auto &w = s.weather;
@@ -205,7 +205,8 @@ template <class T> uint64_t encode(Place<T> v) {
 
 template <class B, class F> uint64_t encode(Mode<B, F> v) {
     return v.flag | uint64_t(std::bit_cast<uint32_t>(v.compression)) << 1 |
-           uint64_t(v.glasses && *v.glasses) << 33 | uint64_t(v.snap && *v.snap) << 34;
+           uint64_t(v.glasses && *v.glasses) << 33 | uint64_t(v.snap && *v.snap) << 34 |
+           uint64_t(v.pursuit && *v.pursuit) << 35;
 }
 
 template <class B> uint64_t encode(Handling<B> v) {
@@ -248,8 +249,11 @@ template <bool check, size_t N> auto unpack(const std::array<uint64_t, N> &words
                 if (v.snap) {
                     *v.snap = bool(bits & (1ull << 34));
                 }
-                if (check &&
-                    ((bits >> (v.snap ? 35 : 33)) || !(v.compression >= 0 && v.compression <= 1))) {
+                if (v.pursuit) {
+                    *v.pursuit = bool(bits & (1ull << 35));
+                }
+                if (check && ((bits >> (v.pursuit ? 36 : 33)) ||
+                              !(v.compression >= 0 && v.compression <= 1))) {
                     throw std::runtime_error("Invalid trace compression");
                 }
             } else if constexpr (std::is_same_v<T, Handling<bool>>) {
@@ -887,7 +891,8 @@ void Playback::read(bool restore) {
         } else if (trace_.oldGlances_) {
             previousGlance(current_.head, previous, a, v.pan, v.tilt, v.mount == 0);
         } else {
-            current_.head.advance(previous, a, v.pan, v.tilt, v.mount == 0);
+            current_.head.advance(previous, a, v.pan, v.tilt, v.mount == 0, Timeline::step,
+                                  v.pursuit);
         }
         rig.advance(a.rates);
         ++current_.tick;
@@ -953,7 +958,8 @@ TraceSample Playback::frame(uint64_t i, uint32_t numerator, uint32_t denominator
             previousGlance(s.head, before, s.aircraft, v.pan, v.tilt, v.mount == 0,
                            f * Timeline::step);
         } else {
-            s.head.advance(before, s.aircraft, v.pan, v.tilt, v.mount == 0, f * Timeline::step);
+            s.head.advance(before, s.aircraft, v.pan, v.tilt, v.mount == 0, f * Timeline::step,
+                           v.pursuit);
         }
         s.stabilization.advance(s.aircraft.rates, f * Timeline::step);
         present(s.input, target, f);
