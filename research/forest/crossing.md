@@ -42,3 +42,21 @@ can result from a bright sparse crown or a dark opaque one.
   the surfaces at the next finer level as ground truth. See also the
   [non-exponential model by Vicini et al.](https://rgl.s3.eu-central-1.amazonaws.com/media/papers/Vicini2021NonExponential.pdf)
   for the limitations of uniform extinction in a clumped medium.
+
+## Downy birch
+
+The supports and projected masks use the same curled triangles. Place
+alternate leaf stalks along a leader and its laterals. Use nominal 31–50 mm
+blades before crown scaling. [University College Cork](https://www.ucc.ie/en/tree-explorers/trees/a-z/betulapubescens/)
+gives a range of 20–50 mm. The turned blades, asymmetric starved twigs and
+occasional yellow leaves in [Hodnett's Oslo photograph](https://commons.wikimedia.org/wiki/File:Downy_Birch_(Betula_pubescens)_-_Oslo,_Norway_2020-09-02_(05).jpg)
+are appearance references. The attachment count, curl and roll are estimates.
+
+The two 240 × 400 mm templates contain 547 and 568 cm² of leaf blades
+at reference size. Along the local normal those project to 385 and
+406 cm² before overlap. Rasterize the triangles with four depth samples
+per texel at startup. The measured union, including stems, covers 28.9%
+and 30.8% of the full atlas cells. Each parent stamp inherits the openings
+in its children. The existing coverage solve limits drift over the distant
+mips. Use `build/forest-sprays` for the geometry and `build/branches 1 woodland`
+for projected coverage.

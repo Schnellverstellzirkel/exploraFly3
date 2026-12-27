@@ -1,4 +1,4 @@
-#include "branches_private.hpp"
+#include "spray.hpp"
 
 namespace fly::branches::detail {
 namespace {
@@ -129,7 +129,83 @@ void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd, bool h
     }
 }
 
+// Reduce the same opaque leaf surfaces that are instanced at close range.
+// Per-subsample depth resolves both leaf order and holes in a spray. Keep
+// the result independent of the lighting direction used for one flight.
+void projectShoot(Tile &tile, const Spray &plant) {
+    constexpr int n = 2 * tileSize;
+
+    struct Sample {
+        float z = -1.e6f;
+        Ink color{};
+    };
+
+    std::vector<Sample> samples(n * n);
+    auto point = [](const BladePoint &v) {
+        V3 p = pixel({v.p.x / Spray::width, v.p.y / Spray::lengthMM});
+        return V3{2. * p.x + .5, 2. * p.y + .5, v.p.z};
+    };
+    for (size_t k = 0; k < plant.indices.size(); k += 3) {
+        const auto &v = plant.vertices[plant.indices[k]];
+        V3 a = point(v), b = point(plant.vertices[plant.indices[k + 1]]),
+           c = point(plant.vertices[plant.indices[k + 2]]);
+        auto low = [](double i, double j, double l) {
+            return std::max(0, int(std::ceil(std::min({i, j, l}))));
+        };
+        auto high = [](double i, double j, double l) {
+            return std::min(n - 1, int(std::floor(std::max({i, j, l}))));
+        };
+        int x0 = low(a.x, b.x, c.x), x1 = high(a.x, b.x, c.x);
+        int y0 = low(a.y, b.y, c.y), y1 = high(a.y, b.y, c.y);
+        V3 u = b - a, w = c - a;
+        double det = u.x * w.y - u.y * w.x;
+        if (std::abs(det) < 1.e-10) {
+            continue;
+        }
+        Ink color = pigment(std::abs(v.light), v.warm);
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                double l = ((x - a.x) * w.y - (y - a.y) * w.x) / det;
+                double m = ((y - a.y) * u.x - (x - a.x) * u.y) / det;
+                if (l < 0. || m < 0. || l + m > 1.) {
+                    continue;
+                }
+                double z = a.z + l * u.z + m * w.z;
+                Sample &p = samples[y * n + x];
+                if (z > p.z) {
+                    p = {float(z), color};
+                }
+            }
+        }
+    }
+    for (int y = 0; y < tileSize; y++) {
+        for (int x = 0; x < tileSize; x++) {
+            unsigned sum = 0, r = 0, g = 0, b = 0;
+            for (int i : {0, 1, n, n + 1}) {
+                Ink c = samples[(2 * y) * n + 2 * x + i].color;
+                if (c.a) {
+                    sum++;
+                    r += c.r;
+                    g += c.g;
+                    b += c.b;
+                }
+            }
+            if (sum) {
+                tile[y * tileSize + x] = {
+                    uint8_t((r + sum / 2) / sum), uint8_t((g + sum / 2) / sum),
+                    uint8_t((b + sum / 2) / sum), uint8_t((sum * 255 + 2) / 4)};
+            }
+        }
+    }
+}
+
 void terminal(Tile &tile, Species s, int which, bool hillCountry) {
+    if (!hillCountry && s == birch) {
+        Spray plant;
+        plant.birchShoot(which);
+        projectShoot(tile, plant);
+        return;
+    }
     Random rnd{0x74f3003u + uint32_t(spray(s, which)) * 0x126ad1u};
     Ink wood = pigment(.64, .79);
     V3 tip{.016 * rnd.signedUnit(), s == spruce ? .95 : .87};
