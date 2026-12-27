@@ -16,17 +16,6 @@ struct RoadFace {
     float under;
 };
 
-// Integral of a pixel square projected on the line normal. Both ends
-// of the trapezoid are quadratic in the edge offset. For a projection
-// parallel to a pixel side the central ramp covers the entire width.
-float lineArea(float x,vec2 span){
-    float a=max(max(span.x,span.y),.0002);
-    float b=max(min(span.x,span.y),.00001);
-    float s=.5*(a+b)-abs(x);
-    float tip=clamp(s,0.,b);
-    float fraction=(max(0.,s-b)+tip*tip*(.5/b))/a;
-    return x<0.?fraction:1.-fraction;
-}
 float lineStroke(float x,float halfWidth,vec2 span){
     // Second-moment closure of the pixel and a tent reconstruction
     // filter. Preserve total pigment as the stripe becomes subpixel.

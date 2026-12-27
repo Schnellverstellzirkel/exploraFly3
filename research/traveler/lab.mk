@@ -1,4 +1,4 @@
-TRAVELER := $(addprefix $(BUILD)/engine/,frames.o optics.o camera_pipeline.o approach.o airfield_survey.o roadway.o height_mesh.o site.o solar_pages.o sun_field.o stand.o branches.o branches_atlas.o bough_atlas.o traveler.o)
+TRAVELER := $(addprefix $(BUILD)/engine/,frames.o optics.o camera_pipeline.o approach.o airfield_survey.o markings.o roadway.o height_mesh.o site.o solar_pages.o sun_field.o stand.o branches.o branches_atlas.o bough_atlas.o traveler.o)
 TRAVELER_SHADERS := $(SHADERS) $(addprefix $(BUILD)/shaders/,approach.comp.spv height_mesh.vert.spv solar_ground.vert.spv solar_site.vert.spv solar_tree.vert.spv solar_tree.frag.spv solar_patch.vert.spv solar_crown.vert.spv solar_resolve.comp.spv solar_share.comp.spv stand.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv wire.frag.spv traveler.vert.spv traveler.frag.spv)
 $(BUILD)/traveler-probe: $(BUILD)/research/traveler/preview.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
@@ -32,3 +32,8 @@ $(BUILD)/survey-windscreen: $(BUILD)/research/traveler/windscreen.o $(GPU) | $(B
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(BUILD)/research/traveler/windscreen.d
 -include $(BUILD)/shaders/windcheck.comp.spv.d
+
+$(BUILD)/survey-markings: $(BUILD)/research/traveler/markings.o $(BUILD)/engine/markings.o $(GPU) | $(BUILD)/shaders/markcheck.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+-include $(BUILD)/research/traveler/markings.d
+-include $(BUILD)/shaders/markcheck.comp.spv.d

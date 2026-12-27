@@ -169,7 +169,9 @@ def pack(output):
         )
         print(len(spans), "pieces", round(float(area.sum()), 1), "m²")
     raw = struct.pack("<8sII", b"EFINK001", *map(len, sets)) + b"".join(s.tobytes() for s in sets)
-    packed = subprocess.check_output(["zstd", "-q", "-19", "-c"], input=raw)
+    packed = subprocess.check_output(
+        ["zstd", "-q", "-19", "-c", f"--stream-size={len(raw)}"], input=raw
+    )
     output.write_bytes(packed)
     print(len(packed), "bytes")
 

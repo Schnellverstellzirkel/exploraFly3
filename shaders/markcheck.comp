@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "runway.glsl"
+
+layout(local_size_x=64) in;
+struct Pixel { vec4 point, grad; };
+layout(binding=0,std430) readonly buffer Pixels { Pixel pixels[]; };
+layout(binding=1,std430) writeonly buffer Results { float coverage[]; };
+
+void main(){
+    uint k=gl_GlobalInvocationID.x;
+    if(k>=pixels.length())return;
+    Pixel p=pixels[k];
+    coverage[k]=paint(p.point.xy,mat2(p.grad.xy,p.grad.zw),int(p.point.z));
+}

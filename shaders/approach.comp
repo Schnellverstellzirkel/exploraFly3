@@ -86,12 +86,15 @@ vec3 fresnelSchlickRough(float cosTheta,vec3 f0,float rough){
     return f0+(max(vec3(1.-rough),f0)-f0)*(u2*u2*u);
 }
 
+float squared(float x){return x*x;}
+
 // Analytically footprint-filtered procedural aged Texas runway asphalt:
 // paver mats, weathered repair patches, touchdown-zone rubber tracks,
 // longitudinal polished tire-sheen streaks, meandering rubberized tar
 // crack-seal ribbons, weathered/chipped/scuffed FAA paint, and dual-lobe
 // anisotropic Smith-GGX grazing sun reflection.
-vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWeight){
+vec3 shadeRunway(Pavement strip,vec3 n,vec3 dir,float tape,float sunWeight){
+    vec2 p=strip.local,span=strip.span;
     float footMin=min(span.x,span.y);
     float footMax=max(span.x,span.y);
     float footIso=sqrt(max(1e-6,footMin*footMax));
@@ -121,7 +124,7 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
     float laneTone, seamMask, tJointMask, patchTone, patchRough;
     {
         const float laneW=3.048;
-        float lanePos=(p.x+15.24+1.524)/laneW;
+        float lanePos=(p.x+strip.halfWidth+1.524)/laneW;
         float laneIdx=floor(lanePos);
         float laneFrac=lanePos-laneIdx;
         laneTone=(hash21(vec2(laneIdx,17.3))-.5)*.070
@@ -134,7 +137,7 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
         float slabIdx=floor(p.y/30.);
         float tJoint=abs(p.y-(slabIdx+.5)*30.-(hash21(vec2(slabIdx,4.7))-.5)*7.5);
         tJointMask=band(tJoint,.042,span.y)*clamp(.09/max(.025,span.y),0.,1.)*.38;
-        vec2 patchCell=floor(vec2((p.x+15.24)/7.6,p.y/26.));
+        vec2 patchCell=floor(vec2((p.x+strip.halfWidth)/7.6,p.y/26.));
         patchTone=(hash21(patchCell+vec2(7.1,19.4))-.5)
                  *smoothstep(-.22,.28,wCoarse+.06)*.16;
         patchRough=(hash21(patchCell+vec2(41.3,3.7))-.5)*.11;
@@ -143,9 +146,9 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
     // 3. Touchdown-zone rubber darkening & straight longitudinal wheel-track polish ribbons.
     float tdz=smoothstep(200.,295.,p.y)*(1.-.55*smoothstep(720.,1580.,p.y));
     float pxW=p.x+(vnoise(vec2(p.x*.08,p.y*.006))-.5)*.28;
-    float gearMain=exp2(-pow((abs(pxW)-2.75)/2.35,2.));
-    float gearWide=exp2(-pow(p.x/6.5,2.));
-    float gearNose=exp2(-pow(pxW/1.45,2.))*.56;
+    float gearMain=exp2(-squared((abs(pxW)-2.75)/2.35));
+    float gearWide=exp2(-squared(p.x/6.5));
+    float gearNose=exp2(-squared(pxW/1.45))*.56;
     float trackEnv=clamp(gearMain*.76+gearWide*.42+gearNose*.36,0.,1.)*(.24+.76*tdz);
 
     // Longitudinal tire-wear & grazing polish streaks (true straight rollout direction).
@@ -163,11 +166,11 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
         }
     }
     float rubber=clamp(trackEnv*(.62+.42*streak),0.,1.);
-    float scuffBand=exp2(-pow(p.x/10.8,2.))*max(0.,vnoise(vec2(pxW*3.4+3.,p.y*.025))-.48)*aStreak1;
+    float scuffBand=exp2(-squared(p.x/10.8))*max(0.,vnoise(vec2(pxW*3.4+3.,p.y*.025))-.48)*aStreak1;
     rubber=clamp(rubber+scuffBand*.30,0.,1.);
 
     // Longitudinal polished bitumen/tire-track sheen ribbons (catches silky low-sun streaks).
-    float lanePolish=exp2(-pow(p.x/13.4,2.))*clamp(
+    float lanePolish=exp2(-squared(p.x/13.4))*clamp(
         smoothstep(.34,.82,vnoise(vec2(pxW*.95+5.2,p.y*.012)))*.48
        +polishStreak*.72+rubber*.28,0.,1.);
 
@@ -184,7 +187,7 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
             vec2 wp2=rot37*p*vec2(.38,.18)+vec2(17.4,9.2);
             float w2=(vnoise(wp2*1.9)-.5)*1.25;
             float r2=abs(vnoise(wp2+vec2(w2*.6,w2))-.5);
-            float c2=(1.-smoothstep(0.,max(.007,footIso*.088),r2))*smoothstep(.32,.04,span.x);
+            float c2=(1.-smoothstep(0.,max(.007,footIso*.088),r2))*(1.-smoothstep(.04,.32,span.x));
             crack=max(crack,c2*smoothstep(.48,.78,vnoise(rot67*p*.11+7.3))*.65);
         }
     }
@@ -193,9 +196,9 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
     vec3 baseCol=vec3(.178,.196,.210);
     baseCol*=(1.+laneTone*1.05+patchTone+wCoarse*.18+wMed*.10+chip*.26);
     baseCol+=vec3(.018,.014,.007)*chipHue;
-    float shoulderWear=smoothstep(7.8,14.8,abs(p.x));
+    float shoulderWear=smoothstep(.51,.97,abs(p.x)/strip.halfWidth);
     baseCol=mix(baseCol,baseCol*vec3(1.11,1.08,1.03)+vec3(.018,.015,.011),shoulderWear*.50);
-    float outerDust=smoothstep(14.35,15.22,abs(p.x));
+    float outerDust=smoothstep(.02,.91,abs(p.x)-strip.halfWidth+.91);
     baseCol=mix(baseCol,vec3(.255,.245,.208),outerDust*.48);
 
     // Center corridor rubber darkening & dark rubberized tar seams/cracks.
@@ -215,13 +218,13 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
     if(aChip>0.05){
         vec3 gc=vnoiseGrad(rot67*p*6.8+vec2(29.1,7.4));
         vec2 gxy=gc.yz*.024*aChip;
-        mn=normalize(n+vec3(-gxy.x,-gxy.y*.7,0.));
+        mn=normalize(n-vec3(strip.axes*(gxy*vec2(1.,.7)),0.));
     }
 
     // 6. Aged, weathered, chipped & rubber-scuffed FAA runway paint.
     float pMask=0.;
     if(tape>0.001){
-        float barZone=smoothstep(208.,224.,p.y)*(1.-smoothstep(262.,276.,p.y))*exp2(-pow(p.x/6.2,2.));
+        float barZone=smoothstep(208.,224.,p.y)*(1.-smoothstep(262.,276.,p.y))*exp2(-squared(p.x/6.2));
         float wearField=clamp(rubber*.48+barZone*.28+max(0.,wCoarse)*.20+max(0.,-wMed)*.14,0.,0.78);
         float edgeChip=4.*tape*(1.-tape)*smoothstep(.44,.82,chipRaw)*aChip*.44;
         float stonePit=smoothstep(.58,.86,chipRaw)*aChip*(.15+.36*wearField);
@@ -238,7 +241,7 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
     vec3 v=-dir;
     vec3 l=sunlight.xyz;
     vec3 h=normalize(v+l);
-    vec3 tX=normalize(vec3(1.,0.,-mn.x));
+    vec3 tX=normalize(vec3(strip.axes[0],-dot(mn.xy,strip.axes[0])/max(.01,mn.z)));
     vec3 tY=cross(mn,tX);
     vec3 hLocal=vec3(dot(h,tX),dot(h,tY),max(0.,dot(h,mn)));
     float ndl=max(1e-4,dot(mn,l));
@@ -281,7 +284,7 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
 
 // Analytically anti-aliased dry Texas Hill Country pasture grass micro-relief
 // plus natural bare caliche dirt/gravel runway shoulder transition.
-void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
+void applyPastureMicroRelief(Pavement strip,vec2 p,vec2 span,float agl,float dist,float time,
                              float grass,inout vec3 base,inout vec3 n){
     float wAlt=1.-smoothstep(38.,96.,agl);
     float wDist=1.-smoothstep(130.,500.,dist);
@@ -293,11 +296,13 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
     float footIso=sqrt(max(1e-6,footMin*footMax));
 
     // Organic runway shoulder transition: asphalt edge -> caliche limestone dirt/gravel -> dry patchy grass.
-    float edgeDist=abs(p.x)-15.24;
-    if(edgeDist>-.35 && edgeDist<4.2 && p.y>-18. && p.y<1848.){
-        float endFade=smoothstep(-18.,10.,p.y)*(1.-smoothstep(1820.,1848.,p.y));
-        float shWarp=(vnoise(vec2(p.y*.065,sign(p.x)*4.3))-.5)*1.25
-                    +(vnoise(vec2(p.y*.32,p.x*.55))-.5)*.45*bandAtten(.45*footIso);
+    vec2 q=strip.local;
+    float edgeDist=abs(q.x)-strip.halfWidth;
+    float toEnd=min(q.y,strip.extent-q.y);
+    if(edgeDist>-.35 && edgeDist<4.2 && toEnd>-18.){
+        float endFade=smoothstep(-18.,10.,toEnd);
+        float shWarp=(vnoise(vec2(q.y*.065,sign(q.x)*4.3))-.5)*1.25
+                    +(vnoise(vec2(q.y*.32,q.x*.55))-.5)*.45*bandAtten(.45*footIso);
         float dSh=edgeDist+shWarp;
         float gravelZone=(1.-smoothstep(.15,1.35,dSh))*smoothstep(-.35,.08,edgeDist);
         float dryStrip=(1.-smoothstep(.95,3.25,dSh))*smoothstep(-.15,.45,edgeDist);
@@ -337,11 +342,11 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
     }
 
     // 4. Subtle organic mowing swaths parallel to the runway shoulders (irregularly warped).
-    float shoulderEnv=smoothstep(16.2,23.,abs(p.x))*(1.-smoothstep(65.,145.,abs(p.x)))
-                      *smoothstep(-40.,80.,p.y)*(1.-smoothstep(1780.,1920.,p.y));
-    float mowWarp=(vnoise(vec2(p.x*.04,p.y*.018))-.5)*1.15;
-    float mowPhase=(p.x+mowWarp)*.54;
-    float mowAtten=clamp(.95/max(.4,span.x),0.,1.);
+    float shoulderEnv=smoothstep(1.,8.,edgeDist)*(1.-smoothstep(24.,44.,edgeDist))
+                      *smoothstep(-36.,64.,toEnd);
+    float mowWarp=(vnoise(vec2(q.x*.04,q.y*.018))-.5)*1.15;
+    float mowPhase=(q.x+mowWarp)*.54;
+    float mowAtten=clamp(.95/max(.4,strip.span.x),0.,1.);
     float mow=sin(mowPhase*3.14159265)*shoulderEnv*mowAtten*.036;
 
     // 5. Gentle non-periodic wind gust modulation across the pasture.
@@ -380,86 +385,91 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     mat2 J=mat2(dx.xy+ray.xy*(dot(n,dx)/slope),dy.xy+ray.xy*(dot(n,dy)/slope))*z;
     vec2 span=sqrt(J[0]*J[0]+J[1]*J[1]);
 
-    // The survey describes surfaces in their own frame. Keep an
-    // unshadowed base under every tree, building and lifted structure.
-    float ridgeline=smoothstep(18.,115.,pos.z);
-    vec3 valley=mix(vec3(.208,.256,.168),vec3(.132,.182,.152),ridgeline);
-    vec2 dAir=min(p-airMin,airMin+airSpan-p);
-    float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
-    float access=1.,mineral=0.,water=0.;
-    vec3 base=valley;
-    if(wAir>0.){
-        vec2 uvAir=(p-airMin)/airSpan;
-        vec4 field=textureGrad(airfield,uvAir,J[0]/airSpan,J[1]/airSpan);
-        float live=clamp((field.g-.24)/.76,0.,1.);
-        access=mix(1.,field.a,wAir);
-        water=(1.-smoothstep(.055,.218,field.g))*wAir;
-        // Reconstruct packed-soil boundaries from signed metres. Only
-        // sharpen within resolved footprints, before derivatives collapse.
-        float foot=max(span.x,span.y);
-        float bw=clamp(.65+.55*foot,.65,4.);
-        mineral=smoothstep(-bw,bw,8.*field.b-4.)*wAir*(1.-water);
-        float value=field.r;
-        vec3 pasture=mix(vec3(1.11,1.02,.746),vec3(.68,1.02,.555),live);
-        vec3 earth=pasture*(.13+.39*value);
-        vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
-        base=mix(valley,earth,wAir);
-        base=mix(base,compact,mineral);
-        base=mix(base,vec3(.033,.077,.064),water);
-    }
-
-    RoadFace street=roadFinish(pos,J,false);
-    float under=street.under;
-    float gravel=street.gravel;
-    vec3 soil=mix(vec3(.122,.129,.072),vec3(.035,.081,.072),water);
-    base=mix(base,soil,under);
-    base=mix(base,vec3(.298,.267,.191),gravel*.72);
-    base=mix(base,street.base,street.coverage);
-    mineral=mix(mineral,1.,max(gravel,street.coverage));
-    water*=1.-max(gravel,street.coverage);
-
     // Subtle band-limited asphalt edge irregularity so pavement meets dirt shoulder organically.
     float footIso=sqrt(max(1e-6,span.x*span.y));
+    Pavement strip=pavementAt(p,J);
+    vec2 q=strip.local;
     float edgeJit=0.;
-    if(abs(abs(p.x)-15.24)<.8 && p.y>-4. && p.y<1834.){
+    if(abs(abs(q.x)-strip.halfWidth)<.8 && q.y>-4. && q.y<strip.extent+4.){
         float aEdge=bandAtten(.55*footIso);
         if(aEdge>0.03){
-            edgeJit=((vnoise(vec2(p.y*.55,sign(p.x)*3.7))-.5)*.22
-                    +(vnoise(vec2(p.y*2.4,sign(p.x)*9.1))-.5)*.08*bandAtten(2.4*footIso))*aEdge;
+            edgeJit=((vnoise(vec2(q.y*.55,sign(q.x)*3.7))-.5)*.22
+                    +(vnoise(vec2(q.y*2.4,sign(q.x)*9.1))-.5)*.08*bandAtten(2.4*footIso))*aEdge;
         }
     }
     float sunWeight=pageVisibility(pos,n,.15);
-    float runway=runwayCoverage(vec2(p.x+edgeJit,p.y),span);
-    float grass=(1.-mineral-water)*(1.-runway);
-    if(grass>.004){
-        float agl=max(0.,eye.z-pos.z);
-        applyPastureMicroRelief(p,span,agl,t,observer.w,grass,base,n);
-    }
-    // Diffuse sky is blocked by nearby geometry. Beam visibility
-    // depends separately on the sun and the receiver's current slope.
-    float ndl=max(0.,dot(n,sunlight.xyz));
-    float ndv=clamp(dot(n,-dir),0.,1.);
-    float velvet=pow(1.-ndv,3.)*grass*.16;
-    vec3 sky=vec3(.35,.410,.49)*(.26+.74*access);
-    vec3 light=vec3(1.07,.979,.847)*(.14+1.57*ndl)*sunWeight;
-    base*=sky+light+velvet*(.48*access+.52*sunWeight);
-    if(water>0.){
-        vec3 reflected=skyLight(reflect(dir,n));
-        float fresnel=.021+.979*pow(1.-ndv,5.);
-        base=mix(base,reflected*access,water*fresnel);
-    }
+    float runway=runwayCoverage(strip,edgeJit);
+    vec3 base=vec3(0.);
+    if(runway<1.){
+        // The survey describes surfaces in their own frame. Keep an
+        // unshadowed base under every tree, building and lifted structure.
+        float ridgeline=smoothstep(18.,115.,pos.z);
+        vec3 valley=mix(vec3(.208,.256,.168),vec3(.132,.182,.152),ridgeline);
+        vec2 dAir=min(p-airMin,airMin+airSpan-p);
+        float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
+        float access=1.,mineral=0.,water=0.;
+        base=valley;
+        if(wAir>0.){
+            vec2 uvAir=(p-airMin)/airSpan;
+            vec4 field=textureGrad(airfield,uvAir,J[0]/airSpan,J[1]/airSpan);
+            float live=clamp((field.g-.24)/.76,0.,1.);
+            access=mix(1.,field.a,wAir);
+            water=(1.-smoothstep(.055,.218,field.g))*wAir;
+            // Reconstruct packed-soil boundaries from signed metres. Only
+            // sharpen within resolved footprints, before derivatives collapse.
+            float foot=max(span.x,span.y);
+            float bw=clamp(.65+.55*foot,.65,4.);
+            mineral=smoothstep(-bw,bw,8.*field.b-4.)*wAir*(1.-water);
+            float value=field.r;
+            vec3 pasture=mix(vec3(1.11,1.02,.746),vec3(.68,1.02,.555),live);
+            vec3 earth=pasture*(.13+.39*value);
+            vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
+            base=mix(valley,earth,wAir);
+            base=mix(base,compact,mineral);
+            base=mix(base,vec3(.033,.077,.064),water);
+        }
 
+        RoadFace street=roadFinish(pos,J,false);
+        float under=street.under;
+        float gravel=street.gravel;
+        vec3 soil=mix(vec3(.122,.129,.072),vec3(.035,.081,.072),water);
+        base=mix(base,soil,under);
+        base=mix(base,vec3(.298,.267,.191),gravel*.72);
+        base=mix(base,street.base,street.coverage);
+        mineral=mix(mineral,1.,max(gravel,street.coverage));
+        water*=1.-max(gravel,street.coverage);
+
+        float grass=(1.-mineral-water)*(1.-runway);
+        if(grass>.004){
+            float agl=max(0.,eye.z-pos.z);
+            applyPastureMicroRelief(strip,p,span,agl,t,observer.w,grass,base,n);
+        }
+        // Diffuse sky is blocked by nearby geometry. Beam visibility
+        // depends separately on the sun and the receiver's current slope.
+        float ndl=max(0.,dot(n,sunlight.xyz));
+        float ndv=clamp(dot(n,-dir),0.,1.);
+        float velvet=pow(1.-ndv,3.)*grass*.16;
+        vec3 sky=vec3(.35,.410,.49)*(.26+.74*access);
+        vec3 light=vec3(1.07,.979,.847)*(.14+1.57*ndl)*sunWeight;
+        base*=sky+light+velvet*(.48*access+.52*sunWeight);
+        if(water>0.){
+            vec3 reflected=skyLight(reflect(dir,n));
+            float fresnel=.021+.979*pow(1.-ndv,5.);
+            base=mix(base,reflected*access,water*fresnel);
+        }
+
+    }
     if(runway>0.){
         // Band-limited micro-chipped paint edge warp in the near field (zero extra paint calls).
-        vec2 pPaint=p;
+        vec2 pPaint=q;
         float aPaint=bandAtten(4.2*footIso);
         if(aPaint>0.04){
             vec2 pw=vec2(vnoise(rot37*p*4.2+vec2(1.7,8.3))-.5,
                          vnoise(rotN41*p*4.2+vec2(15.2,3.1))-.5);
             pPaint+=pw*.026*aPaint;
         }
-        float tape=paint(pPaint,J,span);
-        vec3 road=shadeRunway(p,J,span,n,dir,tape,sunWeight);
+        float tape=paint(pPaint,strip.J,strip.strip);
+        vec3 road=shadeRunway(strip,n,dir,tape,sunWeight);
         base=mix(base,road,runway);
     }
     return surface.rgb+(1.-surface.a)*aerialPerspective(base,dir,t);

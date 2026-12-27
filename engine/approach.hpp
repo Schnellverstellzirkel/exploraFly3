@@ -21,7 +21,7 @@ struct Approach {
     VkDeviceSize firstIndex{};
     Buffer props;
     HeightMesh ground;
-    Buffer roads;
+    Buffer roads, markings;
     std::vector<RoadSpan> decks;
 
     double surface(double x, double y) const {

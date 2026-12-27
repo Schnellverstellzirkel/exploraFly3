@@ -1,5 +1,6 @@
 #include "approach.hpp"
 #include "site.hpp"
+#include "markings.hpp"
 #include "airfield_survey.hpp"
 #include "traveler.hpp"
 #include "glass.hpp"
@@ -51,6 +52,9 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
                      grid.size() * sizeof(uint32_t));
         decks = std::move(network.decks);
+        auto strokes = prepareMarkings(readPack("assets/kerrville.paint.zst", 1u << 16));
+        markings.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, strokes.data(),
+                        strokes.size() * sizeof(F4));
         auto packed = ground.pack(render);
         groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, packed.vertices.data(),
                             packed.vertices.size() * sizeof(HeightMesh::Vertex));
@@ -116,7 +120,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                     texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow,
                     slot(8, texture(sun.directory, gpu.nearest)),
                     slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads)),
-                    slot(11, texture(screen, gpu.linear))});
+                    slot(11, texture(screen, gpu.linear)), slot(12, storage(markings))});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {

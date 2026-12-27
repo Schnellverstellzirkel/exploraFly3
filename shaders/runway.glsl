@@ -1,52 +1,89 @@
-// Coordinates are metres across and along the paved surface. The two
-// columns of J are the derivatives of the ground intersection, in m/px.
-// Integrate parallel edge pairs together so even a subpixel line fades
-// to its projected coverage instead of growing a pixel-wide fringe.
+#ifndef FLY_RUNWAY
+#define FLY_RUNWAY
+#include "coverage.glsl"
+#include "airfield_layout.inc"
+
+layout(binding=12,std430) readonly buffer Markings { vec4 ink[]; };
+
+// Metres across and along the paved surface. The two surveyed strips
+// have disjoint domains, including their shoulders.
+struct Pavement {
+    vec2 local;
+    mat2 axes;
+    mat2 J;
+    vec2 span;
+    float halfWidth;
+    float extent;
+    int strip;
+};
+
+Pavement pavementAt(vec2 p,mat2 J){
+    bool secondary=p.x<.5*(runway03.x+runway12.x);
+    vec4 axis=secondary?runway03:runway12;
+    vec2 delta=axis.zw-axis.xy;
+    float extent=length(delta);
+    vec2 along=delta/extent;
+    mat2 axes=mat2(vec2(along.y,-along.x),along);
+    mat2 grad=transpose(axes)*J;
+    vec2 span=sqrt(grad[0]*grad[0]+grad[1]*grad[1]);
+    return Pavement((p-axis.xy)*axes,axes,grad,span,secondary?halfWidth03:halfWidth12,
+                     extent,secondary?1:0);
+}
+
 float band(float x,float width,float filterWidth){
     float s=max(.00001,filterWidth);
     return clamp((.5*(s+width)-abs(x))/s,0.,min(1.,width/s));
 }
 
-float interval(float x,float a,float b,float w){
-    return band(x-.5*(a+b),b-a,w);
+// Integral of clamped X along a directed edge over the pixel's Y range.
+// Use the implicit line equation in the pixel frame (gradient . uv = c)
+// to avoid subtracting two large projected X coordinates near the eye.
+float edgeFlux(vec2 ends,float c,vec2 gradient){
+    float dy=ends.y-ends.x;
+    float d=c-gradient.y*(.5*(ends.x+ends.y));
+    return dy*lineArea(sign(gradient.x)*d,abs(gradient*vec2(1.,dy)));
 }
 
-float chevron(vec2 p,mat2 J,vec2 span){
-    // Offset from the outer edges of the V, perpendicular to each stroke.
-    vec2 n=vec2(p.x<0.?-1.:1.,-.189);
-    float diagonal=length(n*J);
-    return band(dot(n,p)+.465,.93,diagonal)*interval(p.y,0.,12.19,span.y);
+// A stroke sweeps two linear edges between its first and last station.
+// Integrate over p + J * [-.5,.5]^2. The common full-length case is two
+// projected half planes. At corners integrate the entire closed contour.
+float sweptArea(vec2 p,vec2 dx,vec2 dy,vec2 stations,vec4 stroke){
+    vec2 v=stations-p.y;
+    vec2 limits=stroke.xy-p.x-stroke.zw*v.x;
+    vec2 left=dx-stroke.z*dy, right=dx-stroke.w*dy;
+    float radius=.5*(abs(dy.x)+abs(dy.y));
+    if(v.x<=-radius && v.y>=radius)
+        return lineArea(limits.y,abs(right))-lineArea(limits.x,abs(left));
+    float det=dx.x*dy.y-dx.y*dy.x;
+    if(abs(det)<1.e-12)return 0.;
+    vec2 l=clamp((left.x*v-dy.x*limits.x)/det,vec2(-.5),vec2(.5));
+    vec2 r=clamp((right.x*v-dy.x*limits.y)/det,vec2(-.5),vec2(.5));
+    float sides=edgeFlux(r,limits.y,right)-edgeFlux(l,limits.x,left);
+    float ends=edgeFlux(vec2(l.x,r.x),v.x,dy)-edgeFlux(vec2(l.y,r.y),v.y,dy);
+    return sign(det)*(sides+ends);
 }
 
-float paint(vec2 p,mat2 J,vec2 span){
-    float x=abs(p.x),y=p.y;
-    if(y<216.){
-        float mark=interval(y,209.55,212.60,span.y);
-        if(y>190.){
-            float arm=x-(x<7.62?3.81:11.43);
-            return max(mark,chevron(vec2(arm,206.62-y),mat2(J[0]*vec2(p.x<0.?-1.:1.,-1.),J[1]*vec2(p.x<0.?-1.:1.,-1.)),span));
-        }
-        float d=mod(186.84-y+10.,60.96)-10.;
-        float tail=band(x,.457,span.x)*interval(d,11.88,35.62,span.y);
-        return max(mark,max(tail,chevron(vec2(p.x,d),mat2(J[0]*vec2(1,-1),J[1]*vec2(1,-1)),span)));
+float paint(vec2 p,mat2 J,int strip){
+    vec2 dx=vec2(J[0].x,J[1].x),dy=vec2(J[0].y,J[1].y);
+    vec2 halfSpan=.5*(abs(J[0])+abs(J[1]));
+    vec2 lo=p-halfSpan,hi=p+halfSpan;
+    vec4 table=ink[strip];
+    ivec2 cells=int(table.x)+ivec2(clamp(vec2(lo.y,hi.y)*table.z,vec2(0.),vec2(table.y)));
+    vec4 band0=ink[cells.x];
+    if(cells.x==cells.y && (band0.z>hi.x || band0.w<lo.x))return 0.;
+    int first=int(band0.x),last=int(ink[cells.y].y);
+    float sum=0.;
+    for(int k=first;k<min(last,first+256);k+=2){
+        vec4 box=ink[k];
+        if(box.w<lo.x || box.z>hi.x || box.y<lo.y || box.x>hi.y)continue;
+        sum+=sweptArea(p,dx,dy,box.xy,ink[k+1]);
     }
-    if(y<271.){
-        float nearest=2.62+clamp(round((x-2.62)/3.50),0.,3.)*3.50;
-        return interval(y,218.65,264.38,span.y)*band(x-nearest,1.75,span.x);
-    }
-    if(y<303.){
-        float column=band(p.x+4.57,2.44,span.x)*interval(y,276.8,295.1,span.y);
-        float horizontal=interval(p.x,.60,6.70,span.x)*
-           max(interval(y,276.8,279.84,span.y),max(interval(y,284.72,287.16,span.y),
-                                                    interval(y,292.06,295.1,span.y)));
-        float vertical=band(p.x-(y<285.9?1.82:5.48),2.44,span.x)*
-                       interval(y,278.,294.,span.y);
-        return max(column,max(horizontal,vertical));
-    }
-    float dash=band(x,.457,span.x)*interval(mod(y-306.+12.,60.96),12.,48.576,span.y);
-    return max(dash,band(x-8.99,6.10,span.x)*interval(y,523.5,569.2,span.y));
+    return clamp(sum,0.,1.);
 }
 
-float runwayCoverage(vec2 p,vec2 span){
-    return band(p.x,30.48,span.x)*interval(p.y,0.,1830.,span.y);
+float runwayCoverage(Pavement strip,float offset){
+    vec2 p=strip.local,span=strip.span;
+    return band(p.x+offset,2.*strip.halfWidth,span.x)*
+           band(p.y-.5*strip.extent,strip.extent,span.y);
 }
+#endif

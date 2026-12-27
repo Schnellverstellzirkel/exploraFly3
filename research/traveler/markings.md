@@ -43,7 +43,50 @@ on the two strips.
 shapes into disjoint sweeps between pairs of linear edges, clips them to
 the pavement, checks sweeps for overlap and packs the coordinates.
 `python3 research/traveler/markings.py assets/kerrville.paint.zst`
-writes 92 and 33 strokes respectively in 2,402 compressed bytes. The two
+writes 92 and 33 strokes respectively in 2,403 compressed bytes. The two
 counts follow an eight-byte `EFINK001` magic. Each stroke stores two
 stations, then left and right X at the first and last station, all little
 endian binary32.
+
+## Projected filter
+
+The two columns of the local ground derivative J define the pixel square
+projected into the plane of the pavement. An axis-aligned footprint drops
+its shear at the very moment a grazing view produces a long, narrow pixel.
+Instead retain J and solve for coverage in the unit pixel. See the
+[closed-form winding integral](https://arxiv.org/abs/2610.02468) and
+[Green's theorem for filtering](https://jonathanolson.net/exact-polygonal-filtering).
+The strokes here have only straight edges and disjoint interiors. This
+admits two useful specialisations.
+
+* Between the station limits, coverage is a difference of two half-plane
+  areas. The projection of a uniform square onto a line has a trapezoidal
+  density, so the shared road-edge integral gives both in closed form.
+* At stroke ends, integrate clamped horizontal position along each
+  directed edge over the visible pixel height. Solve the implicit line
+  equation at the midpoint and integrate the ramp using that same
+  trapezoid function. Sum the four signed integrals, adjusting the winding
+  for a reversed screen basis. This preserves fractional coverage at
+  the ends of stripes and at corners without a texture atlas.
+
+The result is exact for an affine footprint in real arithmetic. Curvature
+within the pixel, floating point, the local surface gradient and
+band-limited paint wear are separate approximations. The runtime keeps a
+9,872-byte table. Eight-metre bands index the first and last possible
+stroke with a lateral rejection bound. Once pavement fills a pixel the
+terrain shader can omit all buried materials and roads.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-markings
+tools/validate build/survey-markings
+```
+
+The independent CPU calculation clips in surface metres using double
+precision. For 64,000 skewed, rotated and mirrored pixels concentrated
+at corners and sides, the 99th percentile absolute coverage errors were
+0.00000112 on Radeon 780M and 0.0000142 on RTX 4060 Laptop. Worst errors
+were 0.0000435 and 0.000135. This tests the integration, independent of
+the survey accuracy. At 1920×1080 with glasses across 930 frames on
+the 4060 Laptop, the airport compute pass took 0.376 / 0.399 / 0.400 /
+0.373 ms in alternating old / new / new / old runs. The comparison
+includes the second strip and its shoulders as well as the new filter.
