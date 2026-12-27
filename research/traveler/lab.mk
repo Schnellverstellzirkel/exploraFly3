@@ -15,3 +15,7 @@ $(BUILD)/survey-surface: $(BUILD)/research/traveler/surface.o $(BUILD)/engine/he
 $(BUILD)/survey-light: $(BUILD)/research/traveler/solar.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS) $(BUILD)/shaders/solarcheck.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/traveler/solar.d
+
+$(BUILD)/survey-crossing: $(BUILD)/research/traveler/crossing.o $(BUILD)/engine/film.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/traveler/crossing.d

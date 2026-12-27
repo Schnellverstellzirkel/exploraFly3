@@ -28,7 +28,15 @@ float lineArea(float x,vec2 span){
     return x<0.?fraction:1.-fraction;
 }
 float lineStroke(float x,float halfWidth,vec2 span){
-    return lineArea(x+halfWidth,span)-lineArea(x-halfWidth,span);
+    // Second-moment closure of the pixel and a tent reconstruction
+    // filter. Preserve total pigment as the stripe becomes subpixel.
+    // The projected square contributes 1/12 and the tent 1/6 of
+    // squared width. A normalized parabolic kernel has variance R²/5.
+    float radius=sqrt(dot(span,span)*1.25+.000125);
+    vec2 z=vec2(halfWidth-x,halfWidth+x)/radius;
+    vec2 t=clamp(z,vec2(-1.),vec2(1.));
+    t=1.5*t-.5*t*t*t;
+    return .5*(t.x+t.y);
 }
 
 RoadFace roadFinish(vec3 point,mat2 J,bool onDeck){

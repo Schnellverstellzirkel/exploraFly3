@@ -126,8 +126,23 @@ when the road widens. Markings take their scale from the [MUTCD](https://mutcd.f
 and [TxDOT drawings](https://ftp.txdot.gov/pub/txdot-info/hou/specinfo/2014/pdf/stdn5.pdf).
 Their actual placement is inferred.
 
-Integrate a straight paint stroke against both projected pixel edges.
-This is the difference of two trapezoidal cumulative distributions.
-The integral is exact for a locally straight continuous stripe with a
-constant projection Jacobian. Broken stripes use a separable estimate.
-Apply the same metric evaluation on lifted decks and ground.
+Project the two pixel edges onto the road normal. Use the exact
+trapezoidal distribution to cover the asphalt boundary. On thin paint,
+match the second moment of the projected pixel box and tent reconstruction
+kernel. The parabolic kernel gives a closed-form integral at both edges.
+Broken stripes use a separable estimate. Apply the same evaluation on
+deck and ground.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-surface build/survey-crossing
+build/survey-surface
+tools/validate build/survey-crossing crossing.mp4
+```
+
+The six-second 60 Hz lateral pass integrates yellow contrast relative to
+adjacent asphalt at 177 world-space lines on a deck. It measures the
+uncompressed 1280 × 720 output. Across 63,720 samples on a Radeon 780M,
+the change in integrated contrast from one frame to the next divided by
+the median signal fell from 1.15% to 0.76% at the median, and 10.74% to
+5.86% at p95. The previous kernel integrated a pixel box alone. Actual
+illumination changes and temporal reconstruction are included in both.
