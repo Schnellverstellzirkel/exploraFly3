@@ -28,13 +28,13 @@ vec2 sheet(float cosine,float index,float extinction){
 float glazingAircraftSun(vec3 p,vec3 n){
     vec2 coordinate=lightSpace(p).xy;
     float local=1.,outer=1.;
-    if(craft.origin.w>.5&&textureSize(cockpitMap,0).x>1){
+    if(focusWeight()>0.&&textureSize(cockpitMap,0).x>1){
         vec2 d=abs(cockpitProjection(coordinate)-.5);
         float radius=max(d.x,d.y);
         if(radius<.49){
-            local=aircraftSunAt(cockpitMap,p,n,1.,focusScale);
-            if(radius<=.43)return local;
-            outer=smoothstep(.43,.49,radius);
+            local=aircraftSunAt(cockpitMap,p,n,1.,focusScale());
+            outer=1.-focusWeight()*(1.-smoothstep(.43,.49,radius));
+            if(outer<=0.)return local;
         }
     }
     return mix(local,aircraftSunAt(aircraftMap,p,n,1.,1.),outer);

@@ -83,8 +83,8 @@ float aircraftSunFast(vec3 p,vec3 n,vec2 coordinate,float size,float area){
         vec2 d=abs(cockpitProjection(coordinate)-.5);
         float radius=max(d.x,d.y);
         if(radius<.49){
-            float ratio=focusScale*float(textureSize(cockpitMap,0).x)/size;
-            local=cockpitSunAt(cockpitMap,p,n,area*ratio*ratio,focusScale);
+            float ratio=focusScale()*float(textureSize(cockpitMap,0).x)/size;
+            local=cockpitSunAt(cockpitMap,p,n,area*ratio*ratio,focusScale());
             if(radius<=.43)return local;
             outer=smoothstep(.43,.49,radius);
         }

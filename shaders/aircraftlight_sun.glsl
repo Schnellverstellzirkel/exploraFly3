@@ -83,6 +83,12 @@ float aircraftSunAt(sampler2D atlas,vec3 p,vec3 n,float area,float scale) {
     return 1.-movingOcclusion(atlas,q,size,nl,rise,depth,mask,f,blocked,scale);
 }
 
+// Explicit weight is zero for older probe blocks. Cockpit views have
+// always populated the fine map, including the reflected eye.
+float focusWeight(){
+    return craft.origin.w>.5 ? 1. : pilotEyes.w;
+}
+
 // Differential projected pixel area in texels. Evaluate before any
 // fragment-dependent lighting test, including the solar terminator.
 float aircraftSun(sampler2D atlas,vec3 p,vec3 n) {
@@ -91,14 +97,14 @@ float aircraftSun(sampler2D atlas,vec3 p,vec3 n) {
     vec2 uv=coordinate*size;
     float area=abs(determinant(mat2(dFdx(uv),dFdy(uv))));
     float local=1.,outer=1.;
-    if(craft.origin.w>.5&&textureSize(cockpitMap,0).x>1) {
+    if(focusWeight()>0.&&textureSize(cockpitMap,0).x>1) {
         vec2 d=abs(cockpitProjection(coordinate)-.5);
         float radius=max(d.x,d.y);
         if(radius<.49) {
-            float ratio=focusScale*float(textureSize(cockpitMap,0).x)/size;
-            local=aircraftSunAt(cockpitMap,p,n,area*ratio*ratio,focusScale);
-            if(radius<=.43)return local;
-            outer=smoothstep(.43,.49,radius);
+            float ratio=focusScale()*float(textureSize(cockpitMap,0).x)/size;
+            local=aircraftSunAt(cockpitMap,p,n,area*ratio*ratio,focusScale());
+            outer=1.-focusWeight()*(1.-smoothstep(.43,.49,radius));
+            if(outer<=0.)return local;
         }
     }
     return mix(local,aircraftSunAt(atlas,p,n,area,1.),outer);

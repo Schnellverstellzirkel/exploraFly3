@@ -307,6 +307,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         V3 direction = unit(state.light.sun);
         V3 r = unit(cross(zenith, direction), east);
         data.pilot = PilotFrame::encode(state.aircraft.pilot);
+        data.pilot.eyes.w = aircraft.focusWeight(state.camera, state.aircraft, size.height);
         data.wingCentre = pack(state.aircraft.centre - state.camera.eye, 1.);
         data.lightX = pack(r * inv, inv);
         double scan = temporal && state.sensor.glasses ? Sensor::scanSeconds : 0.;
@@ -330,7 +331,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     memcpy(static_cast<char *>(uniforms.ptr) + frame * sceneStride, &data, sizeof data);
     aircraft.updateChart(cmd, frame, field.origin, state.camera, state.aircraft, state.time);
-    aircraft.cast(cmd, frame, state.camera, state.aircraft);
+    aircraft.cast(cmd, frame, state.camera, state.aircraft, data.pilot.eyes.w);
     if (state.aircraft.visible) {
         measure(timer, "hull shadow");
     }

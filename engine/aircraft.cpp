@@ -340,7 +340,23 @@ void Aircraft::opaque(VkCommandBuffer cmd, uint32_t last, bool moving) const {
     }
 }
 
-void Aircraft::cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft) {
+float Aircraft::focusWeight(const Camera &eye, const AirView &craft, uint32_t height) const {
+    // When the main projection no longer resolves a pixel near the pilot,
+    // fade in the same fixed light lattice used by the on-board cameras.
+    if (!craft.visible || craft.cockpit) {
+        return craft.visible ? 1.f : 0.f;
+    }
+    auto centre = craft.centre + craft.axes.world(craft.pilot.onHead(PilotPose::skull));
+    double metres = std::sqrt(norm2(centre - eye.eye));
+    double texels =
+        2. * metres * std::tan(.5 * eye.verticalFov) * map.extent.width / (15.75 * height);
+    double t = std::clamp((1. - texels) / .45, 0., 1.);
+    return float(t * t * (3. - 2. * t));
+}
+
+void Aircraft::cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
+                    float focus) {
+    bool detail = craft.visible && (craft.cockpit || focus > 0.f);
     if (craft.visible) {
         State params = parameters(eye, craft);
         // The narrow projection changes only the light-space XY window.
@@ -350,21 +366,20 @@ void Aircraft::cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
             beginDrawing(cmd, nullptr, &target, true);
             vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
             caster.bind(cmd, frame, &params);
-            opaque(cmd, craft.cockpit ? exteriorEnd : opaqueEnd, craft.rpm != 0.);
-            if (craft.cockpit) {
-                vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
-            }
+            // The pilot is hidden from the eye pass alone. The head, arms and
+            // eyewear can shadow one another and the inside of the cockpit.
+            opaque(cmd, opaqueEnd, craft.rpm != 0.);
             if (craft.rpm != 0.) {
                 rotorView.cast(cmd, frame, &params);
             }
             vkCmdEndRendering(cmd);
         };
         castMap(map, 1.f);
-        if (craft.cockpit) {
+        if (detail) {
             castMap(cockpitMap, 3.f);
         }
     }
-    if (!cockpitMap.use.stage || (craft.visible && craft.cockpit)) {
+    if (!cockpitMap.use.stage || detail) {
         cockpitMap.transition(cmd, sampled);
     }
     if (!map.use.stage || craft.visible) {

@@ -56,7 +56,9 @@ struct Aircraft {
     Buffer rearCamera, rearIndices;
     uint32_t rearCount{};
     VkDeviceSize rearStride{};
-    void cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft);
+    float focusWeight(const Camera &eye, const AirView &craft, uint32_t height) const;
+    void cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
+              float focus = 0.f);
     Buffer geometry;
     VkDeviceSize indexOffset{};
     uint32_t exteriorEnd{}, pilotEnd{}, opaqueEnd{}, sightsStart{}, end{};
