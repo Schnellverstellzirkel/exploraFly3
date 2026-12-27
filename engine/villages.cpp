@@ -2297,6 +2297,7 @@ void Villages::place(const Terrain &field, const ContactLakes *lakes) {
     props.clear();
     propClusters.clear();
     populate(field, roofs, roofClusters, nullptr, lakes, stairs, nullptr, nullptr);
+    farNoShadow.reserve(roofs.size());
 }
 
 uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *destination,
@@ -2308,9 +2309,21 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
     const double metresPerPixel = 2. * lens.up.w / size.height;
     const auto capacity = uint32_t(roofs.size());
     auto cursor = static_cast<char *>(destination);
-    uint32_t coarse = 0, fine = capacity;
+    uint32_t shadowCoarse = 0, fine = capacity;
+    farNoShadow.clear();
 
-    auto packBuilding = [&](const Building &item) {
+    // Match villages_shadow.vert/frag smooth distance fade [1.25, 2.0] m/px and
+    // adaptive shadow reach [72 -> 22] m so CPU shadow culling is 100% pop-free.
+    constexpr double shadowCutoff = 2.05;
+    constexpr double deckShadowCutoff = 3.55;
+    auto maxShadowPad = [](double mpp) {
+        double t = std::clamp((mpp - .35) / (1.85 - .35), 0., 1.);
+        t = t * t * (3. - 2. * t);
+        return 72. + (22. - 72.) * t + 4.;
+    };
+
+    auto packBuilding = [&](uint32_t idx) {
+        const Building &item = roofs[idx];
         V3 d = item.anchor - camera.eye;
         double horizontal = d.x * d.x + d.y * d.y;
         if (horizontal > 64000. * 64000.) {
@@ -2320,14 +2333,20 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
         // 64 km and covered by the sphere margin. Vertices use full dropAt().
         d.z -= horizontal * (.5 / 6371000.);
         double f = dot(d, camera.axes.forward);
-        double envelope = item.radius() + (shadows ? 76. : 0.);
+        double baseMpp = std::max(0., f - item.radius()) * metresPerPixel;
+        bool castShadow = shadows && baseMpp <= shadowCutoff;
+        double envelope = item.radius() + (castShadow ? maxShadowPad(baseMpp) : 0.);
         if (f + envelope < camera.nearPlane ||
             std::abs(dot(d, camera.axes.right)) > f * tx + envelope * sx ||
             std::abs(dot(d, camera.axes.up)) > f * ty + envelope * sy) {
             return;
         }
         bool close = (f - item.radius()) * metresPerPixel < .22;
-        auto at = close ? --fine : coarse++;
+        if (!close && !castShadow) {
+            farNoShadow.push_back(idx);
+            return;
+        }
+        auto at = close ? --fine : shadowCoarse++;
         uint32_t support = item.support;
         if (close && item.profile()) {
             // Evaluate the terrain morph at the foot of the stairs using
@@ -2345,7 +2364,6 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
     };
 
     if (!roofClusters.empty()) {
-        const double shadowPad = shadows ? 76. : 0.;
         for (const auto &cl : roofClusters) {
             V3 dc = cl.centre - camera.eye;
             double h2 = dc.x * dc.x + dc.y * dc.y;
@@ -2355,6 +2373,8 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
             }
             dc.z -= h2 * (.5 / 6371000.);
             double fc = dot(dc, camera.axes.forward);
+            double clMpp = std::max(0., fc - cl.radius - 76.) * metresPerPixel;
+            double shadowPad = (shadows && clMpp <= shadowCutoff) ? maxShadowPad(clMpp) : 0.;
             double env = cl.radius + shadowPad + 8.;
             if (fc + env < camera.nearPlane ||
                 std::abs(dot(dc, camera.axes.right)) > fc * tx + env * sx ||
@@ -2362,13 +2382,22 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
                 continue;
             }
             for (uint32_t k = 0; k < cl.count; ++k) {
-                packBuilding(roofs[cl.first + k]);
+                packBuilding(cl.first + k);
             }
         }
     } else {
-        for (const auto &item : roofs) {
-            packBuilding(item);
+        for (uint32_t idx = 0; idx < capacity; ++idx) {
+            packBuilding(idx);
         }
+    }
+
+    uint32_t coarse = shadowCoarse;
+    for (uint32_t idx : farNoShadow) {
+        const auto &item = roofs[idx];
+        Instance value{pack(item.anchor - camera.eye, std::bit_cast<float>(item.support)),
+                       item.axis, item.dimension, item.finish, item.bounds};
+        std::memcpy(cursor + coarse * sizeof value, &value, sizeof value);
+        ++coarse;
     }
 
     uint32_t extras = 0;
@@ -2377,12 +2406,15 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
         V3 d = e.anchor - camera.eye;
         double horizontal = d.x * d.x + d.y * d.y;
         e.visible = false;
+        e.shadowVisible = false;
         if (horizontal > 64000. * 64000.) {
             continue;
         }
         d.z -= horizontal * (.5 / 6371000.);
         double f = dot(d, camera.axes.forward);
-        double envelope = e.radius + (shadows && e.dimension ? 76. : 0.);
+        double eMpp = std::max(0., f - e.radius) * metresPerPixel;
+        bool eShadow = shadows && e.dimension && eMpp <= deckShadowCutoff;
+        double envelope = e.radius + (eShadow ? 76. : 0.);
         if ((e.maxPixelMetres > 0 && (f - envelope) * metresPerPixel > e.maxPixelMetres) ||
             f + envelope < camera.nearPlane ||
             std::abs(dot(d, camera.axes.right)) > f * tx + envelope * sx ||
@@ -2390,6 +2422,7 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
             continue;
         }
         e.visible = true;
+        e.shadowVisible = eShadow;
         ++extras;
         Instance value{pack(e.anchor - camera.eye, e.centreZ), e.axis, e.dimension, 255u, e.offset};
         std::memcpy(cursor + (capacity + i) * sizeof value, &value, sizeof value);
@@ -2448,6 +2481,8 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
 
     batches[0] = {0, coarse};
     batches[1] = {fine, capacity - fine};
+    shadowBatches[0] = {0, shadowCoarse};
+    shadowBatches[1] = {fine, capacity - fine};
     return coarse + capacity - fine + extras + propOut;
 }
 } // namespace fly
@@ -2842,6 +2877,7 @@ void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const
     {
         std::vector<village::Enclosure> boxes;
         populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters);
+        farNoShadow.reserve(roofs.size());
         auto table = village::makeClearance(boxes);
         cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(),
                      table.size() * sizeof(uint32_t));
@@ -2914,34 +2950,45 @@ uint32_t Villages::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camer
              float(2. * std::tan(camera.verticalFov * .5) / size.height), float(useCloudLayer)};
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
     if (shadows) {
-        if (receivers[frame] != depth.view) {
-            VkDescriptorImageInfo target{point, depth.view, sampled.layout};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = shade.sets[frame];
-            write.dstBinding = 1;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            write.pImageInfo = &target;
-            vkUpdateDescriptorSets(shade.device, 1, &write, 0, nullptr);
-            receivers[frame] = depth.view;
-        }
-        if (depth.use.layout != sampled.layout) {
-            depth.transition(cmd, sampled);
-        }
-        beginDrawing(cmd, &hdr, nullptr, false);
-        shade.bind(cmd, frame, &pixel);
-        for (auto &batch : batches) {
-            if (batch.count) {
-                vkCmdDrawIndexed(cmd, 36, batch.count, ranges[1].count, 0, batch.offset);
+        bool anyShadow = shadowBatches[0].count || shadowBatches[1].count;
+        if (!anyShadow) {
+            for (const auto &e : extensions) {
+                if (e.shadowVisible) {
+                    anyShadow = true;
+                    break;
+                }
             }
         }
-        for (size_t i = 0; i < extensions.size(); ++i) {
-            auto &e = extensions[i];
-            if (e.visible && e.dimension) {
-                vkCmdDrawIndexed(cmd, 36, 1, ranges[1].count, 0, uint32_t(roofs.size() + i));
+        if (anyShadow) {
+            if (receivers[frame] != depth.view) {
+                VkDescriptorImageInfo target{point, depth.view, sampled.layout};
+                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                write.dstSet = shade.sets[frame];
+                write.dstBinding = 1;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                write.pImageInfo = &target;
+                vkUpdateDescriptorSets(shade.device, 1, &write, 0, nullptr);
+                receivers[frame] = depth.view;
             }
+            if (depth.use.layout != sampled.layout) {
+                depth.transition(cmd, sampled);
+            }
+            beginDrawing(cmd, &hdr, nullptr, false);
+            shade.bind(cmd, frame, &pixel);
+            for (auto &batch : shadowBatches) {
+                if (batch.count) {
+                    vkCmdDrawIndexed(cmd, 36, batch.count, ranges[1].count, 0, batch.offset);
+                }
+            }
+            for (size_t i = 0; i < extensions.size(); ++i) {
+                auto &e = extensions[i];
+                if (e.shadowVisible) {
+                    vkCmdDrawIndexed(cmd, 36, 1, ranges[1].count, 0, uint32_t(roofs.size() + i));
+                }
+            }
+            vkCmdEndRendering(cmd);
         }
-        vkCmdEndRendering(cmd);
     }
     beginDrawing(cmd, &hdr, &depth, false);
     surface.bind(cmd, frame, &pixel);

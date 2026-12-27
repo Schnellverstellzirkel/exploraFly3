@@ -66,7 +66,7 @@ float canopyHeight(float cover,float elev) {
 }
 
 float canopySun(vec2 cell,float h,vec3 macro,int region) {
-    if(region>OLDEN||h>1040.||sun.z<=.01)return 1.;
+    if(region>OLDEN||h>1005.||sun.z<=.01)return 1.;
     float ndl=dot(macro,sun.xyz);
     if(ndl<=.005)return 1.;
     float sunH=length(sun.xy);
@@ -76,22 +76,37 @@ float canopySun(vec2 cell,float h,vec3 macro,int region) {
     // Exact slope-aware shadow throw distance: S_max = H_max * (n.z * L_h) / (n . L).
     float rayRise=ndl/(max(.22,macro.z)*effSunH);
     float maxThrow=clamp(21.5/max(rayRise,.26),4.,62.);
-    vec2 tileLo=floor(cell*(1./4096.))*4096.+vec2(.5);
-    vec2 tileHi=tileLo+vec2(4095.);
-    float invStep=1./grid.eye.w;
-    const float tStep[4]=float[4](.14,.38,.65,.92);
-    const float wStep[4]=float[4](.26,.28,.26,.20);
+    vec2 tileOrigin=floor(cell*(1./4096.))*4096.;
+    vec2 tileLo=tileOrigin+vec2(.5);
+    vec2 tileHi=tileOrigin+vec2(4095.5);
+    float vegSpan=float(textureSize(vegetation,0).y);
+    float vegUpper=float(region)*max(vegSpan-4096.,0.);
+    vec2 invVeg=vec2(1./4096.,1./vegSpan);
+    vec2 stepCell=(maxThrow/grid.eye.w)*sunDir;
+#ifdef MIRRORED
+    const int taps=2;
+    const float tStep[2]=float[2](.26,.76);
+    const float wStep[2]=float[2](.54,.46);
+#else
+    // 3-point quadrature matches the 10 m vegetation/DTM Nyquist spacing across
+    // the full 4..62 m canopy throw while keeping a lean unrolled loop.
+    const int taps=3;
+    const float tStep[3]=float[3](.17,.50,.84);
+    const float wStep[3]=float[3](.34,.37,.29);
+#endif
     float optical=0.;
-    for(int k=0;k<4;++k) {
-        float s=tStep[k]*maxThrow;
-        vec2 c=clamp(cell+(s*invStep)*sunDir,tileLo,tileHi);
-        vec4 sv=landSurvey(c,region);
+    for(int k=0;k<taps;++k) {
+        vec2 c=clamp(cell+tStep[k]*stepCell,tileLo,tileHi);
+        vec2 localC=c-tileOrigin;
+        vec4 sv=textureLod(vegetation,vec2(localC.x,localC.y+vegUpper)*invVeg,0.);
+        if(sv.b<=.005)continue;
         float density=sv.b*smoothstep(.24,.46,sv.r)*(1.-smoothstep(.55,.88,sv.g));
         if(density<=.005)continue;
         float hs=filteredElevation(heights,grid,c);
         if(hs<=.2||hs>=1010.)continue;
         float ch=canopyHeight(sv.b,hs);
         if(ch<=.5)continue;
+        float s=tStep[k]*maxThrow;
         float dz=h+s*tanSun-hs;
         float u=dz/ch;
         // Soft crown-top penumbra, gentle base skirt tolerance, and long-throw breakup.
@@ -123,7 +138,6 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     Geology g;
     float stand=0.;
     float cover=0.;
-    vec2 species=vec2(0.);
     if(region<=OLDEN){
         vec4 survey=landSurvey(cell,region);
         g=geology(p,macro,shape,view,footprint,survey);
@@ -134,8 +148,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         stand=openLand*(1.-pow(max(0.,1.-cover),min(2.4,1./cosine)));
         float growth=smoothstep(.31,.88,survey.r);
         float alpine=smoothstep(490.,960.,h);
-        species=vec2(.24*(1.-alpine),.35+.65*alpine);
-        vec4 farm=farmReflectance(region,p.xy,footprint,cosine);
+        vec4 farm=(region==OLDEN&&footprint<48.)?farmReflectance(region,p.xy,footprint,cosine):vec4(0.);
         float meadow=(1.-alpine)*openLand*growth*smoothstep(.48,.88,macro.z);
         if(meadow>0.||farm.w>0.){
             Pasture grass=pasture(p,macro,view,footprint,growth,1.-shape.a);
@@ -159,8 +172,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
 #ifndef MIRRORED
         // At near/mid range resolved crowns already stand above the terrain.
         // Leave the shadowed forest floor visible between stems.
-        float local=groveWeight(point);
-        stand*=1.-local;
+        stand*=1.-groveWeight(point);
 #endif
         g.specular*=1.-route;
     }else{
@@ -175,19 +187,18 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         g.normal=normalize(mix(ledge,g.normal,host.w));
     }
 #endif
-    vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
 #ifdef MIRRORED
     float litBase=cloudLight(point.xy,h)*groundLight(occlusion,cell);
-    float treeSun=litBase>.005?canopySun(cell,h,macro,region):1.;
+    float treeSun=litBase>.005&&(stand<1.||cover<.85)?canopySun(cell,h,macro,region):1.;
 #else
     float axial=max(.1,-dot(view,lens.forward.xyz));
     float litBase=cloudLight(point.xy,h)
         *receiverLight(occlusion,cell,macro,view,rawFootprint*axial*sqrt(axial));
-    litBase*=planeShade(aircraftMap,point,macro);
+    if(litBase>0.)litBase*=planeShade(aircraftMap,point,macro);
     float treeSun=1.;
-    if(region<=OLDEN&&h<1040.&&litBase>.005){
+    if(region<=OLDEN&&h<1005.&&litBase>.005&&(stand<1.||cover<.85)){
         float groveCov=0.;
-        float gSun=groveSun(point,macro,groveCov);
+        float gSun=groveCentre.w>0.?groveSun(point,macro,groveCov):1.;
         if(groveCov>=.999){
             treeSun=gSun;
         }else{
@@ -196,6 +207,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         }
     }
 #endif
+    vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
     float litGround=litBase*treeSun;
     vec3 beam=direct.rgb*(litGround/pi);
     vec3 surface=g.albedo*(diffuse*response.y+beam*max(0.,dot(g.normal,sun.xyz))*response.x)
@@ -203,6 +215,8 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     if(stand>0.){
         // botanicsForest already models interior self-shadowing of a continuous
         // stand; apply only differential edge/sparse-wood canopy shadowing here.
+        float alpine=smoothstep(490.,960.,h);
+        vec2 species=vec2(.24*(1.-alpine),.35+.65*alpine);
         float litCanopy=litBase*mix(treeSun,1.,smoothstep(.15,.85,cover));
         vec3 canopyBeam=direct.rgb*(litCanopy/pi);
         Botanical crowns=botanicsForest(macro,view,sun.xyz,species);

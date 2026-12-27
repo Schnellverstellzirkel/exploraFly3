@@ -33,6 +33,7 @@ struct Villages {
     static constexpr unsigned levels = 2;
     std::array<Range, levels> ranges{};
     std::array<Batch, levels> batches{};
+    std::array<Batch, levels> shadowBatches{};
 
     struct Extension {
         Point anchor;
@@ -40,6 +41,7 @@ struct Villages {
         int32_t firstVertex;
         Range indices;
         bool visible{};
+        bool shadowVisible{};
         uint32_t axis{}, dimension{}, offset{};
         float centreZ{};
         float maxPixelMetres{};
@@ -73,6 +75,7 @@ struct Villages {
     std::vector<Extension> extensions;
     std::vector<Building> roofs;
     std::vector<RoofCluster> roofClusters;
+    std::vector<uint32_t> farNoShadow;
     std::vector<Prop> props;
     std::vector<PropCluster> propClusters;
     std::vector<village::TreadCurve> stairs;

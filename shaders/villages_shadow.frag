@@ -16,6 +16,7 @@ layout(location=1) flat in uvec4 info;
 layout(location=2) flat in vec2 slope;
 layout(location=3) flat in vec2 bounds;
 layout(location=4) flat in vec3 footing;
+layout(location=5) flat in vec3 fadeReachZ;
 layout(location=0) out vec4 color;
 float sat(float v){return clamp(v,0.,1.);}
 
@@ -40,7 +41,7 @@ void main(){
     vec3 normal=cross(dFdy(relative),dFdx(relative));
     relative.z+=dropAt(relative.xy);
     vec3 p=relative-base;
-    if(p.z < -bounds.x || p.z>bounds.y || (!deck && (depth==0. || grid.eye.z+relative.z<0.)))discard;
+    if(p.z < -bounds.x || p.z>bounds.y || (!deck && (depth==0. || depth<gl_FragCoord.z*.9999 || depth>fadeReachZ.z*1.0001 || grid.eye.z+relative.z<0.)))discard;
     p.xy=transpose(villageAxes(info.x))*p.xy;
     vec4 m=villageMeasures(info.y);
     float aa=.5*axial*pixelScale.z+.035;
@@ -51,7 +52,7 @@ void main(){
     float reach=length(ext);
     vec2 outside=abs(p.xy-shift)-abs(shift)-m.xy;
     float cushion=max(2.55,aa+.36);
-    if(!deck && (max(outside.x,outside.y)>cushion || reach>72.))discard;
+    if(!deck && (max(outside.x,outside.y)>cushion || reach>fadeReachZ.y))discard;
     float sunRadius=.00465*reach;
     float width=aa+sunRadius;
     float blocker=deck?deckGap(p,m,slope):houseGap(p,m,slope);
@@ -84,7 +85,7 @@ void main(){
         }
     }
     float shadow=1.-smoothstep(-width,width,blocker);
-    shadow*=smoothstep(.012,.065,sun.z)*(1.-smoothstep(61.,72.,reach));
+    shadow*=smoothstep(.012,.065,sun.z)*(1.-smoothstep(fadeReachZ.y*.85,fadeReachZ.y,reach));
 
     // Cosine-weighted hemisphere lost to an infinite vertical wall.
     // Limit the influence of a finite facade by its subtended angle.
@@ -98,20 +99,32 @@ void main(){
         ao=.68*m.y*inversesqrt(m.y*m.y+clearance*clearance)*
            (1.-smoothstep(.15,.83+clearance*.39,length(d)));
     }
+    shadow*=fadeReachZ.x;
+    ao*=fadeReachZ.x;
     if(shadow+ao<.002)discard;
     normal*=inversesqrt(max(dot(normal,normal),1e-18));
     float h=grid.eye.z+relative.z;
-    vec2 cell=gridPoint(grid,relative.xy);
-    vec3 directTerm=direct.rgb*(max(dot(normal,sun.xyz),0.)*.318309886*
-        groundLight(occlusion,cell)*cloudLight(relative.xy,h));
-    vec3 ambientTerm=cloudAmbient(relative.xy,h);
-    const vec3 luma=vec3(.2126,.7152,.0722);
-    float ratio=dot(luma,directTerm)/max(1e-7,dot(luma,directTerm+ambientTerm));
+    float opacity=ao;
+    float ndl=max(dot(normal,sun.xyz),0.);
+    if(abs(shadow-ao)>=.002 && ndl>0.){
+        vec2 cell=gridPoint(grid,relative.xy);
+        float gLit=groundLight(occlusion,cell);
+        if(gLit>0.){
+            float cLit=cloudLight(relative.xy,h);
+            if(cLit>0.){
+                vec3 directTerm=direct.rgb*(ndl*.318309886*gLit*cLit);
+                vec3 ambientTerm=cloudAmbient(relative.xy,h);
+                const vec3 luma=vec3(.2126,.7152,.0722);
+                float ratio=dot(luma,directTerm)/max(1e-7,dot(luma,directTerm+ambientTerm));
+                opacity=mix(ao,shadow,ratio);
+            }
+        }
+    }
+    if(opacity<.002)discard;
     // Keep in-scattered radiance intact. Alpha blending leaves HDR axial depth alone.
     float steps=textureSize(scatter,0).z;
     float z=(.5+(steps-1.)*sqrt(sat(length(relative)/volumeRange)))/steps;
     vec3 air=textureLod(scatter,vec3(uv,z),0.).rgb;
-    float opacity=mix(ao,shadow,ratio);
     // The sky reflected in the water remains illuminated. Attenuate
     // the transmitted fraction that sees the sunlit bed below the deck.
     if(sea){
