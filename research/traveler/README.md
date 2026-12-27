@@ -180,3 +180,43 @@ Two interleaved pairs on an RTX 4060 Laptop at 1080p measured median
 GPU times of 1.756 and 1.744 ms at e5b500a and 1.450 and 1.456 ms
 with shared visibility. The 99th percentiles fell from 1.932 and 1.984
 to 1.590 and 1.597 ms. These timings predate the dense lidar forest.
+
+## One surface for sight and contact
+
+A per-pixel march with a fixed iteration limit is particularly expensive near
+the horizon. A shortcut based on the recorded descent also fails for a pilot
+below the ridgeline. We considered [cone stepping](https://diglib.eg.org/server/api/core/bitstreams/c6853f7d-4962-412f-927e-462fe29031d1/content)
+and the [RTIN hierarchy](https://github.com/mapbox/martini). The latter lets
+the camera, cockpit, props and ground share hardware visibility, gives contact
+queries the exact same triangles, and allows one offline-quality solve at load.
+
+We use a single integer lattice for two nested grids. On this site its step is
+2.5 m, which samples the 3 m local DEM without claiming additional survey detail.
+Each coarse cell spans 16 steps. Refinement uses the vertical midpoint residual
+plus the larger accumulated child bound, normalized to the local budget. Both
+sides of each edge agree before the parent level runs. The outer mesh leaves a
+hole and reuses the actual indices around the fine perimeter, splitting the
+incident coarse edges into fans. There is no overlap or extra wall to hit in a
+dive. Each page keeps its real min and max elevation. Adjacent visible index
+ranges share a draw. Visibility needs only a depth write per covered sample.
+The material pass still uses filtered DEM gradients at its own pixel footprint.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-surface build/traveler-timing
+build/survey-surface
+build/traveler-timing 1920 0 930 1
+```
+
+With a 7.5 cm budget, all 1,563,391 interior edges appeared in opposite pairs,
+the signed area matched the footprint exactly, and the maximum sampled inner
+residual was 7.49 cm. The largest two-sided probe displacement from the seam
+was 2.54 µm or less for 10 µm offsets. These errors are relative to the
+blended source grids, independent of the survey's absolute accuracy.
+
+An alternating before/after/after/before run on an RTX 4060 Laptop at
+1920×1080 with glasses across 930 consecutive frames gave 1.438, 1.068, 1.069
+and 1.456 ms median GPU time. P99 was 1.745, 1.148, 1.148 and 1.589 ms.
+The comparison starts at 2cb60cf and excludes display, readback and encoding.
+On eight held-out reference stills, RGB MAE moved from 12.548 to 12.482
+levels per channel. This is a visibility and consistency change with little
+effect on matching the filmed scene.

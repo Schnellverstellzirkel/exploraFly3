@@ -1,5 +1,6 @@
 #pragma once
 #include "camera_pipeline.hpp"
+#include "height_mesh.hpp"
 
 namespace fly {
 struct ApproachView {
@@ -17,10 +18,12 @@ struct Approach {
     Buffer parameters;
     Buffer cockpit;
     Buffer props;
+    HeightMesh ground;
+    Buffer groundPoints, groundFaces;
     Image depth;
     Image nearDem, farDem, airfield, glass;
     uint32_t count{}, propCount{};
-    Pass runway, worldProps, cabin;
+    Pass runway, worldProps, cabin, land;
     void create(const Gpu &gpu, CameraPipeline &imager);
     ApproachView sample(double seconds, double compensation = 0.) const;
     void record(Frame &frame, CameraPipeline &imager, const ApproachView &view, double seconds,

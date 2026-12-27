@@ -367,62 +367,18 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
     n=normalize(n+vec3(-ng.x,-ng.y,0.)*w);
 }
 
-vec3 nearestExterior(vec4 surface,vec3 ray,vec3 dir,out float z) {
-    if(surface.a<=0.) {
+vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
+    vec3 dir=normalize(ray);
+    if(depth<=0.){
         z=65000.;
         return skyLight(dir);
     }
-    z=surface.a;
-    return aerialPerspective(surface.rgb,dir,z*length(ray));
-}
-
-vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,out float z){
+    z=lens.forward.w/depth;
+    float t=z*length(ray);
+    if(surface.a>0.)return aerialPerspective(surface.rgb,dir,t);
     vec3 eye=observer.xyz;
-    vec3 dir=normalize(ray);
-    // Above the steepest ridge line from the approach corridor we can return sky directly.
-    if(dir.z>.095 || (dir.z>.02 && eye.z>90.)){
-        return nearestExterior(surface,ray,dir,z);
-    }
-    // Stop exactly at the nearest rasterized fragment, including the
-    // final interval. Use D32 for the comparison, not half-float history.
-    float tMax=surface.a>0.?surface.a*length(ray):34000.;
-    float t=min(.5,tMax);
-    float hPrev=eye.z+dir.z*t-groundHeight(eye.xy+dir.xy*t);
-    float tPrev=t;
-    bool hit=false;
-    for(int i=0;i<150;++i){
-        // Conservative height-adaptive step skips empty air cleanly without missing ridgelines.
-        float dt=max(1.5,max(t*.044,min(hPrev*.35,110.)));
-        t=min(t+dt,tMax);
-        vec3 q=eye+dir*t;
-        float h=q.z-groundHeight(q.xy);
-        if(h<=0.){
-            hit=true;
-            break;
-        }
-        tPrev=t;
-        hPrev=h;
-        if(t>=tMax)break;
-    }
-    if(!hit)return nearestExterior(surface,ray,dir,z);
-    float lo=tPrev,hi=t;
-    // Secant-seeded 5-step bisection gives sub-centimetre ground intersection precision.
-    float hHi=eye.z+dir.z*hi-groundHeight(eye.xy+dir.xy*hi);
-    float secT=clamp(lo+(hi-lo)*hPrev/max(1e-4,hPrev-hHi),lo,hi);
-    vec3 qSec=eye+dir*secT;
-    if(qSec.z-groundHeight(qSec.xy)<=0.)hi=secT;
-    else lo=secT;
-    for(int i=0;i<4;++i){
-        float mid=.5*(lo+hi);
-        vec3 q=eye+dir*mid;
-        if(q.z-groundHeight(q.xy)<=0.)hi=mid;
-        else lo=mid;
-    }
-    t=.5*(lo+hi);
-    vec3 pos=eye+dir*t;
+    vec3 pos=eye+ray*z;
     vec2 p=pos.xy;
-    // Express axial depth in the incoming unnormalized ray metric (z along camera forward).
-    z=t/length(ray);
     vec3 n=groundNormal(p,t);
     float slope=max(.0002,-dot(ray,n));
     vec3 dx=lens.right.xyz*(lens.right.w*pitch.x);
@@ -500,15 +456,12 @@ void main(){
     if(any(greaterThanEqual(pixel,dims)))return;
     vec4 surface=imageLoad(target,pixel);
     if(surface.a<0.)return;
-    if(surface.a>0.) {
-        float depth=texelFetch(opaqueDepth,pixel,0).r;
-        surface.a=lens.forward.w/max(1e-9,depth);
-    }
+    float depth=texelFetch(opaqueDepth,pixel,0).r;
     vec2 pitch=2./vec2(dims);
     vec2 screen=(vec2(pixel)+.5)*pitch-1.+lens.offset.xy;
     vec3 r=lens.forward.xyz+lens.right.xyz*(screen.x*lens.right.w)
                                -lens.up.xyz*(screen.y*lens.up.w);
     float z;
-    vec3 light=landscape(r,pitch,surface,z);
+    vec3 light=landscape(r,pitch,surface,depth,z);
     imageStore(target,pixel,throughCabin(normalize(r),screen*.5,light,z,lens.up.w*pitch.y));
 }

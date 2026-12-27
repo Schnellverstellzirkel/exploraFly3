@@ -78,6 +78,13 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
             throw std::runtime_error("Unexpected Kerrville terrain pack header");
         }
         const uint8_t *cursor = raw.data() + sizeof(hdr);
+        HeightSurvey local{{cursor, demBytes}, demSide, -1536, -1024, 3, -64, 256};
+        HeightSurvey wide{{cursor + demBytes, demBytes}, demSide, -20480, -6000, 40, -192, 512};
+        ground.build(wide, local, 220.f, .075f);
+        groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ground.vertices.data(),
+                            ground.vertices.size() * sizeof(HeightMesh::Vertex));
+        groundFaces.upload(gpu, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, ground.indices.data(),
+                           ground.indices.size() * sizeof(uint32_t));
         nearDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
         cursor += demBytes;
         farDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
@@ -107,6 +114,9 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
+    land.graphics(gpu, "height_mesh.vert", nullptr,
+                  {.depth = depth.format, .cull = VK_CULL_MODE_NONE},
+                  {uniform(parameters, sizeof(ExposureSample)), storage(groundPoints)}, sizeof(F4));
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
                         {uniform(parameters, sizeof(ExposureSample)), storage(props)});
@@ -187,9 +197,16 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
              view.radiansPerSecond * sky.lens.offset.z)};
     std::memcpy(static_cast<char *>(parameters.ptr) + slot * sizeof(sampleData), &sampleData,
                 sizeof(sampleData));
-    // Rasterize opaque surfaces first. Negative axial distance denotes
-    // cabin, positive denotes exterior, and clear zero leaves the ray open.
-    beginDrawing(cmd, &imager.hdr, &depth, true, {}, true);
+    // The survey, exterior and cabin all compete for the same D32 sample.
+    // Shade only the winning ground pixels and apply glass once on exit.
+    beginDrawing(cmd, nullptr, &depth, true);
+    land.bind(cmd, slot, &ground.lattice);
+    vkCmdBindIndexBuffer(cmd, groundFaces.handle, 0, VK_INDEX_TYPE_UINT32);
+    ground.visible(sampledView, double(size.width) / size.height,
+                   [&](uint32_t first, uint32_t n) { vkCmdDrawIndexed(cmd, n, 1, first, 0, 0); });
+    vkCmdEndRendering(cmd);
+    frame.mark("terrain");
+    beginDrawing(cmd, &imager.hdr, &depth, false, {}, true);
     cabin.bind(cmd, slot);
     vkCmdDraw(cmd, count, 1, 0, 0);
     frame.mark("cabin");
