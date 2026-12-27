@@ -49,3 +49,16 @@ wide view was 5.446877 in both versions.
 Differences are measured over horizontal and vertical neighbours with equal
 weight, using OpenCV grayscale. They check edge retention, without establishing
 optical identity to a real device.
+
+### Synchronizing reusable camera buffers
+
+A live, paused Kerrville inspection with four F5 captures under X11
+exercised a different submit pattern from a headless render. Synchronization
+validation reported two storage-write conflicts when reusing frame slots.
+The meter had host-read visibility only. The tile records were protected
+between passes within a frame but lacked a reuse barrier before resolve.
+A fence marks the host retirement point. Reusing the storage on the GPU
+also needs the [write-after-write memory dependency](https://docs.vulkan.org/guide/latest/synchronization_examples.html).
+Extend the existing meter dependency to cover compute writes and include
+the tile slice with the half-resolution buffer before resolve. In the
+same interactive test on llvmpipe the count went from 112 to zero.

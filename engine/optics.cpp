@@ -447,8 +447,9 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     vkCmdDispatch(cmd, 1, 1, 1);
     constexpr auto bytes = sizeof(MeterPacket);
     bufferDependency(cmd, readings, frame * bytes, bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                     VK_ACCESS_2_HOST_READ_BIT);
+                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     ready[frame] = true;
     return true;
 }
@@ -557,8 +558,12 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     VkDependencyInfo preResolveDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     preResolveDep.imageMemoryBarrierCount = 2;
     preResolveDep.pImageMemoryBarriers = preResolveImages;
-    preResolveDep.bufferMemoryBarrierCount = 1;
-    preResolveDep.pBufferMemoryBarriers = &preResolveBuf;
+    VkBufferMemoryBarrier2 reuse[2]{preResolveBuf, preResolveBuf};
+    reuse[1].buffer = dofTiles.handle;
+    reuse[1].offset = frame * dofTileStride;
+    reuse[1].size = dofTileStride;
+    preResolveDep.bufferMemoryBarrierCount = 2;
+    preResolveDep.pBufferMemoryBarriers = reuse;
     vkCmdPipelineBarrier2(cmd, &preResolveDep);
 
     resolved[write].bind(cmd, frame, &sampling.data);
