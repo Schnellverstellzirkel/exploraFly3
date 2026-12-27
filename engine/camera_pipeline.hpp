@@ -24,8 +24,8 @@ struct CameraPipeline {
     }
 
     Image recording[2];
-    Image glareTight, glareScratch, glareWide;
-    Pass glareExtract[2], glareQuarterH, glareQuarterV, glareWidePass;
+    Image glareTight, detailGuide, glareWide;
+    Pass glareExtract[2], filterDetail, filterHalo, glareWidePass;
     Pass footage[2], playback[2];
     VkSampler glareSampler{};
     VkImageView boundHistory[2][framesInFlight]{};

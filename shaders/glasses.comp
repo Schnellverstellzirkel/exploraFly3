@@ -9,6 +9,7 @@ layout(binding=0) uniform sampler2D history;
 layout(binding=2) uniform sampler2D referencePicture;
 layout(binding=3) uniform sampler2D glareTight;
 layout(binding=4) uniform sampler2D glareWide;
+layout(binding=5) uniform sampler2D detailGuide;
 layout(binding=1,rgba8) uniform writeonly image2D result;
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
@@ -260,12 +261,24 @@ void main(){
     float range=.652+.105*sensor.x+.042*backlit;
     float pivot2=.014+.002*backlit;
     float gain=exp2(.5*range*log2(1.+pivot2/(key*key+blackFloor*blackFloor)));
-    // A soft luminance detail limit keeps the sharpening response finite
-    // near clipped highlights. Avoid a dark overshoot on black lettering.
-    float local=(level-lumT)/(.12+level+lumT);
-    float edge=clamp(local,-.055,.33);
-    vec3 rgb=displayRGB(light*gain*(1.+.31*edge),taps.w,p);
+    vec3 rgb=displayRGB(light*gain,taps.w,p);
     float y=dot(weights,rgb);
+    // Edge reconstruction lives after the optical response, before 4:2:0
+    // and prediction. A common increment in code space preserves chroma.
+    vec3 neighbourhood=textureLod(detailGuide,q,0.).rgb;
+    float base=dot(neighbourhood,weights);
+    float irradiance=dot(exposed,weights);
+    float residual=(irradiance-base)/(.045+irradiance+base);
+    // Recover a coherent transition across scales. Do not amplify
+    // isolated subpixels, grazing foliage or the pattern of the encoder.
+    float broad=(base-lumT)/(.065+base+lumT);
+    float coherence=smoothstep(.00045,.012,residual*broad);
+    float contrast=(residual>0.?.92:.16)*residual*(.17+.83*coherence);
+    float headroom=residual>0.?1.-y:y;
+    float confidence=1./(1.+.14*dot(radius,radius)+.13*centerCoC*centerCoC);
+    float delta=contrast*confidence*headroom/(headroom+.047+abs(contrast));
+    rgb+=delta;
+    y+=delta;
 
     // Subtle modern CMOS sensor micro-grain (no contrast distortion or heavy grey noise).
     float frame=floor((-1.-sensor.w)*30.);

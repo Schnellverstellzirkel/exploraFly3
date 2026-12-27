@@ -72,14 +72,26 @@ void main() {
 
     vec2 uv=(vec2(pixel)+.5)/vec2(dstSize);
     if(mode==1||mode==2) {
-        // Stages 1-2: Separable 9-tap (5 bilinear) Gaussian for tight optical halation
-        // (~8 px at 1080p) + 3-tap max-dilation of near-field CoC bound in .a.
-        vec2 stepUv=(mode==1)?vec2(params.w,0.):vec2(0.,1./float(dstSize.y));
-        vec3 acc=textureLod(src,uv,0.).rgb*.2270270;
-        acc+=(textureLod(src,uv+stepUv*1.3846154,0.).rgb
-             +textureLod(src,uv-stepUv*1.3846154,0.).rgb)*.3162162;
-        acc+=(textureLod(src,uv+stepUv*3.2307692,0.).rgb
-             +textureLod(src,uv-stepUv*3.2307692,0.).rgb)*.0702703;
+        // Two nested circular footprints. The inner 3 px guide drives
+        // the digital edge response. Reuse it as the optical core for
+        // the wider 7 px glare kernel, with the same two image writes.
+        vec2 stepUv=vec2(params.w,1./float(dstSize.y));
+        vec2 a=stepUv*(mode==1?.36:1.50);
+        vec2 b=vec2(-a.x,a.y);
+        vec3 acc=(textureLod(src,uv+a,0.).rgb+textureLod(src,uv-a,0.).rgb
+                 +textureLod(src,uv+b,0.).rgb+textureLod(src,uv-b,0.).rgb);
+        if(mode==1){
+            acc*=.25;
+        }else{
+            // Balance the fourth angular moments of the two rings.
+            vec2 arm=2.8*stepUv;
+            vec3 crossTaps=textureLod(src,uv+vec2(arm.x,0.),0.).rgb
+                          +textureLod(src,uv-vec2(arm.x,0.),0.).rgb
+                          +textureLod(src,uv+vec2(0.,arm.y),0.).rgb
+                          +textureLod(src,uv-vec2(0.,arm.y),0.).rgb;
+            acc=.20*textureLod(src,uv,0.).rgb+.15*acc+.05*crossTaps;
+        }
+        // The separable conservative defocus bound is independent of RGB.
         ivec2 srcSize=textureSize(src,0);
         ivec2 dOff=(mode==1)?ivec2(1,0):ivec2(0,1);
         float c0=texelFetch(src,clamp(pixel-dOff,ivec2(0),srcSize-1),0).a;

@@ -112,3 +112,11 @@ in the whole F4 resolve pass at 1080p was 0.599 to 0.617 ms. The two
 resolve, display and compression. Use the [flight benchmark](../engine/README.md#camera-performance-during-flight)
 to repeat. The eight held-out PNGs went from 14.33 to 13.22 mean
 absolute RGB error.
+
+## Digital edge response
+
+Following the reasoning behind [slanted-edge tests](https://www.imatest.com/imaging/validating_slanted_edge/) and [adaptive sharpening](https://gpuopen.com/fidelityfx-cas/), measure a consistent natural edge separately from the total pixel error. Run `python3 research/optics/edge_response.py SOURCE RENDER` on the same extracted PNG directories. Repeat with `--check`. The script takes the largest positive vertical derivative within the upper arch and rejects cluttered plateaus. This measures a step in decoded luma, including real stray light, optics, tone curves and encoding. It is not a laboratory MTF estimate. No registration is applied in the full-frame comparison.
+
+The old response rose 0.32% above the light plateau at the six fit poses. The recording rose 9.32%. The new filter uses the existing glare intermediate as a smaller, approximately isotropic guide. It compares fine and broad residuals and suppresses details of opposite sign at adjacent scales. A common code increment maintains chroma. Large shutter motion or defocus reduces the response. A conservative, separable maximum still propagates depth of field independently. No extra image or dispatch is needed.
+
+At this stage the new profile reaches 6.09% on the fit poses and 6.84% on the other eight (recording 9.47%). A stronger single-scale trial gave 7.95% and 10.69% but visibly amplified high-frequency noise and lifted the eight-frame mean channel error from 13.224 to 13.407. The two-scale filter measured 13.251 and 37.44% of pixels within eight code levels in all channels (formerly 37.02%). Two alternating 1080p F4 cockpit runs measured 3.572 and 3.573 ms median versus 3.551 and 3.553 ms beforehand on the RTX 4060 Laptop GPU. These numbers include the whole GPU frame.

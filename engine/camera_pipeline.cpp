@@ -50,14 +50,12 @@ void CameraPipeline::createOptics(const Gpu &gpu) {
     // Fixed optical PSF grids persist across renderer resizes without reallocating.
     constexpr VkExtent2D quarter{480, 270}, wide{120, 68};
     glareTight.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
-    glareScratch.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
+    detailGuide.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
     glareWide.create(gpu, wide, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
-    glareQuarterH.compute(gpu, "optics_bloom.comp",
-                          {texture(glareTight, gpu.linear), output(glareScratch)},
-                          sizeof(GlarePush));
-    glareQuarterV.compute(gpu, "optics_bloom.comp",
-                          {texture(glareScratch, gpu.linear), output(glareTight)},
-                          sizeof(GlarePush));
+    filterDetail.compute(gpu, "optics_bloom.comp",
+                         {texture(glareTight, gpu.linear), output(detailGuide)}, sizeof(GlarePush));
+    filterHalo.compute(gpu, "optics_bloom.comp",
+                       {texture(detailGuide, gpu.linear), output(glareTight)}, sizeof(GlarePush));
     glareWidePass.compute(gpu, "optics_bloom.comp",
                           {texture(glareTight, gpu.linear), output(glareWide)}, sizeof(GlarePush));
     for (auto &picture : recording) {
@@ -74,7 +72,7 @@ void CameraPipeline::createOptics(const Gpu &gpu) {
         footage[i].compute(gpu, "glasses.comp",
                            {texture(optics.history[i], gpu.linear), output(recording[i]),
                             texture(recording[i ^ 1], gpu.linear), texture(glareTight, gpu.linear),
-                            texture(glareWide, gpu.linear)},
+                            texture(glareWide, gpu.linear), texture(detailGuide, gpu.linear)},
                            sizeof(ResolveFrame));
         playback[i].compute(gpu, gpu.nativeBgra ? "playback.native.comp" : "playback.comp",
                             {texture(recording[i], gpu.linear), output(final)});
@@ -134,7 +132,7 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
                            aspectCorr / float(glareTight.extent.width), 0, focusD, 0, 0};
             batchBarriers(cmd, {imageBarrier(optics.history[index], sampled),
                                 imageBarrier(glareTight, storeOnly),
-                                imageBarrier(glareScratch, storeOnly),
+                                imageBarrier(detailGuide, storeOnly),
                                 imageBarrier(glareWide, storeOnly),
                                 imageBarrier(recording[index ^ 1], sampled),
                                 imageBarrier(recording[index], storeOnly)});
@@ -143,13 +141,13 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
 
             push.mode = 1;
             glareTight.transition(cmd, sampled);
-            glareQuarterH.bind(cmd, frame, &push);
-            run(cmd, glareScratch.extent);
+            filterDetail.bind(cmd, frame, &push);
+            run(cmd, detailGuide.extent);
 
             push.mode = 2;
-            batchBarriers(cmd, {imageBarrier(glareScratch, sampled),
+            batchBarriers(cmd, {imageBarrier(detailGuide, sampled),
                                 imageBarrier(glareTight, storeOnly)});
-            glareQuarterV.bind(cmd, frame, &push);
+            filterHalo.bind(cmd, frame, &push);
             run(cmd, glareTight.extent);
 
             push.mode = 3;
