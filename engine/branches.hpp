@@ -28,6 +28,20 @@ struct Library {
     std::vector<uint16_t> indices; // Local to the draw. Use VK_INDEX_TYPE_UINT16.
     Draw draw[speciesCount][variants][levels]{};
 
+    // Each terminal strip is also a socket for the corresponding 3D shoot.
+    // vertex is absolute in vertices, count includes both sides of each row.
+    struct Socket {
+        uint32_t vertex;
+        uint16_t count, tile;
+    };
+
+    struct Span {
+        uint32_t start{}, count{};
+    };
+
+    std::vector<Socket> sockets;
+    Span clusters[speciesCount][variants]{};
+
     // RGBA8_UNORM, tightly packed mips. Bind a trilinear clamp sampler.
     static constexpr int width = 1024, mips = 6;
     std::vector<uint8_t> atlas;

@@ -267,6 +267,10 @@ struct Builder {
     }
 
     void blade(Limb l, V3 outward, int tile, double tint, int bands) {
+        if (!hillCountry && lod == 0 && (tile & 3) < 2) {
+            lib.sockets.push_back({uint32_t(lib.vertices.size() + points.size()),
+                                   uint16_t(2 * (bands + 1)), uint16_t(tile)});
+        }
         V3 w = unit(l.width), tip = unit(l.b - l.a);
         for (int j = 0; j <= bands; ++j) {
             double t = double(j) / bands;
@@ -564,7 +568,11 @@ struct Builder {
         Draw &draw = lib.draw[species][variant][lod];
         draw.firstVertex = uint32_t(lib.vertices.size());
         draw.firstIndex = uint32_t(lib.indices.size());
+        uint32_t start = uint32_t(lib.sockets.size());
         tree(variant);
+        if (lod == 0) {
+            lib.clusters[species][variant] = {start, uint32_t(lib.sockets.size()) - start};
+        }
         draw.indexCount = uint32_t(lib.indices.size()) - draw.firstIndex;
         if (lod == 0) {
             field.solve(points.data(), lib.indices.data() + draw.firstIndex, draw.indexCount,

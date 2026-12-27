@@ -1,9 +1,36 @@
 #include "spray.hpp"
 #include <cstdio>
+#include <span>
 using namespace fly;
 using namespace fly::branches::detail;
 
 int main() {
+    auto trees = fly::branches::build();
+    size_t maxSockets = 0;
+    for (auto &species : trees.clusters) {
+        for (auto span : species) {
+            maxSockets = std::max(maxSockets, size_t(span.count));
+            for (auto socket : std::span(trees.sockets).subspan(span.start, span.count)) {
+                unsigned a = socket.vertex, b = a + socket.count;
+                if ((socket.count != 4 && socket.count != 6) || b > trees.vertices.size() ||
+                    (socket.tile & 3) >= 2 || socket.tile > 9) {
+                    return 1;
+                }
+                for (unsigned i = a; i < b; ++i) {
+                    auto v = trees.vertices[i];
+                    unsigned cell = (v.uv >> 30) * 4 + ((v.uv >> 14) & 3);
+                    if (int8_t(v.normalTint >> 24) < 0 || cell != socket.tile) {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    printf("%zu terminals, peak %zu per tree\n", trees.sockets.size(), maxSockets);
+    if (maxSockets > 4096 || !maxSockets) {
+        return 1;
+    }
+
     for (int k = 0; k < 2; k++) {
         Spray s;
         s.birchShoot(k);

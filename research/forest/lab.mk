@@ -18,5 +18,5 @@ $(BUILD)/forest-sun: $(BUILD)/research/forest/sun.o $(RENDER) | $(SHADERS)
 $(BUILD)/forest-orbit: $(BUILD)/research/forest/orbit.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 
-$(BUILD)/forest-sprays: $(BUILD)/research/forest/sprays.o
+$(BUILD)/forest-sprays: $(BUILD)/research/forest/sprays.o $(BUILD)/engine/branches.o $(BUILD)/engine/branches_atlas.o
 	$(CXX) $(LDFLAGS) $^ -o $@
