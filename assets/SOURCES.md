@@ -263,3 +263,16 @@ lighting. Tree species, branches and stem counts are inferred.
 `kerrville.paint.zst` contains [vector marking estimates](../research/traveler/markings.md)
 from the intensity of the same public USGS laser returns. The numeral
 shapes use [FAA AC 150/5340-1M, figure A-6](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=124).
+
+## Stock pilot
+
+The neutral scalp, ears and face in `aviator.efp` derive from
+[Human Base Meshes 1.4.1](https://www.blender.org/download/demo-files/#assets)
+by Blender Studio and contributors. The
+[original mesh bundle](https://mirror.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip)
+is [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+The cooker selects the realistic animation head, sets the distance between
+globe centres to 64 mm, trims the occiput and adds the cervical surface,
+eyes, brows, beard and curls. The package carries the generic mesh only.
+`aircraftlight.efa` contains light transport coefficients for the stock aircraft
+and pilot. No portrait photographs or player-specific data enter either asset.
