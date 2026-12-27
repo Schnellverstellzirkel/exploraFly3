@@ -3,6 +3,7 @@
 #include "mount.hpp"
 #include "eyewear.hpp"
 #include "timeline.hpp"
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string_view>
@@ -13,7 +14,8 @@ using namespace fly;
 // floating stereo to stdout. No SDL output device and no microphone input.
 int main(int argc, char **argv) try {
     if (argc != 2) {
-        throw std::invalid_argument("listen cockpit|fin|bank|speed|brake|cut|flight|quiet");
+        throw std::invalid_argument(
+            "listen cockpit|fin|bank|speed|brake|cut|flight|quiet|pull|orbit");
     }
     const std::string_view mode = argv[1];
     constexpr int n = Sound::rate / Timeline::hz;
@@ -22,8 +24,14 @@ int main(int argc, char **argv) try {
     float samples[2 * n];
     Airframe a = launch({0., 0., 1300.}, 0.);
     bool motion = mode == "flight";
-    bool cockpit = mode == "cockpit" || mode == "quiet" || motion;
-    for (int tick = 0; tick < (motion ? 14 : 4) * Timeline::hz; ++tick) {
+    bool cockpit = mode == "cockpit" || mode == "quiet" || motion || mode == "pull";
+    bool orbit = mode == "orbit";
+    if (!cockpit && !orbit && mode != "fin" && mode != "bank" && mode != "speed" &&
+        mode != "brake" && mode != "cut") {
+        throw std::invalid_argument("Unknown listening condition");
+    }
+    const int duration = motion ? 14 : (orbit || mode == "pull" ? 9 : 4);
+    for (int tick = 0; tick < duration * Timeline::hz; ++tick) {
         double t = tick * Timeline::step;
         Pilot input;
         if (motion) {
@@ -41,7 +49,21 @@ int main(int argc, char **argv) try {
         craft.axes = a.pose.axes();
         Camera camera =
             cockpit ? eyewear::view(craft, rad(68)) : mount(Mount::fin).camera(craft, rad(49));
+        if (orbit) {
+            double phi = 2. * pi * t / duration;
+            auto bearing = V3{std::sin(phi), -std::cos(phi), .17};
+            camera.eye = craft.centre + 18. * unit(bearing);
+            camera.axes.forward = -unit(bearing);
+            camera.axes.right = unit(cross(camera.axes.forward, zenith));
+            camera.axes.up = cross(camera.axes.right, camera.axes.forward);
+        }
         auto s = soundOf(a, camera, cockpit, mode == "quiet" ? 12. : 1100., mode == "quiet");
+        if (mode == "pull") {
+            // Fixed speed and aspect. Isolate engine load from the rest of the aircraft.
+            s.power = .16f + .84f * float(ramp(2., 3.8, t) * (1. - ramp(5.5, 6.6, t)));
+            s.rpm = float(Python::rpm(s.power));
+            s.induced = float(Python(s.speed, s.density).induced(s.power));
+        }
         if (mode == "bank") {
             s.roll = 1.8f;
             s.load = 2.7f;
