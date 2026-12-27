@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "land_tile.glsl"
+#include "foliage.glsl"
+#include "air.glsl"
+#include "shadow.glsl"
+#define CLOUD_LIGHT_BINDING 20
+#include "cloudlight.glsl"
+#include "mist.glsl"
+#define CLOUD_VIEW_BINDING 21
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D depthTex;
+layout(binding=4,rgba16f) uniform image2D result;
+layout(binding=5) uniform sampler2D occlusion;
+layout(binding=8) uniform sampler3D scatter;
+layout(binding=9) uniform sampler3D through;
+#include "cloudview.glsl"
+layout(std430,binding=18) readonly buffer LandTileList { LandTile entries[]; } tileList;
+layout(push_constant) uniform LandPush { vec2 meshLimits; uint tileCapacity; uint flags; };
+
+void main(){
+    LandTile tile=tileList.entries[landTileIndex(LAND_BIN_FOLIAGE,tileCapacity,gl_WorkGroupID.x)];
+    if(landTileOccluded(tile,gl_LocalInvocationIndex))return;
+    ivec2 pixel=landTilePixel(tile);
+    vec4 pair=imageLoad(result,pixel);
+    vec3 sunlit=unpackFoliage(pair.xy);
+    vec3 skylit=unpackFoliage(pair.zw);
+    vec2 uv=(vec2(pixel)+.5)/vec2(imageSize(result));
+    vec3 ray=viewRay(lens,uv*2.-1.);
+    float axial=dot(lens.forward.xyz,ray);
+    float d=lens.forward.w/(axial*texelFetch(depthTex,pixel,0).x);
+    vec3 position=d*ray;
+    vec2 cell=gridPoint(grid,position.xy);
+    float height=grid.eye.z+position.z+dropAt(position.xy);
+    float lit=airLight(occlusion,cell,height)*cloudLight(position.xy,height);
+    vec3 surface=direct.rgb*(lit*.318309886)*sunlit+cloudAmbient(position.xy,height)*skylit;
+    vec3 light=travel(scatter,through,uv,d,surface);
+    cloudView(uv,ray,light,d);
+    imageStore(result,pixel,vec4(light,min(65000.,d*axial)));
+}

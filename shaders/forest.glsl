@@ -59,17 +59,4 @@ layout(binding=5) uniform sampler3D scatter;
 layout(binding=6) uniform sampler3D through;
 #define CLOUD_VIEW_BINDING 7
 #include "cloudview.glsl"
-
-vec4 forestLight(vec3 position,vec3 sunlit,vec3 skylit) {
-    vec2 cell=gridPoint(grid,position.xy);
-    float height=grid.eye.z+position.z+dropAt(position.xy);
-    float lit=airLight(occlusion,cell,height)*cloudLight(position.xy,height);
-    vec3 surface=direct.rgb*(lit*.318309886)*sunlit+cloudAmbient(position.xy,height)*skylit;
-    vec2 uv=gl_FragCoord.xy*pixel.xy;
-    float d=length(position);
-    vec3 light=travel(scatter,through,uv,d,surface);
-    float hit=d;
-    cloudView(uv,position/d,light,hit);
-    return vec4(light,min(65000.,hit*(dot(lens.forward.xyz,position)/d)));
-}
 #endif

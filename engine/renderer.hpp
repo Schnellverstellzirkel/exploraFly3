@@ -66,14 +66,14 @@ struct Renderer : CameraPipeline {
     Image vegetation, regionalCover, grass, paint, plots, strata, talus;
     Buffer laneTable;
     Pass crests, mist, reflection, shade, display;
-    Pass landClassify, landSky, landWater, landTerrain;
+    Pass landClassify, landSky, landWater, landTerrain, landFoliage;
     Buffer landIndirect, landTiles;
 
-    // Each of the two disjoint background pairs shares a range.
+    // Each of the two disjoint background pairs shares a range. A
+    // foreground tile can coexist with any background.
     static constexpr VkDeviceSize tileBytes(uint32_t capacity) {
-        return VkDeviceSize(2) * capacity * 3 * sizeof(uint32_t);
+        return VkDeviceSize(3) * capacity * 3 * sizeof(uint32_t);
     }
-
     uint32_t landTileCapacity{};
     VkDeviceSize landIndirectStride{}, landTileStride{};
     Buffer uniforms;

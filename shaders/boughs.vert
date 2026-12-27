@@ -7,7 +7,6 @@
 
 layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
 layout(location=0) out vec3 details;
-layout(location=1) out vec3 relative;
 layout(location=2) out vec3 sunlightTerm;
 layout(location=3) out vec3 domeTerm;
 layout(location=4) flat out float treeFade;
@@ -46,7 +45,7 @@ void main() {
     mat2 yaw=mat2(axis,vec2(-axis.y,axis.x));
     offset.xy=yaw*offset.xy;
     v.normal.xy=yaw*v.normal.xy;
-    relative=t.base+offset;
+    vec3 relative=t.base+offset;
     relative.z-=dropAt(relative.xy);
     gl_Position=project(lens,relative);
     details=vec3(v.uv,v.tint);

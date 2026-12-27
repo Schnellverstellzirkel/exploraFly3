@@ -40,6 +40,7 @@ struct Forest {
         F4 meshLod; // {lod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}
     };
 
+    Packet projection{};
     struct Stats {
         uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{};
         float lodScale{1.f};
@@ -75,7 +76,8 @@ struct Forest {
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
                 const Image &cloudLayer, Survey &&cover);
-    uint32_t draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
-                  Image &depth, const ContactLakes &lakes);
+    bool drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth);
+    bool drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
+                      Image &depth, const ContactLakes &lakes, bool clear);
 };
 } // namespace fly

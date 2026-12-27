@@ -9,13 +9,14 @@ layout(binding=2) uniform sampler2D crestZ;
 layout(binding=3) uniform sampler2D lakeMask;
 layout(binding=4) uniform sampler2D hdrTex;
 struct LandIndirectCmd { uvec4 cmd; uvec4 pad[3]; };
-layout(std430,binding=5) buffer LandIndirect { LandIndirectCmd slots[4]; } indirect;
+layout(std430,binding=5) buffer LandIndirect { LandIndirectCmd slots[5]; } indirect;
 layout(std430,binding=6) writeonly buffer LandTileList { LandTile entries[]; } tileList;
 layout(push_constant) uniform LandPush { vec2 meshLimits; uint tileCapacity; uint flags; };
 
 shared uint sOccLo;
 shared uint sOccHi;
 shared uint sFlags;
+shared uint sFoliageLo,sFoliageHi;
 
 vec4 gatherCross(sampler2D map,vec2 px,vec2 pitch) {
     vec4 nw=textureGather(map,px*pitch,0);
@@ -29,6 +30,8 @@ void main() {
         sOccLo=0u;
         sOccHi=0u;
         sFlags=0u;
+        sFoliageLo=0u;
+        sFoliageHi=0u;
     }
     barrier();
 
@@ -40,8 +43,15 @@ void main() {
         vec4 nw=textureGather(depthTex,vec2(pixel)*pitch,0);
         float z=nw.y;
         float minCraftZ=hasAircraft?lens.forward.w/(length(wingCentre.xyz)+12.):2.;
-        bool occluded=hasAircraft && z>=minCraftZ && texelFetch(hdrTex,pixel,0).a<0.;
-        if(occluded) {
+        // The branch pass clears the attachment if the aircraft did
+        // not already do so. The two masks are mutually exclusive.
+        bool meshes=(flags&2u)!=0u;
+        float tag=meshes?texelFetch(hdrTex,pixel,0).a:0.;
+        bool occluded=meshes?tag<0.:hasAircraft && z>=minCraftZ && texelFetch(hdrTex,pixel,0).a<0.;
+        if(tag>0.) {
+            if(tid<32u) atomicOr(sFoliageLo,1u<<tid);
+            else atomicOr(sFoliageHi,1u<<(tid-32u));
+        } else if(occluded) {
             if(tid<32u) atomicOr(sOccLo,1u<<tid);
             else atomicOr(sOccHi,1u<<(tid-32u));
         } else {
@@ -118,6 +128,13 @@ void main() {
 
     barrier();
 
+    if(tid==0u && (sFoliageLo|sFoliageHi)!=0u){
+        uint idx=atomicAdd(indirect.slots[LAND_BIN_FOLIAGE].cmd.x,1u);
+        if(idx<tileCapacity){
+            uint xy=(gl_WorkGroupID.y<<16u)|gl_WorkGroupID.x;
+            tileList.entries[landTileIndex(LAND_BIN_FOLIAGE,tileCapacity,idx)]=LandTile(xy,~sFoliageLo,~sFoliageHi);
+        }
+    }
     if(tid==0u && sFlags!=0u) {
         uint bin=LAND_BIN_MIXED;
         if(sFlags==1u) bin=LAND_BIN_SKY;
@@ -126,7 +143,7 @@ void main() {
         uint idx=atomicAdd(indirect.slots[bin].cmd.x,1u);
         if(idx<tileCapacity) {
             uint xy=(gl_WorkGroupID.y<<16u)|gl_WorkGroupID.x;
-            tileList.entries[landTileIndex(bin,tileCapacity,idx)]=LandTile(xy,sOccLo,sOccHi);
+            tileList.entries[landTileIndex(bin,tileCapacity,idx)]=LandTile(xy,sOccLo|sFoliageLo,sOccHi|sFoliageHi);
         }
     }
 }

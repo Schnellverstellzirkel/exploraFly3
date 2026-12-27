@@ -325,14 +325,17 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     return true;
 }
 
-uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
-                      Image &depth, const ContactLakes &lakes) {
+// Build the visible list once. Near trees write material coefficients and
+// depth before land lighting. Far canopy layers keep their angular atlas
+// and run after land, reusing the same sorted instance stream.
+bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
+                          Image &depth, const ContactLakes &lakes, bool clear) {
     if (!woodland) {
-        return 0;
+        return false;
     }
     auto &stream = *woodland;
     if (!stats.stream.liveChunks) {
-        return 0;
+        return false;
     }
     const auto size = hdr.extent;
     const double aspect = double(size.width) / size.height;
@@ -411,7 +414,7 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         visiblePages.push_back({id, ax, ay, pageD2, pageMaxD2});
     });
     if (visiblePages.empty()) {
-        return 0;
+        return false;
     }
     // Sort ALL visible pages front-to-back so:
     //  1) 3D budget clamping tightens the normalized LOD cutoff radially, and
@@ -634,58 +637,63 @@ uint32_t Forest::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camera,
         }
     }
     stats.meshes = totalMeshInstances;
-    if (!stats.meshes && !stats.groups) {
-        return 0;
+    projection = packet;
+    if (!stats.meshes) {
+        return false;
     }
-    beginDrawing(cmd, &hdr, &depth, false);
-    if (stats.meshes) {
-        boughs.bind(cmd, frame, &packet);
-        vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
-        std::array<uint32_t, modelVariants> cursor{};
+    beginDrawing(cmd, &hdr, &depth, false, {}, clear);
+    boughs.bind(cmd, frame, &packet);
+    vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
+    std::array<uint32_t, modelVariants> cursor{};
+    for (int mv = 0; mv < modelVariants; ++mv) {
+        cursor[mv] = start[mv * branches::levels + 0];
+    }
+    for (int ring = 0; ring < lod0Rings; ++ring) {
         for (int mv = 0; mv < modelVariants; ++mv) {
-            cursor[mv] = start[mv * branches::levels + 0];
-        }
-        for (int ring = 0; ring < lod0Rings; ++ring) {
-            for (int mv = 0; mv < modelVariants; ++mv) {
-                if (uint32_t n = ringCount0[ring][mv]) {
-                    auto d = modelsByType[mv * branches::levels + 0];
-                    vkCmdDrawIndexed(cmd, d.indexCount, n, d.firstIndex, int(d.firstVertex),
-                                     cursor[mv]);
-                    cursor[mv] += n;
-                    ++stats.draws;
-                }
-            }
-        }
-        for (int mv = 0; mv < modelVariants; ++mv) {
-            cursor[mv] = start[mv * branches::levels + 1];
-        }
-        for (int ring = 0; ring < lod1Rings; ++ring) {
-            for (int mv = 0; mv < modelVariants; ++mv) {
-                if (uint32_t n = ringCount1[ring][mv]) {
-                    auto d = modelsByType[mv * branches::levels + 1];
-                    vkCmdDrawIndexed(cmd, d.indexCount, n, d.firstIndex, int(d.firstVertex),
-                                     cursor[mv]);
-                    cursor[mv] += n;
-                    ++stats.draws;
-                }
-            }
-        }
-        for (int m = 2; m < models; m += branches::levels) {
-            if (count[m]) {
-                auto d = modelsByType[m];
-                vkCmdDrawIndexed(cmd, d.indexCount, count[m], d.firstIndex, int(d.firstVertex),
-                                 start[m]);
+            if (uint32_t n = ringCount0[ring][mv]) {
+                auto d = modelsByType[mv * branches::levels + 0];
+                vkCmdDrawIndexed(cmd, d.indexCount, n, d.firstIndex, int(d.firstVertex),
+                                 cursor[mv]);
+                cursor[mv] += n;
                 ++stats.draws;
             }
         }
     }
+    for (int mv = 0; mv < modelVariants; ++mv) {
+        cursor[mv] = start[mv * branches::levels + 1];
+    }
+    for (int ring = 0; ring < lod1Rings; ++ring) {
+        for (int mv = 0; mv < modelVariants; ++mv) {
+            if (uint32_t n = ringCount1[ring][mv]) {
+                auto d = modelsByType[mv * branches::levels + 1];
+                vkCmdDrawIndexed(cmd, d.indexCount, n, d.firstIndex, int(d.firstVertex),
+                                 cursor[mv]);
+                cursor[mv] += n;
+                ++stats.draws;
+            }
+        }
+    }
+    for (int m = 2; m < models; m += branches::levels) {
+        if (count[m]) {
+            auto d = modelsByType[m];
+            vkCmdDrawIndexed(cmd, d.indexCount, count[m], d.firstIndex, int(d.firstVertex),
+                             start[m]);
+            ++stats.draws;
+        }
+    }
+    vkCmdEndRendering(cmd);
+    return true;
+}
+
+bool Forest::drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth) {
     if (stats.groups) {
-        canopy.bind(cmd, frame, &packet);
+        beginDrawing(cmd, &hdr, &depth, false);
+        canopy.bind(cmd, frame, &projection);
         vkCmdBindIndexBuffer(cmd, geometry.handle, batchOffset, VK_INDEX_TYPE_UINT16);
         vkCmdDrawIndexed(cmd, 6 * batch, stats.groups, 0, 0, 0);
         ++stats.draws;
+        vkCmdEndRendering(cmd);
     }
-    vkCmdEndRendering(cmd);
-    return stats.candidates ? stats.candidates : stats.meshes;
+    return stats.groups != 0;
 }
 } // namespace fly

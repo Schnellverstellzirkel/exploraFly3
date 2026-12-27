@@ -157,7 +157,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     const VkDeviceSize ssboAlign =
         std::max<VkDeviceSize>(256, gpu.properties.limits.minStorageBufferOffsetAlignment);
     landTileCapacity = std::max(138240u, ((size.width + 7) / 8) * ((size.height + 7) / 8));
-    landIndirectStride = alignUp(64 * sizeof(uint32_t), ssboAlign);
+    landIndirectStride = alignUp(80 * sizeof(uint32_t), ssboAlign);
     landTileStride = alignUp(tileBytes(landTileCapacity), ssboAlign);
     landIndirect.create(gpu, landIndirectStride * framesInFlight,
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
@@ -171,6 +171,13 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                           texture(lakeMask, gpu.linear), texture(hdr, gpu.nearest),
                           storage(landIndirect, landIndirectStride), tileBuf},
                          sizeof(LandPush));
+    landFoliage.compute(
+        gpu, "land_foliage.comp",
+        {scene, slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
+         slot(5, texture(shadow.field, gpu.nearest)), slot(8, texture(scatter, gpu.linear)),
+         slot(9, texture(through, gpu.linear)), slot(18, tileBuf),
+         slot(20, texture(clouds.shade, gpu.repeat)), slot(21, texture(clouds.view, gpu.linear))},
+        sizeof(LandPush));
     landSky.compute(gpu, "land_sky.comp",
                     {scene,
                      slot(2, texture(sky.view, gpu.linear)),
@@ -333,11 +340,16 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     const VkDeviceSize indirectOffset = frame * landIndirectStride;
     const VkDeviceSize tileOffset = frame * landTileStride;
-    constexpr uint32_t zeroCmds[64]{
-        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    // Vulkan indirect dimensions. The 64-byte stride keeps the five
+    // counters independent even for heavily mixed tiles.
+    constexpr auto zeroCmds = [] {
+        std::array<uint32_t, 80> commands{};
+        for (int i = 0; i < 5; ++i) {
+            commands[i * 16 + 1] = 1;
+            commands[i * 16 + 2] = 1;
+        }
+        return commands;
+    }();
     {
         VkBufferMemoryBarrier2 preBarriers[2]{
             {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
@@ -359,7 +371,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         preDep.pBufferMemoryBarriers = preBarriers;
         vkCmdPipelineBarrier2(cmd, &preDep);
     }
-    vkCmdUpdateBuffer(cmd, landIndirect.handle, indirectOffset, sizeof(zeroCmds), zeroCmds);
+    vkCmdUpdateBuffer(cmd, landIndirect.handle, indirectOffset, sizeof(zeroCmds), zeroCmds.data());
     bufferDependency(cmd, landIndirect, indirectOffset, sizeof(zeroCmds), updateStages,
                      VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -455,11 +467,17 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "hull");
         depth.transition(cmd, sampled);
     }
+    const bool foliage = !state.surfaceMask && forest.drawBranches(cmd, frame, camera, hdr, depth,
+                                                                   contactLakes, !hasAircraft);
+    if (foliage) {
+        measure(timer, "forest");
+        depth.transition(cmd, sampled);
+    }
     if (hdr.use.layout != sampled.layout) {
         hdr.transition(cmd, sampled);
     }
     LandPush landPush{mesh.density, mesh.clearanceSquared, landTileCapacity,
-                      hasAircraft ? 1u : 0u};
+                      (hasAircraft ? 1u : 0u) | (foliage ? 2u : 0u)};
     landClassify.bind(cmd, frame, &landPush);
     run(cmd, size);
     {
@@ -467,13 +485,15 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         hdrToStore.srcStageMask = hdr.use.stage;
         hdrToStore.srcAccessMask = hdr.use.access;
         hdrToStore.dstStageMask = storeOnly.stage;
-        hdrToStore.dstAccessMask = storeOnly.access;
+        // Visible branch pixels still carry their two light responses.
+        hdrToStore.dstAccessMask = storeOnly.access | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         hdrToStore.oldLayout = hdr.use.layout;
         hdrToStore.newLayout = storeOnly.layout;
         hdrToStore.srcQueueFamilyIndex = hdrToStore.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         hdrToStore.image = hdr.handle;
         hdrToStore.subresourceRange = hdr.range;
         hdr.use = storeOnly;
+        hdr.use.access = hdrToStore.dstAccessMask;
         VkBufferMemoryBarrier2 postBarriers[2]{
             {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -491,6 +511,12 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         postDep.bufferMemoryBarrierCount = 2;
         postDep.pBufferMemoryBarriers = postBarriers;
         vkCmdPipelineBarrier2(cmd, &postDep);
+    }
+    if (foliage) {
+        landFoliage.bind(cmd, frame, &landPush);
+        vkCmdDispatchIndirect(cmd, landIndirect.handle, indirectOffset + 4 * 64);
+        hdr.transition(cmd, storeOnly);
+        measure(timer, "forest");
     }
     landSky.bind(cmd, frame, &landPush);
     vkCmdDispatchIndirect(cmd, landIndirect.handle, indirectOffset + 0 * 64);
@@ -516,7 +542,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         villages.draw(cmd, frame, camera, hdr, depth, mesh.density, mesh.clearanceSquared)) {
         measure(timer, "villages");
     }
-    if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth, contactLakes)) {
+    if (!state.surfaceMask && forest.drawCanopy(cmd, frame, hdr, depth)) {
         measure(timer, "forest");
     }
     if (hasAircraft) {

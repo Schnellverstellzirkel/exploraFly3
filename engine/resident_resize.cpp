@@ -138,6 +138,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
                 slot(6, texture(r.clouds.hasDepth ? depth : r.clouds.slabs, gpu.nearest))});
         rebind(r.landSky, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.landWater, {slot(21, texture(cloudView, gpu.linear))});
+        rebind(r.landFoliage, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.landTerrain, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.shade, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.reflection, {slot(18, texture(cloudMirror, gpu.linear))});
@@ -161,6 +162,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
         rebindBuffer(r.landClassify, 6, newLandTiles, newTileStride);
         rebindBuffer(r.landSky, 18, newLandTiles, newTileStride);
         rebindBuffer(r.landWater, 18, newLandTiles, newTileStride);
+        rebindBuffer(r.landFoliage, 18, newLandTiles, newTileStride);
         rebindBuffer(r.landTerrain, 18, newLandTiles, newTileStride);
         rebindBuffer(r.shade, 18, newLandTiles, newTileStride);
         swapBuffer(r.landTiles, newLandTiles);
@@ -174,6 +176,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     rebind(r.landWater,
            {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
             slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});
+    rebind(r.landFoliage, {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr))});
     rebind(r.landTerrain, {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr))});
     rebind(r.shade,
            {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),

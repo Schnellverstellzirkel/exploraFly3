@@ -2,10 +2,10 @@
 #extension GL_GOOGLE_include_directive : require
 #include "forest.glsl"
 #include "branches.glsl"
+#include "foliage.glsl"
 
 layout(binding=9) uniform sampler2D strips;
 layout(location=0) in vec3 details;
-layout(location=1) in vec3 relative;
 layout(location=2) in vec3 sunlightTerm;
 layout(location=3) in vec3 domeTerm;
 layout(location=4) flat in float treeFade;
@@ -19,5 +19,5 @@ void main() {
     vec4 texel=texture(strips,details.xy);
     if(texel.a<branchCut)discard;
     vec3 tint=branchTint(texel,details.z);
-    color=forestLight(relative,sunlightTerm*tint,domeTerm*tint);
+    color=vec4(packFoliage(sunlightTerm*tint),packFoliage(domeTerm*tint));
 }
