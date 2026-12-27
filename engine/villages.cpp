@@ -906,86 +906,73 @@ struct SiteValidator {
     }
 };
 
-// Build a Norwegian farmstead courtyard ("tun"): main house + red barn + optional outbuilding.
+// A residential court is constrained by its access, usable slope and
+// programme. The house faces the gate. The service gable turns back
+// towards the shared yard. Failure to fit a building leaves open land.
 int placeFarmstead(SiteValidator &sv, double roadX, double roadY, double tx, double ty,
                    double sideSign, double roadRadius, Rng &rng,
-                   std::vector<Villages::Prop> *propsOut, PointSpacing *fenceSpacing) {
-    double nx = -ty * sideSign, ny = tx * sideSign; // pointing away from road into meadow
-    // Entrance (-v) faces the road when u = sideSign * T.
-    double baseAngle = std::atan2(ty * sideSign, tx * sideSign);
-    double setback = roadRadius + rng.range(11.5, 22.0);
-    double hx = roadX + nx * setback;
-    double hy = roadY + ny * setback;
-
-    // Bias slightly toward brighter Sentinel-2 cleared yards when available.
-    if (sv.veg && !sv.veg->cells.empty()) {
-        double bestX = hx, bestY = hy;
-        unsigned bestR = sv.veg->reflAt(hx, hy);
-        for (double off : {-6., 6.}) {
-            double cx = roadX + nx * (setback + off);
-            double cy = roadY + ny * (setback + off);
-            unsigned rv = sv.veg->reflAt(cx, cy);
-            if (rv > bestR && sv.veg->pointTreeFree(cx, cy, 8.)) {
-                bestR = rv;
-                bestX = cx;
-                bestY = cy;
+                   std::vector<Villages::Prop> *propsOut, PointSpacing *fenceSpacing,
+                   double requestedSetback = 0., bool croft = false, bool compact = false) {
+    double ux = tx * sideSign, uy = ty * sideSign;
+    double nx = -uy, ny = ux;
+    double baseAngle = std::atan2(uy, ux);
+    double setback = requestedSetback > 0. ? requestedSetback : roadRadius + rng.range(14., 32.);
+    double hx = roadX + nx * setback, hy = roadY + ny * setback;
+    auto gradient = sv.field.gradient(sv.centre.x + hx, sv.centre.y + hy, 11.);
+    double contour = std::atan2(gradient.x, -gradient.y);
+    double influence = std::clamp(std::hypot(gradient.x, gradient.y) * 4., 0., .75);
+    double yaw = baseAngle +
+                 influence * std::clamp(std::remainder(contour - baseAngle, pi), -.72, .72) +
+                 rng.range(-.16, .16);
+    double houseL = croft ? rng.range(6.7, 10.8) : rng.range(9.4, 15.6);
+    double houseW = croft ? rng.range(4.5, 6.6) : rng.range(6.7, 9.6);
+    double houseE = croft ? rng.range(2.2, 3.3) : rng.range(3.2, 5.4);
+    double houseR = houseW * rng.range(.26, .39);
+    if (!sv.tryPlace(hx, hy, yaw, houseL, houseW, houseE, houseR, croft ? Use::cabin : Use::home,
+                     uint8_t(rng.next()), 6., 3.)) {
+        return 0;
+    }
+    int placed = 1;
+    double side = rng.next() & 1u ? 1. : -1.;
+    bool working = !compact && !croft;
+    if (rng.uniform() < (working ? .91 : .58)) {
+        double length = working ? rng.range(13., 22.) : rng.range(5.5, 9.);
+        double width = working ? rng.range(8., 11.5) : rng.range(4.3, 6.5);
+        double eave = working ? rng.range(3.4, 5.7) : rng.range(2.2, 3.1);
+        double rise = width * rng.range(.24, .37);
+        // A narrow plot favours a transverse wing. A broad one can open its
+        // service gable across the yard. Keep a truck turning circle clear.
+        bool endOn = rng.uniform() < (setback > 24. ? .54 : .24);
+        double lateral = .5 * (houseL + (endOn ? width : length)) + rng.range(5.6, 14.);
+        double along = rng.range(-.17, .17);
+        double advance =
+            std::min(setback - roadRadius - .5 * (endOn ? length : width) - 3., rng.range(3., 11.));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            double back = attempt == 1 ? -rng.range(4., 11.) : advance;
+            double offset = lateral * side;
+            double angle = endOn ? yaw - .5 * pi + along : baseAngle + (side > 0 ? pi : 0.) + along;
+            if (sv.tryPlace(hx + offset * ux - back * nx, hy + offset * uy - back * ny, angle,
+                            length, width, eave, rise, working ? Use::barn : Use::store,
+                            uint8_t(rng.next()), 4.8, 3.)) {
+                ++placed;
+                break;
+            }
+            if (attempt == 1) {
+                side = -side;
             }
         }
-        hx = bestX;
-        hy = bestY;
     }
-
-    int placed = 0;
-    double houseL = rng.range(10.5, 14.8);
-    double houseW = rng.range(7.8, 10.2);
-    double houseE = rng.range(3.5, 5.2);
-    double houseR = houseW * rng.range(0.28, 0.38);
-    uint8_t houseVar = uint8_t(rng.next() & 255u);
-    if (sv.tryPlace(hx, hy, baseAngle + rng.range(-.07, .07), houseL, houseW, houseE, houseR,
-                    Use::home, houseVar, 6.0, 3.0)) {
-        ++placed;
-    } else {
-        // Fallback slightly further back from road.
-        hx += nx * 7.;
-        hy += ny * 7.;
-        if (sv.tryPlace(hx, hy, baseAngle, houseL * .9, houseW * .9, houseE * .9, houseR * .9,
-                        Use::home, houseVar, 6.0, 3.0)) {
-            ++placed;
-        }
-    }
-
-    // Companion iconic Norwegian red låve barn forming a courtyard tun.
-    double alongDir = (rng.next() & 1u) ? 1. : -1.;
-    double barnAngle = (rng.next() & 1u) ? baseAngle : baseAngle + 0.5 * pi * alongDir;
-    double barnL = rng.range(13.5, 20.5);
-    double barnW = rng.range(8.2, 11.2);
-    double barnE = rng.range(3.8, 5.8);
-    double barnR = barnW * rng.range(0.30, 0.40);
-    // Ensure red låve majority (variant & 7 != 0).
-    uint8_t barnVar = uint8_t((rng.next() & 248u) | (1u + (rng.next() % 7u)));
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        double shiftT = alongDir * rng.range(18.0, 27.0) * (attempt == 2 ? -1. : 1.);
-        double shiftN = attempt == 1 ? rng.range(12., 19.) : rng.range(2., 9.);
-        double bx = hx + tx * shiftT + nx * shiftN;
-        double by = hy + ty * shiftT + ny * shiftN;
-        if (sv.tryPlace(bx, by, barnAngle, barnL, barnW, barnE, barnR, Use::barn, barnVar, 4.8,
-                        3.0)) {
-            ++placed;
-            break;
-        }
-    }
-
-    // Optional storehouse / stabbur / garage completing the courtyard.
-    if (placed > 0 && rng.uniform() < 0.65) {
-        double sx = hx - tx * alongDir * rng.range(11.5, 16.5) + nx * rng.range(4., 11.);
-        double sy = hy - ty * alongDir * rng.range(11.5, 16.5) + ny * rng.range(4., 11.);
-        Use auxUse = rng.uniform() < 0.65 ? Use::store : Use::cabin;
-        double sL = rng.range(5.5, 8.8);
-        double sW = rng.range(4.2, 6.2);
-        double sE = rng.range(2.2, 3.1);
-        double sR = sW * rng.range(0.24, 0.34);
-        if (sv.tryPlace(sx, sy, baseAngle + (rng.next() & 1u ? 0. : 0.5 * pi), sL, sW, sE, sR,
-                        auxUse, uint8_t(rng.next() & 255u), 4.2, 2.8)) {
+    if (working && rng.uniform() < .61) {
+        double width = rng.range(4.1, 6.4);
+        double shift = -side * rng.range(15., 22.);
+        double depth = rng.range(4., 13.);
+        double turn = rng.uniform() < .55 ? -.5 * pi : (side < 0. ? pi : 0.);
+        double angle = yaw + turn + rng.range(-.1, .1);
+        double length = rng.range(5.6, 9.2);
+        double eave = rng.range(2.2, 3.1);
+        double rise = width * rng.range(.24, .35);
+        if (sv.tryPlace(hx + ux * shift + nx * depth, hy + uy * shift + ny * depth, angle, length,
+                        width, eave, rise, Use::store, uint8_t(rng.next()), 4.2, 2.8)) {
             ++placed;
         }
     }
@@ -994,9 +981,13 @@ int placeFarmstead(SiteValidator &sv, double roadX, double roadY, double tx, dou
     if (placed > 0 && propsOut && fenceSpacing && !fenceSpacing->near(roadX, roadY, 55.)) {
         double fenceOff = roadRadius + 3.1;
         uint32_t fAxis = snorm(tx) | (snorm(ty) << 16);
-        int segs = rng.randint(3, 5);
+        Rng fence(rng.s ^ 0x8741b358u);
+        int segs = fence.randint(3, 5);
         bool addedAny = false;
         for (int s = -segs / 2; s <= segs / 2; ++s) {
+            if (s == 0) {
+                continue; // six-metre gate centred on the drive
+            }
             double fx = roadX + nx * fenceOff + tx * (s * 6.0);
             double fy = roadY + ny * fenceOff + ty * (s * 6.0);
             if (sv.inOldenSurveyCore(fx, fy) || sv.isWetPoint(fx, fy, 4.0) ||
@@ -1027,7 +1018,94 @@ int placeFarmstead(SiteValidator &sv, double roadX, double roadY, double tx, dou
     return placed;
 }
 
-// Generate procedural road-driven Norwegian civilization (Geiranger/fjord & Olden).
+// Candidate sites belong to the land, not to the road tessellation. Resolve
+// their nearest continuous access and rank by slope, climb and neighbourhood.
+// The same parcel can be considered by two hubs. Its seed and programme
+// stay fixed, and the shared spacing index prevents duplicate occupancy.
+struct Frontage {
+    double x, y, gateX, gateY, radius, distance, priority;
+    uint32_t seed;
+};
+
+int growNeighbourhood(SiteValidator &sv, const std::vector<RoadSeg> &segments,
+                      const std::vector<uint32_t> &local, double cx, double cy, double reach,
+                      PointSpacing &occupied) {
+    if (local.empty()) {
+        return 0;
+    }
+    constexpr double pitch = 31.;
+    std::vector<Frontage> sites;
+    double roadLength = 0.;
+    for (auto id : local) {
+        roadLength += segments[id].length;
+    }
+    auto density = std::clamp((roadLength / reach - 4.) / 7., 0., 1.);
+    for (int y = int(std::floor((cy - reach) / pitch)); y <= int(std::floor((cy + reach) / pitch));
+         ++y) {
+        for (int x = int(std::floor((cx - reach) / pitch));
+             x <= int(std::floor((cx + reach) / pitch)); ++x) {
+            uint32_t seed = hash2(x, y, unsigned(sv.region) + 1743);
+            Rng rng(seed);
+            double px = pitch * (x + rng.uniform()), py = pitch * (y + rng.uniform());
+            double inner = std::hypot(px - cx, py - cy) / reach;
+            if (inner > 1. || sv.inOldenSurveyCore(px, py)) {
+                continue;
+            }
+            double best = 46. * 46., gx = 0., gy = 0., width = 0.;
+            for (auto id : local) {
+                const auto &s = segments[id];
+                double dx = s.bx - s.ax, dy = s.by - s.ay;
+                double t = std::clamp(((px - s.ax) * dx + (py - s.ay) * dy) / (s.length * s.length),
+                                      0., 1.);
+                double kx = s.ax + t * dx, ky = s.ay + t * dy;
+                double q = (kx - px) * (kx - px) + (ky - py) * (ky - py);
+                if (q < best) {
+                    best = q;
+                    gx = kx;
+                    gy = ky;
+                    width = s.radius;
+                }
+            }
+            double d = std::sqrt(best);
+            if (!width || d < width + 10. || sv.isWetPoint(px, py, 9.)) {
+                continue;
+            }
+            double slope = sv.slopeMag(px, py, 14.);
+            if (slope > .29 || (sv.veg && !sv.veg->pointTreeFree(px, py, 6.))) {
+                continue;
+            }
+            double grade = std::abs(sv.elev(px, py) - sv.elev(gx, gy)) / d;
+            if (grade > .23 || sv.isWetPoint((px + gx) * .5, (py + gy) * .5, 1.)) {
+                continue;
+            }
+            double cost = 1.25 * inner + 2.4 * slope + 3.5 * grade + .006 * d + rng.uniform();
+            sites.push_back({px, py, gx, gy, width, d, cost, seed});
+        }
+    }
+    std::sort(sites.begin(), sites.end(), [](auto &a, auto &b) {
+        return a.priority != b.priority ? a.priority < b.priority : a.seed < b.seed;
+    });
+    int total = 0;
+    for (const auto &s : sites) {
+        Rng rng(s.seed ^ 0x9533b271u);
+        double d = s.distance;
+        double spacing = rng.range(58., 101.) * (1. - .39 * density);
+        if (occupied.near(s.x, s.y, spacing) || occupied.near(s.gateX, s.gateY, .62 * spacing)) {
+            continue;
+        }
+        double tx = (s.y - s.gateY) / d, ty = (s.gateX - s.x) / d;
+        bool croft = rng.uniform() < .22;
+        bool compact = rng.uniform() < .28 + .47 * density;
+        int n = placeFarmstead(sv, s.gateX, s.gateY, tx, ty, 1., s.radius, rng, nullptr, nullptr, d,
+                               croft, compact);
+        if (n) {
+            occupied.add(s.x, s.y);
+            total += n;
+        }
+    }
+    return total;
+}
+
 void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *propsOut) {
     if (!sv.lanes) {
         return;
@@ -1151,14 +1229,14 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
         if (n.roadDeg >= 3 && n.maxKind >= 2 && z < 280. && sv.slopeMag(x, y, 16.) < 0.32) {
             int cx = int(std::floor((x + 20480.) / 256.));
             int cy = int(std::floor((y + 20480.) / 256.));
-            int localSegs = 0;
+            double roadLength = 0.;
             for (int oy = -1; oy <= 1; ++oy) {
                 for (int ox = -1; ox <= 1; ++ox) {
                     auto it = segGrid.find(cellKey256(cx + ox, cy + oy));
                     if (it != segGrid.end()) {
                         for (uint32_t si : it->second) {
                             if (segs[si].kind >= 1) {
-                                ++localSegs;
+                                roadLength += segs[si].length;
                             }
                         }
                     }
@@ -1166,7 +1244,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
             }
             bool cleared = sv.veg ? sv.veg->pointTreeFree(x, y, 10.) : true;
             bool nearWater = z < 45. && sv.isWetPoint(x, y, 180.);
-            double score = double(n.deg) * 1.4 + std::min(70., localSegs * 0.10) +
+            double score = double(n.deg) * 1.4 + std::min(70., roadLength / 120.) +
                            (nearWater ? 4.5 : 0.) + (cleared ? 3.5 : 0.) +
                            (n.maxKind >= 4 ? 2.5 : 0.) + (z < 90. ? 2.0 : 0.);
             hubs.push_back({x, y, score, n.maxKind, n.deg});
@@ -1177,7 +1255,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
         return a.score != b.score ? a.score > b.score : (a.x != b.x ? a.x < b.x : a.y < b.y);
     });
 
-    PointSpacing hubSpacing(120.);
+    PointSpacing hubSpacing(120.), parcels(96.);
     PointSpacing shelterSpacing(180.);
     PointSpacing fenceSpacing(48.);
     int totalPlaced = 0;
@@ -1194,11 +1272,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
             continue;
         }
         hubSpacing.add(hub.x, hub.y);
-        Rng rng(hash2(int32_t(hub.x), int32_t(hub.y), uint32_t(sv.region) + 101u));
-        double radius = major ? 260. : 130.;
-        int targetCount = major ? rng.randint(24, 42) : rng.randint(6, 14);
-        int placedHere = 0;
-
+        double radius = major ? 235. : 147.;
         int cx = int(std::floor((hub.x + 20480.) / 256.));
         int cy = int(std::floor((hub.y + 20480.) / 256.));
         std::vector<uint32_t> local;
@@ -1221,20 +1295,10 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                 }
             }
         }
-        // Sort deterministically by distance to hub center so village core fills first.
-        std::sort(local.begin(), local.end(), [&](uint32_t ia, uint32_t ib) {
-            const auto &a = segs[ia];
-            const auto &b = segs[ib];
-            double da = (.5 * (a.ax + a.bx) - hub.x) * (.5 * (a.ax + a.bx) - hub.x) +
-                        (.5 * (a.ay + a.by) - hub.y) * (.5 * (a.ay + a.by) - hub.y);
-            double db = (.5 * (b.ax + b.bx) - hub.x) * (.5 * (b.ax + b.bx) - hub.x) +
-                        (.5 * (b.ay + b.by) - hub.y) * (.5 * (b.ay + b.by) - hub.y);
-            return da < db;
-        });
-
+        totalPlaced += growNeighbourhood(sv, segs, local, hub.x, hub.y, radius, parcels);
         bool shelterPlaced = false;
         for (uint32_t si : local) {
-            if (placedHere >= targetCount) {
+            if (!propsOut || shelterPlaced) {
                 break;
             }
             const auto &s = segs[si];
@@ -1265,64 +1329,6 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                             break;
                         }
                     }
-                }
-            }
-
-            for (double side : {-1., 1.}) {
-                if (placedHere >= targetCount) {
-                    break;
-                }
-                double nx = -ty * side, ny = tx * side;
-                double ang = std::atan2(ty * side, tx * side) + rng.range(-.08, .08);
-
-                double roll = rng.uniform();
-                Use use = roll < 0.54   ? Use::home
-                          : roll < 0.76 ? Use::barn
-                          : roll < 0.90 ? Use::store
-                                        : Use::cabin;
-                double l, w, eave, rise;
-                uint8_t var = uint8_t(rng.next() & 255u);
-                if (use == Use::home) {
-                    bool hall = major && placedHere < 4 && rng.uniform() < 0.45;
-                    l = hall ? rng.range(15.5, 21.5) : rng.range(9.5, 14.8);
-                    w = hall ? rng.range(9.5, 12.2) : rng.range(7.0, 9.8);
-                    eave = hall ? rng.range(4.6, 6.2) : rng.range(3.2, 5.0);
-                    rise = w * rng.range(0.28, 0.38);
-                } else if (use == Use::barn) {
-                    l = rng.range(12.0, 19.0);
-                    w = rng.range(7.4, 10.2);
-                    eave = rng.range(3.6, 5.4);
-                    rise = w * rng.range(0.30, 0.40);
-                    var = uint8_t((var & 248u) | (1u + (rng.next() % 7u)));
-                } else if (use == Use::store) {
-                    l = rng.range(5.2, 8.6);
-                    w = rng.range(4.2, 6.2);
-                    eave = rng.range(2.2, 3.2);
-                    rise = w * rng.range(0.24, 0.34);
-                } else {
-                    l = rng.range(6.8, 10.2);
-                    w = rng.range(4.8, 7.0);
-                    eave = rng.range(2.3, 3.2);
-                    rise = w * rng.range(0.24, 0.34);
-                }
-                // Try multiple setbacks + compact hillside cottage fallback so sloped fjord deltas fill naturally.
-                bool ok = false;
-                for (double sb : {s.radius + rng.range(8.5, 13.5), s.radius + rng.range(14.5, 22.0),
-                                  s.radius + rng.range(23.0, 32.0)}) {
-                    double px = mx + nx * sb, py = my + ny * sb;
-                    if (sv.tryPlace(px, py, ang, l, w, eave, rise, use, var, 4.8, 2.7)) {
-                        ok = true;
-                        break;
-                    }
-                    if (use != Use::cabin &&
-                        sv.tryPlace(px, py, ang, 8.2, 5.8, 2.8, 1.9, Use::cabin, var, 4.5, 2.7)) {
-                        ok = true;
-                        break;
-                    }
-                }
-                if (ok) {
-                    ++placedHere;
-                    ++totalPlaced;
                 }
             }
         }
@@ -1587,15 +1593,18 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
             if (!got) {
                 // Try placing a house or hillside cottage directly ahead or beside the cul-de-sac.
                 double ang = std::atan2(py, px);
+                bool croft = rng.uniform() < .46;
+                double length = croft ? rng.range(6.,9.) : rng.range(9.,13.);
+                double width = croft ? rng.range(4.5,6.3) : rng.range(6.6,8.8);
+                double eave = croft ? rng.range(2.3,3.) : rng.range(3.,4.3);
+                double rise = width * rng.range(.26,.39);
+                uint8_t variant = uint8_t(rng.next());
                 for (double dist : {9.5, 14.5, 20.}) {
                     for (double lat : {0., 9., -9.}) {
                         double cx = x + ox * dist + px * lat;
                         double cy = y + oy * dist + py * lat;
-                        if (sv.tryPlace(cx, cy, ang, rng.range(9.0, 13.0), rng.range(6.6, 8.8),
-                                        rng.range(3.0, 4.3), rng.range(1.9, 2.8), Use::home,
-                                        uint8_t(rng.next() & 255u), 4.5, 2.6) ||
-                            sv.tryPlace(cx, cy, ang, 7.8, 5.4, 2.6, 1.8, Use::cabin,
-                                        uint8_t(rng.next() & 255u), 4.0, 2.4)) {
+                        if (sv.tryPlace(cx, cy, ang, length, width, eave, rise,
+                                        croft ? Use::cabin : Use::home, variant, 4.5, 2.6)) {
                             got = 1;
                             break;
                         }
@@ -1625,7 +1634,8 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                 double w = use == Use::store ? rng.range(3.8, 5.2) : rng.range(4.6, 6.8);
                 double eave = rng.range(2.0, 2.9);
                 double rise = w * rng.range(0.24, 0.34);
-                if (sv.tryPlace(cx, cy, ang + rng.range(-.25, .25), l, w, eave, rise, use,
+                double yaw = ang + rng.range(-.25, .25);
+                if (sv.tryPlace(cx, cy, yaw, l, w, eave, rise, use,
                                 uint8_t(rng.next() & 255u), 4.5, 2.6)) {
                     ++got;
                 }
@@ -1639,7 +1649,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
     }
 
     // PASS 4: Organic Roadside Valley Farmsteads (Gårdsbruk) along open meadows!
-    PointSpacing farmSpacing(110.);
+    auto &farmSpacing = parcels;
     for (uint32_t i = 0; i < segs.size() && totalPlaced < budgetMax; ++i) {
         const auto &s = segs[i];
         if (s.kind < 2 || s.length < 5.0) {

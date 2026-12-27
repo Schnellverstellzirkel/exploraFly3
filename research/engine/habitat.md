@@ -1,0 +1,19 @@
+# Settlement morphology
+
+[Émilien et al.](https://perso.liris.cnrs.fr/egalin/Articles/2012-villages.pdf) combine accessibility, local resources and social preference when growing a village. The [Agatunet museum](https://agatunet.no/en/some-history/) documents a western Norwegian cluster of farms. [Oldedalen from Hoven](https://commons.wikimedia.org/wiki/File:Oldedalen_from_Hoven,_Stryn,_Vestland,_Norway,_2025_May.jpg) is a useful check on how much open land, tree cover and working space lies between roofs. These are references for relationships. The generated settlements are fictional.
+
+The road survey provides access and junctions. We score local connectivity in metres, scatter candidate parcels once in world coordinates, project their entrances onto nearby segments and filter by water, grade, canopy, slope and proximity. Local density determines frontage pressure. Within each accepted plot the entrance faces access, the ridge partly follows the contour and outbuildings share a yard. The service gable can face across the court or towards the drive. A failed siting leaves space. All of this runs at load time. Neither the camera nor individual draw calls participate.
+
+## Measuring the difference
+
+Use `make -f Makefile -f research/engine/lab.mk build/habitat`, then `build/habitat /tmp/olden` and `python3 research/engine/neighbours.py /tmp/olden`. The lab writes the actual renderer’s placements and fixed-exposure first frames from six stationary views. The survey is the fixed prefix of the list. The report compares neighbours within each group. Parallel and transverse mean within 15° of the nearest neighbour's longitudinal axis or its perpendicular.
+
+| Olden sample | Roofs | Median nearest | Median neighbours within 100 m | Parallel | Transverse | 8.25 × 5.75 m |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inferred survey | 120 | 24.0 m | 4 | 40.8% | 29.2% | 0.8% |
+| Generated before, 4b01fe9 | 992 | 18.3 m | 6 | 63.1% | 19.0% | 31.7% |
+| Generated with parcels | 561 | 23.3 m | 3 | 39.6% | 35.5% | 0.4% |
+
+In the 900 × 700 m valley around the test flight the median count within 100 m changes from 15 to 4. The 120 surveyed roofs are unchanged. Identical dimensions now occur by chance at quarter-metre quantisation. Matching these statistics does not validate a parcel's surroundings or reconstruct the actual houses. Inspect the oblique and roadside frames as well. The denser survey and sparse outlying sites differ in land use.
+
+Terrain adapted from [© Kartverket](https://www.kartverket.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [data sources](../../assets/SOURCES.md).
