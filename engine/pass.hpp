@@ -77,6 +77,7 @@ struct Raster {
     VkCompareOp depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
     // Keep source-over coverage in alpha for a background shaded later.
     bool accumulateCoverage = false;
+    bool additive = false;
 };
 
 void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,

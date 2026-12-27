@@ -61,7 +61,7 @@ Pass::~Pass() {
 void Pass::prepare(const Gpu &gpu, std::initializer_list<Binding> inputs, uint32_t constants) {
     device = gpu.device;
     pushSize = constants;
-    constexpr uint32_t limit = 32;
+    constexpr uint32_t limit = 48;
     if (inputs.size() > limit) {
         throw std::runtime_error("Too many shader inputs");
     }
@@ -237,6 +237,11 @@ void Pass::graphics(const Gpu &gpu, const char *vert, const char *frag, Raster r
     blend.srcAlphaBlendFactor = raster.prefiltered ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
     blend.dstAlphaBlendFactor =
         raster.prefiltered ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    if (raster.additive) {
+        blend.blendEnable = VK_TRUE;
+        blend.srcColorBlendFactor = blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.srcAlphaBlendFactor = blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    }
     VkPipelineColorBlendStateCreateInfo cb{
         VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = raster.color != VK_FORMAT_UNDEFINED;
