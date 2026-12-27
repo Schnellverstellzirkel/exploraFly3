@@ -674,3 +674,25 @@ transmission and reflection through the sheet before the unpolarised
 average. The sun is evaluated separately from the environment. Interior
 occlusion of sky near the sill is still approximate. [Flight footage tests](../video/README.md)
 show that spatially localized reflections are needed.
+
+## Camera performance during flight
+
+```sh
+make -f Makefile -f research/engine/lab.mk build/flight-cameras
+build/flight-cameras
+build/flight-cameras 2560 480 2 7
+```
+
+The optional inputs select width (0 for both 1920 and 2560), measured
+frames, mode (0 chase, 1 cockpit, 2 cockpit with glasses, 3 all) and
+one-based air start. Use 16∶9 and a single loaded region. Each mode
+uses a new journey, advances four seconds, warms 96 frames, then
+measures 480 by default. Advance one 240 Hz tick per frame so each mode
+sees the same flight path even when throughput changes.
+
+Wall throughput includes CPU work, command recording, ordinary queue
+overlap and the final drain. The GPU percentiles include only the
+timestamped render interval. Report the total cost of each named
+pass divided by all measured frames. A pass that runs occasionally
+should carry only its average cost per frame. The test excludes
+window presentation, HUD, audio, disk readback and film encoding.
