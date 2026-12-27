@@ -3,8 +3,7 @@
 Runs in the runway 12 coordinate frame defined in kerdata.py / runway.py:
   X right, Y down runway 12, Z up relative to origin elevation z0 at (0, 0).
 
-Requires D=/path/to/scratch containing match/{kernear,kerfield,kerz,kervalley,kerfar}.tif
-and kerdata.py on PYTHONPATH (e.g. via $D/kpy).
+Requires D=/path/to/scratch containing match/{kernear,kerfield,kerz,kervalley,kerfar}.tif.
 """
 
 import os
