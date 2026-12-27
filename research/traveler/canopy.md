@@ -29,7 +29,9 @@ objects share an unclassified code. They lack individual tree labels.
    repeat twice on local peaks in unexplained height. This lets a large
    spreading tree have several lobes. The output count describes modelling
    primitives, not the number of botanical individuals.
-4. Sort by page and pack XY, height and horizontal extent in eight bytes.
+4. Resolve conflicts with [built structures](#structures-and-openings).
+   This is the last operation before quantizing the vegetation.
+5. Sort by page and pack XY, height and horizontal extent in eight bytes.
    Ground elevation is evaluated on the engine's live triangle surface.
 
 ## Reproduction
@@ -38,13 +40,21 @@ Use Python 3.12 with NumPy, SciPy, tifffile, laspy 2.7.0 and lazrs 0.9.0,
 plus the zstd CLI. Download the [LAZ files](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/TX_Hurricane_2018_D18_SUPPLEMENTAL_DRRA/TX_Hurricane_B1_2018/LAZ/)
 named `USGS_LPC_TX_Hurricane_2018_D18_SUPPLEMENTAL_DRRA_14RMU`
 followed by each identifier in `returns.TILES` and `.laz`. Keep the scans
-and both caches outside the checkout.
+and both caches outside the checkout. Use the four-band GeoTIFF in the
+[USDA NAIP item for 20 August 2024](https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/tx_m_2909908_nw_14_060_20240820)
+as `$naip_tile`.
 
 ```sh
 python3 research/traveler/returns.py "$tiles" "$scratch/test" --check
 python3 research/traveler/stand.py "$scratch/test" --check
 python3 research/traveler/returns.py "$tiles" "$scratch/all"
-python3 research/traveler/stand.py "$scratch/all" --output "$scratch/stand.zst"
+python3 research/traveler/stand.py "$scratch/all"
+for cache in "$scratch/test" "$scratch/all"
+do
+    python3 research/traveler/spectra.py "$naip_tile" "$cache"
+done
+python3 research/traveler/site.py "$scratch/test" --check
+python3 research/traveler/site.py "$scratch/all" "$scratch/site.zst" "$scratch/stand.zst"
 ```
 
 Withhold one in seven GPS timestamps before building the ground, roofs
@@ -55,8 +65,9 @@ no elevated test return within its surrounding 5×5 square.
 
 | Method | Caps | Covered elevated cells | Height MAE | p90 | False open cover |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Initial fit | 54,876 | 66.847% | 2.542 m | 5.670 m | 0.085% |
-| Constrained residual fit | 128,215 | 94.810% | 1.221 m | 2.925 m | 0.104% |
+| Initial fit | 54,848 | 66.845% | 2.542 m | 5.670 m | 0.085% |
+| Constrained residual fit | 128,188 | 94.808% | 1.221 m | 2.925 m | 0.104% |
+| Final site, quantized | 127,092 | 94.252% | 1.247 m | 2.985 m | 0.103% |
 
 The test covers 1,332,871 elevated cells and 3,305,552 open cells. The extra
 caps buy more coverage with a small increase in false positives. Some
@@ -64,8 +75,34 @@ withheld rays reached inside real crowns. Height error includes that
 penetration. This tests geometric approximation within a site. It cannot
 establish species accuracy, transfer to other sites, or rendered pixel parity.
 
-The complete survey gives 128,866 caps in 920,394 bytes. Its uncompressed
-SHA-256 is `7d2f46a19988bc26ff78c3ee9a8d6a83a6588eb276188037808ee60c9e2c5562`.
+## Structures and openings
+
+[Airborne boundary extraction](https://www.mdpi.com/2073-445X/6/3/60)
+motivates recovering isolated linear objects separately from roofs.
+`linear.py` groups narrow elevated strips, accumulates direction votes,
+refines each line by orthogonal least squares, splits gaps and checks
+both width and height dispersion. This catches the 240 m fence across
+the approach. Its scattered returns had seeded small false trees.
+
+[Parallel edge constraints](https://www.mdpi.com/2072-4292/17/20/3498)
+informed the common axes used for connected roof sections. Minimize
+trimmed footprint area, recursively split unsupported corners and fit
+each ridge to heights relative to local ground. A surveyed near-infrared
+and red comparison rejects vegetation. Score all four walls against
+open, sparsely vegetated ground to estimate the opening direction.
+The surveys are six years apart. Neither measures the openings directly.
+
+Tree centres are snapped to the final sixteenth of a metre before the
+oriented clearance check. Constrain the full mesh envelope or remove the
+lobe if the shrinkage would be too severe. This costs 0.56 percentage
+points of measured crown coverage. On the full scan, 1,119 lobes are
+removed and the minimum envelope clearance to a wall is 0.547 m.
+
+The full-survey candidate contains 127,718 lobes (913,804 bytes),
+396 roof sections and eight fence spans (10,785 bytes). Uncompressed SHA-256
+
+* Stand `af70906dc447e19c66058cd45fa9902da60462e960de3466d362c72cffd864c9`
+* Site `08747112662bde344d737fabd6f3024c4b5d08d243a4b280b071870971140618`
 
 ## Runtime
 

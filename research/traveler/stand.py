@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+from linear import barriers
 from returns import SOUTH, WEST, N
 from scipy import ndimage as nd
 from scipy.spatial import cKDTree
@@ -33,14 +34,15 @@ def surfaces(top, z, single, multiple):
     crown = solid & ~nearby
     supported = box(crown, 3) > 0.27
     porous = (box(multiple, 5) > 0.10) | (variance > 0.6)
-    wood = crown & supported & porous
+    lines, occupied = barriers(h)
+    wood = crown & supported & porous & ~occupied
     # Trim spikes, preserve the outer edge, and fill occasional holes from
     # pulses that travelled through the crown to the forest floor.
     upper = np.where(wood, h, 0)
     cap = nd.rank_filter(upper, -2, size=3)
     trimmed = np.minimum(upper, cap + 0.85)
     trimmed = np.maximum(trimmed, nd.grey_closing(trimmed, size=3) * 0.9)
-    return roof, trimmed
+    return roof, trimmed, lines
 
 
 def seeds(chm):
@@ -237,8 +239,9 @@ def main():
         return np.load(args.cache / (name + ".npy"), mmap_mode="r")
 
     ground = load("ground")
-    roof, chm = surfaces(load("top"), ground, load("single"), load("multiple"))
+    roof, chm, lines = surfaces(load("top"), ground, load("single"), load("multiple"))
     np.save(args.cache / "roof", roof)
+    np.save(args.cache / "line", lines)
     np.save(args.cache / "chm", chm)
     initial = fit(chm)
     if args.check:
