@@ -111,19 +111,55 @@ Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 bea
     }else if(style==STYLE_SKYE){
         paint=sheet?((variant&3u)==0u?vec3(.21,.105,.068):vec3(.165,.170,.174)):vec3(.072,.080,.095);
     }else{
-        paint=sheet?vec3(.19,.198,.205):clay?vec3(.29,.084,.042):vec3(.091,.103,.119);
+        // Profiled zinc, pre-painted anthracite and iron oxide finishes.
+        uint finish=(variant>>2u)&7u;
+        vec3 metal=finish<3u?vec3(.162,.168,.172):finish<7u?
+                   vec3(.059,.065,.069):vec3(.147,.042,.026);
+        paint=sheet?metal:clay?vec3(.222,.074,.042):vec3(.078,.088,.097);
     }
     float v=.65+.047*float((variant>>4)&15u);
-    if(sheet && style==STYLE_NORWAY && (variant&3u)==1u)v*=.48;
+    float serviceAge=random01(vec2(-17.,4.));
     if(style==STYLE_ICELAND)v=.82+.028*float((variant>>4)&15u);
-    Material mat=Material(paint*v,sheet?.42:.625,1.,1.,0.);
+    Material mat=Material(paint*v,sheet?.43+.19*serviceAge:.625,1.,1.,0.);
+    // The overlap and the fastener rails are physical scales independent
+    // of the fine corrugations. Water follows the fall line, pooling at
+    // eaves and staining under joints, bolt heads and chimney flashing.
+    vec2 flow=vec2(p.x+m.x,abs(p.y)/n.z);
+    vec2 filterSize=vec2(pixel.x,pixel.y/n.z);
+    float exposed=max(0.,flow.y*n.z/m.y);
+    float facing=sign(p.y);
+    vec2 panel=vec2(6.*.172,1.14);
+    float relief=1.-smoothstep(.17,1.13,filterSize.x);
+    if(sheet && relief>0.){
+        float join=lineRepeat(flow.x/panel.x,.028,filterSize.x/panel.x);
+        float rail=lineRepeat((flow.y-.14)/panel.y,.041,filterSize.y/panel.y);
+        float bolt=lineRepeat((flow.x-.044)/.516,.085,filterSize.x/.516)*rail;
+        float id=floor(flow.x/panel.x);
+        float oxidation=random01(vec2(id,14.+facing))-.5;
+        float run=mottling(flow*vec2(4.2,.43)+vec2(.0,facing*18.));
+        float stain=(.32+.68*exposed)*serviceAge;
+        float streak=(1.-smoothstep(.04,.31,filterSize.x))*run;
+        float wet=stain*(.17+.42*join+.46*streak);
+        mat.albedo*=1.+relief*(.37*oxidation-.47*join-.08*rail-.46*bolt-.43*wet);
+        mat.rough+=relief*(.14*oxidation+.16*wet+.027*rail);
+        // Slight sheet bow rotates each anisotropic lobe about the purlin.
+        float slope=relief*(.042*oxidation+.019*streak+.012*sin(5.51*flow.y));
+        n=normalize(n+vec3(.65*slope,slope*facing,-slope*abs(n.y)/n.z));
+    }
+    if(hasChimney(use,m)){
+        vec2 delta=p.xy-stackAnchor*m.xy;
+        float plume=(1.-smoothstep(.17,.41+.37*exposed+pixel.x,abs(delta.x)))*
+                    smoothstep(.13,.41,delta.y)*(1.-smoothstep(.52,2.4,pixel.x));
+        mat.albedo*=1.-plume*.25;
+        mat.rough+=plume*.064;
+    }
     float d=max(pixel.x,pixel.y);
     float roll=sheet?.23:clay?.26:.045;
     float transfer=0.;
     if(hasChimney(use,m))mat.lit=stackVisibility(p,beam,m,.032+.48*d);
     if(min(pixel.x,pixel.y)<.49){
-        vec2 st=vec2(p.x,abs(p.y)/n.z);
-        vec2 footprint=vec2(pixel.x,pixel.y/n.z);
+        vec2 st=flow;
+        vec2 footprint=filterSize;
         vec2 pitch=sheet?vec2(.172,1.08):clay?vec2(.224,.33):vec2(.32,.273);
         st/=pitch;
         footprint/=pitch;
@@ -134,7 +170,7 @@ Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 bea
         float yDetail=1.-smoothstep(.35,1.15,footprint.y);
         float seam=lineRepeat(st.x,sheet?.13:.038,footprint.x);
         if(!sheet && !clay)seam=mix(.038,seam,yDetail);
-        float tile=random01(st)-.5;
+        float tile=random01(st+vec2(.0,42.*facing))-.5;
         float wear=(random01(vec2(floor(st.x),2.))-.5)*xDetail;
         float age=.5+.5*abs(p.y)/m.y;
         mat.albedo*=1.+tile*.22*xDetail*yDetail+.119*wear*age-.38*rows-.26*seam;
@@ -215,8 +251,13 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 v
         // Runoff marks are tied to the boards and elongated down the wall.
         float rain=mottling(vec2(x*1.23,p.z*.26));
         float width=1.-smoothstep(.19,.89,max(w,pixel.z));
-        mat.albedo*=1.+.117*rain*width;
-        mat.rough+=.047*rain*width;
+        // Exposed end grain absorbs more water than coated heartwood.
+        float splash=1.-smoothstep(.02,.84+rain*.28,p.z);
+        float sheltered=1.-smoothstep(.05,.70,upper);
+        float grain=mottling(((barn||style==STYLE_ICELAND)?vec2(x,p.z):vec2(p.z,x))*vec2(19.,.87));
+        grain*=1.-smoothstep(.019,.12,max(w,pixel.z));
+        mat.albedo*=1.+width*(.196*rain+.147*grain-.26*splash-.09*sheltered);
+        mat.rough+=width*(.08*rain+.057*grain+.08*splash);
     }
     vec3 cornerTrim=style==STYLE_SKYE?(home?vec3(.13,.135,.14):vec3(.17,.165,.155)):trim;
     float edge=rect(halfWidth-abs(x),.13,w);
@@ -305,8 +346,11 @@ Material facade(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 v
         mat.ao*=1.-.24*glass*detail*reveal;
         float curtain=abs(window.x-faceV.x*.195);
         float fabric=.7+.21*sin(38.*curtain)*(1.-smoothstep(.029,.17,w));
-        vec3 interior=mix(vec3(.012,.017,.021),vec3(.137,.118,.098),
-                          detail*fabric*shade*smoothstep(.57*paneW,.75*paneW,curtain));
+        // Vary the open curtain width per room. The recess and fabric
+        // parallax stay attached to the window as the observer moves.
+        float draw=mix(1.05,.10,smoothstep(.2,.94,shade))*paneW;
+        float cloth=smoothstep(draw-.04-w,draw+.07+w,curtain)*detail;
+        vec3 interior=mix(vec3(.014,.019,.022),vec3(.163,.147,.117)*fabric,cloth);
         mat.albedo=mix(mat.albedo,interior,mat.glass);
         mat.rough=mix(mat.rough,.25,mat.glass);
         n=normalize(mix(n,face,surround));

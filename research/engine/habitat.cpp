@@ -1,5 +1,6 @@
 #include "journey.hpp"
 #include "png.hpp"
+#include "film.hpp"
 #include "villages_clearance.hpp"
 #include <cstdio>
 #include <filesystem>
@@ -17,6 +18,8 @@ struct View {
 constexpr View views[]{
     {"oblique", {4660., -2340., 48.}, 90, -330, 125, 29},
     {"vertical", {4710., -2210., 43.}, 450, 0, 0, 58},
+    {"sheet", {4906., -2212., 9.5}, 11, 24, -23, 29},
+    {"facade", {4884., -2209., 7.}, 3.8, 24, 5, 37},
     {"court", {4942., -2205., 6.}, 35, 83, -39, 43},
     {"road", {4882., -2206., 6.}, 16, 44, -15, 49},
     {"fields", {4210., 3000., 15.}, 410, -530, 80, 52},
@@ -71,7 +74,8 @@ int main(int argc, char **argv) try {
         auto p = b.anchor - base;
         out << p.x << '\t' << p.y << '\t' << p.z << '\t' << (b.finish & 15) << '\t'
             << int16_t(b.axis & 65535) / 32767. << '\t' << int16_t(b.axis >> 16) / 32767. << '\t'
-            << (b.dimension & 255) * .25 << '\t' << ((b.dimension >> 8) & 255) * .25 << '\n';
+            << (b.dimension & 255) * .25 << '\t' << ((b.dimension >> 8) & 255) * .25 << '\t'
+            << ((b.dimension >> 16) & 255) / 16. << '\t' << (b.dimension >> 24) / 16. << '\n';
     }
     out.close();
     Journey trip(field, settings);
@@ -83,6 +87,37 @@ int main(int argc, char **argv) try {
     Buffer copy;
     copy.create(gpu, 4ull * settings.size.width * settings.size.height,
                 VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    if (argc > 2 && std::string(argv[2]) == "flyby") {
+        constexpr int fps = 60;
+        Film film((folder / "flyby.mp4").string(), settings.size.width, settings.size.height, fps);
+        // A moving observer and fixed illumination isolate material shimmer.
+        scene.aircraft.visible = false;
+        scene.temporal = true;
+        for (int i = -10; i < fps * 7; ++i) {
+            double t = double(std::max(i, 0)) / fps;
+            double offset = 32. * (3.5 - t);
+            V3 eye{4887. + offset, -2174. + .16 * offset, 25. + .0017 * offset * offset};
+            V3 view = unit(V3{4887. + .56 * offset, -2211. + .13 * offset, 8.} - eye);
+            scene.camera = {
+                base + eye,
+                orientation(std::atan2(view.x, view.y), std::asin(view.z), rad(.03 * offset)),
+                rad(46.), .1};
+            scene.time = 5. + t;
+            auto cmd = gpu.begin();
+            renderer.record(cmd, 0, field, scene);
+            if (i >= 0) {
+                renderer.final.readback(cmd, copy);
+            }
+            gpu.finish(cmd);
+            if (i >= 0) {
+                auto samples = film.pcm();
+                std::fill(samples.begin(), samples.end(), 0.f);
+                film.frame(copy.ptr);
+            }
+        }
+        film.finish();
+        return 0;
+    }
     for (auto pose : views) {
         if (argc > 2 && std::string(argv[2]) != pose.name) {
             continue;

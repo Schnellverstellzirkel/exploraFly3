@@ -6,7 +6,7 @@ The road survey provides access and junctions. We score local connectivity in me
 
 ## Measuring the difference
 
-Use `make -f Makefile -f research/engine/lab.mk build/habitat`, then `build/habitat /tmp/olden` and `python3 research/engine/neighbours.py /tmp/olden`. The lab writes the actual renderer’s placements and fixed-exposure first frames from six stationary views. The survey is the fixed prefix of the list. The report compares neighbours within each group. Parallel and transverse mean within 15° of the nearest neighbour's longitudinal axis or its perpendicular.
+Use `make -f Makefile -f research/engine/lab.mk build/habitat`, then `build/habitat /tmp/olden` and `python3 research/engine/neighbours.py /tmp/olden`. The lab writes the actual renderer’s placements and fixed-exposure first frames from eight stationary views. The survey is the fixed prefix of the list. The report compares neighbours within each group. Parallel and transverse mean within 15° of the nearest neighbour's longitudinal axis or its perpendicular.
 
 | Olden sample | Roofs | Median nearest | Median neighbours within 100 m | Parallel | Transverse | 8.25 × 5.75 m |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -45,3 +45,11 @@ The CPU page stream merges these records after native trees. The GPU gets the sa
 The lab checks the full list of placements against the packed ground directory. For Geiranger use `build/habitat /tmp/strand fjord`. Olden had 3,761 new crowns and a minimum margin of 0.736 m from a crown edge to built ground. Geiranger had 3,769 at 0.755 m minimum. These are geometric envelope tests. Animation can move branches beyond the nominal extent.
 
 The 1440p cockpit crossing on route 7 measured 179.0 and 176.9 FPS with all three stages, versus 178.5 and 178.1 at 4b01fe9. Each run used 480 timed frames after warmup on an RTX 4060 Laptop GPU. These are headless driver timings on this laptop. The differences are within run variation. They say little about the cost of a cold launch or another route.
+
+## Surfaces in motion
+
+[Flow and Changes in Appearance](https://graphics.stanford.edu/papers/flow/) demonstrates the relationship between water paths and surface wear. The [urban material library](https://centaur.reading.ac.uk/36997/1/IJPRS_Kotthaus_2014_albedo_emissivity.pdf#page=20) gives context for variability within a roof family. The coefficients here are estimates. Sheets have independent oxidation, slight bow, seams, fastener rows and downhill runoff. The analytic corrugation distribution still takes over from resolved relief at a distance. Gravity and joints also organize staining on painted cladding. Trees and the aircraft intercept the direct beam independently of the sky.
+
+Run `build/habitat /tmp/olden flyby` to capture a fixed-illumination pass at 32 m/s. Use `python3 research/engine/flyby.py /tmp/olden/roofs.tsv /tmp/olden/flyby.mp4` with NumPy and OpenCV. This follows 4,480 points on two roof slopes and discards points outside the frame or at grazing angles. The second difference in decoded luma includes the codec, motion sampling, occlusions and real changes in reflectance. It is an indicator of rapid fluctuations, not a pure aliasing measure.
+
+Over 833,064 valid triples the 95th percentile of the absolute second difference went from 5.37 to 5.22 code levels. The 99th went from 10.25 to 10.04. Median roof brightness changed from 142 to 176. This measures a single building and view path. Other sun angles can still produce strong glints.

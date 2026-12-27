@@ -10,7 +10,7 @@ def report(label, roofs):
     nearest, count = [], []
     transverse = parallel = repeated = 0
     for roof in roofs:
-        x, y, _, _, dx, dy, length, width = roof
+        x, y, _, _, dx, dy, length, width = roof[:8]
         peers = [(math.hypot(x - r[0], y - r[1]), r) for r in roofs if roof is not r]
         distance, other = min(peers)
         nearest.append(distance)
