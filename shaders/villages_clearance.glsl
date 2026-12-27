@@ -7,21 +7,26 @@ layout(std430,binding=VILLAGE_CLEARANCE_BINDING) readonly buffer VillageCover {
     uint villageWords[];
 };
 
-// x is signed distance to the nearest roof, landing or farm enclosure.
-// y measures only the doorway landings. z is a small worn spot at the
-// step or service door. w is distance to the edge of a drive, including
-// caps at turns. Island coordinates start at SW.
-vec4 villageFootprint(int region,vec2 islandMetres){
-    if(uint(region)>=6u)return vec4(8.);
-    uint base=uint(region)*3u;
+// One lookup serves the ground material and the growth mask. Low 31
+// bits address the compact tile, the top bit announces cultivation.
+uint villageAddress(int region,vec2 islandMetres,out vec2 p){
     uvec2 tile=uvec2(ivec2(floor(islandMetres*(1./32.))));
+    p=islandMetres-(vec2(tile)*32.+16.);
+    if(uint(region)>=6u)return 0u;
+    uint base=uint(region)*3u;
     uint begin=villageWords[base],span=villageWords[base+1u];
     uvec2 page=(tile>>2u)-uvec2(begin&65535u,begin>>16u);
-    if(any(greaterThanEqual(page,uvec2(span&65535u,span>>16u))))return vec4(8.);
+    if(any(greaterThanEqual(page,uvec2(span&65535u,span>>16u))))return 0u;
     uint offset=villageWords[villageWords[base+2u]+page.y*(span&65535u)+page.x];
-    if(offset==0u)return vec4(8.);
-    uint list=villageWords[offset+(tile.y&3u)*4u+(tile.x&3u)];
-    vec2 p=islandMetres-(vec2(tile)*32.+16.);
+    return offset==0u?0u:offset+(tile.y&3u)*4u+(tile.x&3u);
+}
+
+// x measures hard ground, y porch landings, z door wear and w the
+// continuous vehicle or walking strip. Distances are signed metres.
+vec4 villageFootprint(uint address,vec2 p){
+    if(address==0u)return vec4(8.);
+    uint list=villageWords[address&0x7fffffffu];
+    if(list==0u)return vec4(8.);
     vec3 nearest=vec3(64.);
     float drive=8.;
     for(uint i=0u,n=list&255u,k=list>>8u;i<n;++i,k+=3u){
@@ -51,7 +56,9 @@ vec4 villageFootprint(int region,vec2 islandMetres){
     return vec4(min(gap.x,drive),gap.yz,drive);
 }
 vec2 villageMargins(int region,vec2 islandMetres){
-    return villageFootprint(region,islandMetres).xy;
+    vec2 p;
+    uint address=villageAddress(region,islandMetres,p);
+    return villageFootprint(address,p).xy;
 }
 float villageClearance(int region,vec2 islandMetres){
     return villageMargins(region,islandMetres).x;

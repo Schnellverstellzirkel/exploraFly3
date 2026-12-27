@@ -87,7 +87,10 @@ std::vector<Enclosure> initial() {
 
 int main() try {
     auto boxes = initial();
-    auto table = makeClearance(boxes);
+    // Two directory spans share one page. Fields have no hard clearance.
+    const std::array<Meadow, 2> fields{
+        {{0., 0., .26, 108., 66., 0xd1737a81u, 0}, {20412., 20392., .4, 88., 31., 0x7798c72fu, 2}}};
+    auto table = makeClearance(boxes, fields);
     std::vector<Site> sites;
     for (auto b : boxes) {
         sites.push_back({b.x + 20480, b.y + 20480, std::cos(b.angle), std::sin(b.angle),

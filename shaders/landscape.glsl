@@ -51,6 +51,7 @@ vec3 terrainNormal(vec2 enc) {
 #include "botanics.glsl"
 #include "plots.glsl"
 #include "villages_apron.glsl"
+#include "meadow.glsl"
 #include "lanes_surface.glsl"
 #include "geology.glsl"
 #ifndef LAND_FJORD_ONLY
@@ -148,16 +149,31 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     if(region<=OLDEN){
 #endif
         vec4 survey=landSurvey(cell,region);
-        g=geology(p,macro,shape,view,footprint,survey);
+        // A fully closed grass layer replaces albedo, normal and direct
+        // response. Skip the entire rock model under it. A nonzero snow
+        // fraction needs the deposit solver even on a flat valley floor.
+        float growth=smoothstep(.31,.88,survey.r);
+        float alpine=smoothstep(490.,960.,h);
+        float sward=(1.-alpine)*growth*smoothstep(.48,.88,macro.z);
+        if(survey.g==0. && sward>=1.)g=Geology(vec3(0.),macro,0.,0.,0.);
+        else g=geology(p,macro,shape,view,footprint,survey);
         float openLand=1.-g.snow;
         // A stand viewed from the side fills a larger share of the
         // image than the same footprint viewed from above.
         cover=survey.b;
         stand=openLand*(1.-pow(max(0.,1.-cover),min(2.4,1./cosine)));
-        float growth=smoothstep(.31,.88,survey.r);
-        float alpine=smoothstep(490.,960.,h);
         vec4 farm=(region==OLDEN&&footprint<48.)?farmReflectance(region,p.xy,footprint,cosine):vec4(0.);
-        float meadow=(1.-alpine)*openLand*growth*smoothstep(.48,.88,macro.z);
+        vec2 local=vec2(0.);
+        uint address=0u;
+        if(footprint<5.5 || (footprint<19. && h<680. && macro.z>.77 && openLand>.01)){
+            address=villageAddress(region,p.xy,local);
+            if((address>>31u)!=0u && farm.a<.999 && cover<.55){
+                float open=(1.-smoothstep(.07,.55,cover))*openLand*
+                           smoothstep(.78,.97,macro.z)*(1.-smoothstep(520.,680.,h));
+                farm+=fieldResponse(address,local,footprint,growth)*(1.-farm.a)*open;
+            }
+        }
+        float meadow=sward*openLand;
         if(meadow>0.||farm.w>0.){
             Pasture grass=pasture(p,macro,view,footprint,growth,1.-shape.a);
             float weight=max(meadow,farm.w);
@@ -169,7 +185,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
             g.specular*=1.-weight;
         }
         // Forestry and mowing cannot occupy the road surface.
-        float apron=villageApron(region,p.xy,macro,footprint,g.snow,g.albedo,g.normal);
+        float apron=villageApron(address,local,p.xy,macro,footprint,g.snow,g.albedo,g.normal);
         float route=laneSurface(region,p.xy,point,macro,rawFootprint,g.snow,g.albedo,g.normal);
         route+=apron*(1.-route);
         response=mix(response,vec2(1.),route);

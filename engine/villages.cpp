@@ -1110,6 +1110,89 @@ int growNeighbourhood(SiteValidator &sv, const std::vector<RoadSeg> &segments,
     return total;
 }
 
+// Create plausible field nuclei on open land accessible from the house.
+// Each side of the farm is evaluated independently. The final boundaries
+// arise where the directional cost of reaching neighbouring nuclei is equal.
+void growFields(const SiteValidator &sv, std::vector<village::Meadow> &out) {
+    PointSpacing fields(72.);
+    int region = int(sv.region);
+    auto usable = [&](V3 p) {
+        if (std::abs(p.x) > 20250. || std::abs(p.y) > 20250. || sv.inOldenSurveyCore(p.x, p.y) ||
+            sv.elev(p.x, p.y) > 550. || sv.isWetPoint(p.x, p.y, 1.) ||
+            sv.slopeMag(p.x, p.y, 12.) > .34) {
+            return false;
+        }
+        if (!sv.veg) {
+            return true;
+        }
+        int x = int((p.x + 20480.) / 10.), y = int((p.y + 20480.) / 10.);
+        auto c = sv.veg->atCell(x, y);
+        return (c >> 12) <= 2 && ((c >> 8) & 15) < 3 && ((c >> 4) & 15) >= 6;
+    };
+    auto sow = [&](V3 p, double angle, double a, double b, double cut, Rng &rng) {
+        // Fresh growth, heading grass, and cut stubble. The phase controls
+        // changes in both reflectance and the strength of the mowing grain.
+        V3 green{.035, .064, .013}, ripe{.069, .086, .021}, hay{.092, .081, .033};
+        V3 rgb = green + (ripe - green) * std::min(1., cut * 1.41) +
+                 (hay - ripe) * std::max(0., cut * 3.44 - 2.44);
+        rgb *= rng.range(.77, 1.14);
+        auto u8 = [](double x) { return uint32_t(std::lround(255. * std::clamp(x, 0., 1.))); };
+        uint32_t tone =
+            u8(rgb.x * 5.) | (u8(rgb.y * 5.) << 8) | (u8(rgb.z * 5.) << 16) | (u8(cut) << 24);
+        out.push_back({p.x, p.y, angle, a, b, tone, region});
+        fields.add(p.x, p.y);
+    };
+    for (auto &q : *sv.boxes) {
+        if (q.flag != 1 || q.region != region || sv.inOldenSurveyCore(q.x, q.y)) {
+            continue;
+        }
+        V3 u{std::cos(q.angle), std::sin(q.angle)}, v = cross(zenith, u);
+        V3 root = V3{q.x, q.y} + 6. * v;
+        if (sv.elev(q.x, q.y) > 540.) {
+            continue;
+        }
+        Rng rng(hash2(int(q.x * 4.), int(q.y * 4.), 10037u + region));
+        double garden = rng.range(.04, .44);
+        double width = rng.range(14., 29.);
+        double depth = rng.range(16., 30.);
+        sow(root, q.angle, width, depth, garden, rng);
+        // Trace along the open valley in both directions. Stop at streams,
+        // thick stands, steep breaks or an intervening cultivated plot.
+        for (int side : {0, 1, -1}) {
+            double offset = side == 0 ? 0. : side * rng.range(37., 94.);
+            double up = side == 0 ? rng.range(43., 97.) : rng.range(-28., 90.);
+            V3 delta = offset * u + up * v;
+            V3 p = root + delta;
+            if (fields.near(p.x, p.y, 44.) || !usable(p)) {
+                continue;
+            }
+            int votes = 0;
+            for (int j = 1; j <= 6; ++j) {
+                V3 mid = root + (j / 7.) * delta;
+                if (sv.isWetPoint(mid.x, mid.y, 0.) ||
+                    sv.lanes->clearance(region, mid.x + 20480., mid.y + 20480.,
+                                        LaneData::Feature::streams) < 2.) {
+                    votes = 0;
+                    break;
+                }
+                votes += usable(mid);
+            }
+            if (votes < 4) {
+                continue;
+            }
+            V3 g = sv.field.gradient(sv.centre.x + p.x, sv.centre.y + p.y, 24.);
+            double turn = std::remainder(std::atan2(g.x, -g.y) - q.angle, pi);
+            double angle =
+                q.angle + turn * std::clamp(length(g) * 3., .1, .89) + rng.range(-.16, .16);
+            double a = rng.range(51., 114.);
+            double b = rng.range(31., 65.);
+            double state = rng.uniform();
+            double phase = .07 + .93 * state * state;
+            sow(p, angle, a, b, phase, rng);
+        }
+    }
+}
+
 // Plan after occupation so that a later building can never sever a route.
 // A porch is anchored at the outside of its landing, a shed at its gable.
 template <class PublicRoads>
@@ -2353,7 +2436,8 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
               std::vector<Villages::RoofCluster> &roofClusters,
               std::vector<village::Enclosure> *boxes, const ContactLakes *lakes,
               std::vector<village::TreadCurve> &stairs, std::vector<Villages::Prop> *propsOut,
-              std::vector<Villages::PropCluster> *propClustersOut, Villages::Access &access) {
+              std::vector<Villages::PropCluster> *propClustersOut, Villages::Access &access,
+              std::vector<village::Meadow> *fields = nullptr) {
     access = {};
     roofs.clear();
     roofClusters.clear();
@@ -2442,6 +2526,9 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
 
             if (id == Region::fjord || id == Region::olden) {
                 generateNorwegianRegion(sv, propsOut, access);
+                if (fields && sv.boxes && sv.lanes) {
+                    growFields(sv, *fields);
+                }
             } else {
                 generateRegionalSettlements(sv, propsOut);
             }
@@ -3046,9 +3133,13 @@ void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const
     extensions.clear();
     {
         std::vector<village::Enclosure> boxes;
-        populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters, access);
+        std::vector<village::Meadow> fields;
+        populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters, access,
+                 &fields);
         farNoShadow.reserve(roofs.size());
-        auto table = village::makeClearance(boxes);
+        auto table = village::makeClearance(boxes, fields);
+        access.parcels = uint32_t(fields.size());
+        access.bytes = uint32_t(table.size()*4);
         cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(),
                      table.size() * sizeof(uint32_t));
         if (land) {

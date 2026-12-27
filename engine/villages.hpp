@@ -11,7 +11,7 @@ struct Survey;
 
 struct Villages {
     struct Access {
-        uint32_t entrances{}, drives{}, foot{}, shared{}, bends{};
+        uint32_t entrances{}, drives{}, foot{}, shared{}, bends{}, parcels{}, bytes{};
     } access;
 
     struct Building {

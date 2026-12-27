@@ -17,8 +17,17 @@ struct Enclosure {
     int flag = 2, region = 1;
 };
 
+// Bounds of a stand of grass with one management history. Radii are
+// half-extents in the along- and across-row directions, in metres.
+struct Meadow {
+    double x, y, angle, a, b;
+    uint32_t harvest; // linear diffuse response and state of the sward
+    int region;
+};
+
 void enclose(std::vector<Enclosure> &boxes, const Roof &roof, int region);
-std::vector<uint32_t> makeClearance(std::span<const Enclosure> boxes);
+std::vector<uint32_t> makeClearance(std::span<const Enclosure> boxes,
+                                    std::span<const Meadow> fields = {});
 
 // The crown streamer uses the same 128 m page grid. Resolve the sparse
 // directory once per page, outside its inner loop.
@@ -66,7 +75,7 @@ inline CoverPage pageAt(std::span<const uint32_t> table, int region, int i, int 
     if (unsigned(u) >= width || unsigned(v) >= (header[1] >> 16)) {
         return {};
     }
-    return {table, table[header[2] + v * width + u]};
+    return {table, table[header[2] + v * width + u] & 0x7fffffffu};
 }
 
 // Island metres from the southwest sample, as in villageClearance in GLSL.

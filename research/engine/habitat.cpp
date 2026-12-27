@@ -43,6 +43,7 @@ int main(int argc, char **argv) try {
     const auto &access = renderer.villages.access;
     std::printf("%u entrances, %u drives, %u footpaths, %u shared, %u bends\n",
                 access.entrances, access.drives, access.foot, access.shared, access.bends);
+    std::printf("%u fields, %u bytes land use\n", access.parcels, access.bytes);
     std::ofstream out(folder / "roofs.tsv");
     for (auto &b : renderer.villages.roofs) {
         auto p = b.anchor - base;

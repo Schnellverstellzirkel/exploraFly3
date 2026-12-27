@@ -4,10 +4,10 @@
 
 // Deposit loose aggregate at the eave and show worn earth just outside
 // steps and vehicle doors. Mapped roads and approach surfaces go on top.
-float villageApron(int region,vec2 metres,vec3 macro,float footprint,float snow,
+float villageApron(uint address,vec2 local,vec2 metres,vec3 macro,float footprint,float snow,
                    inout vec3 albedo,inout vec3 normal){
-    if(footprint>5.5 || snow>=1.)return 0.;
-    vec4 gap=villageFootprint(region,metres);
+    if(address==0u || footprint>5.5 || snow>=1.)return 0.;
+    vec4 gap=villageFootprint(address,local);
     if(gap.x>2.45 && gap.w>3.75)return 0.;
     float aggregate=1.,rake=0.,drift=0.;
     vec3 rough=macro;
