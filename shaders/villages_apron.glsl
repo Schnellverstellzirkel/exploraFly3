@@ -50,6 +50,12 @@ float villageApron(uint address,vec2 local,vec2 metres,vec3 macro,float footprin
     float strip=(.86+.10*tyre)*drive;
     tint=mix(tint,fill,strip);
     disturbed=max(disturbed,strip);
+    // Mown and compacted margins catch light differently from pasture.
+    // Follow the surveyed footprint, leaving the public road layer on top.
+    float margin=min(gap.x-.34*drift,gap.w+.46-.23*rake);
+    float yard=(1.-smoothstep(.15,2.4,margin))*fade;
+    albedo=mix(albedo,albedo*vec3(1.21,1.16,1.04)+vec3(.009,.007,.003),yard);
+    albedo*=.68+.32*smoothstep(-.05,.84+span,gap.x);
     albedo=mix(albedo,tint*clamp(aggregate,.43,1.75),disturbed);
     normal=normalize(mix(normal,rough,disturbed));
     return disturbed;

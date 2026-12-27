@@ -2232,6 +2232,67 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
             }
         };
         connectSites(sv, localRoads, *propsOut, firstProp, access);
+        // Dress completed drives only. Work on a private occupancy map so
+        // scenery cannot change the road network or the next building site.
+        Occupancy details;
+        PointSpacing parking(18.), lights(48.);
+        for (size_t j = firstProp; j < propsOut->size(); ++j) {
+            const auto &p = (*propsOut)[j];
+            auto v = p.anchor - sv.centre;
+            details.add({v.x, v.y, int16_t(p.axis) / 32767., int16_t(p.axis >> 16) / 32767.,
+                         p.mesh == 3 ? 3. : .45, .45});
+        }
+        auto place = [&](double x, double y, double u, double v, uint16_t mesh, double a,
+                         double b, double range) {
+            PlacedBox box{x, y, u, v, a, b};
+            if (sv.occupied.overlaps(box, .25) || details.overlaps(box, .28) ||
+                sv.isWetPoint(x, y, a) || (sv.crowns && !sv.crowns->footprintClear(x, y, a)) ||
+                sv.lanes->clearance(reg, x + 20480., y + 20480.) < std::hypot(a, b)) {
+                return false;
+            }
+            double z = sv.exactGround(x, y);
+            double front = sv.exactGround(x + u * a, y + v * a);
+            double back = sv.exactGround(x - u * a, y - v * a);
+            double grade = (front - back) / (2. * a);
+            if (z < .8 || std::abs(grade) > .14 || std::abs(.5 * (front + back) - z) > .08 ||
+                std::abs(sv.exactGround(x - v * b, y + u * b) - z) > .09 ||
+                std::abs(sv.exactGround(x + v * b, y - u * b) - z) > .09) {
+                return false;
+            }
+            details.add(box);
+            propsOut->push_back({sv.centre + V3{x, y, z}, snorm(u) | (snorm(v) << 16),
+                                 mesh, float(grade), float(range * range)});
+            return true;
+        };
+        for (const auto &q : *sv.boxes) {
+            if (q.region != reg || q.flag != 4) continue;
+            uint32_t seed = hash2(int(q.x * 8), int(q.y * 8));
+            double u = std::cos(q.angle), v = std::sin(q.angle);
+            double side = (seed & 1) ? 1. : -1.;
+            if (q.width >= 2. && q.length > 5. && (seed >> 10) % 5 && !parking.near(q.x, q.y, 13.)) {
+                double offset = .5 * q.length - 2.6;
+                double x = q.x - u * offset, y = q.y - v * offset;
+                if (place(x, y, side * u, side * v, uint16_t(6 + seed % 4), 2.22, .94, 1350.))
+                    parking.add(x, y);
+            }
+            if ((seed >> 5) % 4 == 0) {
+                double r = side * (.5 * q.width + .38);
+                place(q.x - v * r, q.y + u * r, u, v, 10, .31, .31, 520.);
+            }
+        }
+        // Keep lighting on the inhabited stretches of through roads.
+        for (const auto &s : segs) {
+            if (s.kind < 3 || s.length < 4.) continue;
+            double u = (s.bx - s.ax) / s.length, v = (s.by - s.ay) / s.length;
+            double x = .5 * (s.ax + s.bx), y = .5 * (s.ay + s.by);
+            if (lights.near(x, y, 42.) || !sv.occupied.overlaps({x, y, u, v, 31., 38.}, 0.))
+                continue;
+            double r = s.radius + 1.25;
+            uint16_t type = hash2(int(x), int(y)) % 5 ? 11 : 12;
+            if (place(x - v * r, y + u * r, u, v, type, .38, .38, 900.))
+                lights.add(x, y);
+        }
+
     }
 }
 
@@ -2862,13 +2923,20 @@ uint32_t Villages::packVisible(const Camera &camera, VkExtent2D size, void *dest
                 }
                 dp.z -= ph2 * (.5 / 6371000.);
                 double fp = dot(dp, camera.axes.forward);
+                // A bright roadside pole narrower than a quarter pixel
+                // otherwise aliases into a flashing highlight on the hillside.
+                if (mesh >= 11 && fp * metresPerPixel > .47) continue;
                 constexpr double pEnv = 10.;
                 if (fp + pEnv < camera.nearPlane ||
                     std::abs(dot(dp, camera.axes.right)) > fp * tx + pEnv * sx ||
                     std::abs(dot(dp, camera.axes.up)) > fp * ty + pEnv * sy) {
                     continue;
                 }
-                Instance value{pack(p.anchor - camera.eye, p.slope), p.axis, 0u, propFinishTag, 0u};
+                // Equivalent gabled shadow volume, packed in villageMeasures units.
+                uint32_t hull = 0;
+                if (mesh >= 6 && mesh <= 9) hull = 19u | (9u << 8) | (14u << 16) | (10u << 24);
+                if (mesh == 10) hull = 4u | (4u << 8) | (21u << 16) | (5u << 24);
+                Instance value{pack(p.anchor - camera.eye, p.slope), p.axis, hull, propFinishTag, 0u};
                 std::memcpy(cursor + writeAt * sizeof value, &value, sizeof value);
                 ++writeAt;
                 ++propBatches[mesh].count;
@@ -3063,6 +3131,63 @@ std::array<Structure, Villages::propMeshes> buildPropTemplates() {
         b.box({-.17, -.13, .80}, {.17, .13, .89}, capStone, Surface::concrete, 0.97);
         out[5] = std::move(b.mesh);
     }
+    // Parked estate cars. A sloping windscreen joins the hood and cabin.
+    constexpr V3 paint[]{{.63,.65,.64},{.15,.18,.22},{.25,.033,.025},{.028,.062,.105}};
+    constexpr V3 glass{.032,.057,.073}, tyre{.012,.013,.015}, alloy{.25,.26,.27};
+    for (unsigned i = 0; i < 4; ++i) {
+        PropMeshBuilder b;
+        V3 body = paint[i];
+        b.box({-2.13,-.87,.28},{2.13,.87,.88},body,Surface::steel);
+        b.box({-1.83,-.80,.88},{.70,.80,1.43},glass,Surface::steel);
+        b.box({-1.8,-.81,1.43},{.75,.81,1.51},body,Surface::steel);
+        b.quad({1.39,-.81,.88},{1.39,.81,.88},{.70,.80,1.44},{.70,-.80,1.44},
+               glass,Surface::steel,1.);
+        for (double side : {-1.,1.}) {
+            double y = side*.81;
+            b.box({-.61,y-.02,.88},{-.51,y+.02,1.44},body,Surface::steel);
+            b.box({2.12,y*.8-.17,.60},{2.15,y*.8+.17,.78},{.68,.67,.56},Surface::steel);
+            b.box({-2.15,y*.8-.16,.57},{-2.12,y*.8+.16,.82},{.51,.01,.004},Surface::steel);
+            for (double x : {-1.43,1.43}) {
+                for (int j=0;j<10;++j) {
+                    double a=j*pi/5., c=(j+1)*pi/5.;
+                    auto rim=[&](double angle,double r,double dy) {
+                        return V3{x+r*std::cos(angle),y+dy,.30+r*std::sin(angle)};
+                    };
+                    b.quad(rim(a,.32,-.11),rim(a,.32,.11),rim(c,.32,.11),rim(c,.32,-.11),
+                           tyre,Surface::asphalt,.76);
+                    double t=side*.11;
+                    b.quad(rim(a,.32,t),rim(c,.32,t),rim(c,.18,t),rim(a,.18,t),tyre,Surface::asphalt,.86);
+                    b.quad(rim(a,.18,t),rim(c,.18,t),rim(c,0.,t),rim(a,0.,t),alloy,Surface::steel,.91);
+                }
+            }
+        }
+        out[6+i] = std::move(b.mesh);
+    }
+    {
+        PropMeshBuilder b;
+        for (double y : {-.105,.105}) {
+            b.box({-y-.08,y-.075,-.04},{-y+.08,y+.075,.86},{.035,.053,.077},Surface::asphalt);
+            b.box({y-.08,2*y-.055,.76},{y+.08,2*y+.055,1.37},{.28,.085,.027},Surface::wood);
+        }
+        b.box({-.14,-.18,.79},{.14,.18,1.41},{.35,.098,.032},Surface::wood);
+        b.box({-.1,-.1,1.41},{.13,.1,1.66},{.39,.222,.14},Surface::wood);
+        b.box({-.11,-.11,1.6},{.11,.11,1.7},tyre,Surface::asphalt);
+        out[10] = std::move(b.mesh);
+    }
+    for (int i : {11,12}) {
+        PropMeshBuilder b;
+        b.box({-.067,-.067,-.55},{.067,.067,i==11?6.5:2.6},alloy,Surface::steel);
+        if (i==11) {
+            b.box({-.05,-1.34,6.39},{.05,.05,6.49},alloy,Surface::steel);
+            b.box({-.17,-1.75,6.31},{.17,-1.14,6.48},glass,Surface::steel,1.,true);
+            b.box({-.135,-1.71,6.27},{.135,-1.18,6.32},{.72,.72,.68},Surface::steel,1.,true);
+        } else {
+            b.box({-.075,-.35,1.95},{.075,.35,2.65},{.023,.085,.29},Surface::steel);
+            b.box({-.08,-.24,2.25},{.08,.24,2.35},{.8,.8,.8},Surface::steel);
+        }
+        out[i] = std::move(b.mesh);
+    }
+
 
     return out;
 }
@@ -3359,6 +3484,9 @@ uint32_t Villages::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camer
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
     if (shadows) {
         bool anyShadow = shadowBatches[0].count || shadowBatches[1].count;
+        for (unsigned m = 6; m <= 10; ++m) {
+            anyShadow |= propBatches[m].count != 0;
+        }
         if (!anyShadow) {
             for (const auto &e : extensions) {
                 if (e.shadowVisible) {
@@ -3384,6 +3512,12 @@ uint32_t Villages::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &camer
             }
             beginDrawing(cmd, &hdr, nullptr, false);
             shade.bind(cmd, frame, &pixel);
+            for (unsigned m = 6; m <= 10; ++m) {
+                const auto &batch = propBatches[m];
+                if (batch.count) {
+                    vkCmdDrawIndexed(cmd, 36, batch.count, ranges[1].count, 0, batch.offset);
+                }
+            }
             for (auto &batch : shadowBatches) {
                 if (batch.count) {
                     vkCmdDrawIndexed(cmd, 36, batch.count, ranges[1].count, 0, batch.offset);

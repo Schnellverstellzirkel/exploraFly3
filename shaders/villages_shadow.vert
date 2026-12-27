@@ -49,6 +49,7 @@ void main(){
     }
     float h=m.z+m.w;
     vec2 grade=transpose(axes)*unpackSnorm4x8(info.z).zw;
+    if((info.z&255u)==PROP)grade=vec2(house.origin.w,0.);
     vec2 rise=abs(grade)*m.xy;
     float gradeMax=rise.x+rise.y;
     float upper=m.z+rise.x+max(m.w,rise.y);

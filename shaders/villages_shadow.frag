@@ -57,7 +57,7 @@ void main(){
     float width=aa+sunRadius;
     float blocker=deck?deckGap(p,m,slope):houseGap(p,m,slope);
     float porchAO=0.;
-    if(!deck && hasLanding(info.z&15u,m)){
+    if(!deck && (info.z&255u)!=PROP && hasLanding(info.z&15u,m)){
         float trim=trimScale(dot(lens.forward.xyz,base)*pixelScale.z);
         if(trim>.02 && abs(p.x)<4.+abs(slope.x)*(3.-p.z)){
             vec3 q=p+vec3(0.,m.y-.33+.69*trim,.075-footing.x);

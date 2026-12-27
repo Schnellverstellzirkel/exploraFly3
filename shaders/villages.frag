@@ -127,6 +127,13 @@ Material roof(vec3 p,vec3 pixel,vec4 m,uint use,uint style,uint variant,vec3 bea
     vec2 flow=vec2(p.x+m.x,abs(p.y)/n.z);
     vec2 filterSize=vec2(pixel.x,pixel.y/n.z);
     float exposed=max(0.,flow.y*n.z/m.y);
+    // Broad runoff and weathering remain visible from a plane after
+    // individual courses merge. Age both sides in a shared roof frame.
+    float runoff=mottling(flow*vec2(.65,.12));
+    float bloom=mottling(p.xy*.29);
+    float wear=(.16+.26*serviceAge)*(1.-smoothstep(.65,2.4,max(pixel.x,pixel.y)));
+    mat.albedo*=1.+wear*(runoff+.65*bloom-.42*exposed*exposed);
+    mat.rough+=.09*wear*runoff;
     float facing=sign(p.y);
     vec2 panel=vec2(6.*.172,1.14);
     float relief=1.-smoothstep(.17,1.13,filterSize.x);

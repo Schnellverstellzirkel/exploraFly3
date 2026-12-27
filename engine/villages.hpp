@@ -73,7 +73,7 @@ struct Villages {
         uint32_t first{}, count{};
     };
 
-    static constexpr unsigned propMeshes = 6;
+    static constexpr unsigned propMeshes = 13;
     std::array<Range, propMeshes> propRanges{};
     std::array<int32_t, propMeshes> propVertexOffsets{};
     std::array<Batch, propMeshes> propBatches{};
