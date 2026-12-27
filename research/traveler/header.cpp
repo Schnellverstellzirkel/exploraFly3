@@ -16,6 +16,82 @@ static Key3 key(F4 p) {
             std::bit_cast<unsigned>(p.z)};
 }
 
+using Triangle = std::array<V3, 3>;
+
+static bool contact(Triangle a, Triangle b) {
+    auto apart = [&](V3 d) {
+        auto interval = [&](Triangle t) {
+            std::array<double, 3> result{dot(d, t[0]), dot(d, t[1]), dot(d, t[2])};
+            return std::pair{std::min({result[0], result[1], result[2]}),
+                             std::max({result[0], result[1], result[2]})};
+        };
+        auto x = interval(a), y = interval(b);
+        return x.first > y.second || x.second < y.first;
+    };
+    if (apart(east) || apart(north) || apart(zenith)) {
+        return false;
+    }
+    auto norm = [](Triangle t) { return cross(t[1] - t[0], t[2] - t[0]); };
+    if (apart(norm(a)) || apart(norm(b))) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        auto u = a[(i + 1) % 3] - a[i];
+        if (apart(cross(norm(a), u))) {
+            return false;
+        }
+        for (int j = 0; j < 3; j++) {
+            auto v = b[(j + 1) % 3] - b[j];
+            if (apart(cross(u, v)) || apart(cross(norm(b), v))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void latch(const std::vector<traveler::Vertex> &mesh) {
+    std::map<Edge, int> joined;
+    std::vector<Triangle> handle, adjacent;
+    for (size_t i = 0; i < mesh.size(); i += 3) {
+        int part = int(mesh[i].point.w);
+        Triangle t{mesh[i].point.xyz(), mesh[i + 1].point.xyz(), mesh[i + 2].point.xyz()};
+        if (part == Catch || part == Lever) {
+            handle.push_back(t);
+        }
+        if (part == Gasket || part == FrameLiner || part == Headliner) {
+            adjacent.push_back(t);
+        }
+        if (part < TopCover || part > Indicator) {
+            continue;
+        }
+        V3 n = cross(t[1] - t[0], t[2] - t[0]);
+        for (int j = 0; j < 3; ++j) {
+            if (dot(mesh[i + j].normal.xyz(), n) <= 0.) {
+                throw std::runtime_error("Fold in latch");
+            }
+            auto x = key(mesh[i + j].point), y = key(mesh[i + (j + 1) % 3].point);
+            ++joined[{std::min(x, y), std::max(x, y)}];
+        }
+    }
+    for (auto &[edge, n] : joined) {
+        if (n != 2) {
+            throw std::runtime_error("Open edge on the stamped parts");
+        }
+    }
+    int hits = 0;
+    for (auto a : handle) {
+        for (auto b : adjacent) {
+            hits += contact(a, b);
+        }
+    }
+    std::printf("%zu closed latch edges, %d handle and surround intersections.\n", joined.size(),
+                hits);
+    if (hits || joined.empty()) {
+        throw std::runtime_error("Check latch clearance");
+    }
+}
+
 int main() try {
     struct Count {
         int liner = 0, flange = 0, trim = 0, pad = 0;
@@ -23,6 +99,7 @@ int main() try {
 
     std::map<Edge, Count> counts;
     auto mesh = traveler::interior();
+    latch(mesh);
     size_t faces = 0;
     for (size_t i = 0; i < mesh.size(); i += 3) {
         int part = int(mesh[i].point.w);

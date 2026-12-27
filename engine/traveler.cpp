@@ -1,4 +1,5 @@
 #include "traveler.hpp"
+#include "fillet.hpp"
 #include "read_pack.hpp"
 #include <array>
 #include <cstring>
@@ -140,14 +141,49 @@ struct Mesh {
         strip(18, {1.51, 5.80}, {0, 5.80}, .68, .46);
     }
 
-    void button(V3 centre, double radius) {
-        auto side = unit(cross(centre, zenith));
-        auto up = unit(cross(side, centre));
+    void button(V3 centre, double radius, V3 outward = {}) {
+        auto axis = unit(outward, -unit(centre));
+        auto side = unit(cross(zenith, axis), east);
+        auto up = unit(cross(axis, side));
         parametric(Polished, 24, 7, [&](double x, double y) {
             auto ray = side * std::cos(x * 2 * pi + .8) + up * std::sin(x * 2 * pi + .8);
             double rim = std::max(0., 1. - std::abs(y - .82) * 9.);
-            return centre + radius * (y * ray - unit(centre) * (.5625 * (1. - y * y) + rim * .115));
+            return centre + radius * (y * ray + axis * (.5625 * (1. - y * y) + rim * .115));
         });
+    }
+
+    // Rounded stamped and moulded parts, with millimetres on their faces.
+    void stock(int part, const Fillet &piece) {
+        auto vert = [&](Fillet::Sample s) {
+            return Vertex{pack(s.position, part), pack(s.normal), pack(1000. * s.local)};
+        };
+        piece.surface(
+            [&](auto a, auto b, auto c, auto d) { quad(vert(a), vert(b), vert(c), vert(d)); });
+    }
+
+    void latch() {
+        auto basis = [](V3 along, V3 normal) {
+            V3 z = unit(normal), y = unit(cross(z, along));
+            return Axes{cross(y, z), y, z};
+        };
+        const Axes lid = basis({1., .092, .056}, {-.058, .297, .953});
+        const V3 base{.185, .465, .216};
+        // Broad housing. Its screw, release decal and over-centre catch
+        // all follow the actual underside of the cover.
+        stock(TopCover, {base + .018 * lid.up, lid, {.063, .073, .018}, .0068});
+        V3 head = base + lid.world({-.034, .001, -.00015});
+        button(head, .0035, -lid.up);
+
+        const Axes bracket = basis({1., -.056, .155}, {-.079, .23, 1.});
+        stock(Backing, {{.180, .523, .198}, bracket, {.064, .006, .0177}, .002});
+        stock(Backing, {{.197, .511, .191}, bracket, {.035, .014, .0068}, .0034});
+        stock(Catch, {{.197, .519, .179}, bracket, {.0365, .009, .0031}, .002});
+        stock(Catch, {{.191, .502, .190}, bracket, {.014, .0038, .0016}, .0012});
+        // Rotated lever with a dark thumb piece and red indicator.
+        const Axes lever = basis({.32, -.88, .17}, {.03, .14, 1.});
+        stock(Indicator, {{.230, .484, .210}, lever, {.016, .010, .008}, .002});
+        stock(Lever, {{.242, .488, .198}, lever, {.023, .010, .015}, .0021});
+        stock(Lever, {{.231, .503, .192}, lever, {.010, .012, .003}, .0018});
     }
 
     // Raised spine of the engine cover and its joint to the windscreen.
@@ -213,12 +249,12 @@ struct Mesh {
             return centre + y * (std::cos(x * 2 * pi) * up + std::sin(x * 2 * pi) * right) -
                    .003 * north;
         });
-        static constexpr V3 cap[]{station(1591, -11, .511), station(1615, 21, .51),
-                                  station(1653, 22, .514),  station(1690, 35, .514),
-                                  station(1712, 32, .514),  station(1732, 45, .515),
-                                  station(1894, 40, .513),  station(2006, 22, .507)};
-        static constexpr V3 top[]{station(1431, -154, .49), station(1704, -149, .501),
-                                  station(2097, -170, .495)};
+        static constexpr V3 cap[]{station(1591, -10, .567), station(1615, 21, .574),
+                                  station(1653, 22, .578),  station(1690, 35, .581),
+                                  station(1712, 32, .582),  station(1732, 45, .583),
+                                  station(1894, 40, .584),  station(2006, 22, .574)};
+        static constexpr V3 top[]{station(1295, -525, .465), station(1596, -574, .474),
+                                  station(1915, -585, .463), station(2420, -525, .428)};
         loft(Headliner, cap, top);
         static constexpr V3 socket[]{station(1689, -28, .63), station(1719, 40, .64),
                                      station(1714, 68, .65), station(1692, 81, .66)};
@@ -378,6 +414,7 @@ std::vector<Vertex> interior() {
     m.bow();
     m.nose();
     m.compass();
+    m.latch();
     m.receiver();
     return std::move(m.vertices);
 }

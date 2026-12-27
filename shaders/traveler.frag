@@ -42,6 +42,30 @@ float stencilMask(int mask,vec2 coordinate){
     return smoothstep(.24,.76,v);
 }
 
+float latchInk(vec2 mm){
+    // PUSH, arrow, TO, UNLOCK. Dimensions on the moulding in millimetres.
+    const int stencilID[12]=int[12](4843,31597,31183,23533,9367,31599,31597,24573,29257,31599,29263,23277);
+    vec2 p=mm-vec2(8.,-25.);
+    p=mat2(1.,.108,-.108,1.)*p;
+    float inside=1.-smoothstep(-.2,.2,max(abs(p.x)-22.5,abs(p.y)-20.5));
+    if(inside<.01)return -1.;
+    bool title=p.y< -6.;
+    bool pre=p.y<12.;
+    vec2 q=title?p-vec2(-4.,-11.):p-vec2(-5.4,pre?7.2:15.);
+    q/=title?1.98:1.13;
+    float count=title?4.:(pre?2.:6.);
+    float x=(q.x+2.*count+.5)/4.;
+    int k=int(floor(x));
+    float text=0.;
+    if(k>=0 && float(k)<count){
+        text=stencilMask(stencilID[k+(title?0:(pre?4:6))],vec2(4.*fract(x)-2.,q.y));
+    }
+    vec2 arrow=p-vec2(-12.,-1.);
+    float bar=max(abs(arrow.y)-1.9,abs(arrow.x+2.)-5.8);
+    float head=max(-arrow.x-1.,abs(arrow.y)+.69*arrow.x-3.7);
+    return inside*(1.+max(text,1.-smoothstep(-.22,.22,min(bar,head))))-1.;
+}
+
 float stencil(int digit,vec2 coordinate){
     const int glyphs[10]=int[10](31599,29850,29671,31207,18925,31183,31695,18727,31727,31215);
     return stencilMask(glyphs[digit],coordinate);
@@ -182,6 +206,22 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     vec3 skyBounce=normalize(vec3(-.38,.78,.48));
     vec3 cowlBounce=normalize(vec3(-.15,.62,-.77));
 
+    if(part>=TopCover){
+        vec3 r=reflect(-v,n);
+        float sky=smoothstep(-.1,.94,dot(r,normalize(vec3(-.25,.78,-.60))));
+        if(part==TopCover){
+            TrimGrain tg=moldedTrimGrain(local,n);
+            float ink=latchInk(tex);
+            vec3 marking=mix(vec3(.002,.003,.006),vec3(.080,.086,.092),max(0.,ink));
+            float end=1.-smoothstep(24.,74.,tex.y);
+            vec3 paint=vec3(.175,.143,.090)*(.52+.48*end)*tg.toneMult;
+            return mix(paint,marking,smoothstep(-1.,0.,ink))+.014*sky;
+        }
+        if(part==Indicator)return vec3(.019,.003,.006)+.002*sky;
+        if(part==Lever)return vec3(.002,.003,.006)+.004*sky;
+        vec3 alloy=part==Backing?vec3(.045,.054,.058):vec3(.109,.13,.142);
+        return alloy*(.46+.40*sky)+vec3(.19,.21,.23)*pow(sky,5.)*fres;
+    }
     if(part==CompassCase){
         AnodizedWeather an=anodizedFinish(local,n);
         vec3 np=normalize(n+an.normalPerturb*1.6);

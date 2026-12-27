@@ -156,3 +156,13 @@ depth at the corresponding flange stations was only 518 to 536 mm. This
 made the clasp and the trim intersect. The revised estimates in
 `lofts.tsv` give the assembly space. The seal median improved from
 0.82 to 0.72 px, with a small increase in the fastener residual above.
+
+[Blender's bevel shader](https://docs.blender.org/manual/en/4.5/render/shader_nodes/input/bevel.html)
+shows the role of rounding in highlights. For a small number of parts
+silhouetted against the sky, generating the edges once costs little and
+makes the same outline available for depth and lighting. `engine/fillet.hpp`
+samples the sum of an oriented core and a ball. Six parameter patches
+evaluate identical corner positions across each seam. One subdivision
+per patch border costs 108 triangles per closed solid. In
+`build/survey-header` all 1,296 edges pair and no handle triangle crosses
+the roof, gasket or surround.
