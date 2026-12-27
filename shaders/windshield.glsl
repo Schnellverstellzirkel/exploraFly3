@@ -31,6 +31,27 @@ Pane curvedScreen(vec3 eye, vec3 ray, float anglePerPixel,
     return Pane(uv,cosine,anglePerPixel*t/max(.16,cosine),side);
 }
 
+// A planar light with a polished edge, measured in the plane's own
+// right/up basis. Intersect the actual observer ray to preserve parallax.
+Pane flatScreen(vec3 eye,vec3 ray,float anglePerPixel,vec3 centre,vec3 normal,
+                vec3 right,vec3 up) {
+    float cosine=dot(normal,ray);
+    float t=clamp(dot(centre-eye,normal)/max(.04,cosine),.04,2.);
+    vec3 local=eye+ray*t-centre;
+    return Pane(vec2(dot(local,right),dot(local,up)),abs(cosine),
+                anglePerPixel*t/max(.16,abs(cosine)),1.);
+}
+
+// Finite-radius scatter from a backlit metal return in the plane of
+// the aperture. The half-width is in metres. Only the sun-facing side
+// contributes. Integrating a wider footprint lowers the peak.
+float edgeScatter(Pane p,float halfWidth,float incidence) {
+    float w2=halfWidth*halfWidth;
+    float total=w2+p.footprint*p.footprint;
+    float shape=total/(total+dot(p.uv,p.uv));
+    return max(0.,incidence)*shape*shape*w2/total;
+}
+
 // Approximate unpolarized two-interface transmission. Preserve Fresnel loss
 // for rays near the sill. The reflection and transmitted scatter have
 // different light sources and must be applied before the lens response.

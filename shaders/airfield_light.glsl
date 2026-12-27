@@ -6,11 +6,13 @@
 // concentrations are fitted across multiple views, independent of the lens.
 vec3 skyLight(vec3 dir) {
     float mu = clamp(dot(dir, sunlight.xyz), -1., 1.);
-    float broad = 1. / (1. + 4.5 * (1. - mu));
-    vec3 sky = mix(vec3(.073,.304,.588),vec3(.376,.964,1.018),
-                   exp2(-17.5 * max(0., dir.z)));
-    sky += vec3(.055,.294,.578) * broad*broad;
-    sky += vec3(.295,.504,.213) * forwardLobe(mu, 37.85);
+    // Mix two non-negative angular profiles. The horizon sees a
+    // longer column of low aerosol than a ray higher in the sky.
+    float broad = 1. / (1. + 4.893 * (1. - mu));
+    float layer = exp2(-14.62 * max(0.,dir.z));
+    vec3 sky = mix(vec3(.078,.326,.590),vec3(.378,.752,.774),layer);
+    sky += mix(vec3(0.,0.,.511),vec3(0.,.734,1.260),layer)*broad*broad;
+    sky += vec3(0.,1.090,.658)*forwardLobe(mu,29.76);
     return sky;
 }
 

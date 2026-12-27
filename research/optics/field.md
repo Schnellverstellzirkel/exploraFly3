@@ -142,3 +142,41 @@ To check the effect, select the inside of the coaming (material Felt, local v fr
 | Finite pile | 128.1 | 2.9 | 3.0 | 8.4 | 9.0 |
 
 The 172,749 samples measure aggregate appearance. They do not establish that individual fibres coincide. Full-frame mean channel error on the other eight poses dropped from 13.253 to 12.944.
+
+## Angular daylight and the side light
+
+The forward and side windows see different fields of light. Solve the
+observation in the pupil frame, where moving the eye changes both the
+bearing and the aperture. The [Prague model data](https://zenodo.org/records/19140728)
+include angular variation in sky radiance. Full spectral interpolation
+is too costly to repeat per ray in this fixed-daylight experiment.
+Use two non-negative angular end members, one for rays in the aerosol
+layer and one above it. Interpolate with an exponential in elevation.
+Evaluate a common forward lobe around the actual directional light.
+Allowing a second direction to drift away from this light improved the
+fit slightly but would detach sky from illumination on turns.
+
+Sample sky rays at least 20 pixels inside the opening, excluding the
+titles and all opaque samples. Carry the automatic gain and vignetting
+through the fitted response. Fit the RGB endpoints, angular widths and
+elevation falloff by robust least squares on the six calibration poses.
+On the eight remaining poses the full renderer changed the mean absolute
+channel error of 34,434 front sky samples from 4.57 to 4.02 levels.
+The largest remaining error is near the bright edge of the frame.
+
+The bright corner visible through the port window moves about 15° in
+the world across the take. Its reconstructed intersections with the
+plane of the rolled return cluster within millimetres. Use a separate
+physical aperture in front of the pilot, light scattered from the bend,
+and three finishes on the retaining channel. The transmission fit is
+an effective contrast model under forward glare. A single video cannot
+separate actual coating absorption from optical scatter. It does not
+establish the type of glass or prove the origin of the highlight. The
+directional attenuation relaxes off axis. No time, pose or screen
+rectangle enters either law.
+
+The eight full-view checks changed from 12.96 to 12.56 levels MAE.
+The first 930-frame experiment with the new apertures and the original
+undivided trim measured 13.330 levels, 20.95 dB and 38.09% within eight
+in all channels. Exact equality decreased to 0.229%. Monitor both
+temporal error and the actual opaque geometry as well as stills.

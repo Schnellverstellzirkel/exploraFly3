@@ -5,6 +5,7 @@
 #include "blade.glsl"
 #include "weathering.glsl"
 #include "fibre.glsl"
+#include "traveler_glass.glsl"
 #include "abrasion.glsl"
 layout(binding=5) uniform sampler2D paneMarks;
 layout(location=0) in vec3 local;
@@ -440,8 +441,20 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     if(part==Reveal){
         TrimGrain tg=moldedTrimGrain(local,n);
-        return mix(vec3(.046,.075,.103),vec3(.250,.390,.452),
-                   smoothstep(.08,.38,tex.y))*(1.-.33*tex.y)*tg.toneMult;
+        // The window rebate has a dark seal, a thin rolled metal retainer
+        // and a much broader moulded land. Both faces see the same edge.
+        vec3 p=local-portBend;
+        Pane sheet=Pane(vec2(dot(p,portRight),dot(p,portUp)),1.,length(fwidth(local)),1.);
+        float bend=rolledEdgeLight(sheet,light);
+        float offset=tex.y+.062*(tg.toneMult-1.);
+        float rounding=smoothstep(.03,.24,offset);
+        float lip=1.-smoothstep(.025,.079,abs(offset-.062));
+        float land=smoothstep(.185,.225,offset);
+        float grime=1.-.26*smoothstep(.84,1.,offset);
+        vec3 rubber=mix(vec3(.005,.009,.014),vec3(.062,.081,.090),rounding);
+        vec3 trim=vec3(.286,.425,.506)*(.97-.13*offset);
+        vec3 bevel=vec3(.63,.67,.65)*lip*(.06+2.7*bend);
+        return (mix(rubber,trim,land)*grime+vec3(.295,.261,.195)*bend)*tg.toneMult+bevel;
     }
     if(part==PadStitch || part==PadPiping){
         TrimGrain tg=moldedTrimGrain(local*1.5,n);
