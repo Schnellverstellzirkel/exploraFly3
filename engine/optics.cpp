@@ -379,7 +379,7 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     // displacements since the last sample, independent of the frame rate.
     double rate = !sampling.cut() && dt > .00001 && dt <= .15 ? 1. / dt : 0.;
     sampling.data.sensor.y = float(rate * exposure.shutter);
-    sampling.data.sensor.z = float(rate * .0026);
+    sampling.data.sensor.z = float(rate * Sensor::scanSeconds);
     sampling.data.sensor.w = sensor.glasses ? -1.f - float(std::fmod(std::abs(time), 4096.)) : 0.f;
     source.lens.offset.z = float(exposure.shutter);
     source.lens.offset.w = sampling.data.sensor.x = exposure.compression;

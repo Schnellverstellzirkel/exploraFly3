@@ -83,6 +83,8 @@ struct Sampling {
 
     bool cut() const { return count == 1; }
 
+    float sensorHeight() const { return float(2. * std::tan(.5 * previous.verticalFov)); }
+
     void reset() { count = phase = 0; }
 
   private:

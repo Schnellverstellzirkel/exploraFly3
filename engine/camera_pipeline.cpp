@@ -119,9 +119,10 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             parameters.filter.x = projection == Projection::wide ? 1.f : 0.f;
             const float focusD = projection == Projection::wide ? optics.focusDiopter() : 0.f;
             parameters.filter.y = focusD;
-            if (!predicting) {
-                parameters.filter.z = 1.f;
-            }
+            // A zero sensor height invalidates both prediction and scan
+            // motion at a cut. Otherwise it converts image UV to ray slopes.
+            parameters.filter.z =
+                predicting && parameters.filter.z < 1.f ? optics.sampling.sensorHeight() : 0.f;
             // Build multi-scale HDR optical lens PSF (1/4-res tight halation + dilated
             // autofocus CoC bound, and 1/16-res broad veiling glare) before glasses.comp.
             // Batch independent image transitions to eliminate redundant compute bubbles.

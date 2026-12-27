@@ -18,9 +18,10 @@ layout(push_constant) uniform Reprojection {
 };
 
 #include "wearable.glsl"
+#include "sensor_scan.glsl"
 
 vec2 apparentMotion(vec2 centre,float depth){
-    if(depth==0.||depth<=-65500.||taps.z>=1.)return vec2(0.);
+    if(depth==0.||depth<=-65500.||taps.z<=0.)return vec2(0.);
     vec4 p=vec4(centre,1.,abs(depth)>=64960.?0.:1./max(.001,abs(depth)));
     vec3 last=depth<0.?vec3(dot(bodyX,p),dot(bodyY,p),dot(bodyZ,p)):
                        vec3(dot(worldX,p),dot(worldY,p),dot(worldZ,p));
@@ -71,7 +72,11 @@ void main(){
     vec4 centerFetch=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0);
     float depth=centerFetch.w;
     vec2 v=apparentMotion(source,depth)*vec2(dims)/vec2(sourceSize);
-    vec2 row=limited(v*(.5-uv.y)*sensor.z,5.);
+    // Backward mapping at the physical sensor position. Rotor coverage
+    // has already been sampled at that time and carries zero depth.
+    vec2 slope=(q-.5)*vec2(sourceSize)*(taps.z/float(sourceSize.y));
+    float scanTime=sensorPosition(slope).x*sensor.z;
+    vec2 row=limited(v*scanTime,5.);
     vec2 radius=limited(.5*v*sensor.y,4.);
     if(dot(row,row)>1e-4) {
         q+=row*pitch;
@@ -298,7 +303,7 @@ void main(){
     float prediction=0.;
     vec2 mv=flow[group];
     vec2 previous=uv+mv*pitch;
-    if(taps.z<1. && all(lessThan(abs(previous-.5),vec2(.5)))) {
+    if(taps.z>0. && all(lessThan(abs(previous-.5),vec2(.5)))) {
         float old=dot(weights,textureLod(referencePicture,previous,0.).rgb);
         float error=abs(old-luma);
         float trust=(1.-smoothstep(.04,.12,error))*(1.-smoothstep(.4,2.,length(mv-v)));
