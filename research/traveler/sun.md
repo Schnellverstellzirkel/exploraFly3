@@ -30,8 +30,9 @@ No comparison across engines follows from this test.
    shapes as the view passes. Clip each projected primitive to its own
    physical tile. The apron contains two extra texels on each side.
 3. At the current 8 m page scale each output texel covers 12.5 cm.
-   Capture at 3.125 cm into a temporary D16 strip, subtract the common
-   vertical-wall slope and split the sixteen elevations at midrange.
+   Capture at 3.125 cm into a temporary D16 strip. Test for a single
+   plane as described below. Otherwise subtract the common vertical-wall
+   slope and split the sixteen elevations at midrange.
    One 32-bit word holds the lower mean in 16 bits, the square root of
    the gap in 12 bits and the upper count in four bits. An unsplit
    distribution always has zero in the upper group. Devices with a
@@ -79,3 +80,47 @@ Three alternating 930-frame runs of each version on the RTX 4060 Laptop
 at 1920×1080 with glasses gave a median of 732.5 FPS with the base
 projection and 730.6 with both. This headless workload spends little time
 close to buildings. A full-screen wall is substantially more expensive.
+
+## Distinguishing slope from coverage
+
+A smooth asphalt experiment exposed a seam at an 8 m sparse page
+boundary. All sixteen depth samples were originally corrected for the
+slope of an upright wall. On level ground, this *created* two apparent
+layers separated by centimetres. The upper one falsely occluded sunlight.
+The effect survived exact duplication of the apron.
+
+The [compressed-depth literature](https://lscandolo.github.io/assets/publications/SBE16-2/SBE16-2.pdf)
+uses the freedom to choose any depth in the interval between a caster
+and its receiver. Here both can be the same surface. Instead, test
+whether the source samples admit a single plane at D16 precision.
+For an orthogonal light camera each plane gives a linear elevation
+ramp. Express depths in exact D16 codes, use a centred pixel basis
+and fit its three coefficients. For N samples on an n by n grid the
+Gram matrix is diagonal, with entries N, N(N−1)/12 and N(N−1)/12.
+A single sample has zero estimated derivatives. A compatible sample
+set resolves at its mean, the height at the texel centre. The receiver
+still transports that height to each filter tap.
+
+Allow 1.125 codes of residual for quantization of the samples and of the
+fitted estimate. Bound the gradient by 1.5 times the projected vertical
+rate. This rejects many abrupt steps that can mimic a ramp in a 2×2 block.
+When either test fails retain the wall-based, two-cluster representation.
+Sub-centimetre layers, a small step coinciding exactly with a 2×2 split
+or a surface nearly tangent to the light can remain ambiguous. No new
+runtime texture, bias, receiver branch or per-frame sampling is needed.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-planes
+tools/validate build/survey-planes
+```
+
+[The independent geometry probe](planes.cpp) sends 36,864 synthetic D16
+footprints per mode through the same GPU resolve. In the 4×4 case the
+old result on Radeon attenuated unobstructed horizontal planes by 17.20%
+and oblique ones by 26.54% on average. Both GPUs now measured zero
+false occlusion on all three families of plane at all sample counts.
+All 5,862 two-layer footprints in 2×2 and 8,650 in 4×4 kept their coverage
+counts. All 881,408 duplicated texels agreed across the actual survey.
+The 261-column wall check changed from 0.396 px RMS to 0.395 px.
+At second 148 of the recording the number of rays with beam visibility
+below 98% in a clear 391 × 171 patch fell from 20,659 to zero.

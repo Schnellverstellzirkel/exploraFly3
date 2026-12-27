@@ -46,3 +46,7 @@ $(BUILD)/survey-azimuth: $(BUILD)/research/traveler/azimuth.o $(GPU) | $(BUILD)/
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(BUILD)/research/traveler/azimuth.d
 -include $(BUILD)/shaders/azimuthcheck.comp.spv.d
+
+$(BUILD)/survey-planes: $(BUILD)/research/traveler/planes.o $(GPU) | $(BUILD)/shaders/solar_resolve.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/traveler/planes.d

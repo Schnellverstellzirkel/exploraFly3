@@ -551,7 +551,8 @@ void Image::readback(VkCommandBuffer cmd, Buffer &target, uint32_t level) {
     if (format == VK_FORMAT_R16G16B16A16_SFLOAT) {
         pixelBytes = 8;
     } else if (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_B8G8R8A8_UNORM ||
-               format == VK_FORMAT_R32_SFLOAT || format == VK_FORMAT_D32_SFLOAT) {
+               format == VK_FORMAT_R32_SFLOAT || format == VK_FORMAT_R32_UINT ||
+               format == VK_FORMAT_D32_SFLOAT) {
         pixelBytes = 4;
     } else if (format == VK_FORMAT_D16_UNORM) {
         pixelBytes = 2;

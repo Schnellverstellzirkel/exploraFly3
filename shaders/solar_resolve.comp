@@ -9,18 +9,41 @@ void main(){
     if(any(greaterThanEqual(target,imageSize(compact))))return;
     int side=int(strip.y);
     int count=side*side;
-    // In the orthogonal chart every vertical wall has the same slope
-    // along the projected vertical. Remove it before splitting layers,
-    // so a uniform lit wall produces a narrow depth distribution.
+    // A single, unoccluded plane produces an affine ramp in orthogonal
+    // light space. Fit the actual ramp in D16 codes. The centred columns
+    // [1,x,y] are orthogonal with squared norms N, N*(N-1)/12, N*(N-1)/12.
     float samples[16];
+    vec3 moments=vec3(0.);
+    float origin=.5*(strip.y-1.);
+    for(int y=0;y<side;y++){
+        for(int x=0;x<side;x++){
+            float z=round(texelFetch(captureDepth,pos*side+ivec2(x,y),0).r*65535.);
+            samples[y*side+x]=z;
+            moments+=z*vec3(1.,vec2(x,y)-origin);
+        }
+    }
+    float mean=moments.x/float(count);
+    vec2 gradient=moments.yz*(12./float(max(1,count*(count-1))));
+    // Protect thin silhouettes. A discontinuity can also look planar,
+    // especially for 2x2 samples. Bound the depth change by the vertical
+    // projection at this pitch, with headroom for tilted receivers.
+    float limit=1.5*length(strip.zw)*(65535./512.)/strip.y;
+    float residual=0.;
     float lo=1.,hi=0.;
     for(int y=0;y<side;y++){
         for(int x=0;x<side;x++){
-            float slope=dot((vec2(x,y)+.5)/strip.y-.5,strip.zw)/512.;
-            float z=texelFetch(captureDepth,pos*side+ivec2(x,y),0).r-slope;
-            lo=min(lo,z);hi=max(hi,z);
-            samples[y*side+x]=z;
+            vec2 delta=vec2(x,y)-origin;
+            float z=samples[y*side+x];
+            residual=max(residual,abs((z-mean)-dot(delta,gradient)));
+            // At a split retain the wall hypothesis for subpixel eaves.
+            float adjusted=z/65535.-dot(delta,strip.zw)/(strip.y*512.);
+            samples[y*side+x]=adjusted;
+            lo=min(lo,adjusted);hi=max(hi,adjusted);
         }
+    }
+    if(residual<=1.125 && dot(gradient,gradient)<=limit*limit){
+        imageStore(compact,target,uvec4(uint(round(mean))));
+        return;
     }
     float split=.5*(lo+hi);
     vec2 accum=vec2(0.);
