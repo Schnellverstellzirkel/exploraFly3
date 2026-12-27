@@ -11,19 +11,58 @@ layout(binding=3) uniform sampler3D eddies;
 #include "cloudtrace.glsl"
 layout(binding=4,rgba16f) uniform writeonly image2D visible;
 layout(binding=5,rgba16f) uniform writeonly image2D reflected;
+layout(binding=6) uniform sampler2D depthTex;
+layout(push_constant) uniform CloudCull { uint flags; };
+
+float min4(vec4 v){return min(min(v.x,v.y),min(v.z,v.w));}
 
 void main(){
     ivec2 at=ivec2(gl_GlobalInvocationID.xy);
-    bool bounce=gl_WorkGroupID.z!=0;
+    bool bounce=(flags&2u)!=0u;
     ivec2 dims=bounce?imageSize(reflected):imageSize(visible);
     if(any(greaterThanEqual(at,dims)))return;
     vec2 ndc=2.*(vec2(at)+.5)/vec2(dims)-1.;
     vec3 ray=bounce?viewRay(mirrorLens,ndc):viewRay(lens,ndc);
     float h=bounce?2.*options.z-grid.eye.z:grid.eye.z;
+    vec4 preSeg=cloudBand(h-weather.z,ray.z,65000.);
+    if(preSeg.x>=preSeg.y){
+        if(bounce)imageStore(reflected,at,vec4(0.));
+        else imageStore(visible,at,vec4(0.));
+        return;
+    }
+    float tMax=65000.;
+    if(!bounce && (flags&1u)!=0u){
+        // Conservative minimum reversed-Z across the exact 6x6 full-res bilinear
+        // support [(at - 0.5), (at + 1.5)] of this 1/3-res cloud texel.
+        vec2 fullDims=vec2(textureSize(depthTex,0));
+        vec2 invFull=1./fullDims;
+        vec2 ratio=fullDims/vec2(dims);
+        vec2 lo=floor((vec2(at)-.5)*ratio-.5)+1.;
+        float minZ=min4(textureGather(depthTex,(lo+3.)*invFull,0));
+        if(minZ>0.){
+            for(int j=0;j<3;++j){
+                float v=(lo.y+float(2*j)+1.)*invFull.y;
+                for(int i=0;i<3;++i){
+                    if(i==1 && j==1)continue;
+                    float u=(lo.x+float(2*i)+1.)*invFull.x;
+                    minZ=min(minZ,min4(textureGather(depthTex,vec2(u,v),0)));
+                }
+                if(minZ<=0.)break;
+            }
+        }
+        if(minZ>0.){
+            float maxDist=lens.forward.w/(minZ*max(.05,dot(lens.forward.xyz,ray)*.98));
+            if(maxDist<40. || maxDist+160.<=preSeg.x){
+                imageStore(visible,at,vec4(0.));
+                return;
+            }
+            tMax=min(65000.,maxDist+160.);
+        }
+    }
     vec2 stride=bounce?vec2(48.,.16):vec2(24.,.06);
     float angle=bounce?2.*mirrorLens.up.w*dot(ray,mirrorLens.forward.xyz)
                       :2.*lens.up.w*dot(ray,lens.forward.xyz);
-    vec4 q=cloudTrace(field,ray,h,65000.,stride,vec2(0.),angle/float(dims.y));
+    vec4 q=cloudTrace(field,ray,h,tMax,stride,vec2(0.),angle/float(dims.y));
     if(bounce)imageStore(reflected,at,q);
     else imageStore(visible,at,q);
 }

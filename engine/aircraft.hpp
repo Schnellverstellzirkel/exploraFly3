@@ -37,6 +37,7 @@ RearProjection rearProjection(const Camera &eye, const AirView &craft, VkExtent2
 struct Aircraft {
     RotorView rotorView;
     Pass hull, panel, canopy, caster, wires, rear;
+    Pass hullDepth, panelDepth, hullEqual, panelEqual, canopyInside, canopyOutside;
     Image map, cockpitMap, lettering, scales, stencils, hides, fabric, rearImage, rearDepth;
     Buffer rearCamera, rearIndices;
     uint32_t rearCount{};
@@ -44,11 +45,17 @@ struct Aircraft {
     void cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft);
     Buffer geometry;
     VkDeviceSize indexOffset{};
-    uint32_t exteriorEnd{}, pilotEnd{}, opaqueEnd{}, end{};
+    uint32_t exteriorEnd{}, pilotEnd{}, opaqueEnd{}, sightsStart{}, end{};
     uint32_t beginRotors{}, endRotors{};
     void opaque(VkCommandBuffer cmd, uint32_t last, bool moving) const;
     void create(const Gpu &gpu, Binding scene, const Image &sky, const Image &shadow,
                 const Image &cloudShade = {}, const Image &paint = {}, const Image &surround = {});
+    void drawDepth(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
+                   Image &depth);
+    void drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
+                    Image &hdr, Image &depth, bool rearReady = false);
+    void drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera &eye,
+                         const AirView &craft, Image &hdr, Image &depth);
     void draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
               Image &hdr, Image &depth, bool rearReady = false);
 };

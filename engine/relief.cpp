@@ -46,7 +46,7 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
 
 int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
                  const Camera &camera, double density, bool reflection, double level,
-                 MeshLimits *selected, VkExtent2D rear) {
+                 MeshLimits *selected, VkExtent2D rear, bool clearDepth) {
     auto extent = rear.width ? rear : depth.extent;
     double aspect = double(extent.width) / extent.height;
     double clearance = reflection ? (camera.eye.z - level) * (camera.eye.z - level)
@@ -60,7 +60,7 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     Params params{camera.lens(aspect),
                   relativeGrid(field, camera.eye),
                   {float(clearance), float(level), hasWater ? 1.f : 0.f}};
-    beginDrawing(cmd, nullptr, &depth, true, extent);
+    beginDrawing(cmd, nullptr, &depth, clearDepth, extent);
     pipeline.bind(cmd, frame, &params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
     vkCmdDrawIndexed(cmd, indexCount, count, 0, 0, offset);

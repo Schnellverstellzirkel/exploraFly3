@@ -336,14 +336,18 @@ void Clouds::allocateViews(const Gpu &gpu, VkExtent2D size, VkExtent2D reflected
     allocate(reflection, reflected, 4);
 }
 
-void Clouds::createViews(const Gpu &gpu, Binding scene, VkExtent2D size, VkExtent2D reflected) {
+void Clouds::createViews(const Gpu &gpu, Binding scene, VkExtent2D size, VkExtent2D reflected,
+                         const Image *depth) {
+    hasDepth = depth != nullptr;
     allocateViews(gpu, size, reflected, view, mirror);
     rays.compute(gpu, "cloudray.comp",
                  {scene, texture(body, gpu.repeat), texture(source, gpu.linear),
-                  texture(eddies, gpu.repeat), output(view), output(mirror)});
+                  texture(eddies, gpu.repeat), output(view), output(mirror),
+                  slot(6, texture(depth ? *depth : slabs, gpu.nearest))},
+                 sizeof(uint32_t));
 }
 
-bool Clouds::draw(VkCommandBuffer cmd, uint32_t frame, double cover) {
+bool Clouds::draw(VkCommandBuffer cmd, uint32_t frame, double cover, bool needMirror) {
     if (cover <= 0.) {
         if (!view.use.stage) {
             view.transition(cmd, sampled);
@@ -354,13 +358,21 @@ bool Clouds::draw(VkCommandBuffer cmd, uint32_t frame, double cover) {
         return false;
     }
     view.transition(cmd, storeOnly);
-    mirror.transition(cmd, storeOnly);
-    rays.bind(cmd, frame);
-    auto w = std::max(view.extent.width, mirror.extent.width);
-    auto h = std::max(view.extent.height, mirror.extent.height);
-    vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 2);
+    if (needMirror) {
+        mirror.transition(cmd, storeOnly);
+    }
+    uint32_t mainFlags = hasDepth ? 1u : 0u;
+    rays.bind(cmd, frame, &mainFlags);
+    vkCmdDispatch(cmd, (view.extent.width + 7) / 8, (view.extent.height + 7) / 8, 1);
+    if (needMirror) {
+        uint32_t mirrorFlags = 2u;
+        rays.bind(cmd, frame, &mirrorFlags);
+        vkCmdDispatch(cmd, (mirror.extent.width + 7) / 8, (mirror.extent.height + 7) / 8, 1);
+        mirror.transition(cmd, sampled);
+    } else if (!mirror.use.stage) {
+        mirror.transition(cmd, sampled);
+    }
     view.transition(cmd, sampled);
-    mirror.transition(cmd, sampled);
     return true;
 }
 

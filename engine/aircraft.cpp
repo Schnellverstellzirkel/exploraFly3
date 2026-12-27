@@ -142,6 +142,16 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
     end = mesh.transparent;
     beginRotors = mesh.beginRotors;
     endRotors = mesh.endRotors;
+    uint32_t firstGlass = opaqueEnd + wyvern::riggingIndices;
+    sightsStart = end;
+    while (sightsStart >= firstGlass + 3) {
+        const auto &v = mesh.vertices[mesh.indices[sightsStart - 1]];
+        if (int(v.point.w) == wyvern::glass && v.param.w > .5f) {
+            sightsStart -= 3;
+        } else {
+            break;
+        }
+    }
     // Both passes fetch the mesh every frame. Leave a single immutable
     // copy in device-local memory instead of streaming it over PCIe.
     indexOffset = mesh.vertices.size() * sizeof(wyvern::Vertex);
@@ -209,14 +219,30 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
                          slot(17, texture(fabric, gpu.repeat))};
         pass.graphics(gpu, vert, frag, mode, bindings, sizeof(State));
     };
+    Raster depthOnly{};
+    hullDepth.graphics(gpu, "wyvern.vert", nullptr, depthOnly, {scene, vertices}, sizeof(State));
+    panelDepth.graphics(gpu, "panel.vert", nullptr, depthOnly,
+                        {scene, vertices, slot(3, texture(shadow, gpu.repeat)),
+                         slot(5, texture(cloudShade.view ? cloudShade : shadow, gpu.repeat))},
+                        sizeof(State));
     Raster mode{VK_FORMAT_R16G16B16A16_SFLOAT};
     configure(hull, "wyvern.vert", "wyvern.frag", mode);
     configure(rear, "rearview.vert", "wyvern.frag", mode, true);
     configure(panel, "panel.vert", "panel.frag", mode);
+    Raster equalMode = mode;
+    equalMode.writeDepth = false;
+    equalMode.depthCompare = VK_COMPARE_OP_EQUAL;
+    configure(hullEqual, "wyvern.vert", "wyvern.frag", equalMode);
+    configure(panelEqual, "panel.vert", "panel.frag", equalMode);
     mode.cull = VK_CULL_MODE_NONE;
     mode.writeDepth = false;
     mode.blend = true;
     configure(canopy, "wyvern.vert", "glazing.frag", mode);
+    mode.cull = VK_CULL_MODE_FRONT_BIT;
+    configure(canopyInside, "wyvern.vert", "glazing.frag", mode);
+    mode.cull = VK_CULL_MODE_BACK_BIT;
+    configure(canopyOutside, "wyvern.vert", "glazing.frag", mode);
+    mode.cull = VK_CULL_MODE_NONE;
     mode.prefiltered = true;
     configure(wires, "wyvern.vert", "rigging.frag", mode);
 }
@@ -293,6 +319,98 @@ void Aircraft::cast(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, cons
     if (!map.use.stage || craft.visible) {
         map.transition(cmd, sampled);
     }
+}
+
+void Aircraft::drawDepth(VkCommandBuffer cmd, uint32_t frame, const Camera &eye,
+                         const AirView &craft, Image &depth) {
+    if (!craft.visible) {
+        return;
+    }
+    State params = parameters(eye, craft);
+    beginDrawing(cmd, nullptr, &depth, true);
+    vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+    hullDepth.bind(cmd, frame, &params);
+    opaque(cmd, craft.cockpit ? exteriorEnd : pilotEnd, craft.rpm != 0.);
+    if (opaqueEnd > pilotEnd) {
+        auto instruments = params;
+        instruments.instruments.x = float(craft.speed);
+        panelDepth.bind(cmd, frame, &instruments);
+        vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+}
+
+void Aircraft::drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye,
+                          const AirView &craft, Image &hdr, Image &depth, bool rearReady) {
+    if (!craft.visible) {
+        return;
+    }
+    State params = parameters(eye, craft);
+    auto reflected = rearParameters(eye, craft, hdr.extent);
+    reflected.ahead.w = float(rearReady);
+    std::memcpy(static_cast<uint8_t *>(rearCamera.ptr) + frame * rearStride, &reflected,
+                sizeof(reflected));
+    if (reflected.centre.w > 0.f) {
+        State surface = params;
+        surface.engine.w = 2.f;
+        beginRear(cmd, rearImage, rearDepth, reflected);
+        rear.bind(cmd, frame, &surface);
+        if (rearCount && reflected.eye.w > 0.f) {
+            vkCmdBindIndexBuffer(cmd, rearIndices.handle, 0, VK_INDEX_TYPE_UINT16);
+            vkCmdDrawIndexed(cmd, rearCount, 1, 0, 0, 0);
+            vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, pilotEnd - endRotors, 1, endRotors, 0, 0);
+        } else {
+            vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+            opaque(cmd, pilotEnd, true);
+        }
+        vkCmdEndRendering(cmd);
+    }
+    if (!rearImage.use.stage || reflected.centre.w > 0.f) {
+        rearImage.transition(cmd, sampled);
+    }
+    beginDrawing(cmd, &hdr, &depth, false, {}, true);
+    vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+    hullEqual.bind(cmd, frame, &params);
+    opaque(cmd, craft.cockpit ? exteriorEnd : pilotEnd, craft.rpm != 0.);
+    if (opaqueEnd > pilotEnd) {
+        auto instruments = params;
+        instruments.instruments.x = float(craft.speed);
+        panelEqual.bind(cmd, frame, &instruments);
+        vkCmdDrawIndexed(cmd, opaqueEnd - pilotEnd, 1, pilotEnd, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+}
+
+void Aircraft::drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera &eye,
+                               const AirView &craft, Image &hdr, Image &depth) {
+    if (!craft.visible) {
+        return;
+    }
+    State params = parameters(eye, craft);
+    beginDrawing(cmd, &hdr, &depth, false);
+    vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT32);
+    // Both layers transmit light. From aft, the glazing is in front
+    // of the running propellers. Looking aft reverses that order.
+    bool behind = dot(eye.eye - craft.centre, craft.axes.forward) < 1.6;
+    if (craft.rpm != 0. && behind) {
+        rotorView.draw(cmd, frame, &params, hdr.extent.height);
+    }
+    wires.bind(cmd, frame, &params);
+    vkCmdDrawIndexed(cmd, wyvern::riggingIndices, 1, opaqueEnd, 0, 0);
+    uint32_t firstGlass = opaqueEnd + wyvern::riggingIndices;
+    if (sightsStart > firstGlass) {
+        (craft.cockpit ? canopyInside : canopyOutside).bind(cmd, frame, &params);
+        vkCmdDrawIndexed(cmd, sightsStart - firstGlass, 1, firstGlass, 0, 0);
+    }
+    if (end > sightsStart) {
+        canopy.bind(cmd, frame, &params);
+        vkCmdDrawIndexed(cmd, end - sightsStart, 1, sightsStart, 0, 0);
+    }
+    if (craft.rpm != 0. && !behind) {
+        rotorView.draw(cmd, frame, &params, hdr.extent.height);
+    }
+    vkCmdEndRendering(cmd);
 }
 
 void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,

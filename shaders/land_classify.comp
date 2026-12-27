@@ -1,0 +1,132 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "land_tile.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D depthTex;
+layout(binding=2) uniform sampler2D crestZ;
+layout(binding=3) uniform sampler2D lakeMask;
+layout(binding=4) uniform sampler2D hdrTex;
+struct LandIndirectCmd { uvec4 cmd; uvec4 pad[3]; };
+layout(std430,binding=5) buffer LandIndirect { LandIndirectCmd slots[4]; } indirect;
+layout(std430,binding=6) writeonly buffer LandTileList { LandTile entries[]; } tileList;
+layout(push_constant) uniform LandPush { vec2 meshLimits; uint tileCapacity; uint flags; };
+
+shared uint sOccLo;
+shared uint sOccHi;
+shared uint sFlags;
+
+vec4 gatherCross(sampler2D map,vec2 px,vec2 pitch) {
+    vec4 nw=textureGather(map,px*pitch,0);
+    vec4 se=textureGather(map,(px+1.)*pitch,0);
+    return vec4(nw.x,se.z,nw.z,se.x);
+}
+
+void main() {
+    uint tid=gl_LocalInvocationIndex;
+    if(tid==0u) {
+        sOccLo=0u;
+        sOccHi=0u;
+        sFlags=0u;
+    }
+    barrier();
+
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=textureSize(depthTex,0);
+    if(all(lessThan(pixel,dims))) {
+        vec2 pitch=1./vec2(dims);
+        bool hasAircraft=(flags&1u)!=0u;
+        vec4 nw=textureGather(depthTex,vec2(pixel)*pitch,0);
+        float z=nw.y;
+        float minCraftZ=hasAircraft?lens.forward.w/(length(wingCentre.xyz)+12.):2.;
+        bool occluded=hasAircraft && z>=minCraftZ && texelFetch(hdrTex,pixel,0).a<0.;
+        if(occluded) {
+            if(tid<32u) atomicOr(sOccLo,1u<<tid);
+            else atomicOr(sOccHi,1u<<(tid-32u));
+        } else {
+            uint pFlag=8u; // MIXED
+            if(options.y<=.5) {
+                vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)*pitch-1.);
+                float axial=dot(lens.forward.xyz,ray);
+                float landDistance=z>0.?lens.forward.w/(z*axial):1.e12;
+                float flatDistance=seaHit(grid.eye.z,ray);
+                float waveZ=(grid.eye.z<128. && flatDistance<330.)?texelFetch(crestZ,pixel,0).x:0.;
+                float seaDistance=waveZ>0.?lens.forward.w/(waveZ*axial):flatDistance;
+                float d=min(seaDistance,landDistance);
+                if(d>1.e10) {
+                    pFlag=1u; // SKY
+                } else {
+                    vec4 se=textureGather(depthTex,(vec2(pixel)+1.)*pitch,0);
+                    vec4 neighbors=vec4(nw.x,se.z,nw.z,se.x);
+                    float seaZ=lens.forward.w/(flatDistance*axial);
+                    bool dry=z>max(seaZ,waveZ);
+                    if(!dry) {
+                        if(z==0.) {
+                            vec4 nTerrain=neighbors;
+                            if(hasAircraft && max(max(nTerrain.x,nTerrain.y),max(nTerrain.z,nTerrain.w))>=minCraftZ) {
+                                if(nTerrain.x>=minCraftZ && texelFetch(hdrTex,clamp(pixel+ivec2(-1,0),ivec2(0),dims-1),0).a<0.) nTerrain.x=0.;
+                                if(nTerrain.y>=minCraftZ && texelFetch(hdrTex,clamp(pixel+ivec2( 1,0),ivec2(0),dims-1),0).a<0.) nTerrain.y=0.;
+                                if(nTerrain.z>=minCraftZ && texelFetch(hdrTex,clamp(pixel+ivec2( 0,-1),ivec2(0),dims-1),0).a<0.) nTerrain.z=0.;
+                                if(nTerrain.w>=minCraftZ && texelFetch(hdrTex,clamp(pixel+ivec2( 0, 1),ivec2(0),dims-1),0).a<0.) nTerrain.w=0.;
+                            }
+                            if(all(equal(nTerrain,vec4(0.)))) {
+                                pFlag=2u; // WATER (pure open sea)
+                            }
+                        }
+                    } else {
+                        vec2 p=ray.xy*landDistance;
+                        vec2 local=(grid.eye.xy+p)/grid.eye.w;
+                        vec2 cell=grid.anchor.xy+local;
+                        float lakeVal=textureLod(lakeMask,gridUv(grid,cell),0.).r;
+                        float width=2.*lens.up.w*pitch.y*lens.forward.w/(z*grid.eye.w);
+                        bool distant=ray.z<2.*pitch.y*lens.up.w && width>-2.*ray.z;
+                        bool lakeCertain=!distant;
+                        if(!lakeCertain && (lakeVal==0. || lakeVal>=1.)) {
+                            vec2 back=z-neighbors.xz,front=neighbors.yw-z;
+                            vec2 dz=mix(front,back,lessThan(abs(back),abs(front)));
+                            float kF=2.*lens.up.w*pitch.y*lens.forward.w;
+                            mat2 dc=mat2(kF*lens.right.xy-p*dz.x,-kF*lens.up.xy-p*dz.y)/(z*grid.eye.w);
+                            vec2 span=abs(dc[0])+abs(dc[1]);
+                            lakeCertain=max(span.x,span.y)<=3.;
+                        }
+                        if(lakeVal>=1. && lakeCertain) {
+                            pFlag=2u; // WATER (pure interior lake)
+                        } else if(lakeVal==0. && lakeCertain && regionAt(cell)<=OLDEN) {
+                            if(flatDistance>1.e10) {
+                                pFlag=4u; // TERRAIN (pure dry Fjord/Olden above horizon)
+                            } else {
+                                vec3 n=vec3(0.,0.,earthMeters+grid.eye.z)+ray*flatDistance;
+                                float incidence=dot(n,ray);
+                                if(incidence>=0.) {
+                                    pFlag=4u;
+                                } else {
+                                    float k=2.*lens.up.w*pitch.y*lens.forward.w/(flatDistance*incidence);
+                                    vec2 ds=k*vec2(dot(n,lens.right.xyz),-dot(n,lens.up.xyz));
+                                    vec4 level=seaZ+vec4(-ds.x,ds.x,-ds.y,ds.y);
+                                    if(waveZ>0.) level=max(level,gatherCross(crestZ,vec2(pixel),pitch));
+                                    if(all(greaterThan(neighbors,level))) pFlag=4u;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            atomicOr(sFlags,pFlag);
+        }
+    }
+
+    barrier();
+
+    if(tid==0u && sFlags!=0u) {
+        uint bin=LAND_BIN_MIXED;
+        if(sFlags==1u) bin=LAND_BIN_SKY;
+        else if(sFlags==2u) bin=LAND_BIN_WATER;
+        else if(sFlags==4u) bin=LAND_BIN_TERRAIN;
+        uint idx=atomicAdd(indirect.slots[bin].cmd.x,1u);
+        if(idx<tileCapacity) {
+            uint xy=(gl_WorkGroupID.y<<16u)|gl_WorkGroupID.x;
+            tileList.entries[bin*tileCapacity+idx]=LandTile(xy,sOccLo,sOccHi);
+        }
+    }
+}

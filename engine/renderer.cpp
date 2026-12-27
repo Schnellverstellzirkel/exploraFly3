@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "buffer_dependency.hpp"
 #include "scene.hpp"
 #include "resident_lakes.hpp"
 #include "material.hpp"
@@ -17,6 +18,15 @@ struct RearFrame {
 };
 
 static_assert(sizeof(RearFrame) == 96);
+
+struct LandPush {
+    float density;
+    float clearanceSquared;
+    uint32_t tileCapacity;
+    uint32_t flags;
+};
+
+static_assert(sizeof(LandPush) == 16);
 
 void run(VkCommandBuffer cmd, VkExtent2D dims) {
     vkCmdDispatch(cmd, (dims.width + 7) / 8, (dims.height + 7) / 8, 1);
@@ -90,7 +100,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     mirror.create(gpu, reflected, VK_FORMAT_R16G16B16A16_SFLOAT,
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 4);
-    clouds.createViews(gpu, scene, size, reflected);
+    clouds.createViews(gpu, scene, size, reflected, &depth);
     villages.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through,
                     lanes::structures(field), &clouds.view, &contactLakes);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
@@ -138,7 +148,84 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                      slot(22, texture(basins.coast, gpu.linear)),
                      slot(24, texture(basins.optics, gpu.linear))});
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
-    shade.compute(gpu, "land.comp",
+    auto alignUp = [](VkDeviceSize n, VkDeviceSize align) {
+        return align ? (n + align - 1) / align * align : n;
+    };
+    const VkDeviceSize ssboAlign =
+        std::max<VkDeviceSize>(256, gpu.properties.limits.minStorageBufferOffsetAlignment);
+    landTileCapacity = std::max(138240u, ((size.width + 7) / 8) * ((size.height + 7) / 8));
+    landIndirectStride = alignUp(64 * sizeof(uint32_t), ssboAlign);
+    landTileStride = alignUp(VkDeviceSize(4) * landTileCapacity * 3 * sizeof(uint32_t), ssboAlign);
+    landIndirect.create(gpu, landIndirectStride * framesInFlight,
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        false);
+    landTiles.create(gpu, landTileStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                     false);
+    auto tileBuf = storage(landTiles, landTileStride);
+    landClassify.compute(gpu, "land_classify.comp",
+                         {scene, texture(depth, gpu.nearest), texture(crestZ, gpu.nearest),
+                          texture(lakeMask, gpu.linear), texture(hdr, gpu.nearest),
+                          storage(landIndirect, landIndirectStride), tileBuf},
+                         sizeof(LandPush));
+    landSky.compute(gpu, "land_sky.comp",
+                    {scene,
+                     slot(2, texture(sky.view, gpu.linear)),
+                     slot(4, output(hdr)),
+                     slot(8, texture(scatter, gpu.linear)),
+                     slot(9, texture(through, gpu.linear)),
+                     slot(18, tileBuf),
+                     slot(20, texture(clouds.shade, gpu.repeat)),
+                     slot(21, texture(clouds.view, gpu.linear))},
+                    sizeof(LandPush));
+    landWater.compute(gpu, "land_water.comp",
+                      {scene,
+                       slot(1, texture(depth, gpu.nearest)),
+                       slot(2, texture(sky.view, gpu.linear)),
+                       slot(4, output(hdr)),
+                       slot(5, texture(shadow.field, gpu.repeat)),
+                       slot(6, texture(climate, gpu.linear)),
+                       slot(7, texture(rock, gpu.repeat)),
+                       slot(8, texture(scatter, gpu.linear)),
+                       slot(9, texture(through, gpu.linear)),
+                       slot(10, texture(mirror, gpu.linear)),
+                       slot(11, texture(filters.map, gpu.repeat)),
+                       slot(12, texture(crestZ, gpu.nearest)),
+                       slot(14, texture(aircraft.map, gpu.nearest)),
+                       slot(18, tileBuf),
+                       slot(20, texture(clouds.shade, gpu.repeat)),
+                       slot(21, texture(clouds.view, gpu.linear)),
+                       slot(22, texture(basins.coast, gpu.linear)),
+                       slot(24, texture(basins.optics, gpu.linear))},
+                      sizeof(LandPush));
+    landTerrain.compute(gpu, "land_terrain.comp",
+                        {scene,
+                         slot(1, texture(depth, gpu.nearest)),
+                         slot(2, texture(sky.view, gpu.linear)),
+                         slot(3, texture(relief.heights, gpu.linear)),
+                         slot(4, output(hdr)),
+                         slot(5, texture(shadow.field, gpu.repeat)),
+                         slot(6, texture(climate, gpu.linear)),
+                         slot(7, texture(rock, gpu.repeat)),
+                         slot(8, texture(scatter, gpu.linear)),
+                         slot(9, texture(through, gpu.linear)),
+                         slot(14, texture(aircraft.map, gpu.nearest)),
+                         slot(15, texture(talus, gpu.repeat)),
+                         slot(16, texture(strata, gpu.repeat)),
+                         slot(17, texture(vegetation, gpu.linear)),
+                         slot(18, tileBuf),
+                         slot(20, texture(clouds.shade, gpu.repeat)),
+                         slot(21, texture(clouds.view, gpu.linear)),
+                         slot(25, texture(grass, gpu.repeat)),
+                         slot(26, storage(laneTable)),
+                         slot(27, texture(plots, gpu.linear)),
+                         slot(28, storage(villages.cover)),
+                         slot(29, texture(erosionCache.atlas, gpu.repeat)),
+                         slot(30, storage(relief.grades)),
+                         slot(31, texture(forest.grove.view ? forest.grove : shadow.field,
+                                          gpu.nearest))},
+                        sizeof(LandPush));
+    shade.compute(gpu, "land_mixed.comp",
                   {scene,
                    texture(depth, gpu.nearest),
                    texture(sky.view, gpu.linear),
@@ -157,6 +244,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    slot(15, texture(talus, gpu.repeat)),
                    slot(16, texture(strata, gpu.repeat)),
                    slot(17, texture(vegetation, gpu.linear)),
+                   slot(18, tileBuf),
                    slot(20, texture(clouds.shade, gpu.repeat)),
                    slot(21, texture(clouds.view, gpu.linear)),
                    slot(22, texture(basins.coast, gpu.linear)),
@@ -169,7 +257,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    slot(29, texture(erosionCache.atlas, gpu.repeat)),
                    slot(30, storage(relief.grades)),
                    slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest))},
-                  2 * sizeof(float));
+                  sizeof(LandPush));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
                  clouds.shade, scatter, through, depth, laneTable, relief.grades, &forest.atlas,
                  &plots, &villages.cover, &clouds.view);
@@ -234,6 +322,38 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (state.aircraft.visible) {
         measure(timer, "hull shadow");
     }
+    const VkDeviceSize indirectOffset = frame * landIndirectStride;
+    const VkDeviceSize tileOffset = frame * landTileStride;
+    constexpr uint32_t zeroCmds[64]{
+        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    {
+        VkBufferMemoryBarrier2 preBarriers[2]{
+            {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                 updateStages,
+             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+             updateStages | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+             VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, landIndirect.handle, indirectOffset,
+             sizeof(zeroCmds)},
+            {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, landTiles.handle, tileOffset,
+             landTileStride}};
+        VkDependencyInfo preDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        preDep.bufferMemoryBarrierCount = 2;
+        preDep.pBufferMemoryBarriers = preBarriers;
+        vkCmdPipelineBarrier2(cmd, &preDep);
+    }
+    vkCmdUpdateBuffer(cmd, landIndirect.handle, indirectOffset, sizeof(zeroCmds), zeroCmds);
+    bufferDependency(cmd, landIndirect, indirectOffset, sizeof(zeroCmds), updateStages,
+                     VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     sky.draw(cmd, source);
     waterSky.draw(cmd, sky, source, plane.level);
     measure(timer, "sky");
@@ -251,9 +371,6 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     scatter.transition(cmd, sampled);
     through.transition(cmd, sampled);
     measure(timer, "mist");
-    if (clouds.draw(cmd, frame, state.weather.cover)) {
-        measure(timer, "clouds");
-    }
     waves.transform(cmd, state.time);
     filters.update(cmd, frame, state.camera.eye, data.grid, state.wind, drift);
     if (state.camera.eye.z < 128.) {
@@ -267,21 +384,34 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         crestZ.transition(cmd, sampled);
     }
     measure(timer, "waves");
-    relief.draw(
-        cmd, frame, field, mirrorZ, reflected,
-        viewDensity(reflected, mirrorZ.extent.height, std::max(minDensity, .70 * state.density)),
-        true, plane.level);
-    mirrorZ.transition(cmd, sampled);
-    mirror.transition(cmd, storeOnly);
-    reflection.bind(cmd, frame);
-    run(cmd, mirror.extent);
-    mirror.transition(cmd, sampled);
-    measure(timer, "mirror");
+    const bool hasAircraft = state.aircraft.visible && !state.surfaceMask;
+    if (hasAircraft) {
+        aircraft.drawDepth(cmd, frame, state.camera, state.aircraft, depth);
+    }
     MeshLimits mesh{};
     int n = relief.draw(cmd, frame, field, depth, camera,
-                        viewDensity(camera, size.height, state.density), false, 0., &mesh);
+                        viewDensity(camera, size.height, state.density), false, 0., &mesh, {},
+                        !hasAircraft);
     measure(timer, "depth");
     depth.transition(cmd, sampled);
+    const bool needMirror = plane.weight > 0.;
+    if (clouds.draw(cmd, frame, state.weather.cover, needMirror)) {
+        measure(timer, "clouds");
+    }
+    if (needMirror) {
+        relief.draw(
+            cmd, frame, field, mirrorZ, reflected,
+            viewDensity(reflected, mirrorZ.extent.height, std::max(minDensity, .70 * state.density)),
+            true, plane.level);
+        mirrorZ.transition(cmd, sampled);
+        mirror.transition(cmd, storeOnly);
+        reflection.bind(cmd, frame);
+        run(cmd, mirror.extent);
+        mirror.transition(cmd, sampled);
+        measure(timer, "mirror");
+    } else if (!mirror.use.stage) {
+        mirror.transition(cmd, sampled);
+    }
     bool stones = !state.surfaceMask &&
                   shore.prepare(cmd, frame, field, relief.tiles, camera, size, mesh.density);
     if (stones) {
@@ -292,26 +422,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "roots");
     }
     erosionCache.update(cmd, data.grid, mesh.clearanceSquared);
-    hdr.transition(cmd, storeOnly);
-    shade.bind(cmd, frame, &mesh);
-    run(cmd, size);
-    measure(timer, "land");
-    if (stones) {
-        shore.draw(cmd, frame, hdr, depth);
-        measure(timer, "rocks");
-    }
-    if (nearGrass) {
-        tufts.draw(cmd, frame, hdr, depth);
-        measure(timer, "blades");
-    }
-    if (!state.surfaceMask &&
-        villages.draw(cmd, frame, camera, hdr, depth, mesh.density, mesh.clearanceSquared)) {
-        measure(timer, "villages");
-    }
-    if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth, contactLakes)) {
-        measure(timer, "forest");
-    }
-    if (!state.surfaceMask && state.aircraft.visible) {
+    if (hasAircraft) {
         auto rear = rearProjection(state.camera, state.aircraft, size);
         if (rear.active()) {
             auto rect = rear.extent;
@@ -331,8 +442,77 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
             run(cmd, rect);
             measure(timer, "rear world");
         }
-        aircraft.draw(cmd, frame, state.camera, state.aircraft, hdr, depth, rear.active());
-        measure(timer, "Wyvern");
+        aircraft.drawOpaque(cmd, frame, state.camera, state.aircraft, hdr, depth, rear.active());
+        measure(timer, "hull");
+        depth.transition(cmd, sampled);
+    }
+    if (hdr.use.layout != sampled.layout) {
+        hdr.transition(cmd, sampled);
+    }
+    LandPush landPush{mesh.density, mesh.clearanceSquared, landTileCapacity,
+                      hasAircraft ? 1u : 0u};
+    landClassify.bind(cmd, frame, &landPush);
+    run(cmd, size);
+    {
+        VkImageMemoryBarrier2 hdrToStore{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        hdrToStore.srcStageMask = hdr.use.stage;
+        hdrToStore.srcAccessMask = hdr.use.access;
+        hdrToStore.dstStageMask = storeOnly.stage;
+        hdrToStore.dstAccessMask = storeOnly.access;
+        hdrToStore.oldLayout = hdr.use.layout;
+        hdrToStore.newLayout = storeOnly.layout;
+        hdrToStore.srcQueueFamilyIndex = hdrToStore.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        hdrToStore.image = hdr.handle;
+        hdrToStore.subresourceRange = hdr.range;
+        hdr.use = storeOnly;
+        VkBufferMemoryBarrier2 postBarriers[2]{
+            {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, landIndirect.handle, indirectOffset,
+             sizeof(zeroCmds)},
+            {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, nullptr,
+             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
+             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, landTiles.handle, tileOffset,
+             landTileStride}};
+        VkDependencyInfo postDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        postDep.imageMemoryBarrierCount = 1;
+        postDep.pImageMemoryBarriers = &hdrToStore;
+        postDep.bufferMemoryBarrierCount = 2;
+        postDep.pBufferMemoryBarriers = postBarriers;
+        vkCmdPipelineBarrier2(cmd, &postDep);
+    }
+    landSky.bind(cmd, frame, &landPush);
+    vkCmdDispatchIndirect(cmd, landIndirect.handle, indirectOffset + 0 * 64);
+    hdr.transition(cmd, storeOnly);
+    landWater.bind(cmd, frame, &landPush);
+    vkCmdDispatchIndirect(cmd, landIndirect.handle, indirectOffset + 1 * 64);
+    hdr.transition(cmd, storeOnly);
+    landTerrain.bind(cmd, frame, &landPush);
+    vkCmdDispatchIndirect(cmd, landIndirect.handle, indirectOffset + 2 * 64);
+    hdr.transition(cmd, storeOnly);
+    shade.bind(cmd, frame, &landPush);
+    vkCmdDispatchIndirect(cmd, landIndirect.handle, indirectOffset + 3 * 64);
+    measure(timer, "land");
+    if (stones) {
+        shore.draw(cmd, frame, hdr, depth);
+        measure(timer, "rocks");
+    }
+    if (nearGrass) {
+        tufts.draw(cmd, frame, hdr, depth);
+        measure(timer, "blades");
+    }
+    if (!state.surfaceMask &&
+        villages.draw(cmd, frame, camera, hdr, depth, mesh.density, mesh.clearanceSquared)) {
+        measure(timer, "villages");
+    }
+    if (!state.surfaceMask && forest.draw(cmd, frame, camera, hdr, depth, contactLakes)) {
+        measure(timer, "forest");
+    }
+    if (hasAircraft) {
+        aircraft.drawTranslucent(cmd, frame, state.camera, state.aircraft, hdr, depth);
+        measure(timer, "canopy");
     }
     resolve(cmd, frame, temporal, state.sensor.glasses, display, timer);
     return n;

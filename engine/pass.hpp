@@ -74,10 +74,11 @@ struct Raster {
     bool blend = false;
     // Analytic coverage replaces temporal reconstruction on these pixels.
     bool prefiltered = false;
+    VkCompareOp depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
 };
 
 void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,
-                  VkExtent2D extent = {});
+                  VkExtent2D extent = {}, bool clearColor = false);
 
 struct Pass {
     VkDevice device{};

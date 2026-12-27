@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "shadow.glsl"
+#define CLOUD_LIGHT_BINDING 20
+#include "cloudlight.glsl"
+#include "caster.glsl"
+#include "mist.glsl"
+#include "stone.glsl"
+#include "land_tile.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D depthTex;
+layout(binding=2) uniform sampler2D sky;
+layout(binding=4,rgba16f) uniform writeonly image2D result;
+layout(binding=5) uniform sampler2D occlusion;
+layout(binding=6) uniform sampler2D climate;
+layout(binding=8) uniform sampler3D scatter;
+layout(binding=9) uniform sampler3D through;
+layout(binding=12) uniform sampler2D crestZ;
+layout(binding=14) uniform sampler2D aircraftMap;
+layout(std430,binding=18) readonly buffer LandTileList { LandTile entries[]; } tileList;
+layout(push_constant) uniform LandPush { vec2 meshLimits; uint tileCapacity; uint flags; };
+
+vec3 skyAt(vec3 ray) {
+    return skyColor(sky,ray,sun.xyz,direct.w);
+}
+
+#include "water.glsl"
+#define CLOUD_VIEW_BINDING 21
+#include "cloudview.glsl"
+
+void main() {
+    LandTile tile=tileList.entries[LAND_BIN_WATER*tileCapacity+gl_WorkGroupID.x];
+    if(landTileOccluded(tile,gl_LocalInvocationIndex)) return;
+    ivec2 pixel=landTilePixel(tile);
+    ivec2 dims=imageSize(result);
+    if(any(greaterThanEqual(pixel,dims))) return;
+    vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
+    float z=texelFetch(depthTex,pixel,0).x;
+    float axialCos=dot(lens.forward.xyz,ray);
+    float d;
+    bool isLake=z>0.;
+    if(isLake) {
+        d=lens.forward.w/(z*axialCos);
+    } else {
+        float flatDistance=seaHit(grid.eye.z,ray);
+        float waveZ=grid.eye.z<128.?texelFetch(crestZ,pixel,0).x:0.;
+        d=waveZ>0.?lens.forward.w/(waveZ*axialCos):flatDistance;
+    }
+    vec3 p=ray*d;
+    float level=isLake?(grid.eye.z+p.z+dropAt(p.xy)):0.;
+    float footprint=d*2.*lens.up.w/float(dims.y);
+    vec3 light=water(p,ray,footprint,level);
+    light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);
+    light=mix(light,skyAt(ray),smoothstep(.72*volumeRange,1.3*volumeRange,d));
+    cloudView((vec2(pixel)+.5)/vec2(dims),ray,light,d);
+    float axial=min(65000.,d*axialCos);
+    imageStore(result,pixel,vec4(light,axial));
+}

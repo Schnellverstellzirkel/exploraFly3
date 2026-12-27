@@ -53,7 +53,11 @@ vec3 terrainNormal(vec2 enc) {
 #include "villages_apron.glsl"
 #include "lanes_surface.glsl"
 #include "geology.glsl"
+#ifndef LAND_FJORD_ONLY
 #include "regions.glsl"
+#else
+#include "grass.glsl"
+#endif
 
 // Analytical directional canopy shadow projection from the 10 m forest cover
 // survey and elevation field. Matches groveMap's shadow throw, slope response
@@ -138,7 +142,11 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     Geology g;
     float stand=0.;
     float cover=0.;
+#ifdef LAND_FJORD_ONLY
+    {
+#else
     if(region<=OLDEN){
+#endif
         vec4 survey=landSurvey(cell,region);
         g=geology(p,macro,shape,view,footprint,survey);
         float openLand=1.-g.snow;
@@ -175,9 +183,13 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         stand*=1.-groveWeight(point);
 #endif
         g.specular*=1.-route;
+#ifndef LAND_FJORD_ONLY
     }else{
         g=regionalGeology(region,p,macro,shape,view,footprint,response);
     }
+#else
+    }
+#endif
 #ifndef MIRRORED
     // The ring cache also carries the surveyed displacement at short
     // range. Transport only the remaining procedural part of the slope.

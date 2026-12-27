@@ -225,7 +225,7 @@ void Pass::graphics(const Gpu &gpu, const char *vert, const char *frag, Raster r
         VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     ds.depthTestEnable = raster.depth != VK_FORMAT_UNDEFINED;
     ds.depthWriteEnable = raster.writeDepth;
-    ds.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+    ds.depthCompareOp = raster.depthCompare;
     VkPipelineColorBlendAttachmentState blend{};
     // Ordinary transparency keeps axial depth. Analytically integrated coverage
     // writes zero to request a single centred sample in the temporal resolve.
@@ -264,7 +264,7 @@ void Pass::graphics(const Gpu &gpu, const char *vert, const char *frag, Raster r
 }
 
 void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,
-                  VkExtent2D size) {
+                  VkExtent2D size, bool clearColor) {
     if (!size.width) {
         size = (depth ? depth : color)->extent;
     }
@@ -274,11 +274,13 @@ void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDep
     VkRenderingAttachmentInfo c{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, d = c;
     if (color) {
         Use rw = colorWrite;
-        rw.access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+        if (!clearColor) {
+            rw.access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+        }
         color->transition(cmd, rw);
         c.imageView = color->view;
         c.imageLayout = rw.layout;
-        c.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        c.loadOp = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         c.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         ri.colorAttachmentCount = 1;
         ri.pColorAttachments = &c;

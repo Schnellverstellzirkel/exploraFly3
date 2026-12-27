@@ -21,6 +21,31 @@ void swapImage(Image &a, Image &b) noexcept {
     swap(a.use, b.use);
 }
 
+void swapBuffer(Buffer &a, Buffer &b) noexcept {
+    using std::swap;
+    swap(a.device, b.device);
+    swap(a.handle, b.handle);
+    swap(a.memory, b.memory);
+    swap(a.size, b.size);
+    swap(a.ptr, b.ptr);
+}
+
+void rebindBuffer(const Pass &pass, uint32_t binding, const Buffer &buffer, VkDeviceSize stride) {
+    VkWriteDescriptorSet writes[framesInFlight]{};
+    VkDescriptorBufferInfo infos[framesInFlight]{};
+    for (uint32_t frame = 0; frame < framesInFlight; ++frame) {
+        infos[frame] = {buffer.handle, stride * frame, stride};
+        auto &w = writes[frame];
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = pass.sets[frame];
+        w.dstBinding = binding;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w.pBufferInfo = &infos[frame];
+    }
+    vkUpdateDescriptorSets(pass.device, framesInFlight, writes, 0, nullptr);
+}
+
 template <size_t N> void rebind(const Pass &pass, const Binding (&images)[N]) {
     VkWriteDescriptorSet writes[N * framesInFlight]{};
     uint32_t count = 0;
@@ -59,6 +84,17 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     Image depth, crest, hdr, final, history[2], mirrorZ, mirror, cloudView, cloudMirror;
     Mip mips[4];
     Image recording[2];
+    Buffer newLandTiles;
+    const uint32_t neededTiles = ((size.width + 7) / 8) * ((size.height + 7) / 8);
+    VkDeviceSize newTileStride = r.landTileStride;
+    if (neededTiles > r.landTileCapacity) {
+        const VkDeviceSize ssboAlign =
+            std::max<VkDeviceSize>(256, gpu.properties.limits.minStorageBufferOffsetAlignment);
+        VkDeviceSize bytes = VkDeviceSize(4) * neededTiles * 3 * sizeof(uint32_t);
+        newTileStride = (bytes + ssboAlign - 1) / ssboAlign * ssboAlign;
+        newLandTiles.create(gpu, newTileStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                            false);
+    }
     auto capture = Renderer::captureExtent(size);
     bool different = !same(capture, r.recording[0].extent);
     if (different) {
@@ -97,7 +133,12 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     // Dynamic rendering derives render areas, viewports and scissors from
     // current targets. Only descriptors which reference old views change.
     if (r.clouds.rays.pipeline) {
-        rebind(r.clouds.rays, {slot(4, output(cloudView)), slot(5, output(cloudMirror))});
+        rebind(r.clouds.rays,
+               {slot(4, output(cloudView)), slot(5, output(cloudMirror)),
+                slot(6, texture(r.clouds.hasDepth ? depth : r.clouds.slabs, gpu.nearest))});
+        rebind(r.landSky, {slot(21, texture(cloudView, gpu.linear))});
+        rebind(r.landWater, {slot(21, texture(cloudView, gpu.linear))});
+        rebind(r.landTerrain, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.shade, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.reflection, {slot(18, texture(cloudMirror, gpu.linear))});
         if (r.villages.useCloudLayer && r.villages.surface.pipeline) {
@@ -116,6 +157,24 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
         swapImage(r.clouds.view, cloudView);
         swapImage(r.clouds.mirror, cloudMirror);
     }
+    if (newLandTiles.handle) {
+        rebindBuffer(r.landClassify, 6, newLandTiles, newTileStride);
+        rebindBuffer(r.landSky, 18, newLandTiles, newTileStride);
+        rebindBuffer(r.landWater, 18, newLandTiles, newTileStride);
+        rebindBuffer(r.landTerrain, 18, newLandTiles, newTileStride);
+        rebindBuffer(r.shade, 18, newLandTiles, newTileStride);
+        swapBuffer(r.landTiles, newLandTiles);
+        r.landTileCapacity = neededTiles;
+        r.landTileStride = newTileStride;
+    }
+    rebind(r.landClassify,
+           {slot(1, texture(depth, gpu.nearest)), slot(2, texture(crest, gpu.nearest)),
+            slot(4, texture(hdr, gpu.nearest))});
+    rebind(r.landSky, {slot(4, output(hdr))});
+    rebind(r.landWater,
+           {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
+            slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});
+    rebind(r.landTerrain, {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr))});
     rebind(r.shade,
            {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
             slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});

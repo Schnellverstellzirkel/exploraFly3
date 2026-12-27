@@ -60,6 +60,10 @@ struct Renderer : CameraPipeline {
     Image vegetation, regionalCover, grass, paint, plots, strata, talus;
     Buffer laneTable;
     Pass crests, mist, reflection, shade, display;
+    Pass landClassify, landSky, landWater, landTerrain;
+    Buffer landIndirect, landTiles;
+    uint32_t landTileCapacity{};
+    VkDeviceSize landIndirectStride{}, landTileStride{};
     Buffer uniforms;
     void create(const Gpu &gpu, const Terrain &field, VkExtent2D size);
     int record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Scene &state,
