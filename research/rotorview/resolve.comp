@@ -2,12 +2,23 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler2D source;
 layout(binding=1,rgba16f) uniform writeonly image2D target;
+layout(push_constant) uniform Exposure {
+    float tangent, gradient, middle, halfWidth;
+};
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     ivec2 stride=imageSize(target);
     ivec2 count=textureSize(source,0)/stride;
+    // Integrate an independent shutter per sensor position. Times
+    // are in tiles, with zero at the beginning of the first tile.
+    vec2 t=((vec2(p)+.5)*2./vec2(stride)-1.)*tangent;
+    float centre=middle+gradient*t.x/sqrt(1.+(2./3.)*dot(t,t));
+    vec2 gate=centre+vec2(-halfWidth,halfWidth);
     vec4 sum=vec4(0.);
-    for(int y=0;y<count.y;y++)for(int x=0;x<count.x;x++)
-        sum+=texelFetch(source,p+ivec2(x,y)*stride,0);
+    for(int y=0;y<count.y;y++)for(int x=0;x<count.x;x++) {
+        float a=float(x+y*count.x);
+        float weight=max(0.,min(gate.y,a+1.)-max(gate.x,a));
+        if(weight>0.)sum+=weight*texelFetch(source,p+ivec2(x,y)*stride,0);
+    }
     imageStore(target,p,sum/float(count.x*count.y));
 }

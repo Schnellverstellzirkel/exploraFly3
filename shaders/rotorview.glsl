@@ -8,7 +8,11 @@ const float period=1.57079632679;
 #define maxTangent craft.controls.y
 #define halfDepth craft.controls.z
 float hubY(float hand) {return hand>0.?craft.instruments.x:craft.instruments.y;}
-float phaseAt(float hand) {return hand>0.?craft.rotors.x:craft.rotors.y;}
+// One exposure time shared by both layers, opposite angular velocities.
+float scanAngle=0.;
+float phaseAt(float hand) {
+    return (hand>0.?craft.rotors.x:craft.rotors.y)+hand*scanAngle;
+}
 float wrapBlade(float a) {return a-period*round(a/period);}
 float shutterAngle() {return abs(craft.rotors.z)*.10471975512*lens.offset.z;}
 

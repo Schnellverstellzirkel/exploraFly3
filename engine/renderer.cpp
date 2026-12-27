@@ -308,7 +308,8 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         V3 r = unit(cross(zenith, direction), east);
         data.wingCentre = pack(state.aircraft.centre - state.camera.eye, 1.);
         data.lightX = pack(r * inv, inv);
-        data.lightY = pack(cross(direction, r) * (-inv));
+        double scan = temporal && state.sensor.glasses ? Sensor::scanSeconds : 0.;
+        data.lightY = pack(cross(direction, r) * (-inv), scan);
     }
     data.tilt = sky.irradiance.tilt(source);
     data.regions = field.regions;

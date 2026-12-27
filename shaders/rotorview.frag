@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "metal.glsl"
+#include "sensor_scan.glsl"
 #include "rotorview.glsl"
 #ifdef ROTOR_MASK
 #include "../research/rotorview/response.glsl"
@@ -163,6 +164,11 @@ void main(){
     vec3 u=localPos-vec3(0.,hubY(hand),0.);
     vec3 v=normalize(transpose(bodyAxes())*relative);
     vec3 dx=dFdx(v),dy=dFdy(v);
+    if(lightY.w!=0.) {
+        float scan=horizontalScan(dot(relative,lens.right.xyz),
+                                  dot(relative,lens.forward.xyz),dot(relative,relative));
+        scanAngle=scan*lightY.w*(craft.rotors.z*.10471975512);
+    }
     float range=length(relative);
     float pixel=range*max(length(dx),length(dy));
     float chord=pixel/max(.19,abs(v.y));

@@ -445,3 +445,30 @@ FLY_GPU=AMD $b/rotorview scoped 96
 The CPU pin and AMD commands assume this workstation's topology. The
 integrated image uses terrain adapted from © Kartverket under CC BY 4.0,
 as documented in [the terrain sources](../../assets/SOURCES.md).
+
+## Scanning both propellers
+
+With F4 enabled we apply the [horizontal timing gradient](../traveler/rotor.md)
+measured from the other aircraft to **both** rows of the Wyvern. Both
+rotations, the overlap subtraction, and the surface normal use one exposure
+centre for a ray. Within the shutter the two rows travel in opposite
+directions. For compact distant draws, enlarge the angular bounds using
+the distance to the hub in the scaled norm of the lens projection. Fall
+back to the full swept prism when this bound gets too wide.
+
+```sh
+make -f Makefile -f research/rotorview/lab.mk build/rotorview
+tools/validate build/rotorview scan 10
+tools/validate build/rotorview all 1
+```
+
+The independent mesh render covers the entire time from the first pixel
+opening to the last one closing. The oracle weights each instantaneous
+image by its intersection with each pixel's exposure interval. With 2,560
+samples on RADV the normalized area L1 errors were 1.19% axial, 1.36% pilot,
+1.75% port, 1.80% oblique, 1.00% pilot with a longer exposure and 8.42% for
+a distant view covering only 30 pixels. At that distance over half the error
+is near the spinner, where the subpixel mask of the opaque shaft matters.
+On an RTX 4060 Laptop GPU the 1440p cockpit recording route took 0.030 ms
+for both rotors versus 0.020 ms before readout (two 360-frame runs each,
+alternating order). The reference mesh integration runs only in the probe.

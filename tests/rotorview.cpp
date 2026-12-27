@@ -2,6 +2,7 @@
 #include "frames.hpp"
 #include "loft.hpp"
 #include "camera.hpp"
+#include "optics.hpp"
 #include <array>
 #include <cstdlib>
 #include <cstdio>
@@ -31,6 +32,7 @@ struct Study {
     double seconds;
     double phase;
     double rpm = 1200;
+    double scan{};
 };
 
 constexpr Study studies[]{
@@ -135,7 +137,7 @@ struct Work {
         stationary.graphics(gpu, "rotorview-reference.vert", nullptr,
                             {.depth = map.format, .cull = VK_CULL_MODE_NONE}, {u, m}, sizeof(Push));
         reduce.compute(gpu, "rotorview-resolve.comp",
-                       {texture(sheetImage, gpu.nearest), output(ideal)});
+                       {texture(sheetImage, gpu.nearest), output(ideal)}, sizeof(F4));
         auto cmd = gpu.begin();
         beginDrawing(cmd, nullptr, &map, true);
         vkCmdEndRendering(cmd);
@@ -160,7 +162,7 @@ struct Work {
         u.wingCentre = pack(-v.eye, 1.);
         V3 r = unit(cross(zenith, sun), east);
         u.lightX = pack(r / 15.75, 1. / 15.75);
-        u.lightY = pack(cross(sun, r) / -15.75);
+        u.lightY = pack(cross(sun, r) / -15.75, v.scan);
         for (unsigned i = 0; i < framesInFlight; i++) {
             std::memcpy(static_cast<char *>(scene.ptr) + i * stride, &u, sizeof(u));
         }
@@ -262,6 +264,10 @@ struct Work {
         vkCmdBindIndexBuffer(cmd, mesh.handle, first, VK_INDEX_TYPE_UINT32);
         beginDrawing(cmd, &sheetImage, &sheetDepth, true);
         clear(cmd, sheet);
+        // Cover every pixel's entire exposure interval in physical time.
+        // Each tile contains an independent instantaneous mesh rendering.
+        double half = std::tan(.5 * rad(v.fov));
+        double span = v.seconds + 2. * std::abs(v.scan) * half;
         reference.bind(cmd, 0, &params);
         for (int i = 0; i < supersamples; i++) {
             int x = (i % tiles) * size, y = (i / tiles) * size;
@@ -270,7 +276,7 @@ struct Work {
             vkCmdSetViewport(cmd, 0, 1, &vp);
             vkCmdSetScissor(cmd, 0, 1, &rect);
             Push p = params;
-            double t = ((offset + i + .5) / samples - .5) * v.seconds;
+            double t = ((offset + i + .5) / samples - .5) * span;
             p.rotors.x = float(rad(v.phase) + v.rpm * pi / 30. * t);
             p.rotors.y = float(wyvern::rearOffset - p.rotors.x);
             // Hammersley in (time, X, Y), independent of the production
@@ -290,12 +296,14 @@ struct Work {
         vkCmdEndRendering(cmd);
         sheetImage.transition(cmd, sampled);
         ideal.transition(cmd, storeOnly);
-        reduce.bind(cmd, 0);
+        F4 timing{float(half), float(v.scan * samples / span), float(samples * .5 - offset),
+                  float(v.seconds * samples * .5 / span)};
+        reduce.bind(cmd, 0, &timing);
         vkCmdDispatch(cmd, size / 8, size / 8, 1);
         ideal.readback(cmd, copy);
         gpu.finish(cmd);
         auto pixels = static_cast<Pixel *>(copy.ptr);
-        float weight = float(supersamples) / samples;
+        float weight = float((span / v.seconds) * supersamples / samples);
         for (int i = 0; i < size * size; ++i) {
             auto &a = dense[i];
             a.x += float(pixels[i].r) * weight;
@@ -634,7 +642,7 @@ int main(int argc, char **argv) try {
             w.intervals();
         }
         int diagnostic = mode == "normals" ? 1 : (mode == "response" ? 2 : 0);
-        int batches = argc > 2 ? std::atoi(argv[2]) : 1;
+        int batches = argc > 2 ? std::atoi(argv[2]) : (mode == "scan" ? 10 : 1);
         if (batches < 1 || batches > 16) {
             throw std::runtime_error("Expected one to sixteen batches");
         }
@@ -651,7 +659,15 @@ int main(int argc, char **argv) try {
         }
         bool found = false;
         for (auto v : studies) {
-            if (!diagnostic && mode != "all" && mode != v.name) {
+            if (mode == "scan") {
+                // Both directions, cockpit, wing, oblique, open shutter, distant.
+                std::string_view view = v.name;
+                if (view != "axis" && view != "eye" && view != "port" && view != "oblique" &&
+                    view != "nd-eye" && view != "distant") {
+                    continue;
+                }
+                v.scan = Sensor::scanSeconds;
+            } else if (!diagnostic && mode != "all" && mode != v.name) {
                 continue;
             }
             found = true;

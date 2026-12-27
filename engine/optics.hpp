@@ -13,6 +13,8 @@ inline double actionFov(double aspect, double horizontal = rad(92)) {
 // Compensation is in stops. Positive shutter fixes the time in seconds,
 // using neutral density as needed to maintain the selected exposure.
 struct Sensor {
+    // Effective readout time per focal length after rectification, positive X right.
+    static constexpr double scanSeconds = -.01281;
     bool automatic{};
     double compensation{};
     double shutter{};

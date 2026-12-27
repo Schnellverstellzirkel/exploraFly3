@@ -12,7 +12,7 @@ struct Uniforms {
     F4 sweep;
     Lens mirrorLens;
     std::array<F4, water::bands> waves, phase;
-    F4 wingCentre, lightX, lightY;
+    F4 wingCentre, lightX, lightY; // lightY.w carries the signed exposure time gradient.
     F4 weather;
     Regions regions;
     F4 breeze;

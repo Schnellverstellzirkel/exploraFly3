@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "wyvern.glsl"
+#include "sensor_scan.glsl"
 #define CAST_ONLY
 #include "caster.glsl"
 layout(location=0) out vec3 localPos;
@@ -58,11 +59,24 @@ void main(){
     material=(front?1:-1)*(2-gl_InstanceIndex);
     float dy=light?eye.y:eye.y-hub;
     float halfTravel=abs(craft.rotors.z)*.05235987756*lens.offset.z;
+    float phase=front?craft.rotors.x:craft.rotors.y;
+    if(!light&&lightY.w!=0.) {
+        vec3 p=craft.origin.xyz+craft.forward.xyz*hub;
+        float z=dot(p,lens.forward.xyz);
+        float rate=lightY.w*(craft.rotors.z*.10471975512);
+        phase+=(front?rate:-rate)*horizontalScan(dot(p,lens.right.xyz),z,dot(p,p));
+        // Normalizing a vector can move its tip by at most twice the
+        // change in the vector divided by its original length. Bound the
+        // entire blade prism in the scaled norm used by horizontalScan.
+        float radius=length(craft.controls.xz);
+        float norm=sqrt((2.*dot(p,p)+z*z)/3.);
+        halfTravel+=abs(rate)*2.44949*radius/max(.001,norm);
+    }
     float range=length(eye-vec3(0.,hub,0.))+craft.controls.x;
     float pixel=craft.instruments.w*(light?1./lightX.w:2.*lens.up.w*range);
     float guard=.708*pixel;
     if(halfTravel<.27&&abs(dy)>(light?.55:1.)&&length(eye.xz)<1.9*abs(dy)&&guard<.15)
-        localPos=sectors(hub,front?craft.rotors.x:craft.rotors.y,
+        localPos=sectors(hub,phase,
                          sign(dy),eye.xz,abs(dy),light,halfTravel,guard*(1.+length(eye.xz)/abs(dy)));
     else localPos=prism(hub,guard);
     relative=bodyAxes()*localPos+craft.origin.xyz;
