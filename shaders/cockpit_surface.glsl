@@ -14,21 +14,83 @@ layout(location=7) flat in float terrainGate;
 #endif
 
 vec3 enamel(int code,vec3 base) {
-    if(code==1)return vec3(.009,.010,.011);
-    if(code==2)return vec3(.432,.016,.009);
-    if(code==3)return vec3(.799,.444,.023);
-    if(code==4)return vec3(.693,.65,.518);
-    if(code==5)return vec3(.098,.099,.063);
-    if(code==6)return vec3(.125,.048,.023);
-    if(code==7)return vec3(.096,.107,.116);
-    if(code==8)return vec3(.389,.413,.421);
-    if(code==9)return vec3(.499,.293,.086);
-    if(code==10)return vec3(.014,.108,.038);
-    if(code==11)return vec3(.69,.146,.018);
-    if(code==12)return vec3(.071,.117,.157);
-    if(code==13)return vec3(.379,.312,.194);
-    if(code==14)return vec3(.024,.033,.021);
-    return base;
+    const vec3 lut[14]=vec3[14](
+        vec3(.009,.010,.011),vec3(.432,.016,.009),vec3(.799,.444,.023),
+        vec3(.693,.65,.518),vec3(.098,.099,.063),vec3(.125,.048,.023),
+        vec3(.096,.107,.116),vec3(.389,.413,.421),vec3(.499,.293,.086),
+        vec3(.014,.108,.038),vec3(.69,.146,.018),vec3(.071,.117,.157),
+        vec3(.379,.312,.194),vec3(.024,.033,.021));
+    return code>=1&&code<=14?lut[code-1]:base;
+}
+
+// Exact 5-gather unanimous-cross early-out for cockpitMap (scale > 1), matching
+// shadowContour() on every edge texel while skipping the 4 diagonal gathers on
+// fully sunlit or deep-shadowed instrument panels, dials, and consoles.
+float cockpitShadowContour(sampler2D atlas,vec3 q,float size,float nl,vec2 rise,
+                           vec2 f,vec4 tilt,vec4 mask,vec4 height,float raw,float area,float scale){
+    if(area>=.75)return raw;
+    vec2 c=floor(q.xy*size-.5)+1.;
+    vec4 l=vec4(1.,2.,2.,1.)-f.x,r=vec4(1.,0.,0.,1.)+f.x;
+    vec4 b=vec4(2.,2.,1.,1.)-f.y,t=vec4(0.,0.,1.,1.)+f.y;
+    vec3 sum=shadowMoments(vec4(4.),mask,height);
+    sum+=shadowQuartet(atlas,c,size,vec2(-2,0),tilt,rise,q.z,nl,2.*l);
+    sum+=shadowQuartet(atlas,c,size,vec2(2,0),tilt,rise,q.z,nl,2.*r);
+    sum+=shadowQuartet(atlas,c,size,vec2(0,-2),tilt,rise,q.z,nl,2.*b);
+    sum+=shadowQuartet(atlas,c,size,vec2(0,2),tilt,rise,q.z,nl,2.*t);
+    if((raw==0.&&sum.x<=.001)||(raw==1.&&sum.x>=47.999))return raw;
+    sum+=shadowQuartet(atlas,c,size,vec2(-2,-2),tilt,rise,q.z,nl,l*b);
+    sum+=shadowQuartet(atlas,c,size,vec2(2,-2),tilt,rise,q.z,nl,r*b);
+    sum+=shadowQuartet(atlas,c,size,vec2(-2,2),tilt,rise,q.z,nl,l*t);
+    sum+=shadowQuartet(atlas,c,size,vec2(2,2),tilt,rise,q.z,nl,r*t);
+    float mean=sum.x/64.;
+    float separated=smoothstep(.32,1.1,sum.y/max(2.,sum.x));
+    float support=1.-smoothstep(.55,.75,abs(raw-mean));
+    float blend=separated*support*(1.-smoothstep(.3,.75,area));
+    float radius=sunRadius*sum.z/max(.001,sum.x*(nl/scale));
+    float soft=smoothstep(.85,2.4,radius);
+    float threshold=mix(.285,.028,soft);
+    return mix(raw,smoothstep(threshold,1.-threshold,mean),blend);
+}
+
+float cockpitSunAt(sampler2D atlas,vec3 p,vec3 n,float area,float scale){
+    float nl=dot(n,sun.xyz);
+    if(nl<=0.)return 0.;
+    float size=float(textureSize(atlas,0).x);
+    float metre=1./(lightX.w*size*scale);
+    float slope=sqrt(max(0.,1.-nl*nl));
+    vec3 q=lightSpace(p+n*(.25*slope*metre));
+    q.xy=cockpitProjection(q.xy);
+    vec2 gridPos=q.xy*size-.5;
+    vec2 f=fract(gridPos);
+    vec4 depth=textureGather(atlas,(floor(gridPos)+1.)/size);
+    vec4 dx=vec4(0.,1.,1.,0.)-f.x;
+    vec4 dy=vec4(1.,1.,0.,0.)-f.y;
+    vec2 rise=vec2(dot(n,lightX.xyz),dot(n,lightY.xyz))/lightX.w;
+    vec4 tilt=dx*rise.x+dy*rise.y;
+    vec4 distanceToPlane=(depth-q.z)*(size*scale*nl)+tilt;
+    const float bias=.16;
+    vec4 mask=step(vec4(1e-8),depth)*smoothstep(vec4(bias),vec4(2.*bias),distanceToPlane);
+    vec2 row=mix(mask.wx,mask.zy,f.x);
+    float blocked=cockpitShadowContour(atlas,q,size,nl*scale,rise,f,tilt,mask,distanceToPlane,
+                                       mix(row.x,row.y,f.y),area,scale);
+    return 1.-movingOcclusion(atlas,q,size,nl,rise,depth,mask,f,blocked,scale);
+}
+
+float aircraftSunFast(vec3 p,vec3 n,vec2 coordinate,float size,float area){
+    float local=1.,outer=1.;
+    if(craft.origin.w>.5&&textureSize(cockpitMap,0).x>1){
+        vec2 d=abs(cockpitProjection(coordinate)-.5);
+        float radius=max(d.x,d.y);
+        if(radius<.49){
+            float ratio=focusScale*float(textureSize(cockpitMap,0).x)/size;
+            local=cockpitSunAt(cockpitMap,p,n,area*ratio*ratio,focusScale);
+            if(radius<=.43)return local;
+            outer=smoothstep(.43,.49,radius);
+        }
+    }
+    // Exterior chase views of the distant interior use 1-gather PCF (area = 1.),
+    // keeping only a single shadowContour instance live in panel.frag.
+    return mix(local,aircraftSunAt(aircraftMap,p,n,1.,1.),outer);
 }
 
 vec3 bulb(int id,out float lit) {
@@ -62,18 +124,32 @@ void main() {
     vec3 base=vec3(.017,.020,.023);
     float rough=.541,metal=.08;
     vec3 glow=vec3(0);
+    vec3 geomN=n*(gl_FrontFacing?1.:-1.);
+    float geomNl=dot(geomN,sun.xyz);
+    // Evaluate projected shadow-map differential in uniform control flow before
+    // any fragment-dependent solar terminator or shadow early-out.
+    vec2 shadowCoord=lightSpace(relative).xy;
+    float shadowSize=float(textureSize(aircraftMap,0).x);
+    vec2 shadowUv=shadowCoord*shadowSize;
+    float shadowArea=abs(determinant(mat2(dFdx(shadowUv),dFdy(shadowUv))));
     float z=grid.eye.z+relative.z;
 #ifdef PANEL_STAGE
     vec3 dome=exteriorFlux.xyz;
     // The entire sheared footprint is below or above the two solar
     // limbs, or the skyline must be resolved at the actual fragment.
-    float beamGate=exteriorFlux.w*(terrainGate<0.?
-        airLight(occlusion,gridPoint(grid,relative.xy),z):terrainGate);
+    float beamGate=exteriorFlux.w>0.
+        ?exteriorFlux.w*(terrainGate<0.?airLight(occlusion,gridPoint(grid,relative.xy),z):terrainGate)
+        :0.;
 #else
     vec3 dome=cloudAmbient(relative.xy,z);
-    float beamGate=cloudLight(relative.xy,z)*airLight(occlusion,gridPoint(grid,relative.xy),z);
+    float beamGate=cloudLight(relative.xy,z);
+    if(beamGate>0.)beamGate*=airLight(occlusion,gridPoint(grid,relative.xy),z);
 #endif
-    float unblocked=aircraftSun(aircraftMap,relative,normalize(normal)*(gl_FrontFacing?1.:-1.));
+    // Single derivative-safe shadow callsite: skips all cockpitMap/aircraftMap PCF
+    // whenever the geometric face is back-lit or blocked by clouds/terrain, while
+    // keeping only one inlined copy of cockpitShadowContour in panel.frag.
+    float unblocked=(geomNl>0.&&beamGate>0.)
+        ?aircraftSunFast(relative,geomN,shadowCoord,shadowSize,shadowArea):0.;
     if(material==DIAL) {
         vec2 surface=2.*details.xy-1.;
         vec3 tangent=normalize(rx*dy.y-ry*dx.y)*sign(dx.x*dy.y-dx.y*dy.x);
@@ -124,8 +200,8 @@ void main() {
         // micro-chipped ink wear, and dusty matte backing plate.
         float stepM = max(1.e-5, length(stepSize));
         vec3 plateN = microNoiseGrad(localPos.xy * 185. + localPos.z * 97.);
-        vec3 inkWear = microNoiseGrad(localPos.xy * 680. - localPos.z * 313.);
         float keepInk = exp2(-2.3732 * (680. * stepM) * (680. * stepM));
+        vec3 inkWear = keepInk > .01 ? microNoiseGrad(localPos.xy * 680. - localPos.z * 313.) : vec3(0.);
         float age = fract(float(id) * .381966 + .29);
         float chip = smoothstep(.52, .88, inkWear.x) * keepInk * .32;
         float wornInk = ink * (1. - chip);
@@ -141,12 +217,12 @@ void main() {
         metal=.81;
     } else {
         if(material==STEEL) {base=vec3(.367,.397,.41);rough=.298;metal=.91;}
-        if(material==DARK) {base=vec3(.008,.009,.01);rough=.64;metal=0.;}
-        if(material==INSTRUMENT) {base=vec3(.022,.024,.026);rough=.397;metal=.41;}
-        if(material==ROCKER) {base=vec3(.012,.011,.010);rough=.292;metal=.02;}
-        if(material==LEATHER) {base=vec3(.022,.018,.016);rough=.615;metal=.0;}
-        if(material==TEXTURE_PLATE) {base=vec3(.024,.028,.031);rough=.63;}
-        if(material==SEAT_FRAME) {base=vec3(.033,.039,.037);rough=.48;metal=.22;}
+        else if(material==DARK) {base=vec3(.008,.009,.01);rough=.64;metal=0.;}
+        else if(material==INSTRUMENT) {base=vec3(.022,.024,.026);rough=.397;metal=.41;}
+        else if(material==ROCKER) {base=vec3(.012,.011,.010);rough=.292;metal=.02;}
+        else if(material==LEATHER) {base=vec3(.022,.018,.016);rough=.615;metal=.0;}
+        else if(material==TEXTURE_PLATE) {base=vec3(.024,.028,.031);rough=.63;}
+        else if(material==SEAT_FRAME) {base=vec3(.033,.039,.037);rough=.48;metal=.22;}
         base=enamel(id,base);
         if(id==8||id==9){metal=.883;rough=.317;}
         if(material==SEAT_FRAME&&id==15) {
@@ -183,7 +259,7 @@ void main() {
             float mStep = max(1.e-5, length(stepSize));
             vec3 tarnish = microNoiseGrad(mUv * 38. + float(id) * 1.7);
             float keepB = exp2(-2.3732 * (920. * mStep) * (920. * mStep));
-            vec3 brush = microNoiseGrad(vec2(mUv.x * 920., mUv.y * 85.));
+            vec3 brush = keepB > .01 ? microNoiseGrad(vec2(mUv.x * 920., mUv.y * 85.)) : vec3(0.);
             float mSc = mStep < .0022 ? microScratchLayer(mat2(.82, -.57, .57, .82) * mUv,
                                                           vec2(.006, .026), .00012, mStep, .32).x : 0.;
             float crev = smoothstep(.85, .32, ao);
@@ -213,29 +289,33 @@ void main() {
     rough=sqrt(sqrt(min(1.,a*a+min(normalVariance,.16))));
     vec3 f0=mix(vec3(material==DIAL?.064:.036),base,metal);
     float nv=max(.0001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
+    float directFactor=beamGate*unblocked*nl;
     vec3 diffuse=base*((1.-metal)*.964);
     vec3 ground=vec3(.057,.062,.047)*max(.0,sun.z)/pi;
     vec3 skyIrradiance=mix(ground,dome,aircraftSky(n.z,details.z,skyShift));
-    vec3 lobe,sheen;
+    vec3 lobe=vec3(0.),sheen;
     if(fabric) {
         vec3 tint=clothFuzzTint(base,cockpitClothFuzz);
         diffuse=base*(1.-.75*tint);
-        lobe=tint*fibreLobe(n,v,nv,nl);
+        if(directFactor>0.)lobe=tint*fibreLobe(n,v,nv,nl);
         sheen=skyIrradiance*tint*fibreIntegral(nv);
     }else{
-        lobe=unblocked>0.?specular(n,v,f0,rough):vec3(0.);
-        if(material==DIAL&&unblocked>0.) {
-            lobe+=crystalScratchGlint(n,v,sun.xyz);
-            // Delicate sunlit dust-film forward/diffuse scatter on the outer glass.
-            lobe+=vec3(.09,.085,.074)*dialDustHaze*(.25+.75*pow5(1.-nv));
+        if(directFactor>0.) {
+            lobe=specular(n,v,f0,rough);
+            if(material==DIAL) {
+                lobe+=crystalScratchGlint(n,v,sun.xyz);
+                // Delicate sunlit dust-film forward/diffuse scatter on the outer glass.
+                lobe+=vec3(.09,.085,.074)*dialDustHaze*(.25+.75*pow5(1.-nv));
+            }
         }
         vec3 reflected=reflect(-v,n);
         vec3 fresnel=mix(f0,vec3(1.-rough),pow5(1.-nv));
         float opening=reflectionAccess(reflected,rough);
-        vec3 probe=environment(reflected,rough);
+        // Skip the surroundings panorama fetch when reflected rays stay inside the tub.
+        vec3 probe=opening>0.?environment(reflected,rough):vec3(0.);
         sheen=mix(ambient.rgb*.059,probe,opening)*fresnel;
     }
-    vec3 beam=direct.rgb*(beamGate*unblocked*nl)*(diffuse/pi+lobe);
+    vec3 beam=directFactor>0.?direct.rgb*directFactor*(diffuse/pi+lobe):vec3(0.);
     // Interreflection from the cabin surfaces. Integrate the upper lobe
     // of incident flux, including the sun before local self-shadowing.
     // The constants fit diffuse transfer in the actual neutral cockpit.
