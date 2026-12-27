@@ -28,12 +28,12 @@ struct Tufts {
     Pass place, leaves;
     std::array<tufts::Work, framesInFlight> work{};
 
-    void create(const Gpu &gpu, Binding scene, const Terrain &field, const Image &heights,
+    void create(const Gpu &gpu, Binding scene, const Terrain &field, const Image &ground,
                 const Image &lakeMask, const Image &vegetation, const Image &regionalCover,
                 const Image &grass, const Image &climate, const Image &shadow, const Image &clouds,
                 const Image &plots, const Buffer &lanes, const Image &aircraftMap,
-                const Image &scatter, const Image &through, const Buffer &villages,
-                const Buffer &grades);
+                const Image &scatter, const Image &through, const Buffer &villages, Binding grove,
+                Binding bed, Binding shadowDetail);
     bool prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Camera &camera,
                  VkExtent2D size);
     void draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth) const;

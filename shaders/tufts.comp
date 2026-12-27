@@ -1,9 +1,12 @@
 #version 460
-#define GRADE_BINDING 29
 #extension GL_GOOGLE_include_directive : require
 #define TUFT_PLACEMENT 1
 #include "tufts.glsl"
-#include "erosion.glsl"
+#include "bearing.glsl"
+#include "grove.glsl"
+#include "ecology.glsl"
+#include "duff.glsl"
+#include "plant_sun.glsl"
 #include "survey.glsl"
 #include "plots.glsl"
 #include "lanes.glsl"
@@ -17,7 +20,7 @@
 #include "cloudlight.glsl"
 
 layout(local_size_x=128) in;
-layout(binding=2) uniform sampler2D heights;
+layout(binding=2) uniform sampler2D ground;
 layout(binding=3) uniform sampler2D lakeMask;
 layout(binding=4) uniform sampler2D climate;
 layout(binding=5) uniform sampler2D occlusion;
@@ -32,15 +35,12 @@ uint tuftHash(uint key){
     return b^(b>>22u);
 }
 
-shared float boundary[4];
-
 void main(){
-    // Enumerate the uncollapsed 2.5 m triangles around the eye. All threads
-    // of a workgroup agree on all branches above the workgroup barrier.
+    // Enumerate the uncollapsed 2.5 m triangles around the eye.
     vec2 eyeQ=grid.anchor.xy*4.+floor(grid.eye.xy*.4);
     vec2 q=eyeQ+vec2(gl_WorkGroupID.xy)-limits.w;
     vec2 a=q*.25;
-    if(any(lessThan(a,vec2(0)))||any(greaterThanEqual(a,vec2(textureSize(heights,0))-1.)))return;
+    if(any(lessThan(a,vec2(0)))||any(greaterThanEqual(a,1./grid.anchor.zw-1.)))return;
     int region=regionAt(a);
     if(region>SKYE)return;
     vec2 corner=relativeXY(grid,a);
@@ -49,12 +49,7 @@ void main(){
     float horizontal=dot(nearXY,nearXY);
     if(horizontal>=reach2)return;
     uint lane=gl_LocalInvocationIndex;
-    if(lane<4u){
-        vec2 cell=a+vec2(lane&1u,lane>>1u)*.25;
-        boundary[lane]=erosionHeight(heights,grid,cell,lakeMask);
-    }
-    barrier();
-    vec4 z=vec4(boundary[0],boundary[1],boundary[2],boundary[3]);
+    vec4 z=bearingCell(ground,ivec2(q));
     vec2 extremes=vec2(min(min(z.x,z.y),min(z.z,z.w)),max(max(z.x,z.y),max(z.z,z.w)));
     if(extremes.y<=.08)return;
     float dz=max(0.,max(extremes.x-grid.eye.z,grid.eye.z-extremes.y));
@@ -136,10 +131,24 @@ void main(){
         float wet=region==SKYE?smoothstep(-.05,.20,.5-shape.a):1.-shape.a;
         Pasture turf=pasture(vec3(metres,h),n,V,max(.025,mpp),vigor,wet);
         vec3 baseAlbedo=turf.albedo*(brightness*(1.-farm.w))+turf.ratio*farm.rgb;
+        // The tillers and the resolved ground receive the same occluders.
         float directLight=cloudLight(xy,h)*groundLight(occlusion,cell)*planeShade(aircraftMap,root,n);
+        float skyFree=1.;
+        if(region<=OLDEN){
+            if(groveCentre.w>0. && directLight>0.){
+                float weight;
+                float stand=groveSun(root,n,weight);
+                directLight*=mix(1.,stand,weight);
+            }
+            if(forestBed.w>0.){
+                vec4 litter=forestInfluence(root);
+                skyFree=1.-.41*litter.g-.31*min(1.,litter.b+litter.a);
+                directLight*=smallSun(root);
+            }
+        }
         vec3 irradiance=cloudAmbient(xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
         vec3 beam=direct.rgb*(directLight*.318309886*max(0.,dot(n,sun.xyz))*turf.direct);
-        vec3 light=irradiance*turf.sky+beam;
+        vec3 light=irradiance*(turf.sky*skyFree)+beam;
         vec2 pixel=.5+.5*clip.xy/max(.01,clip.w);
         vec3 color=travel(scatter,through,pixel,d,light*baseAlbedo);
         float share=beam.g/max(.0001,light.g);

@@ -3,6 +3,7 @@
 #define PLACEMENT
 #include "understorey.glsl"
 #include "ecology.glsl"
+#include "bearing.glsl"
 #include "duff.glsl"
 #include "lanes.glsl"
 #include "villages_clearance.glsl"
@@ -32,8 +33,7 @@ void main(){
     vec2 corner=relativeXY(grid,cell);
     vec2 nearXY=max(abs(corner+1.25)-1.25,vec2(0.));
     if(dot(nearXY,nearXY)>25.*25.)return;
-    ivec2 at=q&(textureSize(ground,0)-1);
-    vec4 z=textureGather(ground,vec2(at+1)/vec2(textureSize(ground,0))).wzxy;
+    vec4 z=bearingCell(ground,q);
     float high=max(max(z.x,z.y),max(z.z,z.w));
     float low=min(min(z.x,z.y),min(z.z,z.w));
     if(high<.18||low>1100.||low>grid.eye.z+34.||high<grid.eye.z-10.)return;

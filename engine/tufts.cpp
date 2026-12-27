@@ -71,12 +71,12 @@ tufts::Work tufts::select(const Terrain &field, const Camera &camera, VkExtent2D
     return {{{float(radius), float(density), float(1. / focal), float(half)}}, uint32_t(2 * half)};
 }
 
-void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Image &heights,
+void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Image &ground,
                    const Image &lakeMask, const Image &vegetation, const Image &regionalCover,
                    const Image &grass, const Image &climate, const Image &shadow,
                    const Image &clouds, const Image &plots, const Buffer &lanes,
                    const Image &aircraftMap, const Image &scatter, const Image &through,
-                   const Buffer &villages, const Buffer &grades) {
+                   const Buffer &villages, Binding grove, Binding bed, Binding shadowDetail) {
     bool used = false;
     for (int y = 0; y < field.height / gridSide; ++y) {
         for (int x = 0; x < field.width / gridSide; ++x) {
@@ -106,13 +106,13 @@ void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Im
     Binding records = storage(stream, tufts::stride);
     place.compute(
         gpu, "tufts.comp",
-        {scene, records, texture(heights, gpu.linear), texture(lakeMask, gpu.linear),
+        {scene, records, texture(ground, gpu.repeat), texture(lakeMask, gpu.linear),
          texture(climate, gpu.linear), texture(shadow, gpu.repeat), texture(clouds, gpu.repeat),
          texture(scatter, gpu.linear), texture(through, gpu.linear),
          slot(14, texture(aircraftMap, gpu.nearest)), slot(17, texture(vegetation, gpu.linear)),
          slot(23, texture(regionalCover, gpu.linear)), slot(25, texture(grass, gpu.repeat)),
          slot(26, storage(lanes)), slot(27, texture(plots, gpu.linear)),
-         slot(28, storage(villages)), slot(29, storage(grades))},
+         slot(28, storage(villages)), grove, bed, shadowDetail},
         sizeof(tufts::Limits));
     Raster raster{};
     raster.color = VK_FORMAT_R16G16B16A16_SFLOAT;

@@ -298,3 +298,15 @@ an alternating pair of runs for each build on the RTX 4060 Laptop
 reduced the mean of nine collar medians from 3.205 to 3.178 ms and of
 twelve shoot medians from 2.838 to 2.810 ms. Run-to-run spread was of
 the same order.
+
+### Grass in the same frame
+
+The short grass uses the identical four corner gather as the understorey.
+Its 60 m placement radius fits inside the 175 m uncollapsed region. Each
+plant evaluates its forest transmission at its own foot, including the
+grove and the small direct shadow, and receives diffuse attenuation from
+the same patch of litter. This removes a second terrain evaluation from
+each candidate cell. On the six RADV tiller passes the largest contact
+error was 0.0045 mm. Repeating the RTX comparison gave 3.164 to 3.179 ms
+for collars and 2.813 to 2.805 ms for shoots. There is no clear change
+in total frame cost. These timings describe the inspection route only.

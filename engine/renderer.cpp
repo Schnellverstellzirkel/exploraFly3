@@ -260,9 +260,11 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
                  clouds.shade, scatter, through, depth, laneTable, relief.grades, &forest.atlas,
                  &plots, &villages.cover, &clouds.view);
-    tufts.create(gpu, scene, field, relief.heights, lakeMask, vegetation, regionalCover, grass,
+    tufts.create(gpu, scene, field, erosionCache.ground, lakeMask, vegetation, regionalCover, grass,
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
-                 through, villages.cover, relief.grades);
+                 through, villages.cover,
+                 slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
+                 forest.substrate.fieldBinding(gpu, rock), plantShadow);
     createOptics(gpu);
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
@@ -432,10 +434,6 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (stones) {
         measure(timer, "scree");
     }
-    bool nearGrass = !state.surfaceMask && tufts.prepare(cmd, frame, field, camera, size);
-    if (nearGrass) {
-        measure(timer, "roots");
-    }
     erosionCache.update(cmd, data.grid, mesh.clearanceSquared);
     bool brush =
         !state.surfaceMask && data.forestBed.w > 0.f && mesh.clearanceSquared < 35.f * 35.f;
@@ -446,6 +444,10 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (brush) {
         understorey.prepare(cmd, frame, .5f * size.height / source.lens.up.w);
         measure(timer, "ground growth");
+    }
+    bool nearGrass = !state.surfaceMask && tufts.prepare(cmd, frame, field, camera, size);
+    if (nearGrass) {
+        measure(timer, "roots");
     }
     if (hasAircraft) {
         auto rear = rearProjection(state.camera, state.aircraft, size);
