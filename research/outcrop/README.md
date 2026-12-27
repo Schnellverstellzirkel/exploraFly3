@@ -70,3 +70,23 @@ percentile range is 57–242 mm in the scan and 13–115 mm in the game.
 A uniformly noisy wall could still return the right median. Check the
 spread, the real side profiles, persistent shadows and the same 3D
 features viewed across camera angles before judging a change.
+
+## Isolating shape from materials
+
+Append an image prefix to the scan command to write one neutral-light
+view per site. The compute pass reconstructs the geometric normal
+from reversed depth. For a plane, inverse axial distance varies affinely
+with screen position. At a crease the pass chooses the side whose two
+neighbours predict the centre more accurately. This extends the
+[shorter triangle approach](https://wickedengine.net/category/devblog/2019/09/22/improved-normal-reconstruction-from-depth/index.html)
+to avoid selecting a foreground object merely because the background
+surface is steep. Thin profiles narrower than two pixels remain ambiguous.
+No image is used to displace or light the terrain.
+
+```sh
+SCAN_SAMPLES=36 build/outcrop-scan /tmp/walls.d32 /tmp/shape-
+```
+
+With multiple samples the probe discards eight warm-up draws per site
+and reports median GPU time for the depth pass, excluding readback and
+the diagnostic lighting. These isolated draws are not game framerates.

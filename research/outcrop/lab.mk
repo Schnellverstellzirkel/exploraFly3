@@ -1,4 +1,10 @@
 -include $(wildcard $(BUILD)/research/outcrop/*.d)
 
+$(BUILD)/shaders/outcrop-check.comp.spv: research/outcrop/check.comp
+	@mkdir -p $(@D)
+	$(GLSL) -V --target-env vulkan1.2 -Ishaders --depfile $@.d $< -o $@
+
+$(BUILD)/outcrop-scan: $(BUILD)/engine/png.o | $(BUILD)/shaders/outcrop-check.comp.spv
+
 $(BUILD)/outcrop-scan: $(BUILD)/research/outcrop/scan.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@

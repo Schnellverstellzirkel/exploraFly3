@@ -1,6 +1,7 @@
 // Sample the rendered depth in the same angular order as an unregistered
 // TLS sweep. Use terrain, earthworks and lake data from the in-game path.
 #include "relief.hpp"
+#include "png.hpp"
 #include "resident_lakes.hpp"
 #include "frames.hpp"
 #include <cstdio>
@@ -26,7 +27,7 @@ constexpr Site sites[] = {
     {fjord, 810., 7750., 26., 14.},       {fjord, -3380., -7520., -13., 15.},
 };
 
-void scan(const Gpu &gpu, std::ofstream &out, const char *map) {
+void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefix) {
     constexpr VkExtent2D extent{1536, 1536};
     constexpr double distance = 280., width = 164.;
     Terrain field;
@@ -38,13 +39,23 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map) {
     relief.create(gpu, field, &mask);
     Image depth;
     depth.create(gpu, extent, VK_FORMAT_D32_SFLOAT,
-                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                     VK_IMAGE_USAGE_SAMPLED_BIT);
+    Image clay;
+    Pass check;
+    if (prefix) {
+        clay.create(gpu, extent, VK_FORMAT_R8G8B8A8_UNORM,
+                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        check.compute(gpu, "outcrop-check.comp", {texture(depth, gpu.nearest), output(clay)},
+                      sizeof(Lens));
+    }
     Buffer copy;
     constexpr size_t pixels = size_t(extent.width) * extent.height;
     copy.create(gpu, pixels * sizeof(float), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     Frame frame;
     frame.create(gpu, 0);
-    for (const auto &[path, x, y, a, b] : sites) {
+    for (size_t i = 0; i < std::size(sites); ++i) {
+        const auto &[path, x, y, a, b] = sites[i];
         if (std::string_view(path) != map) {
             continue;
         }
@@ -55,22 +66,50 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map) {
         if (field.elevation(eye.eye.x, eye.eye.y) >= eye.eye.z) {
             throw std::runtime_error("Survey station inside terrain");
         }
-        auto cmd = frame.begin();
-        int patches = relief.draw(cmd, 0, field, depth, eye, viewDensity(eye, extent.height, 168.));
-        depth.readback(cmd, copy);
-        frame.submit();
-        frame.wait();
+        VkCommandBuffer cmd{};
+        int patches = 0;
+        auto requested = std::getenv("SCAN_SAMPLES");
+        int samples = requested ? std::clamp(std::atoi(requested), 1, 4096) : 1;
+        std::vector<double> timings;
+        for (int j = samples > 1 ? -8 : 0; j < samples; ++j) {
+            cmd = frame.begin();
+            patches = relief.draw(cmd, 0, field, depth, eye, viewDensity(eye, extent.height, 168.));
+            frame.mark("terrain");
+            if (j == samples - 1) {
+                depth.readback(cmd, copy);
+            }
+            frame.submit();
+            frame.wait();
+            if (j >= 0) {
+                timings.push_back(frame.report.ms[0]);
+            }
+        }
+        std::sort(timings.begin(), timings.end());
+
         out << extent.width << ' ' << extent.height << ' ' << distance / width * extent.height
             << ' ' << eye.nearPlane << ' ' << distance << '\n';
         out.write(static_cast<const char *>(copy.ptr), std::streamsize(pixels * sizeof(float)));
-        printf("%s (%g,%g) %.1f m, %d patches\n", path, x, y, z, patches);
+        printf("%s (%g,%g) %.1f m, %d patches, %.3f ms\n", path, x, y, z, patches,
+               timings[samples / 2]);
+        if (prefix) {
+            cmd = frame.begin();
+            depth.transition(cmd, sampled);
+            clay.transition(cmd, storeOnly);
+            auto view = eye.lens(1.);
+            check.bind(cmd, 0, &view);
+            vkCmdDispatch(cmd, extent.width / 8, extent.height / 8, 1);
+            clay.readback(cmd, copy);
+            frame.submit();
+            frame.wait();
+            savePng((std::string(prefix) + std::to_string(i) + ".png").c_str(), extent, copy);
+        }
     }
 }
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc != 2) {
-        throw std::invalid_argument("outcrop-scan output.d32");
+    if (argc != 2 && argc != 3) {
+        throw std::invalid_argument("outcrop-scan output.d32 [prefix]");
     }
     std::ofstream out;
     out.exceptions(std::ios::failbit | std::ios::badbit);
@@ -78,8 +117,8 @@ int main(int argc, char **argv) try {
     out.precision(13);
     Gpu gpu;
     gpu.open();
-    scan(gpu, out, olden);
-    scan(gpu, out, fjord);
+    scan(gpu, out, olden, argv[2]);
+    scan(gpu, out, fjord, argv[2]);
     out.close();
 } catch (const std::exception &e) {
 

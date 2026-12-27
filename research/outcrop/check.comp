@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "view.glsl"
+#include "measured_plane.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D depths;
+layout(binding=1,rgba8) writeonly uniform image2D result;
+layout(push_constant) uniform View { Lens camera; };
+void main(){
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims=imageSize(result);
+    if(any(greaterThanEqual(pixel,dims)))return;
+    float z=texelFetch(depths,pixel,0).x;
+    vec3 c=vec3(.32,.44,.60);
+    if(z>0.) {
+        vec3 ray=viewRay(camera,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
+        vec3 n=measuredPlane(depths,pixel,dims,camera,z,ray);
+        vec3 sun=normalize(vec3(1.,-.73,.67));
+        vec3 diffuse=vec3(.088,.103,.119)*(.87+.61*n.z);
+        vec3 beam=vec3(.74,.705,.64)*max(0.,dot(n,sun));
+        c=pow(diffuse+beam,vec3(1./2.2));
+    }
+    imageStore(result,pixel,vec4(c,1.));
+}
