@@ -83,6 +83,9 @@ each marking, including the perspective shear at a grazing angle.
 
 ## Motion track
 
+The [exterior trajectory fit](trajectory.md) couples the surveyed paint
+and skyline observations with the independently tracked cabin.
+
 `assets/kerrville.track` stores 930 frames at 30 Hz covering `[118, 149)` s
 as 16 little-endian `float32` channels per frame (59,520 bytes total):
 
