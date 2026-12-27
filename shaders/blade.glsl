@@ -5,9 +5,9 @@
 // the offset for the swept centreline. The rotor and its moving shadow
 // must see the same point in the sensor scan.
 float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
-    const vec3 hub=vec3(.1396460,2.2504635,-.6260014);
-    const vec3 axis=vec3(-.0846300,.9964068,.0033452);
-    const vec3 right=vec3(.9964124,.0846305,0.);
+    const vec3 hub=vec3(.1397132,2.2502174,-.6259806);
+    const vec3 axis=vec3(-.0843907,.9964279,.0031116);
+    const vec3 right=vec3(.9964327,.0843911,0.);
     const vec3 up=cross(right,axis);
     vec3 relative=origin-hub;
     float c=dot(ray,axis);
@@ -30,7 +30,7 @@ float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
     // Half the maximum projected chord plus the largest centre offset.
     if(abs(a)>.11+.5*(travel+footprint))return 0.;
     float offset=r-.72;
-    a-=(-.0017333+.0182571*offset)*offset;
+    a-=(-.0016787+.0184443*offset)*offset;
     // A pitched section has axial extent. Project its endpoints along
     // the viewing ray onto the rotor disk before integrating the shutter.
     vec3 tangent=(right*radial.y-up*radial.x)*hand;

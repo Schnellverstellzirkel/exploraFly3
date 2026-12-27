@@ -40,7 +40,7 @@ python3 research/traveler/cabin.py .cache/traveler .cache/rhythm/meta/track-118.
 ```
 
 Follow [the joint profile fit](rig.md) for the refined poses and shared
-3D model used by the game. The held-out fastener reprojection error has a median of 0.50 px.
+3D model used by the game. The held-out fastener reprojection error has a median of 0.52 px.
 The same notes cover the fitted header. After installing its two staged
 outputs, check all 223 joining edges in the game mesh with
 

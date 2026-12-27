@@ -60,9 +60,9 @@ A stiffer prior on the latter two terms prevents collapse of the strip.
 The original observations for the bow and the two fasteners remain live.
 
 Use `--check` to leave out every fifth frame from this refinement.
-In that test the median and 90th percentile across 12,839 glass edge
-observations were 1.84 and 7.09 px. The 6,494 moulding observations gave
-2.23 and 6.57 px. This checks the incremental solve. The initial solution
+In that test the median and 90th percentile across 12,850 glass edge
+observations were 1.84 and 7.05 px. The 6,485 moulding observations gave
+2.20 and 6.56 px. This checks the incremental solve. The initial solution
 and the other components still use these frames.
 
 ## Reproduce
@@ -87,12 +87,13 @@ minimum ribbon width, and samples the cover for blade clearance.
 | Joint sections and camera | 0.49 px | 0.96 px | 2.17 px |
 | Including scan time in the measurement | 0.49 px | 0.97 px | 2.17 px |
 | Fitting the glass and return separately | 0.50 px | 0.92 px | 2.22 px |
+| Adding the latch depth prior | 0.52 px | 0.94 px | 2.24 px |
 
 The third fastener is excluded from pose and shape estimation. The
 check fits its location on every 26th sighting, then measures reprojection
 on the others. We used the result to compare models, so it is a
 validation measure on this landing. The side-window edge has much larger
-residuals (median 1.00 px, p90 4.60 px with all frames). These are errors against the
+residuals (median 1.00 px, p90 4.55 px with all frames). These are errors against the
 detector, including its outliers. Neither measure establishes metric
 accuracy in the hidden parts of the cabin or whole-frame image parity.
 
@@ -119,7 +120,7 @@ A projected Delaunay tessellation keeps one ring of samples on each
 seat. Split or missing boundary edges cause rejection. The single
 viewpoint chart cannot represent an undercut. Check the viewing side of
 every face from all 930 camera positions. The minimum signed distance is
-0.134 m here. The pack carries model-space positions, normals, physical
+0.135 m here. The pack carries model-space positions, normals, physical
 seam distance and a cross-panel coordinate. No solve occurs during play.
 
 The [AA-5 series maintenance manual, windshield assembly](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf)
@@ -137,3 +138,21 @@ python3 research/traveler/header.py /tmp/rig
 ```
 
 The staged outputs are `traveler_pad.inc` and `kerrville.shell.zst`.
+
+## Latch clearance
+
+The high view at 146.5 seconds reveals the centre strip, lever, catch
+and lamp housing. The [AA-5 series parts diagram, 52-1-1 figure
+202](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf#page=620)
+shows the relative order of the latch assembly. This is a closed-pose
+exterior reconstruction. The internal mechanism and exact submodel
+are unknown.
+
+The tracking corners provide extra depth priors along the starboard
+extension of the bow. At the left corner of the rail, 767 observations
+led to a depth estimate of 549 mm. Two edges of the lower housing gave
+584 mm and 588 mm with 660 and 357 observations. The previous nominal
+depth at the corresponding flange stations was only 518 to 536 mm. This
+made the clasp and the trim intersect. The revised estimates in
+`lofts.tsv` give the assembly space. The seal median improved from
+0.82 to 0.72 px, with a small increase in the fastener residual above.

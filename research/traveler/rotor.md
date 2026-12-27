@@ -43,17 +43,17 @@ iteration. No optimization or reference imagery is needed at runtime.
 
 | Centre residual in delivered pixels | Median | p90 | p99 |
 | --- | ---: | ---: | ---: |
-| Initial registration | 3.562 | 9.202 | 16.497 |
-| Linear scan with fresh fit, excluded frames | 1.364 | 4.834 | 13.954 |
-| Curved scan with fresh fit, excluded frames | 1.146 | 3.609 | 8.158 |
-| Curved scan using all observations | 0.608 | 2.046 | 5.717 |
+| Initial registration | 3.608 | 9.309 | 16.508 |
+| Linear scan with fresh fit, excluded frames | 1.368 | 4.872 | 13.961 |
+| Curved scan with fresh fit, excluded frames | 1.148 | 3.627 | 8.208 |
+| Curved scan using all observations | 0.609 | 2.058 | 5.807 |
 
 The middle two rows rotate which one in eight frames contributes no
-corrections or tips, then pool 32,438 high-contrast strips. The prior and
+corrections or tips, then pool 32,446 high-contrast strips. The prior and
 camera were measured from the same recording. This tests interpolated
 corrections **within this flight**. It cannot certify a camera make or a
-different flight. With all observations, the median radial residual of 1,029
-tips changes from 9.03 to 3.56 mm in the assumed geometry.
+different flight. With all observations, the median radial residual of 1,025
+tips changes from 9.03 to 3.53 mm in the assumed geometry.
 
 The rotor speed is ambiguous by half-turns at 30 Hz. The retained speed
 prior selects one extra full turn per frame. The scan direction that follows
