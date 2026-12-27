@@ -95,3 +95,45 @@ validation measure on this landing. The side-window edge has much larger
 residuals (median 1.00 px, p90 4.60 px with all frames). These are errors against the
 detector, including its outliers. Neither measure establishes metric
 accuracy in the hidden parts of the cabin or whole-frame image parity.
+
+## Interpolating a manufactured sheet
+
+The seal, the window return and the upholstery do not have corresponding
+knots. Connecting two of them with equal-parameter rulings twisted the
+sheet near the third, and left part of the header in front of one of
+the fixings. [header.py](header.py) samples the actual curved seams at
+the subdivisions used by the renderer. The joining intervals are hidden.
+Their depths and the upholstery depths away from the contact points
+are estimates.
+
+[Stein, Jacobson, Wardetzky and Grinspun](https://www.cs.toronto.edu/~jacobson/images/a-smoothness-energy-without-boundary-distortion-for-curved-surfaces-acm-tog-compressed-stein-et-al-2020.pdf)
+describe boundary artefacts and the role of the Hessian in smooth
+interpolation. Here there is a useful simplification. In the bearing
+chart of the reference eye, reciprocal depth of *any* plane is affine.
+[sheet.py](sheet.py) penalizes the jump in the transverse derivative of
+this scalar between two incident faces, weighted by edge length divided
+by mean height. A synthetic tilted plane over the complete chart gave
+less than 3e-13 m maximum depth error in double precision.
+
+A projected Delaunay tessellation keeps one ring of samples on each
+seat. Split or missing boundary edges cause rejection. The single
+viewpoint chart cannot represent an undercut. Check the viewing side of
+every face from all 930 camera positions. The minimum signed distance is
+0.134 m here. The pack carries model-space positions, normals, physical
+seam distance and a cross-panel coordinate. No solve occurs during play.
+
+The [AA-5 series maintenance manual, windshield assembly](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf)
+illustrates the use of washers and nuts on this aircraft family. The
+fastener dimensions and finish here are estimates from the footage.
+An observation of a bolt constrains its exposed end. Intersect the ray
+through the washer with a sphere about the end, choosing the far
+solution. The perpendicular contact disk then constrains the fit over
+a finite area. This avoids forming a cone of triangles about each bolt.
+
+Run this after the rig fit with zstd available.
+
+```sh
+python3 research/traveler/header.py /tmp/rig
+```
+
+The staged outputs are `traveler_pad.inc` and `kerrville.shell.zst`.
