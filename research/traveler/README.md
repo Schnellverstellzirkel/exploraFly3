@@ -131,3 +131,29 @@ For a packaged build, pass the extracted `fly` launcher as the argument to
 `check-capture`. It compares both CLI views to the probe on the same GPU
 after twelve warm-up frames and verifies a lossless film, its sample count
 and an MP4 that crosses the loop boundary. The checks require FFmpeg and ffprobe.
+
+## Native video comparison
+
+Use `compare.py` with NumPy, OpenCV, Python 3.10+ and FFmpeg.
+Keep the reference on the local machine. Use 30 Hz, 1920 × 1080 and no HUD.
+
+```sh
+python3 research/traveler/compare.py "$SOURCE" approach.mp4
+python3 research/traveler/compare.py "$REFERENCE_STILLS" "$GAME_STILLS"
+```
+
+The movie test compares the 930 decoded game frames, starting at frame 0,
+to the 930 source frames starting at 118 s. Only rectangles around the
+three publisher graphics are removed. Neither picture is scaled, aligned
+or colour matched. Exact means every 8-bit RGB channel matches at the
+same pixel. The two tolerance columns require **all** channels to be
+within 8 or 16 levels. MAE averages absolute per-channel error. The
+temporal error compares changes in 709 luma over consecutive frames on
+their common visible area. Encoder differences and noise count.
+
+The quick test reads PNGs called `f118.png` and so on. Capture these with
+`--start` set to the video second minus 118. Six frames at 118, 124, 131,
+134, 137 and 142 s are available to fit the lighting. The eight checks at
+126, 127, 129, 133, 135, 136, 138 and 148 s sample other instants from
+the same landing. This tests interpolation on one shot. Camera tracking
+already used the whole sequence.
