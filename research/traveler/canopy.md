@@ -64,5 +64,32 @@ withheld rays reached inside real crowns. Height error includes that
 penetration. This tests geometric approximation within a site. It cannot
 establish species accuracy, transfer to other sites, or rendered pixel parity.
 
-The complete survey gives 128,866 caps in 920,391 bytes. Its uncompressed
+The complete survey gives 128,866 caps in 920,394 bytes. Its uncompressed
 SHA-256 is `7d2f46a19988bc26ff78c3ee9a8d6a83a6588eb276188037808ee60c9e2c5562`.
+
+## Runtime
+
+At startup each packed crown gets a root elevation from the same
+[triangles](README.md#one-surface-for-sight-and-contact) used for visibility.
+The GPU needs one 16-byte record per crown. [Multi-draw indirect](https://docs.vulkan.org/samples/latest/samples/performance/multi_draw_indirect/README.html)
+allows the renderer to submit a compacted list without a readback. The
+number of stems belonging to each model is already known when loading.
+Reserve exactly that many entries per model per level, plus one distant
+slot per stem. Even if every tree becomes visible, a bin cannot overflow.
+A frame slot contains an 888-byte command header and 16 bytes of index
+and coverage capacity per tree. A device lacking either indirect feature
+uses the same compute lists with separate commands and a pushed offset.
+
+The selection pass projects the larger of horizontal radius and a third
+of canopy height into pixels. Zoom and render resolution both affect the
+result. Each selected pair shares complementary coverage. Branches and
+distant projections use the same light response and the same twelve
+[measured-size procedural trees](../branches/README.md#forked-spreading-forms).
+No track sample or approach time is involved in placement or selection.
+
+`tools/validate research/traveler/check-capture` compares the two submission
+modes over the opening woods. The AMD 780M and RTX 4060 Laptop both returned
+identical pixels within each device. In two 930-frame 1920×1080 runs on
+the latter, compute selection averaged 0.017 ms and the two vegetation
+draws together averaged 0.192–0.194 ms. Measure again after lighting and
+visibility changes. This test excludes display and video output.

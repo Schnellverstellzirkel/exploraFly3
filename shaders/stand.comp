@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define STAND_COMPUTE
+#include "stand.glsl"
+
+layout(local_size_x=128) in;
+
+void emitCrown(uint bin,uint id,float fade){
+    // CPU sized every bin for its complete template population. An
+    // individual crown can occur at most once in any given bin.
+    uint cursor=atomicAdd(bins[bin].instances,1u);
+    // Reserve zero for fully present meshes. Keep a negative first step
+    // when an incoming transition is narrower than one quantization unit.
+    int code=int(round(fade*2047.));
+    uint weight=uint(fade<0.?min(-1,code):code);
+    entries[bins[bin].base+cursor]=id|(weight<<20);
+}
+
+void main(){
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=uint(pixel.z))return;
+    Tree t=decodeTree(id);
+    vec3 mid=t.base+vec3(0.,0.,.5*t.height);
+    vec4 clip=project(lens,mid);
+    float pad=length(vec2(1.51*t.radius,.63*t.height));
+    vec2 slope=1./vec2(lens.right.w,lens.up.w);
+    if(clip.w+pad<lens.forward.w||
+       any(greaterThan(abs(clip.xy),vec2(clip.w)+pad*(1.01+slope))))return;
+    float px=max(t.radius,.33*t.height)/max(.001,length(mid)*2.*lens.up.w*pixel.y);
+    // Stagger the transition between neighbours, with exactly complementary
+    // coverage for the two representations of one tree.
+    px*=.92+float((t.seed>>4)&255u)*(.16/255.);
+    uint base=3*((t.seed&3u)*4+((t.seed>>12)&3u));
+    if(px<38.){
+        float w=smoothstep(26.,38.,px);
+        emitCrown(36,id,w);
+        if(w>0.)emitCrown(base+2,id,-w);
+    }else if(px<103.){
+        float w=smoothstep(78.,103.,px);
+        emitCrown(base+2,id,w);
+        if(w>0.)emitCrown(base+1,id,-w);
+    }else{
+        float w=smoothstep(175.,220.,px);
+        if(w<1.)emitCrown(base+1,id,w);
+        if(w>0.)emitCrown(base,id,w==1.?0.:-w);
+    }
+}

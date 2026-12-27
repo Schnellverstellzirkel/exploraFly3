@@ -260,6 +260,10 @@ void Gpu::createDevice(VkSurfaceKHR surface) {
     features.synchronization2 = features.dynamicRendering = VK_TRUE;
     VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features};
     VkPhysicalDeviceFeatures enabled{};
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(physical, &supported);
+    multiIndirect = supported.multiDrawIndirect && supported.drawIndirectFirstInstance;
+    enabled.multiDrawIndirect = enabled.drawIndirectFirstInstance = multiIndirect;
     enabled.shaderClipDistance = VK_TRUE;
     enabled.shaderStorageImageReadWithoutFormat = nativeBgra;
     enabled.shaderStorageImageWriteWithoutFormat = nativeBgra;

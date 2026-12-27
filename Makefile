@@ -140,8 +140,8 @@ $(BUILD)/enamel: $(BUILD)/tools/enamel.o
 	$(CXX) $(LDFLAGS) $^ -lzstd -ljpeg -o $@
 
 # Native and headless flights share camera, controls, trace and rendering.
-GAME := $(addprefix $(BUILD)/engine/,journey.o recorder.o game.o trace.o devices.o flightdeck.o flightdecklayout.o flightdecktype.o telemetry.o film.o approach.o height_mesh.o traveler.o)
-GAME_SHADERS := $(addprefix $(BUILD)/shaders/,flightdeck.comp.spv flightdeck.native.comp.spv film.comp.spv approach.comp.spv height_mesh.vert.spv airfield_props.vert.spv airfield_props.frag.spv traveler.vert.spv traveler.frag.spv)
+GAME := $(addprefix $(BUILD)/engine/,journey.o recorder.o game.o trace.o devices.o flightdeck.o flightdecklayout.o flightdecktype.o telemetry.o film.o approach.o height_mesh.o stand.o traveler.o)
+GAME_SHADERS := $(addprefix $(BUILD)/shaders/,flightdeck.comp.spv flightdeck.native.comp.spv film.comp.spv approach.comp.spv height_mesh.vert.spv stand.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv traveler.vert.spv traveler.frag.spv)
 # The packager needs exactly the shaders used by the game, including both maps.
 .PHONY: runtime-shaders
 runtime-shaders:

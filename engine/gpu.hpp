@@ -20,7 +20,7 @@ struct Gpu {
     VkSampler linear{}, repeat{}, nearest{};
     uint32_t presentFamily{};
     VkQueue presentQueue{};
-    bool surfaceMaintenance{}, presentFences{}, nativeBgra{};
+    bool surfaceMaintenance{}, presentFences{}, nativeBgra{}, multiIndirect{};
     PFN_vkWaitForPresentKHR waitForPresent{};
 
     Gpu() = default;

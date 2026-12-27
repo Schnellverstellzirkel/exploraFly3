@@ -112,6 +112,9 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                  mesh.size() - header);
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)),
+                    {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
+                    readPack("assets/kerrville.stand.zst", 9u << 20));
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
     land.graphics(gpu, "height_mesh.vert", nullptr,
@@ -199,6 +202,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
                 sizeof(sampleData));
     // The survey, exterior and cabin all compete for the same D32 sample.
     // Shade only the winning ground pixels and apply glass once on exit.
+    woodland.prepare(cmd, slot);
+    frame.mark("cull");
     beginDrawing(cmd, nullptr, &depth, true);
     land.bind(cmd, slot, &ground.lattice);
     vkCmdBindIndexBuffer(cmd, groundFaces.handle, 0, VK_INDEX_TYPE_UINT32);
@@ -212,8 +217,10 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     frame.mark("cabin");
     worldProps.bind(cmd, slot);
     vkCmdDraw(cmd, propCount, 1, 0, 0);
-    vkCmdEndRendering(cmd);
     frame.mark("props");
+    woodland.draw(cmd, slot);
+    vkCmdEndRendering(cmd);
+    frame.mark("trees");
     depth.transition(cmd, sampled);
     imager.hdr.transition(
         cmd, {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

@@ -11,6 +11,11 @@ capture() {
     "$binary" "${scene[@]}" "$@" >/dev/null
 }
 
+# The approach begins over the densest crowns and mixes all projection paths.
+"$probe" "$scratch/native.png" 0 3 640 1 >/dev/null
+"$probe" "$scratch/single.png" 0 3 640 1 0 >/dev/null
+cmp "$scratch/native.png" "$scratch/single.png"
+
 # One output frame after twelve stationary samples at the requested pose.
 "$probe" "$scratch/direct.png" 13 13 640 1 >/dev/null
 capture --start 13 --capture "$scratch/cli.png"

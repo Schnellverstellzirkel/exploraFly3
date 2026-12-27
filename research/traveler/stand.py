@@ -216,7 +216,10 @@ def write_crowns(path, crowns):
     raw = struct.pack("<8sIiiI", b"EFSTAND1", len(crowns), WEST, SOUTH, N)
     raw += np.minimum(65535, np.rint(records[order])).astype("<u2").tobytes()
     data = subprocess.run(
-        ["zstd", "-16", "-q", "-c"], input=raw, stdout=subprocess.PIPE, check=True
+        ["zstd", "-16", "-q", "-c", f"--stream-size={len(raw)}"],
+        input=raw,
+        stdout=subprocess.PIPE,
+        check=True,
     ).stdout
     path.write_bytes(data)
 

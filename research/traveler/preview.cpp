@@ -6,8 +6,9 @@
 int main(int argc, char **argv) {
     using namespace fly;
     if (argc < 2) {
-        std::fprintf(stderr,
-                     "usage: traveler-probe output.png [time] [samples] [width] [glasses]\n");
+        std::fprintf(
+            stderr,
+            "usage: traveler-probe output.png [time] [samples] [width] [glasses] [multi-draw]\n");
         return 2;
     }
     auto t = argc > 2 ? std::atof(argv[2]) : 13.;
@@ -16,6 +17,9 @@ int main(int argc, char **argv) {
     bool recording = argc <= 5 || std::atoi(argv[5]);
     Gpu gpu;
     gpu.open();
+    if (argc > 6 && !std::atoi(argv[6])) {
+        gpu.multiIndirect = false;
+    }
     VkExtent2D size{width, width * 9 / 16};
     CameraPipeline camera;
     camera.allocateSensor(gpu, size);

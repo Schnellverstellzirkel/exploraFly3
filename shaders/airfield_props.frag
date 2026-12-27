@@ -51,27 +51,6 @@ void main(){
         // Dark steel fascia / eave gutter trim.
         vec3 trimCol=vec3(.11,.13,.15);
         col=trimCol*(vec3(.50,.60,.70)+vec3(.82,.86,.88)*ndl);
-    }else if(part==4){
-        // Multi-lobe Texas Hill Country live-oak & juniper crown (band-limited leaf clump shading).
-        float fp=max(.02,length(fwidth(worldPos.xy)));
-        float f1=inversesqrt(1.+2.5*fp*fp*.55);
-        float f2=inversesqrt(1.+2.5*fp*fp*3.2);
-        float clump=(vnoise(rot37*worldPos.xy*.48+worldPos.z*.35+h*13.1)-.5)*f1
-                   +(vnoise(rotN41*worldPos.xy*1.45-worldPos.z*.85)-.5)*.65*f2;
-        vec3 darkLeaf=vec3(.048,.076,.038);
-        vec3 warmOlive=vec3(.108,.142,.068);
-        vec3 leafBase=mix(darkLeaf,warmOlive,clamp(.22+.65*h+.45*clump,0.,1.));
-        // Wrapped canopy diffuse + warm sun-facing crown translucency + deep under-crown AO.
-        float wrapSun=clamp((dot(n,l)+.32)/1.32,0.,1.);
-        float crownTop=smoothstep(.15,.95,ao);
-        float rimLit=pow(1.-ndv,2.5)*max(0.,dot(dir,l))*.14*crownTop;
-        vec3 skyFill=vec3(.34,.44,.52)*(.42+.58*crownTop);
-        vec3 sunFill=vec3(.88,.92,.82)*wrapSun*(.28+.72*crownTop);
-        col=leafBase*(skyFill+sunFill)+vec3(.14,.18,.09)*rimLit;
-    }else if(part==5){
-        // Shaded live-oak trunk / under-crown bark cavity.
-        vec3 bark=vec3(.052,.048,.040)*(.75+.35*ao);
-        col=bark*(vec3(.38,.44,.50)+vec3(.55,.58,.52)*ndl);
     }else{
         // Runway edge light stanchions & PAPI-4 lenses.
         if(h<.30){
