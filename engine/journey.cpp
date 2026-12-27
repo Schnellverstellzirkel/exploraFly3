@@ -193,6 +193,7 @@ void Journey::nextRoute() {
 }
 
 void Journey::select(uint32_t id) {
+    glance.reset();
     float correction = rig.mount == 4 ? rig.rollOffset : chase::initial(aircraft.pose.axes());
     rig = initialView(id, aspect);
     if (id == 4) {
@@ -213,6 +214,10 @@ void Journey::toggleGlasses() {
 }
 
 void Journey::recenter() {
+    if (glance) {
+        rig.verticalFov = 2 * std::atan(glance->ratio / aspect);
+        glance.reset();
+    }
     auto base = initialView(rig.mount, aspect);
     rig.pan = base.pan;
     rig.tilt = base.tilt;
@@ -235,6 +240,41 @@ void Journey::look(double dx, double dy, double zoom) {
     if (zoom != 0.) {
         rig.verticalFov = eyewear::setZoom(ratio, zoom, aspect);
     }
+}
+
+bool Journey::inspectChart(bool held, double dt) {
+    if (rig.mount != 0 || player || (!held && !glance)) {
+        return false;
+    }
+    if (!glance) {
+        glance.emplace(Glance{rig.pan, rig.tilt, eyewear::focalRatio(rig.verticalFov, aspect)});
+    }
+    auto &g = *glance;
+    // The spectacles sit off the pilot's midline and travel around a
+    // pivot. Solve for a point of regard using the actual lens model.
+    static const V3 target = [] {
+        double pan = 0, tilt = 0;
+        for (int i = 0; i < 6; ++i) {
+            auto lens = eyewear::view({}, rad(20), pan, tilt);
+            V3 delta = Point{} + wyvern::chartCentre - lens.eye;
+            pan = std::atan2(delta.x, delta.y);
+            tilt = std::atan2(delta.z, std::hypot(delta.x, delta.y)) - mount(Mount::cockpit).pitch;
+        }
+        return V3{pan, tilt, 0.};
+    }();
+    rig.pan = held ? target.x : g.pan;
+    rig.tilt = held ? target.y : g.tilt;
+    // Give the neck a head start. Interpolate focal length in stops, in
+    // the same domain as wheel zoom. Short taps reverse without a cut.
+    g.progress = std::clamp(g.progress + std::max(0., dt) * (held ? 2.5 : -4.5), 0., 1.);
+    double t = g.progress * g.progress * (3 - 2 * g.progress);
+    double close = std::max(std::tan(rad(8)), aspect * std::tan(rad(10.5)));
+    double ratio = g.ratio * std::pow(close / g.ratio, t);
+    rig.verticalFov = 2 * std::atan(ratio / aspect);
+    if (!held && g.progress == 0) {
+        glance.reset();
+    }
+    return true;
 }
 
 void Journey::resize(VkExtent2D extent) {
@@ -323,6 +363,7 @@ bool Journey::play() {
     if (!log || recording) {
         return false;
     }
+    glance.reset();
     player.emplace(*log);
     seek(0);
     return true;

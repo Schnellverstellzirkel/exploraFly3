@@ -27,6 +27,7 @@ inline constexpr DeviceHint deviceHelp[] = {
     {"Right click", "Toggle free look"},
     {"Middle click", "Center view"},
     {"Wheel", "Zoom"},
+    {"Hold N", "Check cockpit map"},
     {"", "System"},
     {"P / Period", "Pause / step"},
     {"F1", "Help"},

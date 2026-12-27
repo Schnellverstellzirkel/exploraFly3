@@ -59,6 +59,7 @@ struct Journey {
     void snapLook();
     void toggleGlasses();
     void look(double dx, double dy, double zoom);
+    bool inspectChart(bool held, double dt);
     void resize(VkExtent2D extent);
     void beginRecording();
     void save(const char *path);
@@ -72,6 +73,10 @@ struct Journey {
     std::string_view location() const;
 
   private:
+    struct Glance {
+        double pan, tilt, ratio, progress{};
+    };
+    std::optional<Glance> glance;
     void startFlight(Point point, double bearing, double slope, double bank);
     void restore(const TraceSample &state);
     void append(bool discontinuity);

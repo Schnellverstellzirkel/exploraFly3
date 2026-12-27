@@ -1,3 +1,7 @@
 $(BUILD)/flight-cameras: $(BUILD)/research/engine/cameras.o $(filter-out $(BUILD)/engine/game.o,$(GAME)) $(HOST) $(SOUND) $(RENDER) $(FLIGHT) | $(GAME_SHADERS) $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) $(SDL_LIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/engine/cameras.d
+
+$(BUILD)/chart-flight: $(BUILD)/research/engine/chart-flight.o $(filter-out $(BUILD)/engine/game.o,$(GAME)) $(HOST) $(SOUND) $(RENDER) $(FLIGHT) | $(GAME_SHADERS) $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) $(SDL_LIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/engine/chart-flight.d

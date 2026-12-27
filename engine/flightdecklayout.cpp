@@ -527,17 +527,17 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
             "PgUp/Dn Throttle   Shift Boost   Space Brake",
             "G Glide   L Level   H Assist   R Reset   Tab Region",
             "C Cockpit / Chase   1-6 Mounts   Right click Look",
-            "Wheel Zoom   Middle click Center",
+            "Wheel Zoom   Middle click Center   Hold N Cockpit Map",
             "P Pause   . Step   [ ] Time   F2 FPS   F3 Gauges",
             "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
-            "M Map Menu   F8 Hide   F1 Help   Esc Quit"};
+            "M Menu   F8 Hide   F1 Help   Esc Quit"};
         std::string_view airfieldLines[] = {
             "Kerrville KERV Rwy 12   ·   AA-5 Traveler Approach",
             "Space / P Pause   Left / Right Scrub   , / . Frame",
             "1-5 Keyframes (118-142s)   [ / ] Speed   R Restart",
             "Right click Free Look   Wheel Zoom   Middle click Reset",
             "F2 FPS   F5 Photo   F11 Full   V Sync",
-            "M Map Menu   F8 Hide   Esc Quit"};
+            "M Menu   F8 Hide   Esc Quit"};
         std::span<const std::string_view> lines =
             input.airfieldMode ? std::span<const std::string_view>(airfieldLines)
                                : std::span<const std::string_view>(fjordsLines);

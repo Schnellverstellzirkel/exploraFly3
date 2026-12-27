@@ -664,9 +664,12 @@ bool runFjords(Host &host, Flightdeck &deck, Settings &settings) {
             if (action.forward) {
                 trip.recenter();
             }
-            trip.look(action.pan, action.tilt, action.zoom);
+            bool inspecting = trip.inspectChart(action.chart, dt * 1.e-9);
+            if (!inspecting) {
+                trip.look(action.pan, action.tilt, action.zoom);
+            }
             if (paused && (trip.scene.sensor.glasses || trip.rig.mount == 0) &&
-                (action.forward || action.pan != 0. || action.tilt != 0.)) {
+                (inspecting || action.forward || action.pan != 0. || action.tilt != 0.)) {
                 trip.snapLook();
             }
         }

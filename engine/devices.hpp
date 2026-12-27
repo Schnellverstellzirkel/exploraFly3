@@ -16,7 +16,7 @@ struct DeviceActions {
     bool quit{}, fullscreen{}, vsync{}, screenshot{}, pause{}, help{}, performance{}, telemetry{};
     bool glasses{}, hints{};
     bool slower{}, faster{}, step{}, record{}, play{};
-    bool reset{}, region{}, camera{}, center{}, forward{}, looking{};
+    bool reset{}, region{}, camera{}, center{}, forward{}, looking{}, chart{};
     int mount = -1;               // Direct selection, zero based. -1 leaves the camera unchanged.
     double pan{}, tilt{}, zoom{}; // Radians right/up and wheel steps inward.
 };

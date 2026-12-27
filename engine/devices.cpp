@@ -582,6 +582,7 @@ DeviceActions Devices::frame(double seconds, bool active, Uint32 wallMs) {
         actions.pan += area.x * (rad(150) * 1e-9);
         actions.tilt += area.y * (rad(110) * 1e-9);
     }
+    actions.chart = focused && liveCamera && keys[SDL_SCANCODE_N];
     actions.looking = freeLook || actions.pan != 0 || actions.tilt != 0 || norm2(look) > 0;
     return std::exchange(actions, DeviceActions{});
 }

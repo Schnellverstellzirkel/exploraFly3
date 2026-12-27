@@ -74,6 +74,11 @@ void shortcuts() {
         key(input, code, false);
         require(!(input.frame(.01, true).*action), "Shortcut repeated");
     }
+    key(input, SDL_SCANCODE_N, true);
+    require(input.frame(.01, true).chart && input.frame(.01, true).chart,
+            "Chart glance must stay active while held");
+    key(input, SDL_SCANCODE_N, false);
+    require(!input.frame(.01, true).chart, "Chart glance stuck after key release");
     for (int i = 0; i < 6; ++i) {
         for (auto start : {SDL_SCANCODE_1, SDL_SCANCODE_KP_1}) {
             key(input, SDL_Scancode(start + i), true);

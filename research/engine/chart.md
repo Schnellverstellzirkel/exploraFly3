@@ -12,3 +12,13 @@ Rebuild the directional visibility data after any change to the mount with `make
 make -f Makefile -f research/aircraftlight/lab.mk build/aircraftlight-pilot
 build/aircraftlight-pilot /tmp/wyvern- panel chart
 ```
+
+Holding N temporarily targets the physical centre of the LCD. The solver iterates the actual glasses entrance pupil around the neck pivot to find an aim direction. The [measured head response](../rhythm/GLANCES.md) controls the turn, and the wheel's logarithmic zoom domain controls magnification. Flight and replay use their usual camera and pilot samples.
+
+Reproduce an eight-second glance in a bank with
+
+```sh
+make -f Makefile -f research/engine/lab.mk build/chart-flight build/fly
+build/chart-flight /tmp/chart.eft
+build/fly --single --replay /tmp/chart.eft --film /tmp/chart.mp4 --size 1920x1080 --seconds 8 --fps 60
+```
