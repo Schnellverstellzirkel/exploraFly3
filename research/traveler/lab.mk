@@ -37,3 +37,7 @@ $(BUILD)/survey-markings: $(BUILD)/research/traveler/markings.o $(BUILD)/engine/
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
 -include $(BUILD)/research/traveler/markings.d
 -include $(BUILD)/shaders/markcheck.comp.spv.d
+
+$(BUILD)/survey-exterior: $(BUILD)/research/traveler/exterior.o $(BUILD)/engine/traveler.o
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+-include $(BUILD)/research/traveler/exterior.d
