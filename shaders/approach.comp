@@ -11,9 +11,11 @@ layout(binding=2) uniform sampler2D nearDem;
 layout(binding=3) uniform sampler2D farDem;
 layout(binding=4) uniform sampler2D airfield;
 
-const vec2 nearMin=vec2(-1536.,-1024.), nearSpan=vec2(3072.,3072.);
+#define nearMin nearBounds.xy
+#define nearSpan nearBounds.zw
 const vec2 farMin=vec2(-20480.,-6000.), farSpan=vec2(40960.,40960.);
-const vec2 airMin=vec2(-1024.,-768.), airSpan=vec2(2048.,2048.);
+#define airMin coverBounds.xy
+#define airSpan coverBounds.zw
 
 float groundHeight(vec2 p){
     vec2 uvFar=(p-farMin)/farSpan;
@@ -278,18 +280,11 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape,float sunWei
 // Analytically anti-aliased dry Texas Hill Country pasture grass micro-relief
 // plus natural bare caliche dirt/gravel runway shoulder transition.
 void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
-                             float wAir,float runway,float canopy,inout vec3 base,inout vec3 n){
+                             float grass,inout vec3 base,inout vec3 n){
     float wAlt=1.-smoothstep(38.,96.,agl);
     float wDist=1.-smoothstep(130.,500.,dist);
-    float wMask=wAlt*wDist*(1.-runway)*(1.-smoothstep(.16,.46,canopy));
+    float wMask=wAlt*wDist*grass;
     if(wMask<=0.004)return;
-
-    // Keep concrete aprons, taxiways and white markings crisp: gate by grass chroma.
-    float lum=dot(base,vec3(.2126,.7152,.0722));
-    float greenness=base.g-base.b;
-    float chromaGate=wAir>0.1
-        ?smoothstep(-.012,.042,greenness)*smoothstep(.02,.08,base.g)*(1.-smoothstep(.48,.70,lum))
-        :1.;
 
     float footMin=min(span.x,span.y);
     float footMax=max(span.x,span.y);
@@ -314,9 +309,7 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
         base=mix(base,caliche,gravelZone*wSh*.72);
     }
 
-    float w=wMask*chromaGate;
-    if(w<=0.004)return;
-
+    float w=wMask;
     // 1. Coarse dry-pasture patchiness (warm ochre thatch vs sage-olive grass).
     float aPatch=bandAtten(.15*footIso);
     float patchN=aPatch>0.03?(vnoise(rot37*p*.15+vec2(4.1,19.7))-.5)*aPatch:0.;
@@ -357,11 +350,7 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
     vec3 coolOlive=vec3(.90,.98,.88);
     vec3 patchTint=mix(coolOlive,warmThatch,clamp(.5+patchN*1.35+mow*2.4+windGust*1.8,0.,1.));
     float lumaMod=clamp(1.+tuft*.34+bladeG*.30+mow+windGust,0.60,1.42);
-    vec3 detailed=mix(base,base*patchTint*lumaMod,w);
-
-    // Subtle dry-grass sun-washed sage lift matching REF shoulder grass (131-142 s).
-    detailed=mix(detailed,detailed*vec3(1.10,1.11,1.03)+vec3(.012,.014,.010),w*.42);
-    base=detailed;
+    base=mix(base,base*patchTint*lumaMod,w);
 
     // Perturb terrain normal subtly with irregular tuft gradient for grazing sunlight catch.
     vec2 ng=gTuft.yz*.11*aTuft;
@@ -388,20 +377,32 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     mat2 J=mat2(dx.xy+ray.xy*(dot(n,dx)/slope),dy.xy+ray.xy*(dot(n,dy)/slope))*z;
     vec2 span=sqrt(J[0]*J[0]+J[1]*J[1]);
 
-    // Base Hill Country terrain color away from the airfield ortho atlas.
+    // The survey describes surfaces in their own frame. Keep an
+    // unshadowed base under every tree, building and lifted structure.
     float ridgeline=smoothstep(18.,115.,pos.z);
     vec3 valley=mix(vec3(.208,.256,.168),vec3(.132,.182,.152),ridgeline);
     vec2 dAir=min(p-airMin,airMin+airSpan-p);
     float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
-    float canopy=0.;
+    float access=1.,mineral=0.,water=0.;
     vec3 base=valley;
     if(wAir>0.){
         vec2 uvAir=(p-airMin)/airSpan;
-        float foot=min(max(span.x,span.y),2.8*max(1.,min(span.x,span.y)));
-        float lod=clamp(log2(max(1.,foot*.5)),0.,10.);
-        vec4 ortho=textureLod(airfield,uvAir,lod);
-        canopy=ortho.a*wAir;
-        base=mix(valley,ortho.rgb,wAir);
+        vec4 field=textureGrad(airfield,uvAir,J[0]/airSpan,J[1]/airSpan);
+        float live=clamp((field.g-.24)/.76,0.,1.);
+        access=mix(1.,field.a,wAir);
+        water=(1.-smoothstep(.055,.218,field.g))*wAir;
+        // Reconstruct packed-soil boundaries from signed metres. Only
+        // sharpen within resolved footprints, before derivatives collapse.
+        float foot=max(span.x,span.y);
+        float bw=clamp(.65+.55*foot,.65,4.);
+        mineral=smoothstep(-bw,bw,8.*field.b-4.)*wAir*(1.-water);
+        float value=field.r;
+        vec3 pasture=mix(vec3(1.11,1.02,.746),vec3(.68,1.02,.555),live);
+        vec3 earth=pasture*(.13+.39*value);
+        vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
+        base=mix(valley,earth,wAir);
+        base=mix(base,compact,mineral);
+        base=mix(base,vec3(.033,.077,.064),water);
     }
 
     // Subtle band-limited asphalt edge irregularity so pavement meets dirt shoulder organically.
@@ -416,25 +417,24 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     }
     float sunWeight=beamVisibility(pos,n,.15);
     float runway=runwayCoverage(vec2(p.x+edgeJit,p.y),span);
-    if(runway<1.){
+    float grass=(1.-mineral-water)*(1.-runway);
+    if(grass>.004){
         float agl=max(0.,eye.z-pos.z);
-        applyPastureMicroRelief(p,span,agl,t,observer.w,wAir,runway,canopy,base,n);
+        applyPastureMicroRelief(p,span,agl,t,observer.w,grass,base,n);
     }
-
-    // Balanced daylight sky hemisphere + directional sun + subtle grazing dry-grass velvet lift.
+    // Diffuse sky is blocked by nearby geometry. Beam visibility
+    // depends separately on the sun and the receiver's current slope.
     float ndl=max(0.,dot(n,sunlight.xyz));
-    float ndv=max(0.,dot(n,-dir));
-    float velvet=pow(1.-ndv,3.)*(1.-canopy)*(1.-runway)*.16;
-    float lit=.40+.48*velvet+sunWeight*(.14+1.57*ndl+.52*velvet);
-    // Modulate dark shadowed canopy interiors (Guadalupe River woods, fence lines).
-    if(canopy>.01){
-        vec3 crownTint=mix(base,vec3(.078,.112,.068),canopy*.55);
-        base=mix(base,crownTint,smoothstep(.15,.75,canopy));
+    float ndv=clamp(dot(n,-dir),0.,1.);
+    float velvet=pow(1.-ndv,3.)*grass*.16;
+    vec3 sky=vec3(.35,.410,.49)*(.26+.74*access);
+    vec3 light=vec3(1.07,.979,.847)*(.14+1.57*ndl)*sunWeight;
+    base*=sky+light+velvet*(.48*access+.52*sunWeight);
+    if(water>0.){
+        vec3 reflected=skyLight(reflect(dir,n));
+        float fresnel=.021+.979*pow(1.-ndv,5.);
+        base=mix(base,reflected*access,water*fresnel);
     }
-    // Blend the aerial survey and sunlit straw in linear light. The
-    // survey contains lighting from another day, especially in shade.
-    vec3 daylight=mix(vec3(.240,.264,.198),vec3(.063,.092,.050),canopy);
-    base=mix(daylight,base,.57)*lit;
 
     if(runway>0.){
         // Band-limited micro-chipped paint edge warp in the near field (zero extra paint calls).

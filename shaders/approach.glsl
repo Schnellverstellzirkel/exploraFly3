@@ -8,6 +8,7 @@ layout(binding=0,std140) uniform Sample {
     vec4 rotor; // centre phase, scan over X and Y, exposure sweep in radians
     vec4 solarPlane;
     vec4 pageU,pageV,tile;
+    vec4 nearBounds,coverBounds;
 };
 
 vec3 pilot(){

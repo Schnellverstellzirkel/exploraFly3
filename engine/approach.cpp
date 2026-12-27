@@ -1,5 +1,6 @@
 #include "approach.hpp"
 #include "site.hpp"
+#include "airfield_survey.hpp"
 #include "traveler.hpp"
 #include "glass.hpp"
 #include "rotation.hpp"
@@ -17,18 +18,10 @@ struct alignas(256) ExposureSample {
     Lens lens;
     F4 observer, bodyX, bodyY, bodyZ, sunlight, rotor, solarPlane;
     SolarPages::Layout layout;
+    F4 nearBounds, coverBounds;
 };
 
 static_assert(sizeof(ExposureSample) == 256);
-
-struct GroundHeader {
-    char magic[8];
-    uint32_t nearSize, farSize, airfieldSize, airfieldLevels;
-    float nearBounds[6], farBounds[6], airfieldBounds[4];
-    float originElevation, reserved;
-};
-
-static_assert(sizeof(GroundHeader) == 96);
 
 // Limit both the file and frame size before allocating. The DEM is a
 // streaming zstd frame without a declared size. Its dimensions are fixed.
@@ -66,34 +59,25 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
             }
         }
     }
-    constexpr uint32_t demSide = 1024, airSide = 1024, airLevels = 11;
-    constexpr size_t demBytes = size_t(demSide) * demSide * sizeof(uint16_t);
-    constexpr size_t airBytes = (4ull * airSide * airSide - 1) / 3 * 4;
-    constexpr size_t rawBytes = sizeof(GroundHeader) + 2 * demBytes + airBytes;
     {
-        auto raw = readPack("assets/kerrville.ground.zst", rawBytes, true);
-        GroundHeader hdr{};
-        std::memcpy(&hdr, raw.data(), sizeof(hdr));
-        if (std::memcmp(hdr.magic, "EFKERR01", 8) != 0 || hdr.nearSize != demSide ||
-            hdr.farSize != demSide || hdr.airfieldSize != airSide ||
-            hdr.airfieldLevels != airLevels) {
-            throw std::runtime_error("Unexpected Kerrville terrain pack header");
-        }
-        const uint8_t *cursor = raw.data() + sizeof(hdr);
-        HeightSurvey local{{cursor, demBytes}, demSide, -1536, -1024, 3, -64, 256};
-        HeightSurvey wide{{cursor + demBytes, demBytes}, demSide, -20480, -6000, 40, -192, 512};
+        auto raw = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
+        AirfieldSurvey survey(raw);
+        auto local = survey.local(), wide = survey.wide();
+        nearBounds = survey.nearDomain();
+        coverBounds = survey.coverDomain();
         ground.build(wide, local, 220.f, .075f);
         groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ground.vertices.data(),
                             ground.vertices.size() * sizeof(HeightMesh::Vertex));
         groundFaces.upload(gpu,
                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                            ground.indices.data(), ground.indices.size() * sizeof(uint32_t));
-        nearDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
-        cursor += demBytes;
-        farDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
-        cursor += demBytes;
-        airfield.upload(gpu, {airSide, airSide}, VK_FORMAT_R8G8B8A8_UNORM, cursor, airBytes,
-                        airLevels);
+        nearDem.upload(gpu, {AirfieldSurvey::localSide, AirfieldSurvey::localSide},
+                       VK_FORMAT_R16_UNORM, local.data.data(), local.data.size(), 1);
+        farDem.upload(gpu, {AirfieldSurvey::farSide, AirfieldSurvey::farSide}, VK_FORMAT_R16_UNORM,
+                      wide.data.data(), wide.data.size(), 1);
+        airfield.upload(gpu, {AirfieldSurvey::coverSide, AirfieldSurvey::coverSide},
+                        VK_FORMAT_R8G8B8A8_UNORM, survey.materials.data(), survey.materials.size(),
+                        AirfieldSurvey::levels);
     }
 
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
@@ -209,7 +193,9 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
               recording ? view.sweepY * sky.lens.up.w * (1575. / 540.) : 0.},
              view.radiansPerSecond * sky.lens.offset.z),
         sun.plane,
-        sun.layout};
+        sun.layout,
+        nearBounds,
+        coverBounds};
     std::memcpy(static_cast<char *>(parameters.ptr) + slot * sizeof(sampleData), &sampleData,
                 sizeof(sampleData));
     // The survey, exterior and cabin all compete for the same D32 sample.

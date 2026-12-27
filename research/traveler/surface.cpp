@@ -1,4 +1,4 @@
-#include "height_mesh.hpp"
+#include "airfield_survey.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -23,13 +23,12 @@ int main(int argc, char **argv) try {
     std::vector<uint8_t> packed(size_t(file.tellg()));
     file.seekg(0);
     file.read(reinterpret_cast<char *>(packed.data()), packed.size());
-    constexpr int n = 1024, bytes = 2 * n * n;
-    std::vector<uint8_t> data(96 + 2 * bytes + 4 * (4 * n * n - 1) / 3);
+    std::vector<uint8_t> data(AirfieldSurvey::bytes);
     check(ZSTD_decompress(data.data(), data.size(), packed.data(), packed.size()) == data.size(),
           "Size");
-    auto src = data.data() + 96;
-    HeightSurvey wide{{src + bytes, bytes}, n, -20480, -6000, 40, -192, 512};
-    HeightSurvey local{{src, bytes}, n, -1536, -1024, 3, -64, 256};
+    AirfieldSurvey survey(data);
+    auto local = survey.local(), wide = survey.wide();
+    auto bounds = survey.nearDomain();
     HeightMesh mesh;
     auto start = Clock::now();
     float epsilon = argc > 1 ? std::stof(argv[1]) : .075f;
@@ -84,8 +83,10 @@ int main(int argc, char **argv) try {
                 maxGap = std::max({maxGap, std::abs(at(d, 0) - z), std::abs(at(0, d) - z)});
             }
         }
-        double t =
-            std::clamp(std::min(1536. - std::abs(x), 1536. - std::abs(y - 512.)) / 220., 0., 1.);
+        double t = std::clamp(std::min(std::min(x - bounds.x, bounds.x + bounds.z - x),
+                                       std::min(y - bounds.y, bounds.y + bounds.w - y)) /
+                                  220.,
+                              0., 1.);
         double h = std::lerp(wide.sample(x, y), local.sample(x, y), t * t * (3. - 2. * t));
         double err = std::abs(h - z);
         maxNear = std::max(maxNear, err);

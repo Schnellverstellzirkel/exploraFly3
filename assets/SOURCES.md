@@ -228,10 +228,14 @@ aligned to Runway 12 at Kerrville Municipal Airport (KERV):
   [USGS 3DEP Elevation ImageServer](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer)
   (public domain / US Government work). Inside the runway corridor the grid blends
   onto the surveyed longitudinal grade in `research/traveler/runway.py`.
-- Airfield orthoimagery (0.3 m near, 1.0 m airfield) from
-  [USDA NAIP via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer)
-  (public domain), resampled to a 2 m/texel linear reflectance atlas with a canopy
-  variance proxy in the alpha channel.
+- Ground and cover use the same public USGS point clouds and four-band
+  USDA NAIP survey as the trees and roofs below. The four terrain channels
+  store estimates of ground reflectance, vegetation and water support,
+  compacted surfaces and sky visibility.
+- The [US Census Bureau 2025 TIGER/Line road file for Kerr County](https://www2.census.gov/geo/tiger/TIGER2025/ROADS/tl_2025_48265_roads.zip)
+  supplies public route candidates. `kerrville.roads.zst` combines these
+  with [survey estimates](../research/traveler/roads.md) of alignment,
+  width and elevated decks. The grade also contributes to the terrain.
 
 Processed by `research/traveler/pack_ground.py`. Unsuitable for navigation.
 

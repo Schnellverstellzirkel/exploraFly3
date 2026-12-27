@@ -23,6 +23,7 @@ struct Approach {
     Stand woodland;
     Buffer groundPoints, groundFaces;
     Image depth;
+    F4 nearBounds{}, coverBounds{};
     Image nearDem, farDem, airfield, glass;
     uint32_t count{}, propCount{}, thinCount{};
     Pass runway, worldProps, wire, cabin, land;
