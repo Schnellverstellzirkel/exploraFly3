@@ -196,7 +196,7 @@ the camera, cockpit, props and ground share hardware visibility, gives contact
 queries the exact same triangles, and allows one offline-quality solve at load.
 
 We use a single integer lattice for two nested grids. On this site its step is
-2.5 m, which samples the 3 m local DEM without claiming additional survey detail.
+2.5 m, aligned with the local elevation samples in the current pack.
 Each coarse cell spans 16 steps. Refinement uses the vertical midpoint residual
 plus the larger accumulated child bound, normalized to the local budget. Both
 sides of each edge agree before the parent level runs. The outer mesh leaves a
@@ -211,6 +211,9 @@ make -f Makefile -f research/traveler/lab.mk build/survey-surface build/traveler
 build/survey-surface
 build/traveler-timing 1920 0 930 1
 ```
+
+The 1856² local survey now uses [contact constraints](roads.md#physical-contacts).
+The following performance figures refer to the original 1024² local survey.
 
 With a 7.5 cm budget, all 1,563,391 interior edges appeared in opposite pairs,
 the signed area matched the footprint exactly, and the maximum sampled inner

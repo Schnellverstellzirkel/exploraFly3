@@ -10,7 +10,7 @@ import numpy as np
 from returns import SOUTH, WEST
 from scipy import ndimage as nd
 from scipy.spatial import ConvexHull, cKDTree
-from stand import evaluate, write_crowns
+from stand import envelope, evaluate, write_crowns
 
 
 def axes(xy):
@@ -141,22 +141,79 @@ def buildings(roof, first, ground, spectra):
             yield x, y, *size, heading, eave, slope, grey / 255.0, float(np.argmax(votes))
 
 
-def reconcile(crowns, roofs):
+def foliage_evidence(crowns, spectra, single, multiple):
+    # Evaluate a neighbourhood in the original survey. Both canopy and
+    # eaves can generate multiple echoes, but a continuous canopy also
+    # exhibits high relative near-infrared reflectance. Do not equate
+    # missing imagery with pavement.
+    y, x = crowns[:, :2].astype(int).T
+
+    def area(values):
+        return nd.uniform_filter(values, 7, output=np.float32)[y, x]
+
+    r = spectra[:, :, 0].astype(np.float32)
+    ir = spectra[:, :, 3].astype(np.float32)
+    ndvi = (ir - r) / (1 + ir + r)
+    mineral = area((ir > 0) & (ndvi < 0.055))
+    leaf = area((ir > 0) & (ndvi > 0.12))
+    penetrated = area(multiple)
+    porous = penetrated / np.maximum(0.05, area(single) + penetrated)
+    return mineral, leaf, porous
+
+
+def reconcile(crowns, roofs, evidence):
     # The same measured points may support both a shiny roof and a false
     # secondary crown. Test the final oriented footprint, including eaves,
     # against the quantized centre and the full mesh support radius.
     xy = np.rint(crowns[:, [1, 0]] * 16) / 16 + [WEST, SOUTH]
     tree = cKDTree(xy)
     clearance = np.full(len(crowns), np.inf)
-    for x, y, a, b, heading, *_ in roofs:
+    mineral, leaf, porous = evidence
+    solid = (mineral > 0.45) & (leaf < 0.22) & (porous < 0.48)
+    returns = np.zeros(len(crowns), bool)
+    entry = np.zeros(len(crowns), bool)
+    for x, y, a, b, heading, eave, rise, _, door in roofs:
         c, s = np.cos(heading), np.sin(heading)
         idx = tree.query_ball_point([x, y], np.hypot(a, b) * 0.5 + 32.0)
         local = (xy[idx] - [x, y]) @ np.array([[c, -s], [s, c]])
         extent = np.abs(local) - [0.5 * a, 0.5 * b]
         distance = np.linalg.norm(np.maximum(0, extent), axis=1)
         clearance[idx] = np.minimum(clearance[idx], distance)
+        # Prefer an opaque eave when the elevation, height and multispectral
+        # footprint all support one. Allow a real crown to extend over a wall.
+        height = crowns[idx, 2]
+        same = (height >= eave - 1.6) & (height <= eave + rise + 0.85)
+        returns[idx] |= (distance < 5.0) & solid[idx] & same
+        # Preserve the loading apron of a fitted door. A loading area
+        # needs access even when the older scan supports a narrow plant.
+        industrial = b > 14 or a > 26 or eave > 5.6
+        k = int(door)
+        across, normal = (k % 2, 1 - k % 2)
+        w, depth = (a, b) if across == 0 else (b, a)
+        sign = 1 if k in (1, 2) else -1
+        radius = 0.415 * w if industrial else 0.6
+        approach = min(depth * 0.55, 9.0) if industrial else 2.2
+        side = np.abs(local[:, across]) - radius
+        front = local[:, normal] * sign - 0.5 * depth
+        entry[idx] |= (side < 0.30) & (front > 0) & (front < approach)
     limited = np.minimum(crowns[:, 3], (clearance - 0.55) / 1.5)
     keep = limited >= np.maximum(0.5, crowns[:, 3] * 0.35)
+    print(
+        f"{np.count_nonzero(keep & returns)} roof echoes, "
+        f"{np.count_nonzero(keep & ~returns & entry)} additional entrance conflicts"
+    )
+    # A short opaque object on a continuously mineralized plot beside
+    # a building is more likely parked equipment than an isolated crown.
+    # Require both sources to agree. Preserve shrubs beyond these plots.
+    yard = (
+        (clearance < 22.0)
+        & (mineral > 0.88)
+        & (leaf < 0.04)
+        & (porous < 0.48)
+        & (crowns[:, 2] < 4.2)
+    )
+    print(f"{np.count_nonzero(keep & ~returns & ~entry & yard)} low objects on mineral yards")
+    keep &= ~(returns | entry | yard)
     result = crowns[keep].copy()
     result[:, 3] = limited[keep]
     gap = clearance[keep] - 1.5 * np.rint(result[:, 3] * 256) / 256
@@ -190,13 +247,21 @@ def main():
     if not np.all(np.isfinite(roofs)) or not np.all(np.isfinite(fences)):
         raise ValueError("Nonfinite site survey")
     np.save(args.cache / "footprints", roofs)
-    caps = reconcile(load("crowns"), roofs)
+    candidates = load("crowns")
+    evidence = foliage_evidence(candidates, load("spectra"), load("single"), load("multiple"))
+    caps = reconcile(candidates, roofs, evidence)
     caps = corridor.road_clearance(caps, roofs, corridor.read(args.cache))
     if args.check:
         scale = np.array([16, 16, 256, 256])
         print(f"{len(roofs)} roof sections, {len(fences)} barriers")
         evaluate(np.rint(caps * scale) / scale, load("validation") - load("ground"), load("roof"))
         return
+    # Reconstruct the sky obstruction from exactly the accepted crowns,
+    # including the effects of quantization and roadside clearance.
+    quantum = np.array([16, 16, 256, 256])
+    np.save(
+        args.cache / "occluders", envelope(np.rint(caps * quantum) / quantum, load("roof").shape)
+    )
     raw = struct.pack("<8sII", b"EFSITE02", len(roofs), len(fences))
     raw += roofs.tobytes() + fences.tobytes()
     data = subprocess.run(

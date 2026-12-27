@@ -68,7 +68,7 @@ no elevated test return within its surrounding 5×5 square.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Initial fit | 58,772 | 66.745% | 2.532 m | 5.640 m | 0.085% |
 | Constrained residual fit | 136,988 | 94.800% | 1.214 m | 2.910 m | 0.103% |
-| Final site, quantized | 135,089 | 93.772% | 1.264 m | 3.033 m | 0.100% |
+| Final site, quantized | 133,881 | 93.680% | 1.267 m | 3.042 m | 0.100% |
 
 The test covers 1,419,889 elevated cells and 3,465,851 open cells. The extra
 caps buy more coverage with a small increase in false positives. Some
@@ -96,15 +96,27 @@ The surveys are six years apart. Neither measures the openings directly.
 Tree centres are snapped to the final sixteenth of a metre before the
 oriented clearance check. Constrain the full mesh envelope or remove the
 lobe if the shrinkage would be too severe. Wall and road constraints cost
-1.03 percentage points of measured crown coverage. On the full scan,
-1,136 lobes conflict with roofs and another 805 with roadways. Minimum
+1.12 percentage points of measured crown coverage. On the full scan,
+1,136 lobes conflict with roofs and another 801 with roadways. Minimum
 wall clearance is 0.547 m and every surviving stem is at least 0.51 m
 outside a fitted pavement edge. Branches may overhang streets.
 
-The full survey contains 135,735 lobes (969,009 bytes),
+Multiple laser echoes at an eave can resemble a crown.
+[Vegetation classification using laser transmissivity](https://www.mdpi.com/2072-4292/18/15/2602)
+informed the second check. Test a 7 m neighbourhood for penetration
+and agreement with the near-infrared response before accepting foliage
+beside a roof of comparable height. Reserve a usable door approach and
+classify low opaque clusters on continuous hardstanding separately. This
+rejects 1,131 additional probable eave echoes, 60 entrance conflicts and
+178 objects on paved plots, some also coincident with roadways. Rebuild
+the sky obstruction from the final quantized crown envelope. Otherwise
+absent trees still dim the ground. The classifier can miss real vegetation
+where land cover changed between the two acquisitions.
+
+The full survey contains 134,370 lobes (958,769 bytes),
 406 roof sections and eight fence spans (11,051 bytes). Uncompressed SHA-256
 
-* Stand `48d754bead50a04d0c6d72b0f546ee59257996ebba88da9cc66602a11d5d6627`
+* Stand `3069b89c6542a3177ebc7242ae7b93a0681c94a14924b599c884746473934d50`
 * Site `5deaa595049dfa4d90e5d49a21f628b0dc7c6e33308063315c5621a1c279c8be`
 
 ## Runtime

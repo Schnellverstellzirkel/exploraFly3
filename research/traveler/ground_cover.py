@@ -74,7 +74,7 @@ def fields(cache):
 
     spectra = load("spectra")
     ground = load("ground")
-    high = load("chm")
+    high = load("occluders")
     roofs = load("footprints")
     paths = corridor.read(cache)
 

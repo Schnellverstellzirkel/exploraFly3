@@ -104,7 +104,7 @@ The 25,763,936 byte payload delta-codes successive rows independently
 for each material channel and each 16-bit elevation grid. An offline
 comparison against unpredicted data recovered every base sample exactly.
 The runtime builds the mip pyramid from these quantized values by box
-integration and unbiased rounding. The archive is 11,449,357 bytes.
+integration and unbiased rounding. The archive is 11,482,501 bytes.
 The centreline and deck file occupies another 71,866 bytes.
 
 ## Continuous road shading
