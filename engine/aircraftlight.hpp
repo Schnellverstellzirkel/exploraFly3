@@ -10,6 +10,7 @@ struct AircraftLight {
     struct Params {
         uint32_t nodes{}, firstFace{}, faces{}, vertices{}, rays{24};
         float probe{2.f / 3}, gain{2.f};
+        uint32_t base{};
         F4 rotation[4]{};
     } params;
 
@@ -19,7 +20,7 @@ struct AircraftLight {
     Pass trace, project;
 
     void create(const Gpu &gpu, const Model &mesh, const Buffer &geometry);
-    void record(VkCommandBuffer cmd) const;
+    double bake(const Gpu &gpu, bool timing = false) const;
 };
 
 // Single startup transaction. Keep the vertex and index payloads in the

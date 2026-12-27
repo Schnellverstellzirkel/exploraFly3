@@ -1,4 +1,5 @@
 #include "aircraftlight.hpp"
+#include "frames.hpp"
 #include "aircraftlight_cache.hpp"
 #include <cstdio>
 #include <cstring>
@@ -214,16 +215,37 @@ void AircraftLight::create(const Gpu &gpu, const Model &mesh, const Buffer &geom
     project.compute(gpu, "aircraftlight_project.comp", bindings, sizeof(Params));
 }
 
-void AircraftLight::record(VkCommandBuffer cmd) const {
+double AircraftLight::bake(const Gpu &gpu, bool timing) const {
     if (!params.faces) {
-        return;
+        return 0.;
     }
-    trace.bind(cmd, 0, &params);
-    vkCmdDispatch(cmd, (params.faces + 63) / 64, 1, 1);
-    ready(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    project.bind(cmd, 0, &params);
-    vkCmdDispatch(cmd, (params.vertices + 63) / 64, 1, 1);
-    ready(cmd, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+    // A long ray dispatch can monopolise the graphics queue even at startup.
+    // Yield a complete job to the scheduler between bounded ranges, including
+    // when the offline tool requests many more samples than the live bake.
+    constexpr uint32_t group = 64;
+    constexpr uint32_t rayBudget = 3 * group * 32768;
+    uint32_t groups = std::max(1u, rayBudget / (3 * group * std::max(1u, params.rays)));
+    Frame batch;
+    batch.create(gpu, 0, timing);
+    double elapsed{};
+    for (Params p = params; p.base < params.faces; p.base += groups * group) {
+        auto cmd = batch.begin();
+        trace.bind(cmd, 0, &p);
+        auto left = (params.faces - p.base + group - 1) / group;
+        vkCmdDispatch(cmd, std::min(groups, left), 1, 1);
+        // Keep global triangle indices and project once, after all ranges.
+        if (left <= groups) {
+            ready(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+            project.bind(cmd, 0, &params);
+            vkCmdDispatch(cmd, (params.vertices + group - 1) / group, 1, 1);
+            ready(cmd, VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+        }
+        batch.mark("light");
+        batch.submit();
+        batch.wait();
+        elapsed += batch.report.total;
+    }
+    return elapsed;
 }
 
 bool lighting::read(Model &mesh, const char *path) {
@@ -274,10 +296,8 @@ void uploadAircraftLight(const Gpu &gpu, Model &mesh, Buffer &geometry) {
     if (loaded) {
         return;
     }
-    AircraftLight bake;
-    bake.create(gpu, mesh, geometry);
-    auto cmd = gpu.begin();
-    bake.record(cmd);
-    gpu.finish(cmd);
+    AircraftLight light;
+    light.create(gpu, mesh, geometry);
+    light.bake(gpu);
 }
 } // namespace fly::wyvern

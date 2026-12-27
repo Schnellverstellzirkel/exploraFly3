@@ -1,6 +1,5 @@
 #pragma once
 #include "aircraftlight.hpp"
-#include "frames.hpp"
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -46,11 +45,8 @@ inline Report evaluate(const Gpu &gpu, Model &mesh, unsigned count, float probe,
     light.create(gpu, mesh, geometry);
     double setup =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    Frame frame;
-    frame.create(gpu, 0);
-    auto cmd = frame.begin();
-    light.record(cmd);
-    frame.mark("light");
+    double elapsed = light.bake(gpu, true);
+    auto cmd = gpu.begin();
     VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     b.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -62,8 +58,7 @@ inline Report evaluate(const Gpu &gpu, Model &mesh, unsigned count, float probe,
     vkCmdPipelineBarrier2(cmd, &d);
     VkBufferCopy region{0, 0, bytes};
     vkCmdCopyBuffer(cmd, geometry.handle, copy.handle, 1, &region);
-    frame.submit();
-    frame.wait();
+    gpu.finish(cmd);
     auto vertices = static_cast<Vertex *>(copy.ptr);
     double total = 0, stats[64][3]{};
     for (size_t i = 0; i < mesh.vertices.size(); i++) {
@@ -99,8 +94,8 @@ inline Report evaluate(const Gpu &gpu, Model &mesh, unsigned count, float probe,
         printf("%u nodes %u faces %u vertices %u rays, scratch %.3f + %.3f MiB, visibility %.4f, "
                "CPU setup %.3f ms, GPU %.3f ms (%.1f MRays/s)\n",
                p.nodes / 2, p.faces, p.vertices, p.rays, light.hierarchy.size / 1048576.,
-               light.samples.size / 1048576., total / p.vertices, setup, frame.report.ms[0],
-               3. * p.rays * p.faces / frame.report.ms[0] / 1000.);
+               light.samples.size / 1048576., total / p.vertices, setup, elapsed,
+               3. * p.rays * p.faces / elapsed / 1000.);
         for (int i = 0; i < 64; i++) {
             if (stats[i][1]) {
                 printf("mat %d %.0f vertices mean %.4f black %.1f%%\n", i, stats[i][1],
@@ -108,6 +103,6 @@ inline Report evaluate(const Gpu &gpu, Model &mesh, unsigned count, float probe,
             }
         }
     }
-    return {setup, frame.report.ms[0]};
+    return {setup, elapsed};
 }
 } // namespace

@@ -7,6 +7,7 @@ layout(std430,binding=2) writeonly buffer Signals {vec4 samples[];};
 layout(push_constant) uniform Tracing {
     uint nodes,firstFace,faces,nVertices,rays;
     float probe,gain;
+    uint base;
     vec4 rotation[4];
 };
 
@@ -61,7 +62,7 @@ vec4 measure(vec3 p,vec3 n,float phase,uint pose) {
 }
 
 void main() {
-    uint f=gl_GlobalInvocationID.x;
+    uint f=base+gl_GlobalInvocationID.x;
     if(f>=faces)return;
     uint k=firstFace+3u*f;
     vec4 a=records[k],b=records[k+1],c=records[k+2];

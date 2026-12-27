@@ -187,3 +187,11 @@ build-aircraftlight/aircraftlight-cabin .cache/aircraftlight/camera- 41 1920
 build-aircraftlight/aircraftlight-cabin-accuracy 2048 2048
 build-aircraftlight/aircraftlight-cabin-accuracy 2048 1536
 ```
+
+### Bake scheduling
+
+A single 128-ray dispatch of the whole cockpit tripped the Radeon 780M graphics queue timeout. [The DRM scheduler tracks timeouts at job granularity](https://www.kernel.org/doc/html/latest/gpu/drm-mm.html), so each range gets a separate submission and fence. Subdividing a single command buffer would leave the scheduler with one long job. Neither system timeouts nor sampling density change.
+
+The work limit is 6,291,456 primary visibility rays per submission, in groups of 64 faces. The longest test configuration of 1024 rays per probe therefore submits at most 2048 faces per job. Each face keeps its original index and angular sequence. Only the last job projects all probes onto the mesh. The live fallback uses the same path. Cached launches bypass these jobs entirely.
+
+On the flight-computer mesh at 128 rays, the Radeon completed the bake in 3.29 s of summed GPU time. Using 32 times smaller batches took 32.5 s with the same bytes. On the RTX 4060 Laptop the bounded bake took 1.27 s versus 0.86 s in one dispatch, also with identical output. These times are for rebuilding the asset, separate from frame performance.
