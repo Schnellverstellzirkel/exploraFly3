@@ -21,7 +21,7 @@ float boughNearFactor(float close,float invDist) {
 // Continuous camera-facing billboard with 3-vertex biased hemispherical octahedral
 // barycentric interpolation (Ryan Brucks / Epic 2018). Zero quad-plane or angle snapping.
 vec3 boughProject(vec3 base,float radius,float height,uint species,uint seed,
-                  vec2 corner,vec3 eyeVector,float radiusPixels) {
+                  vec2 corner,vec3 eyeVector,float radiusPixels,float pixelHeight) {
     float angle=float((seed>>16)&2047u)*(boughTau/2048.);
     vec2 axis=vec2(cos(angle),sin(angle));
     mat2 yaw=mat2(axis,vec2(-axis.y,axis.x));
@@ -33,7 +33,7 @@ vec3 boughProject(vec3 base,float radius,float height,uint species,uint seed,
     mat3 camFrame=boughFrame(viewDir);
     // Keep octahedral multi-view transition angularly consistent above 1080p
     // so 1440p/4K do not waste 3-view bandwidth on distant sub-angular trees.
-    float resScale=pixel.y>0.?max(1.,(1./1080.)/pixel.y):1.;
+    float resScale=pixelHeight>0.?max(1.,(1./1080.)/pixelHeight):1.;
     uint multi=radiusPixels>=3.2*resScale?1u:0u;
     vec2 xy=corner*(boughSpan*(multi!=0u?1.02:1.));
     vec3 q=camFrame*vec3(xy,0.);

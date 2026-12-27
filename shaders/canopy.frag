@@ -4,11 +4,13 @@
 #include "bough_atlas.glsl"
 #include "bough_radiance.glsl"
 #include "stand_light.glsl"
+#include "solar.glsl"
 layout(binding=3) uniform sampler2DArray surface;
 layout(binding=4) uniform sampler2DArray detail;
 layout(location=3) flat in float fade;
 layout(location=4) flat in uint seed;
 layout(location=5) flat in vec4 air;
+layout(location=6) in vec3 relative;
 layout(location=0) out vec4 hdr;
 layout(depth_less) out float gl_FragDepth;
 void main(){
@@ -22,5 +24,6 @@ void main(){
     vec3 V=normalize((boughEye.xyz-boughCrown.xyz)*vec3(rh.x,rh.x,.5*rh.y));
     Botanical b=boughShadeSmooth(hit,V,yaw,rh,unpackUnorm4x8(boughPack.y).z,
                                 sunlight.xyz,int(min(seed&3u,1u)));
+    b.beam*=beamVisibility(observer.xyz+relative*hit.factor,vec3(0.,0.,1.),.10+.16*rh.x);
     hdr=vec4(air.rgb+air.a*woodLight(b.beam,b.sky,seed),1.);
 }

@@ -1,6 +1,6 @@
 #pragma once
 #include "camera_pipeline.hpp"
-#include "stand.hpp"
+#include "sun_field.hpp"
 
 namespace fly {
 struct ApproachView {
@@ -19,6 +19,7 @@ struct Approach {
     Buffer cockpit;
     Buffer props;
     HeightMesh ground;
+    SunField sun;
     Stand woodland;
     Buffer groundPoints, groundFaces;
     Image depth;

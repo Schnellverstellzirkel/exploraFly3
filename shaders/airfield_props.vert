@@ -1,7 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
-struct Vertex { float x,y,z; uint surface,uv,parameters; };
+#include "site.glsl"
 layout(binding=1,std430) readonly buffer PropsMesh { Vertex mesh[]; };
 layout(location=0) out vec3 worldPos;
 layout(location=1) out vec3 worldRel;

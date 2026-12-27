@@ -15,7 +15,7 @@ namespace fly {
 namespace {
 struct alignas(256) ExposureSample {
     Lens lens;
-    F4 observer, bodyX, bodyY, bodyZ, sunlight, rotor;
+    F4 observer, bodyX, bodyY, bodyZ, sunlight, rotor, solarPlane;
 };
 
 static_assert(sizeof(ExposureSample) == 256);
@@ -107,9 +107,12 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                  site.vertices.size() * sizeof(SiteVertex));
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-    woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)),
+    sun.allocate(gpu, {-.40, .90, .16}, {0, 1024, 0}, 4608., 4096);
+    auto shadow = slot(7, texture(sun.surface, gpu.nearest));
+    woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
                     {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
                     readPack("assets/kerrville.stand.zst", 9u << 20));
+    sun.capture(gpu, ground, groundPoints, groundFaces, props, propCount, woodland);
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
     land.graphics(gpu, "height_mesh.vert", nullptr,
@@ -117,7 +120,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                   {uniform(parameters, sizeof(ExposureSample)), storage(groundPoints)}, sizeof(F4));
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
-                        {uniform(parameters, sizeof(ExposureSample)), storage(props)});
+                        {uniform(parameters, sizeof(ExposureSample)), storage(props), shadow});
     wire.graphics(gpu, "airfield_props.vert", "wire.frag",
                   {.color = imager.hdr.format,
                    .depth = depth.format,
@@ -131,7 +134,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     runway.compute(gpu, "approach.comp",
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
-                    texture(airfield, gpu.linear), film, texture(depth, gpu.nearest)});
+                    texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {
@@ -172,7 +175,7 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     auto slot = frame.index;
     auto size = imager.hdr.extent;
     auto &sensor = imager.optics;
-    Light light{unit({-.40, .90, .16}), 12.};
+    Light light{sun.sun, 12.};
     const AirView &craft = view.cabin;
     auto sampledView = sensor.sampling.advance(size, view.camera, craft, light, seconds);
     SkyFrame sky{sampledView.lens(double(size.width) / size.height),
@@ -199,7 +202,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
         pack({std::remainder(view.phase + (recording ? 0. : 2. * pi * hz * seconds), pi),
               recording ? view.sweepX * sky.lens.right.w * (1575. / 960.) : 0.,
               recording ? view.sweepY * sky.lens.up.w * (1575. / 540.) : 0.},
-             view.radiansPerSecond * sky.lens.offset.z)};
+             view.radiansPerSecond * sky.lens.offset.z),
+        sun.plane};
     std::memcpy(static_cast<char *>(parameters.ptr) + slot * sizeof(sampleData), &sampleData,
                 sizeof(sampleData));
     // The survey, exterior and cabin all compete for the same D32 sample.
@@ -224,8 +228,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     frame.mark("props");
     woodland.draw(cmd, slot);
     frame.mark("trees");
-    wire.bind(cmd,slot);
-    vkCmdDraw(cmd,thinCount,1,propCount,0);
+    wire.bind(cmd, slot);
+    vkCmdDraw(cmd, thinCount, 1, propCount, 0);
     vkCmdEndRendering(cmd);
     frame.mark("wire");
     depth.transition(cmd, sampled);

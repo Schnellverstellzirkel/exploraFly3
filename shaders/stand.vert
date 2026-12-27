@@ -5,6 +5,7 @@
 #include "branches.glsl"
 #include "botanics.glsl"
 #include "stand_light.glsl"
+#include "solar.glsl"
 layout(binding=3,std430) readonly buffer Wood { uvec4 vertices[]; };
 layout(location=0) out vec3 detail;
 layout(location=1) out vec3 light;
@@ -25,6 +26,7 @@ void main(){
     detail=vec3(v.uv,v.tint);
     vec3 l=sunlight.xyz;
     float beam=branchSun(v,branchRay(vec3(l.xy*yaw,l.z),kind,t.radius,t.height));
+    beam*=beamVisibility(pos+observer.xyz,vec3(0.,0.,1.),.10+.16*t.radius);
     vec3 n=normalize(vec3(yaw*v.normal.xy,v.normal.z));
     if(v.tint<0.){
         vec3 bark=branchBark(int(min(kind,1u)),v.point.z,v.tint);

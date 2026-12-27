@@ -60,7 +60,7 @@ void main(){
     vec3 toEye=-mid;
     vec2 corner=vec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1)*2.-1.;
     float radiusPixels=t.extent/max(d,1e-3)/pixel.z;
-    vec3 relative=boughProject(p,t.extent,t.height,t.kind,t.seed,corner,toEye,radiusPixels);
+    vec3 relative=boughProject(p,t.extent,t.height,t.kind,t.seed,corner,toEye,radiusPixels,pixel.y);
     gl_Position=project(lens,relative);
     gl_Position.z/=boughEye.w;
 

@@ -31,7 +31,7 @@ struct Stand {
         F4 pixel, origin;
     } params{};
 
-    void create(const Gpu &gpu, Binding scene, Raster raster, VkExtent2D size,
+    void create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster, VkExtent2D size,
                 const HeightMesh &ground, std::span<const uint8_t> data);
     void prepare(VkCommandBuffer cmd, uint32_t frame) const;
     void draw(VkCommandBuffer cmd, uint32_t frame) const;

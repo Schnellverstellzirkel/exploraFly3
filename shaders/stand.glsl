@@ -15,13 +15,11 @@ buffer Stream {
     uint entries[];
 };
 
-struct Tree { vec3 base; float height, radius; uint seed; };
-
+#include "tree_record.glsl"
 Tree decodeTree(uint index){
-    uvec4 t=trees[index];
-    vec2 xy=origin.xy+vec2(t.x&65535u,t.x>>16)*(1./16.);
-    vec3 base=vec3(xy,uintBitsToFloat(t.z))-observer.xyz;
-    return Tree(base,float(t.y&65535u)/256.,float(t.y>>16)/256.,t.w);
+    Tree t=unpackTree(trees[index],vec3(origin.xy,0.));
+    t.base-=observer.xyz;
+    return t;
 }
 #ifndef STAND_COMPUTE
 Tree instance(uint invocation,out float fade){

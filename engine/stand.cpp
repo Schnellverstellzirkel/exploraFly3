@@ -36,7 +36,7 @@ constexpr auto drawStages =
     VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
 } // namespace
 
-void Stand::create(const Gpu &gpu, Binding scene, Raster raster, VkExtent2D size,
+void Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster, VkExtent2D size,
                    const HeightMesh &ground, std::span<const uint8_t> data) {
     Header header{};
     if (data.size() >= sizeof(header)) {
@@ -113,12 +113,13 @@ void Stand::create(const Gpu &gpu, Binding scene, Raster raster, VkExtent2D size
     params.origin = {float(header.x), float(header.y), 0, 0};
     select.compute(gpu, "stand.comp", {scene, forest, records}, sizeof(params));
     raster.cull = VK_CULL_MODE_NONE;
-    branchesPass.graphics(gpu, "stand.vert", "stand.frag", raster,
-                          {scene, forest, records, storage(geometry), texture(strips, gpu.linear)},
-                          sizeof(params));
+    branchesPass.graphics(
+        gpu, "stand.vert", "stand.frag", raster,
+        {scene, forest, records, storage(geometry), texture(strips, gpu.linear), shadow},
+        sizeof(params));
     canopy.graphics(gpu, "canopy.vert", "canopy.frag", raster,
                     {scene, forest, records, texture(atlas.surface, gpu.linear),
-                     texture(atlas.detail, gpu.linear)},
+                     texture(atlas.detail, gpu.linear), shadow},
                     sizeof(params));
 }
 
