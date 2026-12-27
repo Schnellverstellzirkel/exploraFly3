@@ -116,7 +116,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
 
 ApproachView Approach::sample(double seconds, double compensation) const {
     // Hermite interpolation retains the registered 30 Hz poses exactly.
-    // Angles in this take are continuous, including the unwrapped rotor.
+    // A 30 Hz sample cannot resolve whole revolutions. Restore the
+    // missing turn here, so every refresh rate and lens sees one shaft.
     double time = std::clamp(seconds * hz, 0., samples - 1.);
     int i = std::min(int(time), samples - 2);
     double t = time - i;
@@ -139,10 +140,13 @@ ApproachView Approach::sample(double seconds, double compensation) const {
         true,
         out.camera.eye + offset,
         {axes.world(relative.right), axes.world(relative.forward), axes.world(relative.up)}};
-    out.phase = read(12);
+    out.phase = read(12) + 2. * pi * time;
     out.sweepX = read(13);
     out.sweepY = read(14);
     out.radiansPerSecond = read(15);
+    if (seconds * hz > samples - 1.) {
+        out.phase += (seconds - time / hz) * out.radiansPerSecond;
+    }
     return out;
 }
 
@@ -176,9 +180,9 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
         pack(axis.forward, offset.y),
         pack(axis.up, offset.z),
         pack(light.sun, craft.cockpit ? 1. : 0.),
-        pack({std::remainder(view.phase + (recording ? 0. : 2. * pi * hz * seconds), pi),
-              recording ? view.sweepX * sky.lens.right.w * (1575. / 960.) : 0.,
-              recording ? view.sweepY * sky.lens.up.w * (1575. / 540.) : 0.},
+        pack({std::remainder(view.phase, pi),
+              recording ? view.sweepX * (1575. / 1920.) : 0.,
+              recording ? view.sweepY * (1575. / 1080.) : 0.},
              view.radiansPerSecond * sky.lens.offset.z),
         sun.plane,
         sun.layout,

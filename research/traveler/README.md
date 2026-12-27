@@ -80,17 +80,14 @@ as 16 little-endian `float32` channels per frame (59,520 bytes total):
 - `3..5`: world orientation `(yaw, pitch, roll)` in radians
 - `6..8`: cabin-relative rotation vector in right/down/forward coordinates
 - `9..11`: cabin-relative translation offset in metres (right/down/forward)
-- `12`: unwrapped propeller centre phase in radians
-- `13..14`: rolling-shutter scan phase gradients across normalized X and Y
-- `15`: apparent rotor angular speed in rad/s (unfolded 2-blade alias; see fit notes)
+- `12` gives the unwrapped centre angle after removal of one turn per sample.
+- `13..14` give scan gradients over the **physical** sensor, normalized by
+  the reference frame size. See [the readout fit](rotor.md).
+- `15` gives angular speed in radians per second.
 
-`Approach::sample` replays the track with cubic Hermite interpolation so
-the 30 Hz solved stations are matched exactly while staying smooth between
-frames. On visual inspection across 13 keyframes (`118`–`148` s), runway
-markings, horizon pitch, cabin parallax and rolling-shutter blade curvature
-stay registered through approach, flare and rollout; only the trailing `148` s
-sample shows a slight (~0.2 rad) propeller phase offset near the end of the
-window.
+`Approach::sample` interpolates the 30 Hz stations with cubic Hermite
+segments. It restores the whole turn in both viewing modes for continuous
+motion on high refresh displays. Only the recording uses a scanning sensor.
 
 ## Terrain and airfield atlas
 

@@ -17,5 +17,5 @@ void main(){
     part=int(v.point.w);
     if(part==CompassFace)tex=vec2(sin(tex.x*6.2831853),cos(tex.x*6.2831853))*tex.y;
     gl_Position=project(lens,cabinAxes()*(local-pilot()));
-    scan=.5*gl_Position.xy/gl_Position.w;
+    scan=.5*(gl_Position.xy/gl_Position.w+lens.offset.xy);
 }

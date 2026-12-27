@@ -91,7 +91,7 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
 vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth){
     if(sunlight.w<.5)return vec4(sceneScale*radiance,z);
     vec3 cr=dir*cabinAxes();
-    float coverage=blade(pilot(),cr,scan);
+    float coverage=blade(pilot(),cr,scan,pixelWidth);
     if(coverage>0.){
         vec3 back=vec3(.061,.087,.110)+vec3(.010,.014,.017)*clamp(-cr.z*.8+.4,0.,1.);
         radiance=mix(radiance,back,coverage);

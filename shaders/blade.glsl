@@ -1,31 +1,44 @@
-// Intersect the actual propeller plane. A shutter traversing columns
-// sees a different blade phase at each ray. Convolving the tapered
-// chord analytically with a C1 Epanechnikov shutter + defocus kernel
-// gives smooth leading/trailing motion-blur feathering, exact area
-// conservation, and a continuously tapered rounded tip with zero loops.
-float blade(vec3 origin,vec3 ray,vec2 scan){
-    const vec3 hub=vec3(.13286,2.25,-.63571);
-    const vec3 axis=vec3(-.09731,.99525,.00316);
-    const vec3 right=vec3(.99525,.09731,0.);
+#include "shutter_interval.glsl"
+#include "sensor_scan.glsl"
+
+// Two opposed blades. Fold to the nearer half-turn and keep the sign of
+// the offset for the swept centreline. The rotor and its moving shadow
+// must see the same point in the sensor scan.
+float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
+    const vec3 hub=vec3(.1387713,2.2496262,-.6251903);
+    const vec3 axis=vec3(-.0815326,.9966699,.0012511);
+    const vec3 right=vec3(.9966707,.0815326,0.);
     const vec3 up=cross(right,axis);
     vec3 relative=origin-hub;
     float c=dot(ray,axis);
     if(c<.001)return 0.;
-    vec3 point=relative-ray*(dot(relative,axis)/c);
+    float depth=-dot(relative,axis)/c;
+    vec3 point=relative+ray*depth;
+    const float radius=.9271;
     float r2=dot(point,point);
-    if(r2>.942*.942)return 0.;
+    if(depth<=0.||r2>=radius*radius)return 0.;
     float r=sqrt(r2);
-    float phase=rotor.x+dot(scan,rotor.yz);
-    vec3 across=right*cos(phase)-up*sin(phase);
-    float chord=.117-.065*smoothstep(.42,1.02,r);
-    // Elliptical tip rounding removes the hard geometric cutoff at 0.9271 m.
-    float tipT=clamp((r-.858)/.078,0.,1.);
-    chord*=mix(1.,sqrt(max(0.,1.-tipT*tipT)),smoothstep(.850,.892,r));
-    // Rotational exposure sweep plus finite hyperfocal CoC / penumbra blur.
-    float halfBlur=.5*rotor.w*r+.0105+.004*smoothstep(.55,.93,r);
-    float a=abs(dot(point,across));
-    if(a>=.5*chord+halfBlur)return 0.;
-    float mask=smoothstep(-halfBlur,halfBlur,.5*chord-a)
-              -smoothstep(-halfBlur,halfBlur,-.5*chord-a);
-    return mask*(1.-smoothstep(.888,.940,r));
+    vec2 t=2.*scan*vec2(lens.right.w,lens.up.w);
+    float phase=rotor.x+dot(sensorPosition(t),rotor.yz);
+    vec2 radial=vec2(sin(phase),cos(phase));
+    vec2 xy=vec2(dot(point,right),dot(point,up));
+    float a=dot(xy,radial.yx*vec2(1.,-1.));
+    float hand=dot(xy,radial)<0.?-1.:1.;
+    a*=hand;
+    float travel=max(.00001,rotor.w*r);
+    float footprint=max(.009,spread*depth);
+    // Half the maximum projected chord plus the largest centre offset.
+    if(abs(a)>.11+.5*(travel+footprint))return 0.;
+    float offset=r-.72;
+    a-=(-.0007264+.0232339*offset)*offset;
+    // A pitched section has axial extent. Project its endpoints along
+    // the viewing ray onto the rotor disk before integrating the shutter.
+    vec3 tangent=(right*radial.y-up*radial.x)*hand;
+    float slope=clamp(dot(ray,tangent)/c,-1.,1.);
+    // Nominal 59 in pitch / (2 pi). Ease into the thick inner section.
+    float pitch=.2385/max(r,.40);
+    float along=max(0.,(r-.463)/.4641);
+    float tip=max(0.,(r-.908)/.0191);
+    float chord=(.1235-.053*along*sqrt(along))*(1.-pitch*slope)*sqrt(max(0.,1.-tip*tip));
+    return shutterInterval(vec2(a)+vec2(-.5,.5)*chord,travel,footprint);
 }

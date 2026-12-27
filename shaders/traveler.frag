@@ -335,7 +335,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         EnamelWeather ew=agedEnamel(local,n,.45);
         vec3 np=normalize(n+ew.normalPerturb*1.6);
         float rough=clamp(.22+ew.roughDelta,.12,.45);
-        float occlusion=blade(local,light,scan);
+        float occlusion=blade(local,light,scan,.0093);
         float sky=.88+.12*max(0.,np.z);
         vec3 ambient=vec3(.138,.212,.302)*sky;
         float direct=1.-occlusion*.92;
