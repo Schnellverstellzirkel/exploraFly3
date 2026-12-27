@@ -13,6 +13,9 @@ inline double actionFov(double aspect, double horizontal = rad(92)) {
 // Compensation is in stops. Positive shutter fixes the time in seconds,
 // using neutral density as needed to maintain the selected exposure.
 struct Sensor {
+    // Broad focus across the cockpit and landscape. Halfway in
+    // reciprocal range between a fitting at 50 cm and infinity.
+    static constexpr double wearableFocus = 1.;
     // Effective readout time per focal length after rectification, positive X right.
     static constexpr double scanSeconds = -.01281;
     bool automatic{};
@@ -95,6 +98,13 @@ struct Sampling {
     unsigned count{}, phase{};
 };
 
+struct MeterRequest {
+    float reference;
+    uint32_t autofocus;
+};
+
+static_assert(sizeof(MeterRequest) == 8);
+
 struct Optics {
     Sampling sampling;
     Image history[2];
@@ -138,6 +148,6 @@ struct Optics {
     VkDeviceSize dofTileStride{}, dofParamStride{};
     float cocScalePx{}, maxCocPx{};
     double seconds{};
-    bool metering{}, priming{}, ready[framesInFlight]{};
+    bool autofocus{}, metering{}, priming{}, ready[framesInFlight]{};
 };
 } // namespace fly

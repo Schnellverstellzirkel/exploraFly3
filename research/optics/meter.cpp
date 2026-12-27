@@ -144,7 +144,7 @@ int main(int argc, char **argv) try {
     histogram.create(gpu, sizeof(LightMeter::Histogram), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Pass meter;
     meter.compute(gpu, "optics_meter.comp", {texture(renderer.hdr, gpu.linear), storage(histogram)},
-                  sizeof(float));
+                  sizeof(MeterRequest));
     Radiance readback;
     readback.create(gpu, renderer.hdr);
     std::vector<double> errors, tones;
@@ -161,7 +161,8 @@ int main(int argc, char **argv) try {
         float k = float(control.reference);
         auto cmd = gpu.begin();
         renderer.record(cmd, 0, field, state);
-        meter.bind(cmd, 0, &k);
+        MeterRequest request{k, 0};
+        meter.bind(cmd, 0, &request);
         vkCmdDispatch(cmd, 1, 1, 1);
         readback.read(cmd);
         gpu.finish(cmd);

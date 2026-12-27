@@ -368,11 +368,15 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     const double coc = Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
     cocScalePx = float(coc);
     maxCocPx = Autofocus::maxCoc(viewportHeight);
-    if (sensor.automatic && !profile.fixedFocus) {
+    autofocus = sensor.automatic && !profile.fixedFocus && !sensor.glasses;
+    if (autofocus) {
         const bool afValid = hasReading && packet.afWeight > 1e-4f;
         af.advance(double(packet.afDiopter), afValid, reset ? -1. : dt, coc, primeNow);
     } else {
         af.reset();
+        if (sensor.glasses && !profile.fixedFocus) {
+            af.focusDiopter = Sensor::wearableFocus;
+        }
     }
 
     // Row readout left after stabilization and integration are measured in
@@ -390,8 +394,8 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     if (!metering) {
         return false;
     }
-    float reference = float(meter.reference);
-    histogram.bind(cmd, frame, &reference);
+    MeterRequest request{float(meter.reference), autofocus};
+    histogram.bind(cmd, frame, &request);
     vkCmdDispatch(cmd, 1, 1, 1);
     constexpr auto bytes = sizeof(MeterPacket);
     bufferDependency(cmd, readings, frame * bytes, bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -406,7 +410,7 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
     constexpr VkDeviceSize stride = sizeof(MeterPacket);
     readings.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     histogram.compute(gpu, "optics_meter.comp",
-                      {texture(hdr, gpu.linear), storage(readings, stride)}, sizeof(float));
+                      {texture(hdr, gpu.linear), storage(readings, stride)}, sizeof(MeterRequest));
 
     const auto &limits = gpu.properties.limits;
     auto alignUp = [](VkDeviceSize bytes, VkDeviceSize align) {

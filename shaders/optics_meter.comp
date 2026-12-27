@@ -8,7 +8,7 @@ layout(binding=1,std430) writeonly buffer Reading {
     float afRawMean;
     float afAnchor;
 };
-layout(push_constant) uniform Scale { float reference; };
+layout(push_constant) uniform Scale { float reference; uint autofocus; };
 shared uint bins[128];
 shared uint afHist[64];
 shared float afD[128];
@@ -42,6 +42,14 @@ void main() {
         uint t=uint(fract(index)*1024.+.5);
         atomicAdd(bins[group+left],1024u-t);
         atomicAdd(bins[group+min(left+1u,63u)],t);
+    }
+
+    // All invocations agree. Fixed lenses need only the exposure histogram.
+    // These clients may bind only the histogram prefix of Reading.
+    if(autofocus==0u) {
+        barrier();
+        counts[i]=bins[i];
+        return;
     }
 
     // Center-weighted autofocus in diopter (1/m) space using a 128-tap

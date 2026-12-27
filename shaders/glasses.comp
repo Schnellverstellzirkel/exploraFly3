@@ -107,6 +107,10 @@ void main(){
     if(centerCoC<=.08) {
         float speed2=dot(radius,radius);
         float spread=mix(.69,.46,taps.x)*scaleY*(1.+.14*d);
+        if(taps.x>=.5) {
+            float disc=opticalDisc(depth,focusD)*scaleY;
+            spread=sqrt(spread*spread+.25*disc*disc);
+        }
         float protection=1.-smoothstep(.06,.68,tileMaxCoC);
         spread*=mix(.22,1.,protection);
         // Square root of spread² I + rrᵀ/3 for a box shutter over [-r,r].
@@ -125,7 +129,7 @@ void main(){
 
     vec3 lin=sharpLin;
 
-    if(tileMaxCoC>=.05) {
+    if(max(centerCoC,tileMaxCoC)>=.05) {
         // Ultra-lean scalar-weighted 9-tap (center + 8-tap ring) depth-aware
         // near-field hyperfocal DoF gather. Keeps register pressure low and SM
         // occupancy high while producing smooth bokeh and authentic sky bleed
@@ -212,7 +216,7 @@ void main(){
         float e2=max(0.,v2-(exposed.g*1.60+mix(.08,.30,taps.x)));
         float brightGate1=mix(1.,smoothstep(.42,.95,v1),taps.x);
         float brightGate2=mix(1.,smoothstep(.50,1.05,v2),taps.x);
-        // In wide autofocus mode, dissolve tight sharp axial fringing cleanly when
+        // On the wide lens, dissolve tight sharp axial fringing cleanly when
         // either the pixel itself or the sampled source is heavily defocused, so close
         // bokeh silhouettes (mirror housing, stick rivets, canopy hoop) never develop
         // unblurred double-magenta ghosts while sky-backlit bezels stay authentic.
