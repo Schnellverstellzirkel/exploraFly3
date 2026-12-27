@@ -71,3 +71,56 @@ per pair. Every one of the 3,539,784 samples is evaluated in both directions.
 These are numerical checks of [the lobe](../../shaders/azimuth.glsl).
 They say nothing about the fit to real paint, brightness calibration of the
 sky or the image processing in the recording.
+
+## Separating binder, stone and wheel paths
+
+Two materials overlap at a paint edge. Interpolating roughness before a
+specular evaluation makes a third material there. Compute each response
+on its own and combine radiance with [the integral of the stroke](markings.md).
+Use different mechanisms for the mineral surface and the dielectric
+interface of the paint. The second uses a correlated Smith-GGX term with
+a separate transmitted component. [Marking measurements](https://research.tue.nl/files/303263070/josaa-40-3-590.pdf)
+motivate keeping this response independent. This experiment observes
+daylight. It does not characterize retroreflection under headlamps.
+
+Use the survey to check where to expect wear. On the primary strip, group
+returns by strip coordinate and normalize laser intensity by each swath's
+median on unmarked pavement 6–14 metres away from the axis. Omit pulses
+within 19 cm of the paint edges. Over stations 430–530 m the centre dash
+returns about 4 times the reference intensity, against about 8–9 for
+the outlying white blocks. The corresponding magnitude of the change on
+bare aggregate is much smaller. Infrared return strength is evidence
+about the pattern of wear, not a visible albedo. [Research on operational
+runway wear](https://research.usc.edu.au/esploro/outputs/journalArticle/Runway-Microtexture-Degradation-Under-Operational-Wear/991231317602621)
+also motivates a separate longitudinal distribution of polishing.
+
+For calibration, trace every fourth pixel in each axis of the 14 comparison
+views into the surveyed runway. Classify them with signed distance to
+the continuous paint strokes. Exclude the propeller, cockpit, publisher
+graphics and a margin of 45 cm outside or 19 cm inside a paint edge from
+the corresponding material sample. Invert the effective brightness response
+using the incident flux, exposure, atmospheric depth, and observed change
+across the windshield. Minimize robust residuals weighted by the local
+camera response on the six calibration views. The two track profiles
+describe combined nose and main gear traffic. They attach to the
+runway and the displaced threshold at both ends. The coefficients include
+the fixed illumination in the demonstration, so they are not absolute
+reflectance measurements. The camera, aircraft and lighting never use a
+reference frame at runtime.
+
+Actual Vulkan renders sampled at the eight other views give the following
+mean absolute errors per RGB channel in display codes. The last row
+includes edges. These scores are for the smooth material model before
+fine texture.
+
+| Subset | Pixels | Previous | Separated materials |
+| --- | ---: | ---: | ---: |
+| Clear aggregate | 89,818 | 10.99 | 6.81 |
+| Inside paint | 15,104 | 20.08 | 6.97 |
+| Whole strip | 123,414 | 12.62 | 7.46 |
+
+Two runs each, in reverse order the second time, on the 4060 Laptop
+at 1920 × 1080 over all 930 poses in F4. The airport pass including
+the lens and sky went from 0.368–0.372 ms to 0.295–0.296 ms.
+The view as a whole ran at 698–700 GPU frames/s in the headless timing
+harness. This excludes display, input and video encoding.
