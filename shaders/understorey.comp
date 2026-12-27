@@ -1,0 +1,112 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define PLACEMENT
+#include "understorey.glsl"
+#include "ecology.glsl"
+#include "duff.glsl"
+#include "lanes.glsl"
+#include "villages_clearance.glsl"
+#include "grove.glsl"
+#include "meadow_wind.glsl"
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=2) uniform sampler2D ground;
+layout(binding=3) uniform sampler2D lakes;
+layout(binding=4) uniform sampler2D climate;
+layout(push_constant) uniform PlantFrame {float range,halfCount,focal,forms;};
+
+uint mixBits(uint k) {
+    k=k*747796405u+2891336453u;
+    k=((k>>((k>>28u)+4u))^k)*277803737u;
+    return k^(k>>22u);
+}
+
+void main(){
+    // One group per pair of the actual 2.5 m ground triangles.
+    ivec2 q=ivec2(grid.anchor.xy)*4+ivec2(floor(grid.eye.xy*.4))
+            +ivec2(gl_WorkGroupID.xy)-int(halfCount);
+    vec2 cell=vec2(q)*.25;
+    if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(cell,1./grid.anchor.zw-1.)))return;
+    int region=regionAt(cell);
+    if(region>SKYE)return;
+    vec2 corner=relativeXY(grid,cell);
+    vec2 nearXY=max(abs(corner+1.25)-1.25,vec2(0.));
+    if(dot(nearXY,nearXY)>range*range)return;
+    ivec2 at=q&(textureSize(ground,0)-1);
+    vec4 z=textureGather(ground,vec2(at+1)/vec2(textureSize(ground,0))).wzxy;
+    float high=max(max(z.x,z.y),max(z.z,z.w));
+    float low=min(min(z.x,z.y),min(z.z,z.w));
+    if(high<.18||low>1100.||low>grid.eye.z+range||high<grid.eye.z-range)return;
+    // Each 2x2 stratum has two dwarf shrub candidates and one each
+    // of the other families. Permute locally to avoid parallel rows.
+    uvec2 ij=gl_LocalInvocationID.xy;
+    uvec2 stratum=(uvec2(q)&16383u)*4u+(ij>>1u);
+    uint key=mixBits(stratum.x*0xb5297a4du+stratum.y*0x68e31da5u);
+    uint slot=((ij.x&1u)+2u*(ij.y&1u)+key)&3u;
+    uint A=mixBits(key^((slot+1u)*0x9e3779b9u));
+    uint B=mixBits(A);
+    uint C=mixBits(B);
+    vec2 chance=unpackUnorm2x16(B);
+    vec2 shape=unpackUnorm2x16(C);
+    vec2 f=(vec2(ij)+.066+.868*unpackUnorm2x16(A))*.125;
+    vec2 xy=corner+2.5*f;
+    vec2 slope=f.x<f.y?z.wz-z.zx:z.yw-z.xy;
+    float h=z.x+dot(slope,f);
+    if(h<.18||h>1040.)return;
+    vec3 root=vec3(xy,h-grid.eye.z-dropAt(xy));
+    float dist=length(root);
+    uint kind=slot<=1u?0u:slot-1u;
+    float reach=min(range,max(6.,focal*(kind==2u?.014:.023)));
+    float limit=reach*(.62+.38*chance.x);
+    if(dist>=limit)return;
+    vec4 clip=project(lens,root);
+    if(clip.w<-.94||any(greaterThan(abs(clip.xy),clip.ww+1.1/vec2(lens.right.w,lens.up.w))))return;
+    // Sample the unfaded field to keep plant identities independent of
+    // the camera. Only the projected silhouette at the outer edge shrinks.
+    vec4 woods=textureLod(duffMap,.5+(xy-forestBed.xy)*forestBed.z,0.);
+    if(woods.b+woods.a<.022||woods.r>.80)return;
+    vec3 n=normalize(vec3(-.4*slope,1.));
+    vec2 uv=gridUv(grid,cell+f*.25);
+    vec2 metres=(vec2(q&16383)+f)*2.5;
+    float damp=1.-textureLod(climate,uv,0.).a;
+    GroundLayer site=succession(woods,metres,n.z,damp);
+    float light=clamp(1.-.41*woods.b-.24*woods.a-.37*woods.g,0.,1.);
+    float water=landNoise(.26*metres+vec2(9.4,17.2));
+    float vigour=(.59+.41*smoothstep(.04,.55,light))*(1.-smoothstep(.15,.80,woods.r));
+    float habitat=site.cover*vigour*(1.-smoothstep(800.,1040.,h));
+    float scrub=smoothstep(.15,.83,site.green+.49*water-.11*woods.g);
+    float height=mix(.66,1.53,shape.x)*(.75+.43*vigour);
+    if(kind==0u) {
+        habitat*=mix(.065,.95,scrub)*(1.-.64*site.lichen);
+        height*=.63+.59*scrub;
+    }else if(kind==1u) {
+        float dampPatch=smoothstep(.29,.83,.49*damp+.51*water+.14*woods.a);
+        habitat*=.043+.52*dampPatch*(.38+.62*site.green);
+        height*=.76+.32*dampPatch;
+    }else{
+        habitat*=mix(.19,.91,max(site.green,light));
+    }
+    if(chance.y>=habitat||textureLod(lakes,uv,0.).x>.06)return;
+    float clear=min(laneClearance(region,metres),villageClearance(region,metres));
+    height=min(height,(clear-.05)/batches[kind].radius);
+    if(height<.3)return;
+    height*=1.-smoothstep(.69,1.,dist/limit);
+    if(height<.025)return;
+    // Arrival direction, topographic normal and plant colour are fixed
+    // in the substrate. Only incident light and flex are time-dependent.
+    vec2 random=unpackUnorm2x16(mixBits(C));
+    float angle=6.28318530718*random.x;
+    vec2 axis=vec2(cos(angle),sin(angle));
+    float weight;
+    float beam=groveSun(root+.15*n,n,weight);
+    float transmission=mix(light,beam,weight);
+    float sky=.39+.51*light+.10*site.green;
+    vec2 bend=grassBend(metres-20480.,2.)*light;
+    Colony plant;
+    plant.root=vec4(root,height);
+    plant.attributes=uvec4(packSnorm2x16(axis),packSnorm4x8(vec4(n.xy,bend)),
+                           packUnorm4x8(vec4(transmission,sky,random.y,shape.y)),
+                           uint(forms * (float(mixBits(C^0xce30529fu)>>16u)*(1./65536.))));
+    uint index=atomicAdd(batches[kind].instanceCount,1u);
+    colonies[batches[kind].start+index]=plant;
+}

@@ -1,6 +1,6 @@
 # One measured stem distribution for near meshes and distant canopy.
-ADDON_OBJECTS += $(addprefix $(BUILD)/engine/,forest.o forest_pages.o forest_floor.o branches.o branches_atlas.o)
-ADDON_SHADERS += $(addprefix $(BUILD)/shaders/,forest.vert.spv forest.frag.spv forest_floor.vert.spv forest_floor.frag.spv roots.vert.spv roots.frag.spv grove.vert.spv grove.frag.spv boughs.vert.spv boughs.frag.spv land_foliage.comp.spv)
+ADDON_OBJECTS += $(addprefix $(BUILD)/engine/,forest.o forest_pages.o forest_floor.o understorey.o ground_flora.o branches.o branches_atlas.o)
+ADDON_SHADERS += $(addprefix $(BUILD)/shaders/,forest.vert.spv forest.frag.spv forest_floor.vert.spv forest_floor.frag.spv understorey.comp.spv understorey.vert.spv understorey.frag.spv roots.vert.spv roots.frag.spv grove.vert.spv grove.frag.spv boughs.vert.spv boughs.frag.spv land_foliage.comp.spv)
 
 $(BUILD)/forest-pages: $(BUILD)/tests/forest_pages.o $(BUILD)/engine/forest_pages.o $(BUILD)/engine/crowns-pages.o $(BUILD)/engine/crowns.o $(BUILD)/engine/lanes.o $(BUILD)/engine/survey.o $(BUILD)/engine/gpu.o $(GROUND)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@

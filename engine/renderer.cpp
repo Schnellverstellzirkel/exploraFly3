@@ -253,6 +253,10 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     tufts.create(gpu, scene, field, relief.heights, lakeMask, vegetation, regionalCover, grass,
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover, relief.grades);
+    if (forest.substrate.influence.view) {
+        understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
+                           forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);
+    }
     createOptics(gpu);
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
@@ -424,6 +428,12 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "roots");
     }
     erosionCache.update(cmd, data.grid, mesh.clearanceSquared);
+    bool brush =
+        !state.surfaceMask && data.forestBed.w > 0.f && mesh.clearanceSquared < 35.f * 35.f;
+    if (brush) {
+        understorey.prepare(cmd, frame, .5f * size.height / source.lens.up.w);
+        measure(timer, "ground growth");
+    }
     if (hasAircraft) {
         auto rear = rearProjection(state.camera, state.aircraft, size);
         if (rear.active()) {
@@ -448,8 +458,13 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "hull");
         depth.transition(cmd, sampled);
     }
-    const bool foliage = !state.surfaceMask && forest.drawBranches(cmd, frame, camera, hdr, depth,
-                                                                   contactLakes, !hasAircraft);
+    const bool branchesVisible =
+        !state.surfaceMask &&
+        forest.drawBranches(cmd, frame, camera, hdr, depth, contactLakes, !hasAircraft);
+    if (brush) {
+        understorey.draw(cmd, frame, hdr, depth, !hasAircraft && !branchesVisible);
+    }
+    bool foliage = branchesVisible || brush;
     if (foliage) {
         measure(timer, "forest");
         depth.transition(cmd, sampled);

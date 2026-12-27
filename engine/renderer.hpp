@@ -15,6 +15,7 @@
 #include "forest.hpp"
 #include "shoreflora.hpp"
 #include "tufts.hpp"
+#include "understorey.hpp"
 
 namespace fly {
 // Render a half-resolution mirror. Round to whole workgroups
@@ -46,6 +47,7 @@ struct Renderer : CameraPipeline {
     Forest forest;
     ShoreFlora shore;
     Tufts tufts;
+    Understorey understorey;
     Aircraft aircraft;
     Relief relief;
     erosion::Cache erosionCache;
