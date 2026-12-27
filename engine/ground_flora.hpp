@@ -12,7 +12,7 @@ constexpr int variants = 12;
 // One topology per family, shared by every member. A plant has one contact
 // point and flexes continuously from that fixed root. Local units are metres.
 struct Vertex {
-    uint32_t xy, heightFlex, normal, pigment;
+    uint32_t xy, heightVeins, normal, pigment;
 };
 
 static_assert(sizeof(Vertex) == 16);

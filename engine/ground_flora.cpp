@@ -27,13 +27,17 @@ struct Specimen {
     bool record;
     double radius = 0.;
 
-    int tip(V3 p, V3 n, V3 pigment, double translucence, double shade = 1.) {
+    int tip(V3 p, V3 n, V3 pigment, double translucence, double shade = 1., double across = 1.,
+            double station = 0.) {
         double flex = std::max(0., p.z + .20 * std::hypot(p.x, p.y));
         assert(length(p) < .98);
         radius = std::max(radius, length(p) + .112 * flex + .0002);
         int index = int(lib.vertices.size() - start);
         double dome = .36 + .64 * std::clamp(3.1 * p.z + .17, 0., 1.);
-        lib.vertices.push_back({pair(p.x, p.y), pair(p.z, flex),
+        lib.vertices.push_back({pair(p.x, p.y),
+                                pair(p.z, 0.) |
+                                    (uint32_t(std::lround(127.5 * (1. + across))) << 16) |
+                                    (uint32_t(std::lround(255. * station)) << 24),
                                 rgba(unit(n, zenith) * .5 + V3{.5, .5, .5}, dome),
                                 rgba(pigment * (3. * shade), translucence)});
         return index;
@@ -82,29 +86,32 @@ struct Specimen {
         upper = cross(along, side);
         double arch = (.04 + .125 * rng()) * length(axis);
         double fold = (.07 + .15 * rng()) * width;
-        V3 bend = base + axis * .50 + upper * arch;
-        int a = tip(base, upper + along * (-.30), hue, .71, .64);
-        int b = tip(bend + side * width - upper * fold, upper + side * .36, hue, .76, .87);
-        int c = tip(bend + upper * .0012, upper, hue, .84, 1.21);
-        int d = tip(bend - side * width - upper * fold, upper - side * .36, hue, .72, .83);
-        tri(a, c, b);
-        tri(a, d, c);
-        if (pointed) {
-            int e = tip(base + axis, upper + along * .46, hue, .78, 1.12);
-            tri(b, c, e);
-            tri(c, d, e);
-        } else {
-            V3 outer = base + axis * .82 + upper * (.60 * arch);
-            int e = tip(outer + side * (width * .69) - upper * fold,
-                        upper + side * .28 + along * .25, hue, .78);
-            int f = tip(outer - side * (width * .69) - upper * fold,
-                        upper - side * .28 + along * .25, hue, .74);
-            int g = tip(base + axis, upper + along * .49, hue, .83, 1.12);
-            tri(b, c, e);
-            tri(c, f, e);
-            tri(c, d, f);
-            tri(e, f, g);
+        // Use the short spur as the petiole. Broad leaves end in a
+        // narrow drip tip. The more acute pinnae have one shoulder.
+        int last = tip(base, upper - along * .35, hue, .7, .76, 0., 0.);
+        for (int i = 0; i < (pointed ? 1 : 3); ++i) {
+            double u = pointed ? .43 : .18 + .29 * i;
+            double breadth = pointed ? 1. : i == 0 ? .72 : i == 1 ? 1. : .65;
+            V3 centre = base + axis * u + upper * (4. * u * (1. - u) * arch);
+            V3 n = upper - along * (4. * (1. - 2. * u) * arch / length(axis));
+            V3 edge = side * (width * breadth);
+            int next = tip(centre + edge - upper * (fold * breadth), n + side * .37, hue, .75, .93,
+                           breadth, u);
+            tip(centre + upper * (.043 * width), n, hue, .79, 1.08, 0., u);
+            tip(centre - edge - upper * (fold * breadth), n - side * .37, hue, .74, .91, -breadth,
+                u);
+            if (!i) {
+                tri(last, next + 1, next);
+                tri(last, next + 2, next + 1);
+            } else {
+                join(last, last + 1, next, next + 1);
+                join(last + 1, last + 2, next + 1, next + 2);
+            }
+            last = next;
         }
+        int end = tip(base + axis, upper + along * .48, hue, .77, 1.14, 0., 1.);
+        tri(last, last + 1, end);
+        tri(last + 1, last + 2, end);
     }
 
     void bilberry() {
@@ -125,14 +132,33 @@ struct Specimen {
                 double t = .27 + .73 * k / 7.;
                 V3 p = base + t * stem + arch * (t * (1. - t) * 4.) + azimuth(bearing) * .0027;
                 first = node(p, p - prev, .0028 - .00184 * t, {.073, .108, .015}, first);
-                double l = .031 + .023 * rng();
+                double l = .018 + .012 * rng();
                 auto radial = azimuth(bearing + .44 * rng.signedUnit());
                 V3 axisLeaf = unit(radial + zenith * (.22 + .42 * rng.signedUnit() + t * t * .52) +
                                    axis * .26);
                 V3 hue =
-                    V3{.052, .083, .012} * (.76 + .41 * rng()) + V3{.034, .022, .006} * (t * t * t);
+                    V3{.049, .082, .012} * (.72 + .52 * rng()) + V3{.026, .035, .006} * (t * t * t);
                 lamina(p, axisLeaf * l, l * (.251 + .11 * rng()), .62 * rng.signedUnit(), hue,
                        false);
+                if (k == 2 || k == 4) {
+                    // Lateral shoots rise outside the leaf fan. Keep the
+                    // fork exactly on the same axial node as the petiole.
+                    V3 twigDir = unit(side * (k == 2 ? 1. : -1.) + zenith * (.53 + .67 * rng()) +
+                                      axis * .38);
+                    V3 origin = p;
+                    int twig = node(origin, twigDir, .00165, {.076, .12, .018}, -1);
+                    for (int branch = 0; branch < 3; ++branch) {
+                        auto next =
+                            p + twigDir * (.018 * (branch + 1)) + zenith * (.005 * branch * branch);
+                        twig = node(next, next - origin, .0014 - .0003 * branch, {.071, .113, .017},
+                                    twig);
+                        V3 growth =
+                            unit(twigDir + axis * (branch % 2 ? 1.52 : -1.52) + zenith * .17);
+                        double len = .015 + .013 * rng();
+                        lamina(next, growth * len, len * .31, .4 * rng.signedUnit(), hue, false);
+                        origin = next;
+                    }
+                }
                 prev = p;
                 bearing += pi + .14 * rng.signedUnit();
             }

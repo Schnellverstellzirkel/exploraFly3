@@ -208,3 +208,17 @@ different rounding. Reproduce from the project root with
 make -f Makefile -f research/forest/lab.mk build/forest-bank
 tools/validate build/forest-bank
 ```
+
+The second generation of bilberry shoots uses an 18–30 mm reference
+blade on the mature shoot and smaller blades on two lateral shoots.
+Instance scaling and environmental constraints change those lengths.
+The short-stalked leaves in the [species description](https://www.treesandshrubsonline.org/articles/vaccinium/vaccinium-myrtillus/)
+informed their placement. A transverse coordinate and relative length
+take two spare bytes in each vertex. Integrating a tapered central vein
+over the fragment footprint avoids a stripe on distant leaves. A
+simplified cuticle lobe supplements diffuse transmission, inspired by
+[Real-Time Rendering of Plant Leaves](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/leaf.pdf)
+and [FASPECT](https://www.sciencedirect.com/science/article/pii/S0034425720305782).
+There are no fitted directional measurements for the local species.
+The updated bound changed one sample in the orbit, with the same 0.022 mm
+maximum error and 49 mm clearance.

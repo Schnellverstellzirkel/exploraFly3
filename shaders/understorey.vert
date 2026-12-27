@@ -3,6 +3,7 @@
 #include "understorey.glsl"
 layout(std430,binding=2) readonly buffer Library {uvec4 vertices[];};
 layout(location=0) out vec3 beam;
+layout(location=2) out vec2 leaf;
 layout(location=1) out vec3 diffuse;
 
 void main(){
@@ -11,8 +12,10 @@ void main(){
     Colony plant=colonies[range.start+gl_InstanceIndex];
     uint address=range.firstVertex+range.step*plant.attributes.w+(uint(gl_VertexIndex)&65535u);
     uvec4 item=vertices[address];
+    leaf=unpackUnorm4x8(item.y).zw*vec2(2.,1.)-vec2(1.,0.);
     vec2 h=unpackSnorm2x16(item.y);
     vec3 p=vec3(unpackSnorm2x16(item.x),h.x);
+    h.y=max(0.,p.z+.2*length(p.xy));
     vec4 g=unpackUnorm4x8(item.z);
     vec3 n=g.xyz*2.-1.;
     vec4 color=unpackUnorm4x8(item.w);
@@ -39,6 +42,13 @@ void main(){
     float directLight=max(0.,nl)+.68*color.a*max(0.,-nl);
     float growth=.73+.52*lighting.w;
     vec3 rho=color.rgb*(growth/3.)*mix(vec3(.84,.94,.98),vec3(1.34,1.,.79),lighting.z);
-    beam=rho*(lighting.x*directLight*g.w);
+    // The top cuticle reflects a broad highlight. On the lower face
+    // transmission is diffuse. Guard exact backlighting.
+    vec3 halfVector=sun.xyz-q*inversesqrt(max(.002,dot(q,q)));
+    halfVector*=inversesqrt(max(1.e-6,dot(halfVector,halfVector)));
+    float nh=max(0.,dot(n,halfVector));
+    float lobe=1.-.84*nh*nh;
+    float glint=.0028*color.a*max(0.,nl)/(lobe*lobe);
+    beam=(rho*directLight+glint)*(lighting.x*g.w);
     diffuse=rho*(lighting.y*g.w*(.54+.34*n.z+.17*color.a));
 }
