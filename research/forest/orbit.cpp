@@ -1,12 +1,14 @@
 #include "views.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <stdexcept>
 using namespace fly;
 
 int main(int argc, char **argv) try {
-    if (argc != 4) {
-        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ");
+    bool crossing = argc == 5 && std::string_view(argv[4]) == "crossing";
+    if (argc != 4 && !crossing) {
+        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ [crossing]");
     }
     auto width = uint32_t(std::atoi(argv[2]));
     int hz = std::atoi(argv[3]);
@@ -59,6 +61,16 @@ int main(int argc, char **argv) try {
         Point centre{3979.094 + .11 * dive, 1423.844 - 1.42 * dive, 3.54 - .37 * dive};
         double distance = 5.7 - 2.5 * sweep - 1.64 * dive;
         scene.camera = {centre - axes.forward * distance, axes, rad(47.39)};
+        if (crossing) {
+            double u = ease(.5, 6.7);
+            double travel = 4. * t + 1.4 * t * t;
+            auto view = orientation(rad(267. - 31. * u), rad(9.5 - 40. * ease(.75, 5.4)),
+                                    rad(4. * std::sin(pi * u)));
+            scene.camera = {
+                {5831. - travel, 3224.2 - .24 * u * travel, 314.5 + 3. * t + .68 * t * t},
+                view,
+                rad(54.)};
+        }
         scene.time = t;
         auto cmd = slot.begin();
         renderer.record(cmd, slot.index, field, scene, &slot);
