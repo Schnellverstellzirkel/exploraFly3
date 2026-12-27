@@ -89,6 +89,7 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
 // Both rasterized objects and the landscape see the same rotor in front of
 // the world and behind the windshield. Mark the blade as non-reprojectable.
 vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth){
+    if(sunlight.w<.5)return vec4(sceneScale*radiance,z);
     vec3 cr=dir*cabinAxes();
     float coverage=blade(pilot(),cr,scan);
     if(coverage>0.){

@@ -6,9 +6,8 @@
 int main(int argc, char **argv) {
     using namespace fly;
     if (argc < 2) {
-        std::fprintf(
-            stderr,
-            "usage: traveler-probe output.png [time] [samples] [width] [glasses] [multi-draw]\n");
+        std::fprintf(stderr, "usage: traveler-probe output.png [time] [samples] [width] [glasses] "
+                             "[multi-draw] [x y agl heading pitch vfov]\n");
         return 2;
     }
     auto t = argc > 2 ? std::atof(argv[2]) : 13.;
@@ -26,6 +25,19 @@ int main(int argc, char **argv) {
     camera.createOptics(gpu);
     Approach approach;
     approach.create(gpu, camera);
+    auto view = approach.sample(t);
+    if (argc > 7) {
+        if (argc != 13) {
+            return 2;
+        }
+        double x = std::atof(argv[7]), y = std::atof(argv[8]);
+        double z = approach.ground.height(x, y) + std::atof(argv[9]);
+        view.camera = {{x, y, z},
+                       orientation(rad(std::atof(argv[10])), rad(std::atof(argv[11]))),
+                       rad(std::atof(argv[12])),
+                       .025};
+        view.cabin = {};
+    }
     Buffer image;
     image.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     Frames queue;
@@ -34,7 +46,7 @@ int main(int argc, char **argv) {
         auto &f = queue.slots[i % framesInFlight];
         f.wait();
         f.begin();
-        approach.record(f, camera, approach.sample(t), t, recording);
+        approach.record(f, camera, view, t, recording);
         if (i == n - 1) {
             camera.final.readback(f.cmd, image);
         }

@@ -130,3 +130,25 @@ identical pixels within each device. In two 930-frame 1920×1080 runs on
 the latter, compute selection averaged 0.017 ms and the two vegetation
 draws together averaged 0.192–0.194 ms. Measure again after lighting and
 visibility changes. This test excludes display and video output.
+
+## Inspecting a footprint
+
+The probe also takes a free camera. Append X, Y, metres above the live
+ground, heading, elevation and vertical field of view (degrees). The
+following views cross the same barrier at different scales and look down
+the access road beside the storage buildings.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/traveler-probe
+build/traveler-probe approach.png 0 6 1920 0 1 -50 -313 23 16 -4 25
+build/traveler-probe wire.png 0 6 1920 0 1 0 -121 1.65 8 -2 39
+build/traveler-probe road.png 0 6 1920 0 1 12 -661 46 -108 -23 40
+```
+
+The rasterizer integrates both diagonal wire families over the pixel
+footprint, combines the post and rail coverage and blends in camera
+radiance. Store total coverage in the existing HDR alpha channel so that
+deferred terrain and sky can supply the uncovered background. An opaque
+foreground still wins the usual depth test. This approximation neglects
+the correlation of crossing wire families in very small footprints.
+Overlapping meshes of different colors would require ordered blending.
