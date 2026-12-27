@@ -56,6 +56,21 @@ constexpr uint32_t dofHalfCapacity = 2048 * 1152;
 constexpr VkDeviceSize dofHalfPlaneBytes = VkDeviceSize(dofHalfCapacity) * 8;
 constexpr VkDeviceSize dofHalfTotalBytes = dofHalfPlaneBytes * 3;
 constexpr float dofDeadzonePx = 0.65f;
+
+VkImageMemoryBarrier2 imageBarrier(Image &img, Use next) {
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = img.use.stage;
+    b.srcAccessMask = img.use.access;
+    b.dstStageMask = next.stage;
+    b.dstAccessMask = next.access;
+    b.oldLayout = img.use.layout;
+    b.newLayout = next.layout;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = img.handle;
+    b.subresourceRange = img.range;
+    img.use = next;
+    return b;
+}
 } // namespace
 
 double Autofocus::cocScale(double tanHalfFovY, uint32_t height) {
@@ -63,12 +78,12 @@ double Autofocus::cocScale(double tanHalfFovY, uint32_t height) {
         return 0.;
     }
     // Full-frame 35mm vertical sensor height (24 mm) at f/2.8 (matching the exposure meter).
-    // Smooth entrance-pupil floor (9.5 mm) keeps ultra-wide 124 deg cockpit views optically
-    // expressive on very close headrest/cockpit elements while keeping peripheral gauges
-    // readable, and a smooth 55 mm front-objective ceiling keeps extreme telephoto zoom bounded.
+    // Smooth entrance-pupil floor (8.0 mm) preserves strong close headrest bokeh (0.20-0.28 m)
+    // on ultra-wide 124 deg cockpit views without over-blurring the 0.72 m instrument panel,
+    // while a smooth 55 mm front-objective ceiling keeps extreme telephoto zoom bounded.
     constexpr double sensorH = 0.024;
     constexpr double fNumber = 2.8;
-    constexpr double minPupil = 0.0095;
+    constexpr double minPupil = 0.0080;
     constexpr double maxPupil = 0.055;
     constexpr double knee = 0.0012;
     const double focalM = 0.5 * sensorH / tanHalfFovY;
@@ -354,9 +369,8 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     vkCmdDispatch(cmd, 1, 1, 1);
     constexpr auto bytes = sizeof(MeterPacket);
     bufferDependency(cmd, readings, frame * bytes, bytes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                     VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                     VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                     VK_ACCESS_2_HOST_READ_BIT);
     ready[frame] = true;
     return true;
 }
@@ -419,10 +433,24 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     }
     const bool dofActive = !historyOnly && cocScalePx > 0.f &&
                            uint64_t(halfW) * halfH <= dofHalfCapacity;
+    // Scale the DoF deadzone linearly with viewport height so 1080p, 1440p, and 4K share
+    // identical angular sharpness and tile-bypass efficiency. On ultra-wide cockpit views
+    // focused near infinity (where the entrance-pupil floor boosts headrest bokeh above
+    // physical f/2.8), widen the permissible CoC smoothly so the 0.72 m 6-pack stays clearly
+    // legible with gentle softness while the close arch (0.42 m) and headrest (0.20-0.28 m)
+    // retain full bokeh; smoothly relax as AF racks onto close cockpit subjects.
+    const float scaleY = std::max(0.5f, float(size.height) / 1080.f);
+    const float coc1080 = cocScalePx / scaleY;
+    const float wideT = std::clamp((3.4f - coc1080) / (3.4f - 2.04f), 0.f, 1.f);
+    const float smoothWide = wideT * wideT * (3.f - 2.f * wideT);
+    const float infT = 1.f - std::clamp(float(af.focusDiopter) / 1.0f, 0.f, 1.f);
+    const float smoothInf = infT * infT * (3.f - 2.f * infT);
+    const float wideDeadzone = std::lerp(0.95f, 2.35f, smoothInf);
+    const float deadzonePx = std::lerp(dofDeadzonePx, wideDeadzone, smoothWide) * scaleY;
     DofUniform params{
         {float(af.focusDiopter), dofActive ? cocScalePx : 0.f, maxCocPx,
          sampling.data.filter.z >= 1.f ? 1.f : 0.f},
-        {sampling.data.filter.w, sampling.data.sensor.x, dofDeadzonePx, float(dofTileCapacity)},
+        {sampling.data.filter.w, sampling.data.sensor.x, deadzonePx, float(dofTileCapacity)},
         size.width,
         size.height,
         tilesX,
@@ -434,29 +462,39 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     std::memcpy(static_cast<char *>(dofParams.ptr) + frame * dofParamStride, &params,
                 sizeof(params));
 
-    if (dofActive) {
-        // Order reuse of the single shared half-res scratch buffer after prior frame's reads.
-        bufferDependency(cmd, dofHalf, 0, dofHalfTotalBytes,
-                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    }
+    // Batch pre-resolve image transitions and half-res scratch reuse into a single barrier.
+    VkImageMemoryBarrier2 preResolveImages[2]{
+        imageBarrier(history[write ^ 1], sampled),
+        imageBarrier(history[write], storeOnly)};
+    VkBufferMemoryBarrier2 preResolveBuf{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    preResolveBuf.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    preResolveBuf.srcAccessMask =
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    preResolveBuf.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    preResolveBuf.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    preResolveBuf.srcQueueFamilyIndex = preResolveBuf.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    preResolveBuf.buffer = dofHalf.handle;
+    preResolveBuf.offset = 0;
+    preResolveBuf.size = dofHalfTotalBytes;
+    VkDependencyInfo preResolveDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    preResolveDep.imageMemoryBarrierCount = 2;
+    preResolveDep.pImageMemoryBarriers = preResolveImages;
+    preResolveDep.bufferMemoryBarrierCount = 1;
+    preResolveDep.pBufferMemoryBarriers = &preResolveBuf;
+    vkCmdPipelineBarrier2(cmd, &preResolveDep);
 
-    history[write ^ 1].transition(cmd, sampled);
-    history[write].transition(cmd, storeOnly);
     resolved[write].bind(cmd, frame, &sampling.data);
     vkCmdDispatch(cmd, (size.width + 15) / 16, (size.height + 15) / 16, 1);
 
     if (!historyOnly) {
+        const VkDeviceSize sliceBase = frame * dofTileStride;
         if (dofActive) {
-            const VkDeviceSize sliceBase = frame * dofTileStride;
-            const VkDeviceSize halfTileBytes = VkDeviceSize(dofTileCapacity) * sizeof(uint32_t);
-            bufferDependency(cmd, dofTiles, sliceBase, halfTileBytes,
+            bufferDependency(cmd, dofTiles, sliceBase, dofTileBytes,
                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                              VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
             dofDilate.bind(cmd, frame);
             vkCmdDispatch(cmd, (tilesX + 7) / 8, (tilesY + 7) / 8, 1);
 
@@ -470,13 +508,15 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
             barriers[0].srcQueueFamilyIndex = barriers[0].dstQueueFamilyIndex =
                 VK_QUEUE_FAMILY_IGNORED;
             barriers[0].buffer = dofTiles.handle;
-            barriers[0].offset = sliceBase + halfTileBytes;
-            barriers[0].size = halfTileBytes;
+            barriers[0].offset = sliceBase;
+            barriers[0].size = dofTileBytes;
 
             barriers[1] = barriers[0];
+            barriers[1].dstAccessMask =
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
             barriers[1].buffer = dofHalf.handle;
             barriers[1].offset = 0;
-            barriers[1].size = dofHalfPlaneBytes;
+            barriers[1].size = dofHalfTotalBytes;
 
             VkDependencyInfo gatherDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             gatherDep.bufferMemoryBarrierCount = 2;
@@ -485,15 +525,10 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
 
             dofGather.bind(cmd, frame);
             vkCmdDispatch(cmd, (halfW + 7) / 8, (halfH + 7) / 8, 1);
-
-            bufferDependency(cmd, dofHalf, dofHalfPlaneBytes, dofHalfPlaneBytes * 2,
-                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
 
-        // Order storage-image read of history[write] after resolved[write] without layout change.
+        // Order storage-image read of history[write] and storage-buffer reads of dofHalf /
+        // dofTiles in one combined compute barrier before Pass 3 composite & display.
         VkImageMemoryBarrier2 readResolved{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         readResolved.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         readResolved.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -505,9 +540,29 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
             VK_QUEUE_FAMILY_IGNORED;
         readResolved.image = history[write].handle;
         readResolved.subresourceRange = history[write].range;
+
+        VkBufferMemoryBarrier2 readBuffers[2]{};
+        readBuffers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+        readBuffers[0].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        readBuffers[0].srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        readBuffers[0].dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        readBuffers[0].dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        readBuffers[0].srcQueueFamilyIndex = readBuffers[0].dstQueueFamilyIndex =
+            VK_QUEUE_FAMILY_IGNORED;
+        readBuffers[0].buffer = dofHalf.handle;
+        readBuffers[0].offset = 0;
+        readBuffers[0].size = dofHalfTotalBytes;
+
+        readBuffers[1] = readBuffers[0];
+        readBuffers[1].buffer = dofTiles.handle;
+        readBuffers[1].offset = sliceBase;
+        readBuffers[1].size = dofTileBytes;
+
         VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         dep.imageMemoryBarrierCount = 1;
         dep.pImageMemoryBarriers = &readResolved;
+        dep.bufferMemoryBarrierCount = dofActive ? 1u : 2u;
+        dep.pBufferMemoryBarriers = readBuffers;
         vkCmdPipelineBarrier2(cmd, &dep);
         history[write].use = {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                               VK_ACCESS_2_SHADER_STORAGE_READ_BIT};

@@ -32,9 +32,9 @@ float nearCoC(float depth,float wide,float scaleY,float focusD) {
     }
     float diopter=d>=64000.?0.:(1./d);
     float diff=diopter-focusD;
-    float mag=max(0.,abs(diff)-.18);
+    float mag=max(0.,abs(diff)-.62);
     float cap=diff>=0.?7.5*scaleY:3.2*scaleY;
-    return min(mag*2.35*scaleY,cap);
+    return min(mag*2.00*scaleY,cap);
 }
 
 // Isotropic 17-tap 2D circular Gaussian offsets (in glareTight texels) for

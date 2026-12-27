@@ -10,6 +10,28 @@ struct GlarePush {
     int32_t pad1, pad2;
 };
 static_assert(sizeof(GlarePush) == 32);
+
+VkImageMemoryBarrier2 imageBarrier(Image &img, Use next) {
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = img.use.stage;
+    b.srcAccessMask = img.use.access;
+    b.dstStageMask = next.stage;
+    b.dstAccessMask = next.access;
+    b.oldLayout = img.use.layout;
+    b.newLayout = next.layout;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = img.handle;
+    b.subresourceRange = img.range;
+    img.use = next;
+    return b;
+}
+
+void batchBarriers(VkCommandBuffer cmd, std::initializer_list<VkImageMemoryBarrier2> barriers) {
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = uint32_t(barriers.size());
+    dep.pImageMemoryBarriers = barriers.begin();
+    vkCmdPipelineBarrier2(cmd, &dep);
+}
 } // namespace
 
 void CameraPipeline::allocateSensor(const Gpu &gpu, VkExtent2D size) {
@@ -81,7 +103,6 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
         if (capture) {
             // Lens, shutter and codec artifacts belong after temporal resolve.
             // Reuse the resolved history without ever feeding artifacts back.
-            optics.history[index].transition(cmd, sampled);
             if (boundHistory[index][frame] != optics.history[index].view) {
                 VkDescriptorImageInfo info{glareSampler, optics.history[index].view,
                                            sampled.layout};
@@ -105,36 +126,38 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             }
             // Build multi-scale HDR optical lens PSF (1/4-res tight halation + dilated
             // autofocus CoC bound, and 1/16-res broad veiling glare) before glasses.comp.
+            // Batch independent image transitions to eliminate redundant compute bubbles.
             const float aspect = float(size.width) / float(std::max(1u, size.height));
             const float aspectCorr = std::clamp((16.f / 9.f) / aspect, .5f, 2.f);
             const float scaleY = float(recording[index].extent.height) / 1080.f;
             GlarePush push{parameters.filter.w, parameters.filter.x, scaleY,
                            aspectCorr / float(glareTight.extent.width), 0, focusD, 0, 0};
-            glareTight.transition(cmd, storeOnly);
+            batchBarriers(cmd, {imageBarrier(optics.history[index], sampled),
+                                imageBarrier(glareTight, storeOnly),
+                                imageBarrier(glareScratch, storeOnly),
+                                imageBarrier(glareWide, storeOnly),
+                                imageBarrier(recording[index ^ 1], sampled),
+                                imageBarrier(recording[index], storeOnly)});
             glareExtract[index].bind(cmd, frame, &push);
             run(cmd, glareTight.extent);
-            glareTight.transition(cmd, sampled);
 
             push.mode = 1;
-            glareScratch.transition(cmd, storeOnly);
+            glareTight.transition(cmd, sampled);
             glareQuarterH.bind(cmd, frame, &push);
             run(cmd, glareScratch.extent);
-            glareScratch.transition(cmd, sampled);
 
             push.mode = 2;
-            glareTight.transition(cmd, storeOnly);
+            batchBarriers(cmd, {imageBarrier(glareScratch, sampled),
+                                imageBarrier(glareTight, storeOnly)});
             glareQuarterV.bind(cmd, frame, &push);
             run(cmd, glareTight.extent);
-            glareTight.transition(cmd, sampled);
 
             push.mode = 3;
-            glareWide.transition(cmd, storeOnly);
+            glareTight.transition(cmd, sampled);
             glareWidePass.bind(cmd, frame, &push);
             run(cmd, glareWide.extent);
-            glareWide.transition(cmd, sampled);
 
-            recording[index ^ 1].transition(cmd, sampled);
-            recording[index].transition(cmd, storeOnly);
+            glareWide.transition(cmd, sampled);
             footage[index].bind(cmd, frame, &parameters);
             run(cmd, recording[index].extent);
             predicting = true;

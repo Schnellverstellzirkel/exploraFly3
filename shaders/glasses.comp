@@ -33,9 +33,14 @@ float nearCoC(float depth,float wide,float scaleY,float focusD) {
     }
     float diopter=d>=64000.?0.:(1./d);
     float diff=diopter-focusD;
-    float mag=max(0.,abs(diff)-.18);
+    float mag=max(0.,abs(diff)-.62);
     float cap=diff>=0.?7.5*scaleY:3.2*scaleY;
-    return min(mag*2.35*scaleY,cap);
+    return min(mag*2.00*scaleY,cap);
+}
+
+float maxCoc4(vec4 d4,float wide,float scaleY,float focusD) {
+    return max(max(nearCoC(d4.x,wide,scaleY,focusD),nearCoC(d4.y,wide,scaleY,focusD)),
+               max(nearCoC(d4.z,wide,scaleY,focusD),nearCoC(d4.w,wide,scaleY,focusD)));
 }
 
 vec2 apparentMotion(vec2 centre,float depth){
@@ -131,6 +136,29 @@ void main(){
         } else {
             sharpLin=max(vec3(0.),expandColor(textureLod(history,q,0.).rgb));
         }
+        // Physical thin-lens lateral chromatic dispersion: applies strictly to
+        // in-focus sharp background rays BEFORE foreground defocus occlusion,
+        // never overwriting blurred foreground bokeh channels (zero green/cyan halo).
+        if(d>.04) {
+            float caBlend=1./(1.+.35*speedLen);
+            vec2 qR=q-latPx*.18*pitch;
+            vec2 qB=q+latPx*.14*pitch;
+            float wR=caBlend, wB=caBlend;
+            if(tileMaxCoC>=.05) {
+                // Reject shifted taps whose 2x2 bilinear footprint touches defocused
+                // foreground geometry so hard silhouette spikes never leak into sharpLin.
+                wR*=1.-smoothstep(.08,.55,maxCoc4(textureGather(history,qR,3),taps.x,scaleY,focusD));
+                wB*=1.-smoothstep(.08,.55,maxCoc4(textureGather(history,qB,3),taps.x,scaleY,focusD));
+            }
+            if(wR>1e-3) {
+                float rShift=max(0.,expandColor(textureLod(history,qR,0.).rgb).r);
+                sharpLin.r=mix(sharpLin.r,rShift,wR);
+            }
+            if(wB>1e-3) {
+                float bShift=max(0.,expandColor(textureLod(history,qB,0.).rgb).b);
+                sharpLin.b=mix(sharpLin.b,bShift,wB);
+            }
+        }
     }
 
     vec3 lin=sharpLin;
@@ -178,7 +206,7 @@ void main(){
                 fgColor+=cTap*wFg;
                 fgAlpha+=wFg;
             }
-            if(bgRingM>0. && (cocK<=.05 || dK>centerD+.12)) {
+            if(bgRingM>0. && (dK>centerD+.12 || (cocK<=.05 && dK>=centerD-.12))) {
                 float wBg=bgRingM*invN;
                 bgColor+=cTap*wBg;
                 bgW+=wBg;
@@ -199,46 +227,50 @@ void main(){
         }
     }
 
-    // Subtle radial lateral chromatic aberration matching measured aspheric optics:
-    // gentle opposite-sign R/B magnification dispersion (zero on optical axis, active
-    // in both rectified and wide projection without causing yellow edges on glints).
-    if(d>.04) {
-        float caBlend=(1./(1.+.35*speedLen))*(1.-.75*smoothstep(.3,1.6,centerCoC));
-        float rShift=max(0.,expandColor(textureLod(history,q-latPx*.18*pitch,0.).rgb).r);
-        float bShift=max(0.,expandColor(textureLod(history,q+latPx*.14*pitch,0.).rgb).b);
-        lin.r=mix(lin.r,rShift,caBlend);
-        lin.b=mix(lin.b,bShift,caBlend);
-    }
-
     // Work in exposure-normalized linear radiance so optical PSF, halation, and
     // axial violet dispersion behave identically across Wyvern Fjords and Kerrville.
     vec3 exposed=lin*exposure;
 
     // 1. Crisp, tight 2-4 px longitudinal + radial-coma purple/violet fringing:
-    //    Measured directly against real wearable aspheric optics: bright highlights
-    //    spill radially outward in deep violet (~410-440 nm, exciting CMOS B~1.0 and
-    //    R~0.54 with near-zero G) onto adjacent dark rims (compass bezel, screw glint
-    //    outward tail, cowling gasket, receiver front, panel lip, backlit canopy bow).
-    //    Evaluated only on dark off-axis pixels (skips ~70% of frame) via 2 tight
-    //    radially-inward taps (~1.8 and 3.6 px).
+    //    Measured directly against real wearable aspheric optics: bright sky & specular
+    //    highlights spill radially outward in deep violet (~410-440 nm, exciting CMOS
+    //    B~1.0 and R~0.54 with near-zero G) onto adjacent dark rims. Evaluated only on
+    //    dark off-axis pixels (skips ~70% of frame) via 2 tight radially-inward taps.
     vec3 purpleFringe=vec3(0.);
     if(d>.12 && exposed.g<.40) {
         vec2 radUnit=corner*inversesqrt(max(.16,d));
-        vec2 inward=-radUnit*mix(1.85,1.45,taps.x)*scaleY*pitch;
-        vec3 in1=max(vec3(0.),expandColor(textureLod(history,q+inward,0.).rgb))*exposure;
-        vec3 in2=max(vec3(0.),expandColor(textureLod(history,q+inward*2.05,0.).rgb))*exposure;
+        vec2 inward=-radUnit*mix(1.85,1.15,taps.x)*scaleY*pitch;
+        vec2 qIn1=q+inward;
+        vec2 qIn2=q+inward*mix(2.05,1.85,taps.x);
+        vec3 in1=max(vec3(0.),expandColor(textureLod(history,qIn1,0.).rgb))*exposure;
+        vec3 in2=max(vec3(0.),expandColor(textureLod(history,qIn2,0.).rgb))*exposure;
         float v1=dot(in1,vec3(.20,.26,.54));
         float v2=dot(in2,vec3(.20,.26,.54));
-        float e1=max(0.,v1-(exposed.g*1.45+.06));
-        float e2=max(0.,v2-(exposed.g*1.60+.08));
+        float e1=max(0.,v1-(exposed.g*1.45+mix(.06,.24,taps.x)));
+        float e2=max(0.,v2-(exposed.g*1.60+mix(.08,.30,taps.x)));
+        float brightGate1=mix(1.,smoothstep(.42,.95,v1),taps.x);
+        float brightGate2=mix(1.,smoothstep(.50,1.05,v2),taps.x);
+        // In wide autofocus mode, dissolve tight sharp axial fringing cleanly when
+        // either the pixel itself or the sampled source is heavily defocused, so close
+        // bokeh silhouettes (mirror housing, stick rivets, canopy hoop) never develop
+        // unblurred double-magenta ghosts while sky-backlit bezels stay authentic.
+        if(taps.x>=.5) {
+            float dIn1=texelFetch(history,clamp(ivec2(qIn1*vec2(sourceSize)),ivec2(0),sourceSize-1),0).w;
+            float dIn2=texelFetch(history,clamp(ivec2(qIn2*vec2(sourceSize)),ivec2(0),sourceSize-1),0).w;
+            float cocIn1=nearCoC(dIn1,taps.x,scaleY,focusD);
+            float cocIn2=nearCoC(dIn2,taps.x,scaleY,focusD);
+            brightGate1*=1.-smoothstep(.35,1.6,cocIn1);
+            brightGate2*=1.-smoothstep(.35,1.6,cocIn2);
+        }
         float darkGate=1./(1.+exposed.g*5.0);
         float nearBoost=.30+.70*smoothstep(.08,.85,max(centerCoC,tileMaxCoC));
-        float fieldGain=smoothstep(.12,.88,d)*darkGate*nearBoost;
+        float defocusAtten=mix(1.,1./(1.+.70*max(0.,centerCoC-1.0)),taps.x);
+        float fieldGain=smoothstep(.12,.88,d)*darkGate*nearBoost*defocusAtten;
         // Inner fringe carries rich violet-magenta (410 nm Bayer R+B); outer tail shifts
         // toward deeper indigo-blue (440 nm), matching measured bezel & screw profiles.
         vec3 innerSpec=mix(vec3(.54,.02,1.00),vec3(.24,.07,1.00),smoothstep(.8,2.2,v1));
         vec3 outerSpec=vec3(.20,.03,1.00);
-        purpleFringe=(innerSpec*min(e1,1.8)*.34+outerSpec*min(e2,1.8)*.20)*fieldGain;
+        purpleFringe=(innerSpec*min(e1,1.8)*brightGate1*.34+outerSpec*min(e2,1.8)*brightGate2*.20)*fieldGain;
     }
 
     // 2. True multi-scale HDR optical lens PSF + veiling glare:
