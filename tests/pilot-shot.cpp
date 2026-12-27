@@ -20,6 +20,9 @@ struct View {
 
 constexpr View views[]{
     {"shoulder", {0, .296, 1.473}, {0., -.232, 1.395}, 57},
+    {"flight", {}, {}, 93.3686, true, false, true},
+    {"tilt", {0., 10., 0.}, {}, 46., true, false, true},
+    {"survey", {0., 0., 0.}, {}, 26., true, false, true, true},
     {"mirror", {0., 0., 0.}, {}, 8, true, false, true, true},
     {"check", {-124., 0., 0.}, {}, 77, true, false, true},
     {"checkR", {124., 0., 0.}, {}, 77, true, false, true},
@@ -75,7 +78,7 @@ constexpr View views[]{
 int main(int argc, char **argv) try {
     if (argc < 3) {
         throw std::runtime_error("pilot-shot OUTPUT_PREFIX VIEW... [options through "
-                                 "PILOT_{ROLL,PITCH,YAW,POWER,BANK,SUN,WIDTH,HEIGHT}]");
+                                 "PILOT_{ROLL,PITCH,YAW,POWER,BANK,SUN,WIDTH,HEIGHT,GLASSES}]");
     }
     auto number = [](const char *name, double fallback = 0.) {
         auto *s = std::getenv(name);
@@ -104,7 +107,8 @@ int main(int argc, char **argv) try {
             throw std::runtime_error("Unknown view " + name);
         }
         Scene scene;
-        scene.temporal = false;
+        scene.temporal = number("PILOT_GLASSES") != 0.;
+        scene.sensor.automatic = scene.sensor.glasses = scene.temporal;
         scene.light.sun =
             orientation(rad(number("PILOT_SUN", -32)), rad(number("PILOT_ELEVATION", 43))).forward;
         scene.aircraft = airView(a, view->cockpit);
@@ -146,10 +150,23 @@ int main(int argc, char **argv) try {
                 }
             }
         }
-        auto cmd = gpu.begin();
-        renderer.record(cmd, 0, field, scene);
-        renderer.final.readback(cmd, copy);
-        gpu.finish(cmd);
+        int frames = scene.temporal ? 12 : 1;
+        if (scene.temporal) {
+            renderer.optics.prime();
+        }
+        for (int j = 0; j < frames; ++j) {
+            scene.time = j / 120.;
+            auto cmd = gpu.begin();
+            renderer.record(cmd, j % framesInFlight, field, scene);
+            if (j + 1 == frames) {
+                renderer.final.readback(cmd, copy);
+            }
+            gpu.finish(cmd);
+        }
+        if (scene.temporal) {
+            std::printf("%s AF %.4f 1/m exposure %.6f\n", name.c_str(),
+                        renderer.optics.focusDiopter(), renderer.optics.exposure.gain);
+        }
         auto path = std::string(argv[1]) + name + ".png";
         savePng(path.c_str(), size, copy);
         std::printf("%s · terrain adapted from © Kartverket (CC BY 4.0)\n", path.c_str());
