@@ -13,13 +13,7 @@ struct Header {
     uint32_t side;
 };
 
-struct Tree {
-    uint32_t xy, shape;
-    float base;
-    uint32_t seed;
-};
-
-static_assert(sizeof(Tree) == 16 && sizeof(Header) == 24);
+static_assert(sizeof(Stand::Tree) == 16 && sizeof(Header) == 24);
 
 uint32_t mix(uint32_t x) {
     x ^= x >> 16;
@@ -36,8 +30,9 @@ constexpr auto drawStages =
     VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
 } // namespace
 
-void Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster, VkExtent2D size,
-                   const HeightMesh &ground, std::span<const uint8_t> data) {
+std::vector<Stand::Tree> Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
+                                       VkExtent2D size, const HeightMesh &ground,
+                                       std::span<const uint8_t> data) {
     Header header{};
     if (data.size() >= sizeof(header)) {
         std::memcpy(&header, data.data(), sizeof(header));
@@ -48,33 +43,30 @@ void Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
     }
     count = header.size;
     std::array<uint32_t, models> population{};
-    {
-        std::vector<Tree> stand(count);
-        for (unsigned i = 0; i < count; ++i) {
-            auto &t = stand[i];
-            uint16_t code[4];
-            std::memcpy(code, data.data() + sizeof(header) + 8 * i, 8);
-            float x = header.x + code[0] / 16.f, y = header.y + code[1] / 16.f;
-            float h = code[2] / 256.f, r = code[3] / 256.f;
-            t.base = float(ground.height(x, y));
-            if (!std::isfinite(t.base) || std::abs(x) >= 32768 || std::abs(y) >= 32768 || h < .5f ||
-                h > 64.f || r < .2f || r > 32.f) {
-                throw std::runtime_error("Invalid measured crown");
-            }
-            t.xy = code[0] | (uint32_t(code[1]) << 16);
-            t.shape = code[2] | (uint32_t(code[3]) << 16);
-            uint32_t seed = mix(t.xy);
-            // Classify growth habit by crown spread and height, with a
-            // small deterministic scatter where the envelopes overlap.
-            float jitter = float((seed >> 8) & 255u) / 255.f;
-            unsigned type =
-                h < 5.4f + 3.1f * jitter ? 0u : (r / h < .25f + .18f * jitter ? 1u : 2u);
-            t.seed = (seed & ~3u) | type;
-            ++population[type * 4 + ((seed >> 12) & 3u)];
+    std::vector<Tree> stand(count);
+    for (unsigned i = 0; i < count; ++i) {
+        auto &t = stand[i];
+        uint16_t code[4];
+        std::memcpy(code, data.data() + sizeof(header) + 8 * i, 8);
+        float x = header.x + code[0] / 16.f, y = header.y + code[1] / 16.f;
+        float h = code[2] / 256.f, r = code[3] / 256.f;
+        t.base = float(ground.height(x, y));
+        if (!std::isfinite(t.base) || std::abs(x) >= 32768 || std::abs(y) >= 32768 || h < .5f ||
+            h > 64.f || r < .2f || r > 32.f) {
+            throw std::runtime_error("Invalid measured crown");
         }
-        trees.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stand.data(),
-                     stand.size() * sizeof(Tree));
+        t.xy = code[0] | (uint32_t(code[1]) << 16);
+        t.shape = code[2] | (uint32_t(code[3]) << 16);
+        uint32_t seed = mix(t.xy);
+        // Classify growth habit by crown spread and height, with a
+        // small deterministic scatter where the envelopes overlap.
+        float jitter = float((seed >> 8) & 255u) / 255.f;
+        unsigned type = h < 5.4f + 3.1f * jitter ? 0u : (r / h < .25f + .18f * jitter ? 1u : 2u);
+        t.seed = (seed & ~3u) | type;
+        ++population[type * 4 + ((seed >> 12) & 3u)];
     }
+    trees.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, stand.data(),
+                 stand.size() * sizeof(Tree));
     multi = gpu.multiIndirect && gpu.properties.limits.maxDrawIndirectCount >= draws;
     auto library = branches::build(branches::Habitat::hillCountry);
     strips.upload(gpu, {library.width, library.width}, VK_FORMAT_R8G8B8A8_UNORM,
@@ -121,6 +113,7 @@ void Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
                     {scene, forest, records, texture(atlas.surface, gpu.linear),
                      texture(atlas.detail, gpu.linear), shadow},
                     sizeof(params));
+    return stand;
 }
 
 void Stand::prepare(VkCommandBuffer cmd, uint32_t frame) const {

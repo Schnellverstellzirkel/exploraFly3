@@ -25,6 +25,9 @@ int main(int argc, char **argv) {
     camera.createOptics(gpu);
     Approach approach;
     approach.create(gpu, camera);
+    auto &sun = approach.sun;
+    std::printf("%u solar pages %ux%u pixels, %u triangles, %u tree projections\n", sun.used,
+                sun.tiles.extent.width, sun.tiles.extent.height, sun.triangles, sun.crowns);
     auto view = approach.sample(t);
     if (argc > 7) {
         if (argc != 13) {

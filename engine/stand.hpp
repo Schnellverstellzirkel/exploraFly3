@@ -31,8 +31,16 @@ struct Stand {
         F4 pixel, origin;
     } params{};
 
-    void create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster, VkExtent2D size,
-                const HeightMesh &ground, std::span<const uint8_t> data);
+    struct Tree {
+        uint32_t xy, shape;
+        float base;
+        uint32_t seed;
+    };
+
+    // Hand the transient CPU measurements to static lighting, then release.
+    std::vector<Tree> create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
+                             VkExtent2D size, const HeightMesh &ground,
+                             std::span<const uint8_t> data);
     void prepare(VkCommandBuffer cmd, uint32_t frame) const;
     void draw(VkCommandBuffer cmd, uint32_t frame) const;
 };

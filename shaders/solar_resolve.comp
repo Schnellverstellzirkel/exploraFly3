@@ -1,0 +1,39 @@
+#version 460
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D captureDepth;
+layout(binding=1,r32ui) writeonly uniform uimage2D compact;
+layout(push_constant) uniform Band { vec4 strip; };
+void main(){
+    ivec2 pos=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 target=pos+ivec2(0,int(strip.x));
+    if(any(greaterThanEqual(target,imageSize(compact))))return;
+    int side=int(strip.y);
+    int count=side*side;
+    // In the orthogonal chart every vertical wall has the same slope
+    // along the projected vertical. Remove it before splitting layers,
+    // so a uniform lit wall produces a narrow depth distribution.
+    float samples[16];
+    float lo=1.,hi=0.;
+    for(int y=0;y<side;y++){
+        for(int x=0;x<side;x++){
+            float slope=dot((vec2(x,y)+.5)/strip.y-.5,strip.zw)/512.;
+            float z=texelFetch(captureDepth,pos*side+ivec2(x,y),0).r-slope;
+            lo=min(lo,z);hi=max(hi,z);
+            samples[y*side+x]=z;
+        }
+    }
+    float split=.5*(lo+hi);
+    vec2 accum=vec2(0.);
+    int upper=0;
+    for(int j=0;j<count;j++){
+        float v=samples[j];
+        if(v>split) {++upper;accum.y+=v;}
+        else accum.x+=v;
+    }
+    float a=accum.x/float(max(1,count-upper));
+    float b=accum.y/float(max(1,upper));
+    uint depth=uint(round(clamp(a,0.,1.)*65535.));
+    uint span=uint(round(sqrt(clamp(b-a,0.,1.))*4095.));
+    uint fraction=uint(upper*(16/count));
+    imageStore(compact,target,uvec4(depth|(span<<16)|(fraction<<28)));
+}

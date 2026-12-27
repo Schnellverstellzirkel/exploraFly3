@@ -1,0 +1,43 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform usampler2D directory;
+layout(binding=1) uniform usampler2D tiles;
+layout(binding=2,std430) buffer Results { uint bins[6]; };
+layout(push_constant) uniform Config { vec4 tile; };
+
+#include "solar_address.glsl"
+
+vec3 depths(uint code) {
+    float z=(float(code&65535u)*(512./65535.));
+    float d=float((code>>16)&4095u)*(1./4095.);
+    return vec3(z,z+512.*d*d,float(code>>28)*(1./16.));
+}
+
+void main(){
+    ivec2 leaf=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dimensions=textureSize(directory,0);
+    if(any(greaterThanEqual(leaf,dimensions)))return;
+    uint id=texelFetch(directory,leaf,0).r;
+    if(id==0u)return;
+    for(int dir=0;dir<2;dir++){
+        ivec2 step=ivec2(1-dir,dir);
+        if(any(greaterThanEqual(leaf+step,dimensions)))continue;
+        uint next=texelFetch(directory,leaf+step,0).r;
+        if(next==0u)continue;
+        ivec2 a=address(id)+step*int(tile.z),b=address(next);
+        for(int i=0;i<int(tile.z);++i){
+            for(int j=0;j<int(tile.w)*2;++j){
+                ivec2 d=step*j+step.yx*(i+int(tile.w));
+                vec3 r=depths(texelFetch(tiles,a+d,0).r);
+                vec3 s=depths(texelFetch(tiles,b+d,0).r);
+                // Area between two cumulative visibility functions, in metres.
+                float cost=(1.-max(r.z,s.z))*abs(r.x-s.x)
+                          +min(r.z,s.z)*abs(r.y-s.y)
+                          +abs(r.z-s.z)*(r.z>s.z?abs(r.y-s.x):abs(s.y-r.x));
+                int bin=cost==0.?0:cost<=.01?1:cost<=.025?2:cost<=.1?3:cost<=1.?4:5;
+                atomicAdd(bins[bin],1u);
+            }
+        }
+    }
+}

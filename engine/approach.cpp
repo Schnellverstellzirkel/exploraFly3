@@ -16,6 +16,7 @@ namespace {
 struct alignas(256) ExposureSample {
     Lens lens;
     F4 observer, bodyX, bodyY, bodyZ, sunlight, rotor, solarPlane;
+    SolarPages::Layout layout;
 };
 
 static_assert(sizeof(ExposureSample) == 256);
@@ -84,8 +85,9 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         ground.build(wide, local, 220.f, .075f);
         groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ground.vertices.data(),
                             ground.vertices.size() * sizeof(HeightMesh::Vertex));
-        groundFaces.upload(gpu, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, ground.indices.data(),
-                           ground.indices.size() * sizeof(uint32_t));
+        groundFaces.upload(gpu,
+                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                           ground.indices.data(), ground.indices.size() * sizeof(uint32_t));
         nearDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
         cursor += demBytes;
         farDem.upload(gpu, {demSide, demSide}, VK_FORMAT_R16_UNORM, cursor, demBytes, 1);
@@ -109,10 +111,11 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     sun.allocate(gpu, {-.40, .90, .16}, {0, 1024, 0}, 4608., 4096);
     auto shadow = slot(7, texture(sun.surface, gpu.nearest));
-    woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
-                    {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
-                    readPack("assets/kerrville.stand.zst", 9u << 20));
-    sun.capture(gpu, ground, groundPoints, groundFaces, props, propCount, woodland);
+    auto crowns = woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
+                                  {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
+                                  readPack("assets/kerrville.stand.zst", 9u << 20));
+    sun.capture(gpu, ground, groundPoints, groundFaces, props, {site.vertices.data(), propCount},
+                woodland, crowns);
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
     land.graphics(gpu, "height_mesh.vert", nullptr,
@@ -120,7 +123,9 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                   {uniform(parameters, sizeof(ExposureSample)), storage(groundPoints)}, sizeof(F4));
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
-                        {uniform(parameters, sizeof(ExposureSample)), storage(props), shadow});
+                        {uniform(parameters, sizeof(ExposureSample)), storage(props), shadow,
+                         slot(8, texture(sun.directory, gpu.nearest)),
+                         slot(9, texture(sun.tiles, gpu.nearest))});
     wire.graphics(gpu, "airfield_props.vert", "wire.frag",
                   {.color = imager.hdr.format,
                    .depth = depth.format,
@@ -203,7 +208,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
               recording ? view.sweepX * sky.lens.right.w * (1575. / 960.) : 0.,
               recording ? view.sweepY * sky.lens.up.w * (1575. / 540.) : 0.},
              view.radiansPerSecond * sky.lens.offset.z),
-        sun.plane};
+        sun.plane,
+        sun.layout};
     std::memcpy(static_cast<char *>(parameters.ptr) + slot * sizeof(sampleData), &sampleData,
                 sizeof(sampleData));
     // The survey, exterior and cabin all compete for the same D32 sample.

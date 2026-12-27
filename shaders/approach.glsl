@@ -7,6 +7,7 @@ layout(binding=0,std140) uniform Sample {
     vec4 sunlight; // w = optical path passes through the cabin
     vec4 rotor; // centre phase, scan over X and Y, exposure sweep in radians
     vec4 solarPlane;
+    vec4 pageU,pageV,tile;
 };
 
 vec3 pilot(){

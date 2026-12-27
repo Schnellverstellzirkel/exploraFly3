@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define SOLAR_CAPTURE
+#include "solar.glsl"
+#include "solar_write.glsl"
+#include "site.glsl"
+layout(binding=0,std430) readonly buffer Caster { uvec2 refs[]; };
+layout(binding=1,std430) readonly buffer Buildings { Vertex vertices[]; };
+layout(binding=2,std430) readonly buffer Survey { uvec2 points[]; };
+layout(binding=3,std430) readonly buffer Faces { uint indices[]; };
+void main(){
+    uvec2 ref=refs[gl_VertexIndex/3];
+    uint i=(ref.x&0x7fffffffu)+(uint(gl_VertexIndex)%3u);
+    vec3 p;
+    if((ref.x&0x80000000u)!=0u){
+        Vertex v=vertices[i];
+        p=vec3(v.x,v.y,v.z);
+    }else{
+        uvec2 a=points[indices[i]];
+        vec2 grid=vec2(a.x&65535u,a.x>>16);
+        p=vec3(lattice.xy+lattice.z*grid,uintBitsToFloat(a.y));
+    }
+    gl_Position=tilePosition(ref.y,p);
+}

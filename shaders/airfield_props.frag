@@ -4,6 +4,7 @@
 #include "approach_optics.glsl"
 #include "coverage.glsl"
 #include "solar.glsl"
+#include "solar_receiver.glsl"
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 worldRel;
 layout(location=2) in vec3 worldNormal;
@@ -73,7 +74,7 @@ void main(){
         occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);
     }
     vec3 ambient=vec3(.43,.5,.61)*(.72+.28*n.z);
-    vec3 sun=vec3(1.8,1.62,1.39)*ndl*beamVisibility(worldPos,n,.06);
+    vec3 sun=vec3(1.8,1.62,1.39)*ndl*structureVisibility(worldPos,n);
     vec3 col=paint*(ambient*occlusion+sun)+sun*(gloss*pow(ndh,24.))+emit;
     hdr=vec4(aerialPerspective(col,dir,dist),1.);
 }

@@ -1,0 +1,31 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(binding=0) uniform usampler2D directory;
+layout(binding=1,r32ui) uniform uimage2D tiles;
+layout(push_constant) uniform Config { vec4 tile; };
+#include "solar_address.glsl"
+void main(){
+    ivec2 leaf=ivec2(gl_WorkGroupID.xy);
+    uint id=texelFetch(directory,leaf,0).r;
+    if(id==0u)return;
+    int n=int(tile.z),a=int(tile.w);
+    ivec2 base=address(id);
+    int index=int(gl_LocalInvocationID.x);
+    // Each invocation copies two texels per edge. A resident diagonal
+    // neighbour owns the corner. No invocation ever reads a filter apron.
+    for(int dir=0;dir<8;dir++){
+        int k=dir>=4?dir+1:dir;
+        ivec2 side=ivec2(k%3-1,k/3-1);
+        ivec2 next=leaf+side;
+        if(any(lessThan(next,ivec2(0)))||any(greaterThanEqual(next,textureSize(directory,0))))continue;
+        uint other=texelFetch(directory,next,0).r;
+        if(other==0u)continue;
+        ivec2 dims=mix(ivec2(n),ivec2(a),notEqual(side,ivec2(0)));
+        ivec2 start=mix(mix(ivec2(a),ivec2(a+n),greaterThan(side,ivec2(0))),ivec2(0),lessThan(side,ivec2(0)));
+        for(int i=index;i<dims.x*dims.y;i+=64){
+            ivec2 p=start+ivec2(i%dims.x,i/dims.x);
+            imageStore(tiles,base+p,imageLoad(tiles,address(other)+p-side*n));
+        }
+    }
+}

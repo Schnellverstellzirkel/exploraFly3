@@ -10,6 +10,7 @@ layout(push_constant) uniform Solar {
     vec4 plane;
     vec4 lattice;
     vec4 origin;
+    vec4 pageU,pageV,tile;
 };
 vec4 lightSpace(vec3 p){
     return vec4(2.*solarCoord(p,light.xyz,plane),.375+p.z/solarRange,1.);
@@ -29,7 +30,8 @@ float beamVisibility(vec3 p,vec3 n,float bias){
     vec2 f=fract(cell);
     vec2 slope=n.xy*(sunlight.z/max(.035,dot(n,sunlight.xyz)))*solarPlane.w;
     // Gather order is (0,1), (1,1), (1,0), (0,0).
-    vec4 z=(textureGather(solarDepth,uv)-.375)*solarRange;
+    vec2 quad=(floor(cell)+1.)/vec2(textureSize(solarDepth,0));
+    vec4 z=(textureGather(solarDepth,quad)-.375)*solarRange;
     vec4 dz=z-(p.z+dot(f,slope))+vec4(slope.y,slope.x+slope.y,slope.x,0.);
     vec4 visible=1.-smoothstep(vec4(.5*bias),vec4(bias),dz);
     float transmission=mix(mix(visible.w,visible.z,f.x),mix(visible.x,visible.y,f.x),f.y);
