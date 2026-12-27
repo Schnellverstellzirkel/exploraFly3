@@ -199,3 +199,27 @@ build/fly --single --route 7 --replay /tmp/sound.eft --film /tmp/sound.mp4 \
 This uses route 7 in Olden. See [terrain credits](../../assets/SOURCES.md)
 when sharing the result. The raw mixer can also be auditioned without
 rendering using `listen turn` and `listen cuts` in the same format as above.
+
+### One sound timeline for all film rates
+
+The game exporter advances its controls at 240 Hz. Every picture now
+carries a consecutive strip of observations, starting with the instant
+shown. The capture queue keeps them with the image until its fence signals.
+Each observation produces exactly 200 stereo frames. The last picture
+also covers a full interval, so a recorded flight includes the otherwise
+invisible tail of that interval. A shorter replay holds its last state.
+The game accepts integer movie rates that divide the simulation rate.
+The underlying Film writer still supports rational timestamps.
+
+```sh
+make -f Makefile -f research/sound/lab.mk build/fly build/sound-pass
+research/sound/check-clock
+```
+
+With a camera cut half way through a one-second recording, all 48,000
+stereo frames decoded from lossless masters were byte identical at 1,
+24, 30, 60 and 120 fps. A separately recorded flight at 24 fps and its
+replay at 60 fps also matched. Mute produced the same duration of exact
+zero. These checks cover full playback of the same interval from a
+fresh mixer, with matching starting conditions. They do not imply that
+a seek reconstructs noise and filter histories before its start.

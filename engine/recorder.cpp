@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
+#include <vector>
 
 namespace fly {
 namespace {
@@ -19,9 +20,9 @@ struct RecordedFrame {
 
 // Only the frame producer knows about the scene. The capture queue, history
 // warm-up, GPU packing, output order and encoder are shared across maps.
-template <typename Draw>
+template <typename Draw, typename Advance>
 void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer, unsigned frames,
-             Draw draw) {
+             Draw draw, Advance advance) {
     const auto size = settings.size;
     const bool video = !settings.film.empty();
     const bool airfield = settings.map == StartMap::airfield;
@@ -32,7 +33,12 @@ void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer,
     }
     FilmNV12 packed;
     Buffer image[framesInFlight];
-    SoundState sound[framesInFlight];
+    // Each image carries an interval of physics observations. At 1 fps
+    // this is 240 states per slot, at 60 fps it is only four.
+    static_assert(Film::rate == Sound::rate && Film::rate % Timeline::hz == 0);
+    constexpr unsigned samplesPerTick = Sound::rate / Timeline::hz;
+    const unsigned ticks = Timeline::hz / settings.rate;
+    std::vector<SoundState> sound(synthesis ? framesInFlight * ticks : 0);
     Flightdeck deck;
     bool overlay = settings.help || settings.instruments || settings.profile || settings.hints;
     if (overlay) {
@@ -83,7 +89,13 @@ void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer,
         }
         auto audio = film->pcm();
         if (synthesis) {
-            synthesis->render(sound[id], audio.data(), int(audio.size() / 2));
+            if (audio.size() != 2 * ticks * samplesPerTick) {
+                throw std::logic_error("Film and simulation clocks disagree");
+            }
+            for (unsigned j = 0; j < ticks; ++j) {
+                synthesis->render(sound[id * ticks + j], audio.data() + 2 * j * samplesPerTick,
+                                  samplesPerTick);
+            }
         } else {
             std::fill(audio.begin(), audio.end(), 0.f);
         }
@@ -96,7 +108,9 @@ void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer,
         }
         auto &f = queue.slots[slot];
         auto state = draw(f, i, false);
-        sound[slot] = state.sound;
+        if (synthesis) {
+            sound[slot * ticks] = state.sound;
+        }
         if (overlay) {
             state.overlay.performance = settings.profile;
             state.overlay.timing = &timing;
@@ -109,6 +123,20 @@ void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer,
         }
         f.mark("readback");
         f.submit();
+        if (video) {
+            // Draw and label the left endpoint before advancing. Include
+            // the tail of the last frame in a recorded trace, but never
+            // sample past the right endpoint or move during warm-up.
+            for (unsigned j = 1; j < ticks; ++j) {
+                auto sample = advance(i * ticks + j, bool(synthesis));
+                if (synthesis) {
+                    sound[slot * ticks + j] = sample;
+                }
+            }
+            if (i + 1 < frames) {
+                advance((i + 1) * ticks, false);
+            }
+        }
     }
     for (unsigned i = frames - std::min(frames, framesInFlight); i < frames; ++i) {
         write(i % framesInFlight);
@@ -137,18 +165,21 @@ void exportAirfield(const Settings &settings) {
     unsigned frames = settings.film.empty()
                           ? 1u
                           : std::max(1u, unsigned(std::lround(settings.seconds * settings.rate)));
-    capture(settings, gpu, camera, frames, [&](Frame &f, unsigned i, bool) {
-        // Derive every time from the frame index. Loop at the same seam as
-        // live playback, with a history cut when the track goes backwards.
-        double time = std::fmod(settings.start + double(i) / settings.rate, Approach::length);
-        auto view = approach.sample(time, settings.compensation);
-        f.begin();
-        approach.record(f, camera, view, time, settings.airfieldGlasses);
-        return RecordedFrame{{.hints = settings.hints || settings.help || settings.instruments,
-                              .glasses = settings.airfieldGlasses,
-                              .airfieldMode = true},
-                             {}};
-    });
+    capture(
+        settings, gpu, camera, frames,
+        [&](Frame &f, unsigned i, bool) {
+            // Derive every time from the frame index. Loop at the same seam as
+            // live playback, with a history cut when the track goes backwards.
+            double time = std::fmod(settings.start + double(i) / settings.rate, Approach::length);
+            auto view = approach.sample(time, settings.compensation);
+            f.begin();
+            approach.record(f, camera, view, time, settings.airfieldGlasses);
+            return RecordedFrame{{.hints = settings.hints || settings.help || settings.instruments,
+                                  .glasses = settings.airfieldGlasses,
+                                  .airfieldMode = true},
+                                 {}};
+        },
+        [](unsigned, bool) { return SoundState{}; });
 }
 
 void exportWyvern(const Settings &settings) {
@@ -181,25 +212,29 @@ void exportWyvern(const Settings &settings) {
                           1u + (journey.log->ticks() - uint32_t(first)) / unsigned(ticksPerFrame));
     }
 
-    capture(settings, gpu, renderer, frames, [&](Frame &f, unsigned i, bool prime) {
-        if (i) {
-            for (int j = 0; j < ticksPerFrame; ++j) {
-                journey.step({});
+    capture(
+        settings, gpu, renderer, frames,
+        [&](Frame &f, unsigned, bool prime) {
+            journey.sample(0.);
+            if (prime && !journey.player) {
+                renderer.optics.prime();
             }
-        }
-        journey.sample(0.);
-        if (prime && !journey.player) {
-            renderer.optics.prime();
-        }
-        journey.render(f, renderer);
-        return RecordedFrame{{.help = settings.help,
-                              .telemetry = settings.instruments,
-                              .aircraft = &journey.shown,
-                              .agl = journey.scene.aircraft.clearance,
-                              .hints = settings.hints,
-                              .glasses = journey.scene.sensor.glasses},
-                             journey.sound};
-    });
+            journey.render(f, renderer);
+            return RecordedFrame{{.help = settings.help,
+                                  .telemetry = settings.instruments,
+                                  .aircraft = &journey.shown,
+                                  .agl = journey.scene.aircraft.clearance,
+                                  .hints = settings.hints,
+                                  .glasses = journey.scene.sensor.glasses},
+                                 journey.sound};
+        },
+        [&](unsigned, bool audible) {
+            journey.step({});
+            if (audible) {
+                journey.sample(0.);
+            }
+            return journey.sound;
+        });
     if (journey.recording) {
         journey.save(settings.record.c_str());
     }

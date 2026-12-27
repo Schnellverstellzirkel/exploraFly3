@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Lossless test of the physics/audio clocks. Run from the repository root.
+set -euo pipefail
+binary=${1:-build/fly}
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+"${BUILD:-build}/sound-pass" "$scratch/pass.eft" > /dev/null
+take() {
+    local id=$1
+    shift
+    "$binary" --single --route 7 --size 384x216 --seconds 1 --film "$scratch/$id.mkv" "$@" >/dev/null
+    ffmpeg -threads 1 -v error -i "$scratch/$id.mkv" -map 0:a -f f32le "$scratch/$id.pcm"
+    [[ $(stat -c%s "$scratch/$id.pcm") == $((48000*2*4)) ]]
+}
+# The second straddles the cockpit-to-chase cut. Even one video frame
+# spans the complete physics interval and must include the change of view.
+for rate in 1 24 30 60 120;do
+    take "$rate" --replay "$scratch/pass.eft" --start 7.5 --fps "$rate"
+    cmp "$scratch/1.pcm" "$scratch/$rate.pcm"
+done
+! cmp -s -n $((48000*2*4)) /dev/zero "$scratch/1.pcm" || exit 1
+take off --replay "$scratch/pass.eft" --start 7.5 --fps 30 --mute
+cmp -n $((48000*2*4)) /dev/zero "$scratch/off.pcm"
+take live --record "$scratch/live.eft" --mount cockpit --fps 24
+take played --replay "$scratch/live.eft" --fps 60
+cmp "$scratch/live.pcm" "$scratch/played.pcm"
+echo "48,000 stereo frames match from 1 to 120 fps, record to replay and exact mute."

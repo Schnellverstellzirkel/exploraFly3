@@ -32,6 +32,9 @@ The mapping remains owned by the caller and can be reused on the next callback.
 The helper calls `finish()` once. The complete ring-buffer example in
 [tests/film.cpp](../../tests/film.cpp) submits two GPU frames, keeps one
 observation per slot, and consumes each image only after its fence.
+In the [game exporter](../../engine/recorder.cpp) each slot holds a
+[strip of observations](../sound/listening.md#one-sound-timeline-for-all-film-rates)
+at the physics rate, preserving the sound of fast manoeuvres at any video rate.
 
 The destination extension chooses the format. Use even dimensions such as
 1280×720 or 1920×1080 for MP4. The MKV path also accepts odd dimensions.
