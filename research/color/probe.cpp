@@ -20,6 +20,11 @@ struct Sample {
 static_assert(sizeof(Sample) == 128);
 
 struct Probe : Renderer {
+    struct Request {
+        MeshLimits mesh;
+        uint32_t step;
+    };
+
     Buffer report, histogram;
     Pass replay, metering;
     uint32_t step{1};
@@ -33,20 +38,29 @@ struct Probe : Renderer {
         histogram.create(gpu, sizeof(LightMeter::Histogram), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                          true);
         metering.compute(gpu, "optics_meter.comp", {texture(hdr, gpu.linear), storage(histogram)},
-                         4);
+                         sizeof(MeterRequest));
         auto scene = uniform(uniforms, sceneStride);
 #include "color-bindings.inc"
     }
 
-    void replayFrame(VkCommandBuffer cmd, float reference) {
+    void replayFrame(VkCommandBuffer cmd, float reference, const Terrain &field,
+                     const Scene &scene) {
         // Re-evaluate the exact terrain and water inputs of frame zero.
         // Closer geometry can update depth after the terrain pass. The
         // difference against original HDR is retained to flag those pixels.
         depth.transition(cmd, sampled);
-        replay.bind(cmd, 0, &step);
+        Request push{{}, step};
+        std::vector<Patch> patches(maxPatches);
+        auto size = hdr.extent;
+        auto &camera = scene.camera;
+        relief.tiles.select(field, camera, double(size.width) / size.height,
+                            viewDensity(camera, size.height, scene.density),
+                            relief.tiles.clearance2(field, camera.eye), patches, true, &push.mesh);
+        replay.bind(cmd, 0, &push);
         vkCmdDispatch(cmd, (hdr.extent.width / step + 7) / 8, (hdr.extent.height / step + 7) / 8,
                       1);
-        metering.bind(cmd, 0, &reference);
+        MeterRequest request{reference, 0};
+        metering.bind(cmd, 0, &request);
         vkCmdDispatch(cmd, 1, 1, 1);
         VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -86,7 +100,7 @@ void series(const Gpu &gpu, Probe &probe, const Terrain &field, const View &view
         meter.advance(source, Sensor{true}, nullptr, -1.);
         auto cmd = gpu.begin();
         probe.record(cmd, 0, field, scene);
-        probe.replayFrame(cmd, float(meter.reference));
+        probe.replayFrame(cmd, float(meter.reference), field, scene);
         gpu.finish(cmd);
         out.write(static_cast<const char *>(probe.report.ptr), std::streamsize(probe.report.size));
         auto exposure = endpoint(probe, meter, source);
@@ -201,7 +215,7 @@ int main(int argc, char **argv) try {
     meter.advance(source, automatic, nullptr, -1.);
     auto cmd = gpu.begin();
     probe.record(cmd, 0, field, scene);
-    probe.replayFrame(cmd, float(meter.reference));
+    probe.replayFrame(cmd, float(meter.reference), field, scene);
     probe.final.readback(cmd, copy);
     gpu.finish(cmd);
     savePng((base + ".png").c_str(), size, copy);

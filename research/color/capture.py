@@ -17,12 +17,13 @@ def replace(text, old, new):
 
 def bindings():
     source = Path("engine/renderer.cpp").read_text()
-    i = source.index('shade.compute(gpu, "land.comp"')
-    j = source.index('});', i)
-    source = replace(source[i:j], 'shade.compute(gpu, "land.comp"',
+    i = source.index('shade.compute(gpu, "land_mixed.comp"')
+    j = source.index('},\n                  sizeof(LandPush)', i)
+    source = replace(source[i:j], 'shade.compute(gpu, "land_mixed.comp"',
                      'replay.compute(gpu, "color.comp"')
     source = replace(source, 'output(hdr)', 'texture(hdr, gpu.nearest)')
-    return source + ', slot(29, storage(report))}, sizeof(uint32_t));'
+    source = replace(source, 'slot(18, tileBuf)', 'slot(18, storage(report))')
+    return source + '}, sizeof(Request));'
 
 
 def shader():
@@ -33,21 +34,21 @@ def shader():
     output = 'layout(binding=4,rgba16f) uniform writeonly image2D result;'
     land = replace(land, output, """
 layout(binding=4) uniform sampler2D measured;
-layout(push_constant) uniform SampleGrid { uint stride; } sampling;
+
 struct Record {
     vec4 hdr, surface, air, trans, beam, diffuse, normal, context;
 };
-layout(binding=29,std430) writeonly buffer Reports { Record samples[]; };
+layout(binding=18,std430) writeonly buffer Reports { Record samples[]; };
 Record qColor;
 """)
     # Retain exactly the production operation order in surface. Compute the
     # direct fraction independently so that diffuse can also be recovered.
     land = replace(land, "    if(stand>0.){", """
     vec3 portion=g.albedo*beam*max(0.,dot(g.normal,sun.xyz))*response.x
-                +direct.rgb*(lit*g.specular);
+                +direct.rgb*(litGround*g.specular);
     if(stand>0.){""")
     land = replace(land, "    }\n    return surface;", """
-        portion=mix(portion,beam*crowns.beam,stand);
+        portion=mix(portion,canopyBeam*crowns.beam,stand);
     }
     qColor.beam=vec4(portion,cloudLight(point.xy,h));
     qColor.diffuse=vec4(diffuse,shape.b);
@@ -60,28 +61,29 @@ Record qColor;
     qColor.normal=vec4(n,0.);
     qColor.context=vec4(f,specular,airLight(occlusion,cell,level),level);
     return mix(body,skyReturn,f)+beam*specular;""")
-    cloud = replace(cloud, '    light=mix(light,cloud,q.z);', """
-    qColor.air.w=q.z;
-    light=mix(light,cloud,q.z);""")
+    cloud = replace(cloud, '    light=mix(light,cloud,opacity);', """
+    qColor.air.w=opacity;
+    light=mix(light,cloud,opacity);""")
     render = replace(render, '#include "landscape.glsl"', land)
     render = replace(render, '#include "water.glsl"', lake)
     render = replace(render, '#include "cloudview.glsl"', cloud)
+    render = replace(render, 'vec2 meshLimits;', 'vec2 meshLimits; uint probeStride;')
     render = replace(render, 'ivec2 dims=imageSize(result);',
                      'ivec2 dims=textureSize(measured,0);')
     render = replace(render, 'ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);', """
     ivec2 sampleId=ivec2(gl_GlobalInvocationID.xy);
-    int stepSize=int(sampling.stride);
+    int stepSize=int(probeStride);
     ivec2 pixel=sampleId*stepSize+stepSize/2;""")
     render = replace(render, 'greaterThanEqual(pixel,dims)',
                      'greaterThanEqual(sampleId,dims/stepSize)')
-    i = render.index('    if(options.y>.5){')
-    j = render.index('    vec3 light;',i)
+    i = render.index('    if(options.y>.5) {')
+    j = render.index('    float historyDistance=',i)
     render = render[:i]+"""
     qColor.hdr=texelFetch(measured,pixel,0);
     qColor.air=qColor.beam=qColor.diffuse=qColor.normal=qColor.context=vec4(0.);
     qColor.trans=vec4(1,1,1,0);
 """+render[j:]
-    branch = '    }else{\n        vec3 p=ray*d;'
+    branch = '    } else {\n        vec3 p=ray*d;'
     render = replace(render, branch, '        qColor.surface=vec4(light,0.);\n'+branch)
     original = '        light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);'
     render = replace(render, original, """
@@ -91,7 +93,7 @@ Record qColor;
         float depth=float(textureSize(through,0).z);
         float slice=(.5+(depth-1.)*sqrt(clamp(d/volumeRange,0.,1.)))/depth;
         qColor.trans=vec4(textureLod(through,vec3(uv,slice),0.).rgb,
-                          landDistance<seaDistance&&!isLake?1.:2.);
+                          edge.water<.5?1.:2.);
 """+original)
     render = replace(render, '    imageStore(result,pixel,vec4(light,axial));', """
     vec3 residual=abs(qColor.hdr.rgb-light);
