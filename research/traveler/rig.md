@@ -48,6 +48,23 @@ makes particularly clear for moving objects.
   The final exports contain motion and rigid control vertices. The
   side-pane basis comes from the same spatial fit.
 
+## Side-window return
+
+The inside surface of the retaining strip and the outside edge of the
+glass are separated in depth. Making them share one depth displaced the
+sill during the leftward turn. [aperture.py](aperture.py) samples each
+along its own projected normals, using different contrast tests for
+rubber against glass and moulding against vinyl. Fit four reciprocal-depth
+modes common to both edges and allow an offset and taper between them.
+A stiffer prior on the latter two terms prevents collapse of the strip.
+The original observations for the bow and the two fasteners remain live.
+
+Use `--check` to leave out every fifth frame from this refinement.
+In that test the median and 90th percentile across 12,839 glass edge
+observations were 1.84 and 7.09 px. The 6,494 moulding observations gave
+2.23 and 6.57 px. This checks the incremental solve. The initial solution
+and the other components still use these frames.
+
 ## Reproduce
 
 Run the [tracking steps](README.md#camera-motion-within-the-cabin) first.
@@ -69,11 +86,12 @@ minimum ribbon width, and samples the cover for blade clearance.
 | Nominal cabin | 1.41 px | 2.37 px | 4.38 px |
 | Joint sections and camera | 0.49 px | 0.96 px | 2.17 px |
 | Including scan time in the measurement | 0.49 px | 0.97 px | 2.17 px |
+| Fitting the glass and return separately | 0.50 px | 0.92 px | 2.22 px |
 
 The third fastener is excluded from pose and shape estimation. The
 check fits its location on every 26th sighting, then measures reprojection
 on the others. We used the result to compare models, so it is a
 validation measure on this landing. The side-window edge has much larger
-residuals (median 1.70 px, p90 9.39 px). These are errors against the
+residuals (median 1.00 px, p90 4.60 px with all frames). These are errors against the
 detector, including its outliers. Neither measure establishes metric
 accuracy in the hidden parts of the cabin or whole-frame image parity.

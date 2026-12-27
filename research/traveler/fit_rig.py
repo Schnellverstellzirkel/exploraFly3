@@ -5,6 +5,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
+import aperture
 import cabin
 import contours
 import numpy as np
@@ -156,7 +157,7 @@ def profile(name, body, points, n, uv, mass, weight, width, level=50.0):
     )
 
 
-def fit(source):
+def fit(source, verify=False):
     m = Measurements(source)
     controls = [*m.landmarks(), *m.profiles()]
     # Inverse standard deviations in the normal equations. The propeller
@@ -176,6 +177,7 @@ def fit(source):
         shift = cabin.rolling_offset(uv)[control.frame, control.knot]
         control.data -= np.sum(control.n * shift, axis=1)
     measured, layout = solve(cabin.K, m.base, controls, priors, cabin.base)
+    measured, layout = aperture.return_fit(m, controls, priors, measured, layout, verify)
     shapes = {}
     m.r = Rotation.from_rotvec(measured[:, :3]).as_matrix()
     m.base = measured
@@ -266,7 +268,7 @@ def main():
     parser.add_argument("output", type=Path, help="Staging directory")
     parser.add_argument("--check", type=Path, help="Optional 720-line fastener observations")
     args = parser.parse_args()
-    measured, shapes, scales = fit(args.source)
+    measured, shapes, scales = fit(args.source, args.check is not None)
     check(measured, shapes)
     if args.check:
         cabin.check(args.source, args.check, measured, rolling=True)
