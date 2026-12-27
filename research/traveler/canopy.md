@@ -98,7 +98,7 @@ lobe if the shrinkage would be too severe. This costs 0.56 percentage
 points of measured crown coverage. On the full scan, 1,119 lobes are
 removed and the minimum envelope clearance to a wall is 0.547 m.
 
-The full-survey candidate contains 127,718 lobes (913,804 bytes),
+The full survey contains 127,718 lobes (913,804 bytes),
 396 roof sections and eight fence spans (10,785 bytes). Uncompressed SHA-256
 
 * Stand `af70906dc447e19c66058cd45fa9902da60462e960de3466d362c72cffd864c9`

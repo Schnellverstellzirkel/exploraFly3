@@ -238,12 +238,15 @@ Processed by `research/traveler/pack_ground.py`. Unsuitable for navigation.
 The [Kerrville study](../research/traveler/README.md) describes the
 measurements used to reconstruct `kerrville.track` from the approach in
 [Kick Ass Adventure’s Grumman Traveler flight](https://youtu.be/SvJ_o_QdmI0?t=118).
-The track contains motion parameters only. The hangars and runway lights
-in `kerrville.props.zst` are generated game geometry from
-`kerrville_archetypes.blend`.
+The track contains motion parameters only. The runtime generates the
+lighting fixtures and architectural details. Model dimensions and fitting
+choices are approximate and unsuitable for navigation.
 
-`kerrville.stand.zst` is derived from [USGS 3DEP lidar point clouds](https://data.usgs.gov/datacatalog/data/USGS%3Ab7e353d2-325f-4fc6-8d95-01254705638a),
+`kerrville.stand.zst` and `kerrville.props.zst` are derived from [USGS 3DEP lidar point clouds](https://data.usgs.gov/datacatalog/data/USGS%3Ab7e353d2-325f-4fc6-8d95-01254705638a),
 public US Government survey TX_Hurricane_B1_2018, NAD83(2011) UTM zone 14N.
+Roof sections and possible door orientations also use a four-band
+[USDA NAIP aerial survey dated 20 August 2024](https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/tx_m_2909908_nw_14_060_20240820),
+Texas quarter quad `tx_m_2909908_nw_14_060_20240820`, 60 cm, NAD83 UTM zone 14N.
 See [canopy reconstruction](../research/traveler/canopy.md) for tile
 identifiers and processing. The engine generates trunks, foliage and
 lighting. Tree species, branches and stem counts are inferred.

@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
 #include "approach_optics.glsl"
+#include "coverage.glsl"
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 worldRel;
 layout(location=2) in vec3 worldNormal;
@@ -13,55 +14,65 @@ void main(){
     vec3 n=normalize(worldNormal);
     float dist=length(worldRel);
     vec3 dir=worldRel/max(1e-4,dist);
-    vec3 v=-dir;
-    vec3 l=sunlight.xyz;
+    vec3 v=-dir,l=sunlight.xyz;
+    vec2 uv=coords.xy,foot=fwidth(uv);
+    float h=coords.z,extent=coords.w;
     float ndl=max(0.,dot(n,l));
-    float ndv=max(0.,dot(n,v));
-    float ao=clamp(coords.z,.12,1.);
-    float h=coords.w;
-    vec2 uv=coords.xy;
-
-    vec3 col;
+    float ndh=max(0.,dot(n,normalize(v+l)));
+    float grain=vnoise(worldPos.xy*.31+worldPos.z*.4);
+    vec3 paint=vec3(.087,.100,.109);
+    float gloss=.10;
+    float occlusion=1.;
+    vec3 emit=vec3(0.);
     if(part==0){
-        // Corrugated metal Texas aviation hangar siding (band-limited standing ribs + grime).
-        float fu=max(.01,length(fwidth(uv.x)));
-        float rib=sin(uv.x*20.94)*inversesqrt(1.+12.*fu*fu);
-        float panel=vnoise(uv*vec2(.35,.22)+h*17.3);
-        vec3 paintCol=mix(vec3(.36,.39,.41),vec3(.64,.66,.65),smoothstep(.22,.88,h));
-        paintCol*=(.90+.16*panel+.045*rib)*mix(.76,1.,ao);
-        vec3 halfV=normalize(v+l);
-        float spec=pow(max(0.,dot(n,halfV)),24.)*.18*ndl;
-        col=paintCol*(vec3(.44,.53,.62)*(.70+.30*n.z)+vec3(.92,.96,.94)*ndl)+vec3(.88,.93,.98)*spec;
+        float rib=stripes(3.333*uv.x,.12,3.333*foot.x);
+        paint=mix(vec3(.30,.30,.29),vec3(.56,.59,.63),h);
+        paint*=.86+.19*grain+.11*rib;
     }else if(part==1){
-        // Galvanized standing-seam industrial hangar roof.
-        float fu=max(.01,length(fwidth(uv.x)));
-        float seam=sin(uv.x*10.47)*inversesqrt(1.+8.*fu*fu);
-        float weath=vnoise(worldPos.xy*.09+h*11.7);
-        vec3 roofCol=mix(vec3(.24,.27,.30),vec3(.52,.55,.57),smoothstep(.25,.85,h));
-        roofCol*=(.88+.20*weath+.04*seam);
-        vec3 halfV=normalize(v+l);
-        float spec=pow(max(0.,dot(n,halfV)),18.)*.28*ndl;
-        col=roofCol*(vec3(.50,.58,.66)+vec3(.95,.98,.95)*ndl)+vec3(.92,.96,1.)*spec;
+        float seam=stripes(1.7*uv.x,.060,1.7*foot.x);
+        paint=mix(vec3(.105,.114,.128),vec3(.74,.75,.73),h*h);
+        paint*=(.88+.20*grain+.11*seam);
+        gloss=.29;
     }else if(part==2){
-        // Recessed dark charcoal sliding hangar bay doors (iconic horizon silhouette).
-        float track=sin(uv.x*3.14159)*.05;
-        vec3 doorCol=vec3(.075,.092,.112)*(1.+track)*mix(.65,1.,ao);
-        col=doorCol*(vec3(.55,.65,.78)+vec3(.75,.80,.82)*ndl);
-    }else if(part==3){
-        // Dark steel fascia / eave gutter trim.
-        vec3 trimCol=vec3(.11,.13,.15);
-        col=trimCol*(vec3(.50,.60,.70)+vec3(.82,.86,.88)*ndl);
-    }else{
-        // Runway edge light stanchions & PAPI-4 lenses.
+        float bayCount=max(1.,round(extent/21.));
+        float seams=stripes(uv.x*(bayCount/extent),.032,foot.x*(bayCount/extent));
+        float track=stripes(uv.y*2.7,.063,foot.y*2.7);
+        paint=mix(vec3(.17,.18,.18),vec3(.39,.42,.45),h);
+        paint*=(1.-.78*seams)*(1.-.29*track)*(.72+.2*grain);
+        occlusion=.81;
+    }else if(part==5){
         if(h<.30){
-            col=vec3(.58,.46,.08)*(vec3(.50,.58,.66)+vec3(.92,.95,.90)*ndl);
+            paint=vec3(.68,.375,.047);
         }else if(h<.70){
-            col=vec3(1.15,.18,.12);
+            // A small directional aperture, separate from the casing.
+            float axis=smoothstep(.86,.99,-v.y);
+            float white=smoothstep(sin(extent)-.001,sin(extent)+.001,v.z);
+            emit=mix(vec3(2.4,.046,.017),vec3(3.3,3.1,2.7),white)*axis;
         }else{
-            col=vec3(1.10,1.06,.92);
+            paint=vec3(.56,.62,.65);
+            emit=vec3(.26,.26,.23);
         }
+    }else if(part==6){
+        float lap=stripes(uv.y*5.,.13,foot.y*5.);
+        float spacing=extent/max(1.,round(extent/3.5));
+        float window=stripes((uv.x-.5*spacing)/spacing,1.14/spacing,foot.x/spacing)
+                   *segment(uv.y,-1.84,-.63,foot.y);
+        vec3 plaster=mix(vec3(.35,.25,.19),vec3(.61,.58,.52),h);
+        paint=mix(plaster*(.85+.17*grain-.17*lap),vec3(.042,.072,.10),window);
+        gloss=.052+.42*window;
+    }else if(part==7){
+        float tab=stripes(uv.y/.157,.065,foot.y/.157);
+        paint=mix(vec3(.102,.079,.066),vec3(.23,.25,.27),h*h);
+        paint*=.74+.44*grain-.16*tab;
+        gloss=.036;
+    }else if(part==8){
+        paint=vec3(.075,.066,.059);
     }
-
-    // Leave atmosphere, propeller and transmission to the nearest-hit pass.
-    hdr=vec4(col,1.);
+    if(part==0||part==2||part==6||part==8){
+        occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);
+    }
+    vec3 ambient=vec3(.43,.5,.61)*(.72+.28*n.z);
+    vec3 sun=vec3(1.8,1.62,1.39)*ndl;
+    vec3 col=paint*(ambient*occlusion+sun)+sun*(gloss*pow(ndh,24.))+emit;
+    hdr=vec4(aerialPerspective(col,dir,dist),1.);
 }

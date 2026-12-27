@@ -75,6 +75,8 @@ struct Raster {
     // Analytic coverage replaces temporal reconstruction on these pixels.
     bool prefiltered = false;
     VkCompareOp depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+    // Keep source-over coverage in alpha for a background shaded later.
+    bool accumulateCoverage = false;
 };
 
 void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,

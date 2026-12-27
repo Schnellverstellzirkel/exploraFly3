@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "stand.glsl"
+#include "airfield_light.glsl"
 #include "branches.glsl"
 #include "botanics.glsl"
 #include "stand_light.glsl"
@@ -8,6 +9,7 @@ layout(binding=3,std430) readonly buffer Wood { uvec4 vertices[]; };
 layout(location=0) out vec3 detail;
 layout(location=1) out vec3 light;
 layout(location=2) flat out float fade;
+layout(location=3) out vec4 air;
 void main(){
     Tree t=instance(gl_InstanceIndex,fade);
     uint kind=t.seed&3u;
@@ -19,6 +21,7 @@ void main(){
     offset.xy=yaw*offset.xy;
     vec3 pos=t.base+offset;
     gl_Position=project(lens,pos);
+    air=interpolatedAir(pos);
     detail=vec3(v.uv,v.tint);
     vec3 l=sunlight.xyz;
     float beam=branchSun(v,branchRay(vec3(l.xy*yaw,l.z),kind,t.radius,t.height));

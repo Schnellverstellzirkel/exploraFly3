@@ -1,5 +1,5 @@
-TRAVELER := $(addprefix $(BUILD)/engine/,frames.o optics.o camera_pipeline.o approach.o height_mesh.o stand.o branches.o branches_atlas.o bough_atlas.o traveler.o)
-TRAVELER_SHADERS := $(SHADERS) $(addprefix $(BUILD)/shaders/,approach.comp.spv height_mesh.vert.spv stand.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv traveler.vert.spv traveler.frag.spv)
+TRAVELER := $(addprefix $(BUILD)/engine/,frames.o optics.o camera_pipeline.o approach.o height_mesh.o site.o stand.o branches.o branches_atlas.o bough_atlas.o traveler.o)
+TRAVELER_SHADERS := $(SHADERS) $(addprefix $(BUILD)/shaders/,approach.comp.spv height_mesh.vert.spv stand.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv wire.frag.spv traveler.vert.spv traveler.frag.spv)
 $(BUILD)/traveler-probe: $(BUILD)/research/traveler/preview.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/traveler/preview.d

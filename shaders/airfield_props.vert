@@ -1,7 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
-struct Vertex { vec4 point, normal, coordinates; };
+struct Vertex { float x,y,z; uint surface,uv,parameters; };
 layout(binding=1,std430) readonly buffer PropsMesh { Vertex mesh[]; };
 layout(location=0) out vec3 worldPos;
 layout(location=1) out vec3 worldRel;
@@ -10,10 +10,10 @@ layout(location=3) out vec4 coords;
 layout(location=4) flat out int part;
 void main(){
     Vertex v=mesh[gl_VertexIndex];
-    worldPos=v.point.xyz;
+    worldPos=vec3(v.x,v.y,v.z);
     worldRel=worldPos-observer.xyz;
-    worldNormal=v.normal.xyz;
-    coords=v.coordinates;
-    part=int(round(v.point.w));
+    worldNormal=unpackSnorm4x8(v.surface).xyz;
+    coords=vec4(unpackHalf2x16(v.uv),unpackHalf2x16(v.parameters));
+    part=int(v.surface>>24);
     gl_Position=project(lens,worldRel);
 }

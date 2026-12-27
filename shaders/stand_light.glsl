@@ -1,6 +1,6 @@
 // Both the branch mesh and the projected canopy use the same local light
-// and per-tree reflectance. Air, the rotating propeller and the windshield
-// are resolved once on the final visible surface in the main light pass.
+// and per-tree reflectance. Composite layers in camera radiance before
+// applying the rotating propeller and windshield response.
 vec3 woodLight(vec3 beam,vec3 sky,uint seed){
     float age=float((seed>>19)&255u)/255.;
     vec3 tint=mix(vec3(.86,.95,1.),vec3(1.22,1.08,.91),age);

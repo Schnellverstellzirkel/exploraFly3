@@ -1,4 +1,5 @@
 #include "approach.hpp"
+#include "site.hpp"
 #include "traveler.hpp"
 #include "glass.hpp"
 #include "rotation.hpp"
@@ -99,17 +100,11 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     count = vertices.size();
     cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
                    vertices.size() * sizeof(vertices.front()));
-    auto mesh = readPack("assets/kerrville.props.zst", 32u << 20);
-    constexpr size_t header = 12, stride = 3 * sizeof(F4);
-    if (mesh.size() < header || std::memcmp(mesh.data(), "EFKPRP01", 8) != 0) {
-        throw std::runtime_error("Invalid Kerrville prop header");
-    }
-    std::memcpy(&propCount, mesh.data() + 8, sizeof(propCount));
-    if (!propCount || propCount % 3 || mesh.size() - header != size_t(propCount) * stride) {
-        throw std::runtime_error("Invalid Kerrville prop triangles");
-    }
-    props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, mesh.data() + header,
-                 mesh.size() - header);
+    auto site = buildSite(ground, readPack("assets/kerrville.props.zst", 1u << 20));
+    propCount = site.firstThin;
+    thinCount = site.vertices.size() - propCount;
+    props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, site.vertices.data(),
+                 site.vertices.size() * sizeof(SiteVertex));
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)),
@@ -123,6 +118,13 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
                         {uniform(parameters, sizeof(ExposureSample)), storage(props)});
+    wire.graphics(gpu, "airfield_props.vert", "wire.frag",
+                  {.color = imager.hdr.format,
+                   .depth = depth.format,
+                   .writeDepth = false,
+                   .blend = true,
+                   .accumulateCoverage = true},
+                  {uniform(parameters, sizeof(ExposureSample)), storage(props)});
     cabin.graphics(gpu, "traveler.vert", "traveler.frag",
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
                    {uniform(parameters, sizeof(ExposureSample)), storage(cockpit), film});
@@ -193,7 +195,7 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
         pack(axis.right, offset.x),
         pack(axis.forward, offset.y),
         pack(axis.up, offset.z),
-        sky.sun,
+        pack(light.sun, craft.cockpit ? 1. : 0.),
         pack({std::remainder(view.phase + (recording ? 0. : 2. * pi * hz * seconds), pi),
               recording ? view.sweepX * sky.lens.right.w * (1575. / 960.) : 0.,
               recording ? view.sweepY * sky.lens.up.w * (1575. / 540.) : 0.},
@@ -212,15 +214,20 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     vkCmdEndRendering(cmd);
     frame.mark("terrain");
     beginDrawing(cmd, &imager.hdr, &depth, false, {}, true);
-    cabin.bind(cmd, slot);
-    vkCmdDraw(cmd, count, 1, 0, 0);
+    if (craft.cockpit) {
+        cabin.bind(cmd, slot);
+        vkCmdDraw(cmd, count, 1, 0, 0);
+    }
     frame.mark("cabin");
     worldProps.bind(cmd, slot);
     vkCmdDraw(cmd, propCount, 1, 0, 0);
     frame.mark("props");
     woodland.draw(cmd, slot);
-    vkCmdEndRendering(cmd);
     frame.mark("trees");
+    wire.bind(cmd,slot);
+    vkCmdDraw(cmd,thinCount,1,propCount,0);
+    vkCmdEndRendering(cmd);
+    frame.mark("wire");
     depth.transition(cmd, sampled);
     imager.hdr.transition(
         cmd, {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

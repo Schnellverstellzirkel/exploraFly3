@@ -23,8 +23,8 @@ struct Approach {
     Buffer groundPoints, groundFaces;
     Image depth;
     Image nearDem, farDem, airfield, glass;
-    uint32_t count{}, propCount{};
-    Pass runway, worldProps, cabin, land;
+    uint32_t count{}, propCount{}, thinCount{};
+    Pass runway, worldProps, wire, cabin, land;
     void create(const Gpu &gpu, CameraPipeline &imager);
     ApproachView sample(double seconds, double compensation = 0.) const;
     void record(Frame &frame, CameraPipeline &imager, const ApproachView &view, double seconds,

@@ -369,13 +369,14 @@ void applyPastureMicroRelief(vec2 p,vec2 span,float agl,float dist,float time,
 
 vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     vec3 dir=normalize(ray);
+    // Exterior layers arrive in camera radiance. A thin object can cover
+    // part of a terrain (or sky) pixel without changing its depth.
+    z=depth>0.?lens.forward.w/depth:65000.;
+    if(surface.a>=1.)return surface.rgb;
     if(depth<=0.){
-        z=65000.;
-        return skyLight(dir);
+        return surface.rgb+(1.-surface.a)*skyLight(dir);
     }
-    z=lens.forward.w/depth;
     float t=z*length(ray);
-    if(surface.a>0.)return aerialPerspective(surface.rgb,dir,t);
     vec3 eye=observer.xyz;
     vec3 pos=eye+ray*z;
     vec2 p=pos.xy;
@@ -446,7 +447,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         vec3 road=shadeRunway(p,J,span,n,dir,tape);
         base=mix(base,road,runway);
     }
-    return aerialPerspective(base,dir,t);
+    return surface.rgb+(1.-surface.a)*aerialPerspective(base,dir,t);
 }
 
 

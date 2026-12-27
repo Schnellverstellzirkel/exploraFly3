@@ -229,7 +229,8 @@ void Pass::graphics(const Gpu &gpu, const char *vert, const char *frag, Raster r
     VkPipelineColorBlendAttachmentState blend{};
     // Ordinary transparency keeps axial depth. Analytically integrated coverage
     // writes zero to request a single centred sample in the temporal resolve.
-    blend.colorWriteMask = raster.blend && !raster.prefiltered ? 0x7 : 0xf;
+    blend.colorWriteMask =
+        raster.blend && !raster.prefiltered && !raster.accumulateCoverage ? 0x7 : 0xf;
     blend.blendEnable = raster.blend;
     blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
