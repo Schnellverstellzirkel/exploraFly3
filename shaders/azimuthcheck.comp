@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "azimuth.glsl"
+
+layout(local_size_x=64) in;
+layout(binding=0,std430) readonly buffer Rays { vec4 rays[]; };
+layout(binding=1,std430) writeonly buffer Values { vec2 values[]; };
+
+void main(){
+    uint k=gl_GlobalInvocationID.x;
+    if(k>=rays.length())return;
+    vec4 r=rays[k];
+    values[k]=vec2(azimuthDiffuse(r.x,r.y,r.z,r.w),azimuthDiffuse(r.y,r.x,r.z,r.w));
+}

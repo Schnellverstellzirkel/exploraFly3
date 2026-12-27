@@ -41,3 +41,8 @@ $(BUILD)/survey-markings: $(BUILD)/research/traveler/markings.o $(BUILD)/engine/
 $(BUILD)/survey-exterior: $(BUILD)/research/traveler/exterior.o $(BUILD)/engine/traveler.o
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 -include $(BUILD)/research/traveler/exterior.d
+
+$(BUILD)/survey-azimuth: $(BUILD)/research/traveler/azimuth.o $(GPU) | $(BUILD)/shaders/azimuthcheck.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/traveler/azimuth.d
+-include $(BUILD)/shaders/azimuthcheck.comp.spv.d
