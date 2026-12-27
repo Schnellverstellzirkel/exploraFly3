@@ -184,3 +184,45 @@ mesh 100 times on one Ryzen 7840HS logical CPU including decompression
 took about 1.0 ms each, previously 3.7 ms. Excluding the cold start in
 six alternating 930-frame runs, the cabin pass on the laptop RTX 4060
 took 0.137–0.138 ms at 1080p with indexing and 0.140 ms without.
+
+## Optical surface
+
+[Verbiest et al.](https://www.ecva.net/papers/eccv_2020/papers_ECCV/html/6100_ECCV_2020_paper.php)
+show why treating curved glazing as an ideal camera can bias calibration.
+The [AA-5 series manual](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf#page=654)
+identifies the material as Plexiglas. The inner and outer faces and the
+thickness of this particular windshield have not been independently measured.
+We fit one effective optical surface to the two observed rims. The nominal
+view is exactly at the origin and positive Y points forward.
+
+A fifth-degree polynomial in bearing coordinates can fit the boundary
+within a couple of millimetres and still curl inwards between the edges.
+Use the shape constraint itself. [Input-convex models](https://arxiv.org/abs/1609.07152)
+preserve convexity with non-negative weights. [Martinet's 2026 preprint](https://arxiv.org/abs/2605.03520)
+identifies the additional positive homogeneity needed to represent a gauge.
+For our open patch, a plane plus a non-negative sum of elliptic norms
+gives both properties. On the rays through the pane,
+
+    G(p) = plane · p + Σ weightᵢ hypot(axisᵢ · p, radius p.y)
+    G(p) = 1 on the sheet
+    F(s) = G((s.x, 1, s.y)) = 1 / depth
+
+The fixed dictionary turns fitting into a single non-negative least-squares
+problem. Only 18 of 1,728 terms survive. Angular bending energy damps
+rapid curvature changes between anchors. The gradient of G is the tangent
+plane with unit offset. An independent integrable material chart uses
+two cubics, each with a single directional cubic term. Its surface
+Jacobian has median stretch error 2.12%, 90th percentile 6.07%, worst
+23.9% near a shoulder, sampled on 5,202 rays. It keeps both the location
+and the direction of wear attached to the part.
+
+Run `python3 research/traveler/windscreen.py CACHE` after the rigid solve.
+Copy `CACHE/traveler_wind.inc` to `shaders/`. The fitted Y depths on 192
+rim stations differ from the reconstructed arcs by 1.10 mm at the median,
+3.30 mm at p90 and 8.24 mm at worst. Four interleaved fits from pins alone
+withhold each of 33 non-endpoint depths once. Their errors are 1.74, 7.07
+and 29.69 mm respectively. Bearings remain available for placing the
+dictionary. These test consistency with the reconstruction. A bright line
+in the real video near (1579,590) at 131 s showed very different apparent
+parallax in different sections of the approach. It is excluded as a
+surface constraint. Its cause is still undetermined.
