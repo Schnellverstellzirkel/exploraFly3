@@ -180,3 +180,27 @@ The first 930-frame experiment with the new apertures and the original
 undivided trim measured 13.330 levels, 20.95 dB and 38.09% within eight
 in all channels. Exact equality decreased to 0.229%. Monitor both
 temporal error and the actual opaque geometry as well as stills.
+
+## Directional windshield contrast
+
+A uniform additive veil can match the brightness of either shadow or sky
+while leaving the other wrong. Use the same angle and one fitted lobe for
+both inscatter and the loss of transmitted scene contrast. Keep reflection,
+dust and the inner sun core separate. This follows the observational idea
+behind [veiling glare measurements](https://www.image-engineering.de/en/resources/image-quality-factors/flare).
+Here the foreground blade periodically occults neighboring bright sky. It
+provides a dark moving target across the field while the background
+constrains transmission. Combining it with samples of rendered pre-glass
+radiance from the airfield reduces degeneracy between the two terms.
+The fitted optical depths and back-face albedo are effective estimates for
+daylight. Camera processing, compression and unknown finish limit what
+this observation can identify.
+
+Use the [rotor strips](../traveler/rotor.md) to compare the delivered video
+without shifting anything. Across the 32,286 high-contrast strips (within
+90 mm of each predicted centre) the mean absolute error in limited-range Y
+went from 11.89 to 6.41 codes with the blade, scan and pane changes together.
+Across strips with a measurable blade in both videos, the absolute centre
+discrepancy went from 3.57 to 0.73 px at the median, 9.97 to 2.27 at p90.
+The retained counts changed from 29,730 to 31,619. The reference was used
+for fitting, and these are local diagnostics on a single sequence.

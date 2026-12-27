@@ -61,9 +61,11 @@ float paneTransmission(float cosine) {
     return (1.-f)/(1.+f);
 }
 
-vec3 paneVeil(float mu, float film, vec3 skyFill, vec3 sunFill) {
-    float lobe = forwardLobe(mu, 4.5);
-    float core = forwardLobe(mu, 190.);
-    return film * (skyFill + sunFill * (lobe + core));
+// Directional veiling glare. Mix the scene with the angular field collected
+// by the scattering layer. Handle the direct solar core separately.
+AirColumn paneVeil(float mu,float film,vec3 skyFill,vec3 cone,vec3 sunFill) {
+    float q=1./(1.+6.73*max(0.,1.-mu));
+    float core=forwardLobe(mu,190.);
+    return AirColumn(film*(skyFill+cone*q*q+sunFill*core),1.-film*.40*q*q);
 }
 #endif

@@ -41,8 +41,9 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
     Pane p=curvedScreen(pilot(),cabinRay,pixelWidth,.55,.72,.44,.32);
     float transmission=paneTransmission(p.cosine);
     float film=1.-.42*p.side;
-    vec3 scatter=paneVeil(mu,film,vec3(.044,.052,.062),vec3(.125,.222,.224));
-    vec3 passing=radiance*transmission+scatter;
+    AirColumn veil=paneVeil(mu,film,vec3(.0502,.0698,.1018),
+                            vec3(.2624,.3548,.2847),vec3(.125,.222,.224));
+    vec3 passing=transmit(veil,radiance*transmission);
     vec3 lamp=sunlight.xyz*cabinAxes();
     float paneMix=0.;
     if(cabinRay.x<-.14){
@@ -61,7 +62,7 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
             float glare=forwardLobe(mu,4.5);
             float tint=exp2(-(.14+1.93*glare)/max(.3,side.cosine));
             vec3 coated=radiance*(paneTransmission(side.cosine)*tint)
-                       +.20*scatter+glare*vec3(.435,.365,.424)
+                       +.20*veil.inscatter+glare*vec3(.435,.365,.424)
                        +glimmer*vec3(2.35,4.85,4.98);
             passing=mix(passing,coated,paneMix);
             p.uv=mix(p.uv,side.uv,paneMix);
@@ -93,7 +94,7 @@ vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth)
     vec3 cr=dir*cabinAxes();
     float coverage=blade(pilot(),cr,scan,pixelWidth);
     if(coverage>0.){
-        vec3 back=vec3(.061,.087,.110)+vec3(.010,.014,.017)*clamp(-cr.z*.8+.4,0.,1.);
+        vec3 back=vec3(.023,.037,.0567)+vec3(.007,.009,.012)*clamp(-cr.z*.8+.4,0.,1.);
         radiance=mix(radiance,back,coverage);
         z=0.;
     }
