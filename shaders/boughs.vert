@@ -3,6 +3,7 @@
 #define FOREST_VERTEX
 #include "forest.glsl"
 #include "branches.glsl"
+#include "sprigs.glsl"
 #include "botanics.glsl"
 
 layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
@@ -13,6 +14,9 @@ layout(location=4) flat out float treeFade;
 
 void main() {
     uvec2 entry=groups[gl_InstanceIndex];
+    uint packed=entry.x;
+    bool micro=((entry.y>>29)&3u)==3u;
+    if(micro)entry=groups[seatOf(packed)];
     Stem t=rootAt(entry.x&0x7fffffu,entry.y);
     uint lodLevel=(entry.y>>29)&3u;
     float d=length(t.base);
@@ -52,6 +56,12 @@ void main() {
     relative.z-=dropAt(relative.xy);
     gl_Position=project(lens,relative);
     details=vec4(v.uv,v.tint,0.);
+    if(micro&&v.tint>=0.){
+        uint vtx=uint(gl_VertexIndex);
+        uint code=(links[vtx>>1]>>((vtx&1u)*16u))&65535u;
+        if(code!=0u&&terminal.detail[packed*socketCap+(code-1u)]!=0u)
+            gl_ClipDistance[0]=-1.;
+    }
     float beam=branchSun(v,branchRay(sun.xyz,t.kind,t.extent,t.height));
     vec3 n=normalize(v.normal);
     if(v.tint<-.5){

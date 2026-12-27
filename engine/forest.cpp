@@ -95,7 +95,8 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     // Reserve 2x liveLimit mesh slots so complementary LOD0<->1 and LOD1<->2
     // cross-fade overlap pairs can never exceed the storage buffer. Append a
     // separate, bounded list for projected buttress roots.
-    stride = ((ForestPages::capacity / batch + 2 * liveLimit + 2 * plateLimit) * sizeof(Group) +
+    stride = ((ForestPages::capacity / batch + 2 * liveLimit + 2 * plateLimit + 2 * Sprigs::trees) *
+                  sizeof(Group) +
               align - 1) &
              ~(align - 1);
     groups.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
@@ -103,6 +104,7 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     vertices.buffer.range = indexOffset;
     Raster raster{format, VK_FORMAT_D32_SFLOAT, VK_CULL_MODE_NONE};
     crowns.create(gpu, library, geometry, atlas);
+    sprigs.create(gpu, library, scene, storage(stems), storage(groups, stride), vertices);
     auto data = {scene,
                  storage(stems),
                  storage(groups, stride),
@@ -114,7 +116,9 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  vertices,
                  texture(atlas, gpu.linear),
                  texture(crowns.surface, gpu.linear),
-                 texture(crowns.detail, gpu.linear)};
+                 texture(crowns.detail, gpu.linear),
+                 storage(sprigs.links),
+                 storage(sprigs.stream)};
     canopy.graphics(gpu, "forest.vert", "forest.frag", raster, data, sizeof(Packet));
     boughs.graphics(gpu, "boughs.vert", "boughs.frag", raster, data, sizeof(Packet));
     auto plates = std::make_unique<branches::RootPlate>();
@@ -514,11 +518,16 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
                 // the signed height residual. Bits 29..30 of key carry the LOD index.
                 static_assert(ForestPages::capacity <= (1u << 23));
                 uint32_t bits = uint16_t(offset);
+                float height = float((t.size >> 16) & 255u) * (1.f / 6);
+                float radius = float(t.size >> 24) * (1.f / 32);
+                float lateral = std::max(0.f, std::sqrt(sx * sx + sy * sy) - 1.5f * radius);
+                float vertical = std::max({0.f, sz, -sz - 1.125f * height});
                 close.push_back({{j | (bits << 23), page | ((bits >> 9) << 22)},
                                  d,
                                  d / baseLimit,
                                  baseLimit,
-                                 modelBase(seed, t.size)});
+                                 modelBase(seed, t.size),
+                                 lateral * lateral + vertical * vertical});
                 if (close.size() >= closeScratchCap) {
                     clampBudget();
                 }
@@ -632,6 +641,9 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     const uint32_t bin0c = std::min<uint32_t>(255u, uint32_t(activeLod0Ratio * 0.78f * 255.f));
     const uint32_t bin1a = std::min<uint32_t>(255u, uint32_t(lod1Ratio * 0.62f * 255.f));
     float reach = std::clamp(.035f * focal, 20.f, 128.f);
+    auto seats = visible + (stride / sizeof(Group) - 2 * Sprigs::trees);
+    uint32_t spanLength = 0;
+    float shootReach = std::min(57.f, .015f * focal + 2.f);
     for (uint32_t idx : closeOrder) {
         const auto &c = close[idx];
         const uint32_t bin = std::min<uint32_t>(255u, uint32_t(c.dist * invBinScale));
@@ -659,6 +671,19 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
             }
         }
         if (c.dist < l0End) {
+            // The first three LOD codes are regular meshes. The fourth
+            // points at a near-tree record retaining every packed bit of
+            // the original root. Release the slot before parent LOD fade.
+            if (c.baseModel >= 2 * branches::levels * branches::variants &&
+                c.canopyGap < shootReach * shootReach && c.dist < l0Start &&
+                stats.selected < Sprigs::trees) {
+                auto span = sprigs.spans[mv];
+                uint32_t index = stats.selected++;
+                seats[2 * index] = first;
+                seats[2 * index + 1] = {span.start, span.count};
+                spanLength = std::max(spanLength, span.count);
+                first = {index, 3u << 29};
+            }
             visible[next[c.baseModel + 0]++] = first;
             const int ring = (bin >= bin0a) + (bin >= bin0b) + (bin >= bin0c);
             ++ringCount0[ring][mv];
@@ -677,7 +702,14 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     if (!stats.meshes) {
         return false;
     }
+    if (stats.selected) {
+        sprigs.prepare(cmd, frame, &packet, stats.selected, spanLength);
+    }
     beginDrawing(cmd, &hdr, &depth, false, {}, clear);
+    if (stats.selected) {
+        sprigs.draw(cmd, frame, &packet);
+        ++stats.draws;
+    }
     if (stats.plates) {
         auto setup = packet;
         setup.pixel.x = float(plateLimit);

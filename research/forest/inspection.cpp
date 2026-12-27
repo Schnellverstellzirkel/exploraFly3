@@ -1,4 +1,5 @@
 #include "views.hpp"
+#include "buffer_dependency.hpp"
 #include "png.hpp"
 #include <chrono>
 #include <cstdio>
@@ -94,6 +95,8 @@ int main(int argc, char **argv) try {
     Frames queue;
     queue.create(gpu);
     printf("setup %.1f ms\n", elapsed(start));
+    Buffer counts;
+    counts.create(gpu, sizeof(Sprigs::Record), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     Buffer copy;
     copy.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     bool relief = only == "relief" || std::any_of(std::begin(reliefCases), std::end(reliefCases),
@@ -155,6 +158,22 @@ int main(int argc, char **argv) try {
             }
             if (i == frames + 3) {
                 renderer.final.readback(cmd, copy);
+                if (renderer.forest.stats.selected) {
+                    auto &s = renderer.forest.sprigs.stream;
+                    constexpr auto copyStage = VK_PIPELINE_STAGE_2_COPY_BIT;
+                    bufferDependency(cmd, s, 0, counts.size,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | updateStages,
+                                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
+                                         VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                     copyStage, VK_ACCESS_2_TRANSFER_READ_BIT);
+                    VkBufferCopy region{0, 0, counts.size};
+                    vkCmdCopyBuffer(cmd, s.handle, counts.handle, 1, &region);
+                    bufferDependency(cmd, s, 0, counts.size, copyStage, 0, updateStages,
+                                     VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                    bufferDependency(cmd, counts, 0, counts.size, copyStage,
+                                     VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                                     VK_ACCESS_2_HOST_READ_BIT);
+                }
             }
             slot.submit();
         }
@@ -166,6 +185,23 @@ int main(int argc, char **argv) try {
         auto s = renderer.forest.stats;
         printf("%s (%.2f %.2f %.2f) forest %u pages, %u candidates, %u meshes, %u draws",
                camera.name, eye.x, eye.y, eye.z, s.pages, s.candidates, s.meshes, s.draws);
+        if (s.selected) {
+            auto &record = *static_cast<const Sprigs::Record *>(counts.ptr);
+            unsigned plants = 0, cost = 0, demand = 0, triangles = 0;
+            for (auto &c : record.commands) {
+                plants += c.instanceCount;
+                cost += c.instanceCount * ((c.indexCount + 1535) / 1536);
+                triangles += c.instanceCount * c.indexCount / 3;
+            }
+            for (auto n : record.histogram) {
+                demand += n;
+            }
+            printf(" | shoots: %u trees %u sprigs %u tri %u/%u", s.selected, plants, triangles,
+                   cost, demand);
+            if (cost > Sprigs::limit || cost > demand) {
+                throw std::runtime_error("Terminal assembly budget exceeded");
+            }
+        }
         auto show = [&](std::vector<double> &x, const char *name) {
             std::sort(x.begin(), x.end());
             printf(" | %s %.4f/%.4f", name, x[frames / 2], x[frames * 95 / 100]);

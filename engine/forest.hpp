@@ -2,6 +2,7 @@
 #include "bough_atlas.hpp"
 #include "branches.hpp"
 #include "forest_floor.hpp"
+#include "sprigs.hpp"
 #include "frames.hpp"
 #include "terrain.hpp"
 #include "visibility.hpp"
@@ -27,6 +28,7 @@ struct Forest {
         Group g;
         float dist, normDist, baseLimit;
         int baseModel;
+        float canopyGap;
     };
 
     struct VisiblePage {
@@ -43,7 +45,7 @@ struct Forest {
 
     Packet projection{};
     struct Stats {
-        uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{}, plates{};
+        uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{}, plates{}, selected{};
         float lodScale{1.f};
         bool budgetClamped{};
         ForestPages::Update stream{};
@@ -62,6 +64,7 @@ struct Forest {
     Image atlas;
     BoughAtlas crowns;
     Pass canopy, boughs, projectShade, rooted;
+    Sprigs sprigs;
     Image grove;
     ForestFloor substrate;
     Buffer casters;

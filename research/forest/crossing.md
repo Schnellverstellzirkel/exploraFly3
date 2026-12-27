@@ -80,3 +80,52 @@ python3 research/forest/zoom.py 960 /tmp/zoom.rgba
 The test compares temporal behaviour at this location. A uniform green
 card might score perfectly, so inspect real leaf geometry and coverage
 in the fixed shots too.
+
+## Projected shoot selection
+
+Only the last stage of this experiment resolves individual birch leaves.
+A socket refers to the first and last pairs of vertices of an existing
+strip. Take the average of each pair as the axis endpoints. Recover
+the physical width by dividing the sum of the two edge vectors by
+the sum of their spans in atlas coordinates. Using the decoded positions
+makes the attachment share the error of its parent, including the
+per-tree correction for the sloping terrain.
+
+The GPU classifies a maximum of 64 × 4,096 sockets from those near trees.
+A histogram of projected blade sizes counts cost in units of 512 triangles,
+rounded up per instance. At most 1,024 units fit in the frame. Accumulate
+from large to small. If the next bin exceeds the remaining budget, exclude
+it in its entirety. All invocations use the same cutoff, independently of
+the order in which the first pass happened to discover a shoot. Only
+visible candidates run the second pass. Its own dispatch size and the
+indexed draw counts are built on the GPU. The working buffer is 2,589,328
+bytes for the six slots, the two full-size scratch arrays and the header.
+
+For a new shoot the first geometry is its projection onto the old strip.
+For a two-triangle strip, let a,b be the left and right root vertices,
+c,d the corresponding tip vertices and u,v the coordinates from left
+to right and base to tip. Relative to the mean frame, the displacement is
+
+    (a - b - c + d) / 4 × (2 |u + v - 1| - 1).
+
+For two spans, use the offset of the middle row with a triangular weight
+along v. Add the third dimension of the shoot as its physical features
+resolve. Start with the parent's direct and diffuse response and introduce
+directional leaf shading over the same interval. This is continuous
+geometry within a fixed budget. It does not guarantee exact radiance
+conservation or matching silhouettes when a curled leaf turns edge-on.
+
+| 960 × 540, 40 Hz, adjusted local change in Y′ | p99 | Maximum |
+|---|---:|---:|
+| Projected strips only | 0.856 | 3.960 |
+| Expand from a plane with full new lighting | 1.843 | 26.553 |
+| Inherit direct and sky response | 0.973 | 9.619 |
+| Also follow the parent crease | 0.931 | 4.007 |
+
+An earlier trial with complementary stochastic tests left stippling
+against water even after temporal resolve. Geometry replaces the parent
+as a unit in the final version. These figures are from the AMD 780M.
+
+The same run on an RTX 4060 Laptop GPU at 1280 × 720, 48 Hz gave
+p99 0.534 → 0.580 and max 2.556 → 2.945. Cuts, faster motion,
+other species and other terrain need separate checks.
