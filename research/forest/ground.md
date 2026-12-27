@@ -222,3 +222,25 @@ and [FASPECT](https://www.sciencedirect.com/science/article/pii/S003442572030578
 There are no fitted directional measurements for the local species.
 The updated bound changed one sample in the orbit, with the same 0.022 mm
 maximum error and 49 mm clearance.
+
+### Diffuse contact
+
+At library construction, split the plant into five connected shoots or
+grass sectors. For each triangle of area A and absolute vertical normal c,
+the mean projected area for cosine-weighted directions in the hemisphere is
+
+    A 4/(3π) [√(1−c²) + c asin(c)].
+
+It gives 2A/3 for a horizontal sheet and 4A/(3π) for an upright sheet.
+Weight the triangle centroid and second moment by this measure, allowing
+some light to pass through the leaf. The five 16-byte samples per plant
+are stored immediately after its indexed vertices. No new vertex stream
+is required. Each projected sample adds a softened solid angle in the
+local ground tangent plane, falling off with inverse distance cubed for
+fixed height. The second moment regularizes the integral near the centre.
+
+The 24 m square holds 768² R8 values. Aligning the field to the 10 m
+terrain anchor keeps the 31.25 mm cells fixed in space. Read optical
+thickness once per receiving point and attenuate diffuse light. The
+optical model approximates each small neighbourhood by its local plane,
+ignores multiple scattering, and softens over a leaf width. Directional visibility is handled separately.

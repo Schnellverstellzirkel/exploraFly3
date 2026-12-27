@@ -154,7 +154,8 @@ int main() try {
                    slot(30, storage(lanes)),
                    slot(31, black),
                    slot(32, black),
-                   slot(33, black)},
+                   slot(33, black),
+                   slot(34, black)},
                   2 * sizeof(float));
     auto cmd = gpu.begin();
     waves.transform(cmd, 0.);

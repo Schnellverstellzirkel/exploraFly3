@@ -19,20 +19,9 @@ void main(){
     vec4 g=unpackUnorm4x8(item.z);
     vec3 n=g.xyz*2.-1.;
     vec4 color=unpackUnorm4x8(item.w);
-    vec2 axis=unpackSnorm2x16(plant.attributes.x);
-    mat2 yaw=mat2(axis,vec2(-axis.y,axis.x));
     vec4 flex=unpackSnorm4x8(plant.attributes.y);
     vec4 lighting=unpackUnorm4x8(plant.attributes.z);
-    // Rotate from vertical into the growth direction. The trunk tends
-    // upright while low herbs lie more nearly parallel to a steep bank.
-    vec3 pole=vec3(flex.xy,sqrt(max(.0,1.-dot(flex.xy,flex.xy))));
-    pole=normalize(mix(vec3(0,0,1),pole,kind==0u?.47:.79));
-    mat3 pose=mat3(vec3(1.,0.,-pole.x),vec3(0.,1.,-pole.y),pole);
-    vec2 a=pole.xy/(1.+pole.z);
-    pose[0].xy-=pole.x*a;
-    pose[1].xy-=pole.y*a;
-    p.xy=yaw*p.xy;
-    n.xy=yaw*n.xy;
+    mat3 pose=growthFrame(kind,unpackSnorm2x16(plant.attributes.x),flex.xy);
     p=pose*p;
     n=pose*n;
     p.xy+=flex.zw*(min(.11,.47*h.y)*h.y);

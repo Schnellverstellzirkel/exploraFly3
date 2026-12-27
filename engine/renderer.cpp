@@ -211,6 +211,10 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     // The full and mixed terrain kernels execute the same material
     // functions. One schema prevents plants, roads and geology from
     // silently losing an input on one side of a tile boundary.
+    if (forest.substrate.influence.view) {
+        understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
+                           forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);
+    }
     const std::initializer_list<Binding> landInputs = {
         scene,
         texture(depth, gpu.nearest),
@@ -244,7 +248,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         slot(30, storage(relief.grades)),
         slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
         forest.substrate.fieldBinding(gpu, rock),
-        forest.substrate.grainBinding(gpu, rock)};
+        forest.substrate.grainBinding(gpu, rock),
+        slot(34, texture(understorey.shade.view ? understorey.shade : rock, gpu.linear))};
     landTerrain.compute(gpu, "land_terrain.comp", landInputs, sizeof(LandPush));
     shade.compute(gpu, "land_mixed.comp", landInputs, sizeof(LandPush));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
@@ -253,10 +258,6 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     tufts.create(gpu, scene, field, relief.heights, lakeMask, vegetation, regionalCover, grass,
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover, relief.grades);
-    if (forest.substrate.influence.view) {
-        understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
-                           forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);
-    }
     createOptics(gpu);
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
@@ -430,6 +431,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     erosionCache.update(cmd, data.grid, mesh.clearanceSquared);
     bool brush =
         !state.surfaceMask && data.forestBed.w > 0.f && mesh.clearanceSquared < 35.f * 35.f;
+    if (understorey.shade.view) {
+        understorey.shade.transition(cmd, sampled);
+    }
     if (brush) {
         understorey.prepare(cmd, frame, .5f * size.height / source.lens.up.w);
         measure(timer, "ground growth");

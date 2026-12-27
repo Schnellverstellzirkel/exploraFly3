@@ -1,5 +1,6 @@
 #include "ground_flora.hpp"
 #include "branches_private.hpp"
+#include <bit>
 #include <cassert>
 
 namespace fly::undergrowth {
@@ -20,12 +21,44 @@ uint32_t rgba(V3 c, double a) {
     return part(c.x) | (part(c.y) << 8) | (part(c.z) << 16) | (part(a) << 24);
 }
 
+// Integrate cosine-weighted projected area over the upper hemisphere
+// before applying any instance transform. Average |w.n| for a horizontal
+// blade is 2/3. For an upright blade it is 4/(3*pi).
+struct Aperture {
+    V3 moment{};
+    double area{}, spread{};
+
+    void add(V3 p, V3 q, V3 r, double transmission) {
+        V3 n = cross(q - p, r - p);
+        double size = length(n);
+        if (size < 1.e-12) {
+            return;
+        }
+        double c = std::min(1., std::abs(n.z) / size);
+        double mean = (4. / (3. * pi)) * (std::sqrt(1. - c * c) + c * std::asin(c));
+        double mass = .5 * size * mean * (1. - .33 * transmission);
+        V3 centre = (p + q + r) / 3.;
+        area += mass;
+        moment += centre * mass;
+        spread += dot(centre, centre) * mass;
+    }
+
+    Vertex quadrature() const {
+        assert(area > 0.);
+        auto c = moment / area;
+        double r = std::sqrt(std::max(.0001, spread / area - dot(c, c)));
+        return {pair(c.x, c.y), pair(c.z, r), std::bit_cast<uint32_t>(float(area)), 0};
+    }
+};
+
 struct Specimen {
     Library &lib;
     uint32_t start;
     branches::detail::Random rng;
     bool record;
     double radius = 0.;
+    std::array<Aperture, 5> zones{};
+    int group = 0;
 
     int tip(V3 p, V3 n, V3 pigment, double translucence, double shade = 1., double across = 1.,
             double station = 0.) {
@@ -44,6 +77,14 @@ struct Specimen {
     }
 
     void tri(int a, int b, int c) {
+        auto position = [&](int i) {
+            auto &v = lib.vertices[start + i];
+            return V3{double(int16_t(v.xy)), double(int16_t(v.xy >> 16)),
+                      double(int16_t(v.heightVeins))} /
+                   32767.;
+        };
+        zones[group].add(position(a), position(b), position(c),
+                         double(lib.vertices[start + a].pigment >> 24) / 255.);
         if (record) {
             for (int i : {a, b, c}) {
                 assert(i >= 0 && i < int(lib.vertices.size() - start) && i <= UINT16_MAX);
@@ -118,6 +159,7 @@ struct Specimen {
         double phase = 2. * pi * rng();
         V3 spread = azimuth(phase);
         for (int j = 0; j < 5; ++j) {
+            group = j;
             double theta = j * 2.399963 + phase + .32 * rng.signedUnit();
             double extent = .15 + .19 * rng();
             double gap = .06 + .144 * rng();
@@ -168,6 +210,7 @@ struct Specimen {
     void bracken() {
         double phase = 2. * pi * rng();
         for (int j = 0; j < 5; ++j) {
+            group = j;
             double t = phase + j * 2.399963 + .3 * rng.signedUnit();
             V3 axis = azimuth(t), right = cross(zenith, axis);
             V3 body = axis * (.18 + .20 * rng()) + zenith * (.082 + .25 * rng());
@@ -204,6 +247,7 @@ struct Specimen {
     void graminoid() {
         double phase = 2. * pi * rng();
         for (int j = 0; j < 22; ++j) {
+            group = j % 5;
             V3 axis = azimuth(phase + j * 2.4 + .84 * rng());
             V3 right = cross(zenith, axis);
             double r = rng();
@@ -250,6 +294,10 @@ Library grow() {
                 plant.bracken();
             } else {
                 plant.graminoid();
+            }
+            // The five area samples follow the last indexed vertex.
+            for (auto &zone : plant.zones) {
+                lib.vertices.push_back(zone.quadrature());
             }
             uint32_t count = uint32_t(lib.vertices.size()) - start;
             if (!i) {

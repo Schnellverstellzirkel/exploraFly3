@@ -14,6 +14,8 @@
 #else
 #include "caster.glsl"
 #include "grove.glsl"
+#include "leaf_area.glsl"
+layout(binding=34) uniform sampler2D closeShade;
 #include "erosion_cache.glsl"
 layout(binding=29) uniform sampler2DArray erosionAtlas;
 layout(binding=14) uniform sampler2D aircraftMap;
@@ -200,6 +202,10 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
 #ifndef MIRRORED
         if(forestBed.w!=0. && dot(point,point)<1225.)
             forestMaterial(point,p.xy,macro,footprint,1.-shape.a,g,response);
+        if(forestBed.w!=0. && dot(point,point)<132.25) {
+            float density=textureLod(closeShade,.5+.5*groundNdc(point.xy),0.).r;
+            response.y*=exp2(-2.88539*density*(1.-smoothstep(8.,11.5,length(point))));
+        }
 #endif
         // Forestry and mowing cannot occupy the road surface.
         float apron=villageApron(address,local,p.xy,macro,footprint,g.snow,g.albedo,g.normal);

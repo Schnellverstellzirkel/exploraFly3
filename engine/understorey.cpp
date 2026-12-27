@@ -25,6 +25,7 @@ void Understorey::create(const Gpu &gpu, Binding scene, const Image &ground, con
         // Encode the family in the unused high bits of the local vertex
         // index. This keeps firstInstance zero on every Vulkan device.
         c.draw = {shape.indexCount, 0, shape.firstIndex, int32_t(k << 16), 0};
+        c.footprint = {6 * 5, 0, k * 6 * 5, 0};
         c.start = base;
         c.firstVertex = shape.firstVertex;
         c.step = shape.vertexCount;
@@ -49,6 +50,15 @@ void Understorey::create(const Gpu &gpu, Binding scene, const Image &ground, con
                   sizeof(float) * 4);
     auto library = storage(geometry);
     library.buffer.range = indexOffset;
+    shade.create(gpu, {768, 768}, VK_FORMAT_R8_UNORM,
+                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    integrate.graphics(gpu, "leaf_area.vert", "leaf_area.frag",
+                       {.color = shade.format,
+                        .depth = VK_FORMAT_UNDEFINED,
+                        .cull = VK_CULL_MODE_NONE,
+                        .writeDepth = false,
+                        .additive = true},
+                       {scene, instances, library});
     plants.graphics(gpu, "understorey.vert", "understorey.frag",
                     {.color = VK_FORMAT_R16G16B16A16_SFLOAT, .cull = VK_CULL_MODE_NONE},
                     {scene, instances, library});
@@ -66,12 +76,20 @@ void Understorey::prepare(VkCommandBuffer cmd, uint32_t frame, float focal) {
                      read | write);
     place.bind(cmd, frame, settings);
     vkCmdDispatch(cmd, 2 * half, 2 * half, 1);
+    bufferDependency(cmd, stream, frame * stride, stride, produce | updateStages, write | transfer,
+                     consume, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | read);
+    beginDrawing(cmd, &shade, nullptr, false, {}, true);
+    integrate.bind(cmd, frame);
+    for (unsigned k = 0; k < commands.size(); ++k) {
+        vkCmdDrawIndirect(cmd, stream.handle,
+                          frame * stride + k * sizeof(Record) + offsetof(Record, footprint), 1, 0);
+    }
+    vkCmdEndRendering(cmd);
+    shade.transition(cmd, sampled);
 }
 
 void Understorey::draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth,
                        bool clear) const {
-    bufferDependency(cmd, stream, frame * stride, stride, produce | updateStages, write | transfer,
-                     consume, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | read);
     beginDrawing(cmd, &hdr, &depth, false, {}, clear);
     plants.bind(cmd, frame);
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);

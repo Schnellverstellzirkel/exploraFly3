@@ -109,4 +109,5 @@ void main(){
                            uint(forms * (float(mixBits(C^0xce30529fu)>>16u)*(1./65536.))));
     uint index=atomicAdd(batches[kind].instanceCount,1u);
     colonies[batches[kind].start+index]=plant;
+    atomicAdd(batches[kind].footprint.y,1u);
 }
