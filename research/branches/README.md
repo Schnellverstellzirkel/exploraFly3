@@ -100,3 +100,31 @@ The script measures curve positions in the published plot. It uses the [CIE 1931
 | Silver birch | .435 .407 .357 | .423 .346 .246 | .111 .092 .071 |
 
 The Estonian stem and branch factors keep a common source for both materials. The Finnish measurements independently confirm the species ordering and motivate the height trends. Differences in viewing geometry, sample size, bark age, moisture, lichen and region preclude exact agreement. Stem height dependence is an approximation for the reference height. No bark photographs or plot images are stored in the production package.
+
+## Forked, spreading forms
+
+The [Texas A&M account of live oak](https://texastreeid.tfs.tamu.edu/content/treedetails/?id=109)
+and [Central Texas tree photographs](https://txheritagetreecare.com/planting-details/escarpment-live-oak/)
+show why scaling a straight leader in XY fails. Compare the lower forks, bent
+limbs and joined, spreading crown. The Hill Country preset provides low
+evergreen, tall hardwood and spreading hardwood forms. These are growth
+habits inferred from shape. They are unsuitable for identifying species.
+
+[Strand-based tree modelling](https://www.cs.purdue.edu/cgvlab/www/resources/papers/Li-ToG-2024-tree.pdf)
+and [procedural branch constraints](https://pcgworkshop.com/archive/hoetzlein2022aprocedural.pdf)
+suggest keeping the trunk and fork structure consistent when simplifying
+the outer crown. Here four bent scaffold limbs share twelve terminal clumps.
+Each feeds five sprays in one angular sector, attached to its parent's
+discrete centreline. The topology and random stream are independent of
+resolution. Each coarse tree uses 207 triangles. The full gallery stays
+inside the same packing, coverage and primitive budgets as the boreal set.
+
+```sh
+make -f Makefile -f research/branches/lab.mk build/branches build/branchesview
+build/branches 2 hill-country
+mkdir -p .cache/branches
+tools/validate build/branchesview hill-country
+```
+
+All gallery specimens are scaled to 8 m height and 4.35 m radius for
+comparison. The runtime fits the dimensions separately per crown.

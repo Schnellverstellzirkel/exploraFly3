@@ -59,7 +59,7 @@ void line(Tile &tile, V3 start, V3 end, double radius, double taper, Ink ink) {
     });
 }
 
-void leaf(Tile &tile, V3 start, V3 end, double width, double light, double warm) {
+void leaf(Tile &tile, V3 start, V3 end, double width, double light, double warm, bool rounded) {
     V3 p = pixel(start), d = pixel(end) - p;
     double inv = 1. / length(d);
     V3 side = cross(zenith, d) * inv;
@@ -69,11 +69,15 @@ void leaf(Tile &tile, V3 start, V3 end, double width, double light, double warm)
         if (t <= 0. || t >= 1.) {
             return;
         }
-        // Silver birch has a broadly triangular blade and toothed margins.
+        // Toothed triangular birch, or a more elliptical hardwood blade.
         double x = dot(side, v);
         double edgeRadius = radius * std::min(std::sqrt(4.5 * t), 1.28 * (1. - t));
+        if (rounded) {
+            edgeRadius = radius * std::sqrt(4. * t * (1. - t));
+        }
         double tooth = 7. * t + .1 * x;
-        double distance = edgeRadius - std::abs(x) - .7 * (tooth - std::floor(tooth));
+        double distance =
+            edgeRadius - std::abs(x) - (rounded ? .16 : .7) * (tooth - std::floor(tooth));
         if (distance <= -.5) {
             return;
         }
@@ -83,9 +87,9 @@ void leaf(Tile &tile, V3 start, V3 end, double width, double light, double warm)
     });
 }
 
-void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd) {
+void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd, bool hillCountry) {
     V3 dir = unit(b - a), side = cross(zenith, dir);
-    if (s == birch) {
+    if (s == birch || (hillCountry && s == pine)) {
         int count = 4 + int(22 * length(b - a));
         for (int j = 0; j < count; ++j) {
             double t = (j + rnd()) / count;
@@ -96,9 +100,12 @@ void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd) {
             line(tile, base, tap, .47, .28, pigment(.74, .55));
             double len = .074 + .055 * rnd();
             double width = len * (.42 + .47 * rnd());
+            if (hillCountry) {
+                width *= s == pine ? .66 : .83;
+            }
             double light = gain * (.77 + .58 * rnd());
             double warm = .24 * rnd.signedUnit();
-            leaf(tile, tap, tap + d * len, width, light, warm);
+            leaf(tile, tap, tap + d * len, width, light, warm, hillCountry);
         }
         return;
     }
@@ -122,7 +129,7 @@ void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd) {
     }
 }
 
-void terminal(Tile &tile, Species s, int which) {
+void terminal(Tile &tile, Species s, int which, bool hillCountry) {
     Random rnd{0x74f3003u + uint32_t(spray(s, which)) * 0x126ad1u};
     Ink wood = pigment(.64, .79);
     V3 tip{.016 * rnd.signedUnit(), s == spruce ? .95 : .87};
@@ -142,12 +149,13 @@ void terminal(Tile &tile, Species s, int which) {
                 V3 branch = start + (end - start) * u;
                 V3 bud = branch + .125 * unit(north + .24 * unit(end - start));
                 line(tile, branch, bud, .71, .61, wood);
-                foliage(tile, s, branch, bud, gain, rnd);
+                foliage(tile, s, branch, bud, gain, rnd, hillCountry);
             }
         }
-        foliage(tile, s, start + (s == pine ? .32 : .04) * (end - start), end, gain, rnd);
+        foliage(tile, s, start + (s == pine && !hillCountry ? .32 : .04) * (end - start), end, gain,
+                rnd, hillCountry);
     }
-    foliage(tile, s, tip * .66, tip, 1.14, rnd);
+    foliage(tile, s, tip * .66, tip, 1.14, rnd, hillCountry);
 }
 
 // Orthographically project one lower-order spray into its parent. The
@@ -359,7 +367,7 @@ Mask exportTile(Library &lib, Tile &tile, int id) {
 }
 } // namespace
 
-Cover makeAtlas(Library &lib) {
+Cover makeAtlas(Library &lib, Habitat habitat) {
     int bytes = 0;
     for (int i = 0; i < Library::mips; ++i) {
         bytes += 4 * (Library::width * Library::width >> (2 * i));
@@ -374,8 +382,8 @@ Cover makeAtlas(Library &lib) {
         for (auto &tile : row) {
             std::fill(tile.begin(), tile.end(), Ink{});
         }
-        terminal(row[0], s, 0);
-        terminal(row[1], s, 1);
+        terminal(row[0], s, 0, habitat == Habitat::hillCountry);
+        terminal(row[1], s, 1, habitat == Habitat::hillCountry);
         for (int col : {2, 3}) {
             line(row[col], {}, {0., .92}, col == 2 ? 1.82 : 2.1, .84, pigment(.72, .9));
         }
@@ -388,7 +396,7 @@ Cover makeAtlas(Library &lib) {
         for (int k = 0; k < 4; ++k) {
             coverage[spray(s, k)] = exportTile(lib, row[k], spray(s, k));
         }
-        stem(row[0], s);
+        stem(row[0], habitat == Habitat::hillCountry && s == birch ? pine : s);
         coverage[bark(s)] = exportTile(lib, row[0], bark(s));
     }
     return coverage;

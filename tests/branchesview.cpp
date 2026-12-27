@@ -429,12 +429,19 @@ struct Preview {
 
 int main(int argc, char **argv) try {
     auto start = Clock::now();
-    auto lib = build();
+    bool hill = argc > 1 && !strcmp(argv[1], "hill-country");
+    auto lib = build(hill ? Habitat::hillCountry : Habitat::boreal);
     printf("startup %.2f ms\n",
            std::chrono::duration<double, std::milli>(Clock::now() - start).count());
     std::string path = ".cache/branches/";
     std::string mode = argc > 1 ? argv[1] : "gallery";
-    if (mode == "bench") {
+    if (hill) {
+        Preview p(lib, {1920, 1200});
+        for (int lod = 0; lod < levels; ++lod) {
+            p.survey(lod, 32., -11., 4., 11.25, path + "hill-" + std::to_string(lod) + ".png", 0.,
+                     0., 8.f, 4.35f);
+        }
+    } else if (mode == "bench") {
         Preview p(lib, {1920, 1080});
         int n = argc > 2 ? std::max(0, atoi(argv[2])) : 0;
         p.bench(n, 27., -18., path + "low.png");

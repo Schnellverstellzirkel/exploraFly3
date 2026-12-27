@@ -182,7 +182,8 @@ int main(int argc, char **argv) {
     Library lib;
     for (int i = 0; i < n; ++i) {
         auto t0 = std::chrono::steady_clock::now();
-        auto sample = build();
+        auto sample = build(argc > 2 && !strcmp(argv[2], "hill-country") ? Habitat::hillCountry
+                                                                         : Habitat::boreal);
         auto t1 = std::chrono::steady_clock::now();
         times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
         if (i == 0) {

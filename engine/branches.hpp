@@ -33,5 +33,8 @@ struct Library {
 
 // One startup build, then reuse the immutable meshes. The vertex shader
 // pulls uvec4 data with gl_VertexIndex. Draw double-sided with depth writes.
-Library build();
+// The same three atlas slots can hold a regional set of growth forms.
+// Hill Country uses low juniper, tall riparian hardwood and spreading oak.
+enum class Habitat { boreal, hillCountry };
+Library build(Habitat habitat = Habitat::boreal);
 } // namespace fly::branches

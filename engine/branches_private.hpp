@@ -71,5 +71,5 @@ struct Mask {
 };
 
 using Cover = std::array<Mask, 16>;
-Cover makeAtlas(Library &lib);
+Cover makeAtlas(Library &lib, Habitat habitat = Habitat::boreal);
 } // namespace fly::branches::detail

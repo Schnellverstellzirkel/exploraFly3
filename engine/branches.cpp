@@ -216,6 +216,7 @@ struct Builder {
     std::vector<Sample> points;
     Species species;
     int lod;
+    bool hillCountry{};
 
     void triangle(int a, int b, int c) {
         assert(points.size() <= UINT16_MAX);
@@ -343,7 +344,88 @@ struct Builder {
         }
     }
 
+    // The positions of all twelve terminal clumps are shared by all
+    // resolutions. Each clump owns a sector of the crown and feeds one
+    // ascending limb. Unlike a single-leader tree, no pole reaches the tip.
+    void spreading(int variant) {
+        Random rnd{0xafdf828u + 3127u * (species * variants + variant)};
+        const bool scrub = species == spruce, tall = species == pine;
+        double r = radius[species];
+        double base = (scrub ? .036 : tall ? .24 : .103) + variant * (scrub ? .019 : .034);
+        double lean = r * (.11 + .12 * rnd());
+        V3 axis{rnd.signedUnit(), rnd.signedUnit()};
+        V3 fork = height * (base + .11) * zenith + lean * axis;
+        double calibre = r * (scrub ? .048 : tall ? .079 : .092);
+        int trunkSteps = lod == 0 ? 8 : lod == 1 ? 4 : 3;
+        auto trunk = [&](double t) {
+            return -.04 * height * (1 - t) * zenith + t * fork +
+                   r * .32 * t * (1. - t) * cross(zenith, axis);
+        };
+        tube(
+            trunk,
+            [&](double t) { return calibre * (.63 + .27 * (1. - t) + .49 * std::exp(-14. * t)); },
+            lod == 0   ? 10
+            : lod == 1 ? 5
+                       : 3,
+            trunkSteps, true);
+        const int steps = lod == 0 ? 6 : lod == 1 ? 3 : 2;
+        const int twigs = lod == 0 ? 4 : lod == 1 ? 2 : 1;
+        double phase = rnd() * 2 * pi;
+        auto ray = [](double a) { return V3{std::cos(a), std::sin(a)}; };
+        for (int i = 0; i < 4; ++i) {
+            double angle = phase + (.5 * pi) * (i + .17 * rnd.signedUnit());
+            V3 out = ray(angle), side = cross(zenith, out);
+            double split = base + (.268 + .126 * rnd.signedUnit()) * (1. - base);
+            double lobe = r * (.34 + .1 * rnd.signedUnit());
+            V3 origin = centre(trunk, .54 + .125 * i, trunkSteps);
+            V3 joint = out * lobe + zenith * (height * split) + .5 * lean * axis;
+            Limb arm{
+                origin, joint, r * (.13 * side * rnd.signedUnit() - .12 * out + .10 * zenith), {}};
+            woody(arm, .48 * calibre, lod == 0 ? 7 : 3, steps);
+            for (int j = 0; j < 3; ++j) {
+                double theta = angle + .52 * (j - 1 + .35 * rnd.signedUnit());
+                V3 radial = ray(theta), lateral = cross(zenith, radial);
+                bool central = j == 1;
+                double plan = central ? .23 + .17 * rnd() : .57 + .18 * rnd();
+                double crown = central ? .978 + .016 * rnd.signedUnit()
+                                       : (tall    ? .84
+                                          : scrub ? .72
+                                                  : .80) +
+                                             .15 * rnd.signedUnit();
+                if (i == 0 && central) {
+                    crown = 1.;
+                }
+                double lengthScale = (1. - base);
+                double tip = base + lengthScale * crown;
+                V3 anchor = arm.stem(central ? .93 : .55 + .16 * j, steps);
+                V3 elbow = radial * r * plan + zenith * height * (tip - .21 * lengthScale);
+                Limb leader{
+                    anchor, elbow, r * (.17 * lateral * rnd.signedUnit() + .10 * radial), {}};
+                woody(leader, .275 * calibre, lod == 0 ? 5 : 3, twigs);
+                for (int k = 0; k < 5; ++k) {
+                    double fan = theta + .63 * (k - 2.) + .40 * rnd.signedUnit();
+                    double reach = (central ? .34 : .38) * r * (.72 + .35 * rnd());
+                    V3 root = leader.stem(.34 + .16 * k, twigs);
+                    double rise = k == 4 ? 0. : (.091 * (k - 4) + .065 * rnd.signedUnit());
+                    V3 end = elbow + ray(fan) * reach;
+                    end.z = height * (tip + rise * lengthScale);
+                    double depth = r * (1.105 + .28 * rnd());
+                    V3 dir = unit(end - root), twist = unit(cross(dir, zenith), lateral);
+                    double roll = 1.28 * rnd.signedUnit();
+                    V3 width =
+                        depth * (twist * std::cos(roll) + cross(dir, twist) * std::sin(roll));
+                    V3 bend = reach * (.18 * lateral * rnd.signedUnit() + .1 * zenith);
+                    bough({root, end, bend, width}, radial, calibre * .13, rnd.state);
+                }
+            }
+        }
+    }
+
     void tree(int variant) {
+        if (hillCountry) {
+            spreading(variant);
+            return;
+        }
         Random rnd{0xb50254u + 3127u * (species * variants + variant)};
         double r = radius[species];
         double base = crownBase[species][variant];
@@ -486,11 +568,12 @@ struct Builder {
 };
 } // namespace
 
-Library build() {
+Library build(Habitat habitat) {
     Library lib;
-    Cover cover = detail::makeAtlas(lib);
+    Cover cover = detail::makeAtlas(lib, habitat);
     auto field = std::make_unique<Field>();
     Builder b{lib, cover, *field};
+    b.hillCountry = habitat == Habitat::hillCountry;
     b.points.reserve(22000);
     lib.vertices.reserve(220000);
     lib.indices.reserve(550000);
