@@ -26,6 +26,24 @@ constexpr Run cases[]{{"old", 0, 0, 0, 0, 0},
                       {"treetop", 5384., 2890., 31., 98., -45.},
                       {"slope", 5384., 2890., 133., 98., -47.},
                       {"farm", 5030., 4140., 25., 160., -18.}};
+// A second orbit about the same survey stems. Fixed metres above the
+// ellipsoid avoid a moving camera when the ground tessellator changes.
+// Distances here include the radius of the crown.
+constexpr Run shoots[]{
+    {"leader", 5401.844, 2892.469, 194.3, 83., -18., 47.39, 3.65},
+    {"spruce", 5401.844, 2892.469, 194.3, 83., -18., 47.39, 8.5},
+    {"needle", 5401.844, 2892.469, 194.3, 83., -18., 12., 5.1},
+    {"whorl", 5401.844, 2892.469, 194.3, 83., -18., 47.39, 27.},
+    {"stand90", 5401.844, 2892.469, 194.3, 83., -18., 47.39, 90.},
+    {"downy", 5397.719, 2890.031, 184.3, 274., 2., 47.39, 3.7},
+    {"birch", 5397.719, 2890.031, 184.3, 110., -4., 47.39, 6.5},
+    {"pine", 5395.906, 2888.156, 186.7, 42., -16., 47.39, 6.4},
+    {"foot", 5397.719, 2890.031, 179.1, 150., -18., 47.39, 4.5},
+    {"roots", 3979.094, 1423.844, 3.54, 262., -9., 47.39, 3.5},
+    {"brush", 3979.094, 1423.844, 4.2, 288., 3., 47.39, 10.},
+    {"glade", 3979.094, 1423.844, 8.75, 294., 7., 47.39, 15.},
+};
+
 // Observe the same crook in the western wall from a sequence of distances,
 // then vary only the focal length at 2 km. Horizontal coordinates are
 // relative to the Olden survey centre. Keep the timing suite independent.
@@ -67,18 +85,28 @@ int main(int argc, char **argv) try {
     copy.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     bool relief = only == "relief" || std::any_of(std::begin(reliefCases), std::end(reliefCases),
                                                   [&](auto &c) { return only == c.name; });
-    for (auto camera : relief ? std::span<const Run>(reliefCases) : std::span<const Run>(cases)) {
-        if (!only.empty() && only != "relief" && only != camera.name) {
+    bool foliage = only == "shoots" || std::any_of(std::begin(shoots), std::end(shoots),
+                                                   [&](auto &c) { return only == c.name; });
+    for (auto camera : foliage  ? std::span<const Run>(shoots)
+                       : relief ? std::span<const Run>(reliefCases)
+                                : std::span<const Run>(cases)) {
+        if (!only.empty() && only != "shoots" && only != "relief" && only != camera.name) {
             continue;
         }
         Scene scene = ref.scene;
         if (camera.agl > 0. || camera.standoff > 0.) {
-            double h = field.elevation(camera.x, camera.y);
+            double h = foliage ? 0. : field.elevation(camera.x, camera.y);
             scene.camera = {{camera.x, camera.y, camera.agl + h},
                             orientation(rad(camera.yaw), rad(camera.tilt)),
                             rad(camera.fov)};
             scene.camera.eye = scene.camera.eye - scene.camera.axes.forward * camera.standoff;
             scene.density = 168.;
+        }
+        if (foliage) {
+            // Use the live meter and the same completed-reading prime as offline
+            // captures. Manual exposure pins the camera to infinity.
+            scene.sensor.automatic = true;
+            renderer.optics.prime();
         }
         auto eye = scene.camera.eye;
         int patches = 0;
@@ -129,7 +157,8 @@ int main(int argc, char **argv) try {
         show(gputotal, "GPU");
         printf(" | %d patches", patches);
         show(terrain, "depth");
-        puts(" ms p50/p95");
+        printf(" ms p50/p95 | focus %.5f/m coc %.2f gain %.5f\n", renderer.optics.focusDiopter(),
+               renderer.optics.cocScale(), renderer.optics.exposure.gain);
         fflush(stdout);
     }
 } catch (const std::exception &e) {
