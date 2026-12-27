@@ -21,6 +21,7 @@ struct Forest {
     static constexpr int models = branches::speciesCount * branches::variants * branches::levels;
     static constexpr int batch = 32;
     static constexpr int liveLimit = 65536;
+    static constexpr uint32_t plateLimit = 3072;
 
     struct Close {
         Group g;
@@ -42,7 +43,7 @@ struct Forest {
 
     Packet projection{};
     struct Stats {
-        uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{};
+        uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{}, plates{};
         float lodScale{1.f};
         bool budgetClamped{};
         ForestPages::Update stream{};
@@ -55,11 +56,12 @@ struct Forest {
     std::vector<VisiblePage> visiblePages;
     std::vector<float> cutoffScratch;
     std::vector<uint32_t> closeOrder;
-    Buffer stems, groups, geometry;
+    Buffer stems, groups, geometry, roots;
+    VkDeviceSize plateOffset{};
     VkDeviceSize indexOffset{}, batchOffset{}, stride{};
     Image atlas;
     BoughAtlas crowns;
-    Pass canopy, boughs, projectShade;
+    Pass canopy, boughs, projectShade, rooted;
     Image grove;
     Buffer casters;
     static constexpr uint32_t groveResolution = 2048;
@@ -75,7 +77,7 @@ struct Forest {
                  bool enabled, const Point *aircraft = nullptr);
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
-                const Image &cloudLayer, Survey &&cover);
+                const Image &cloudLayer, Survey &&cover, const Image &ground);
     bool drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth);
     bool drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
                       Image &depth, const ContactLakes &lakes, bool clear);

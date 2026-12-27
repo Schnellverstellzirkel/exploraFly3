@@ -103,8 +103,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     clouds.createViews(gpu, scene, size, reflected, &depth);
     villages.settle(gpu, field, contactLakes, cover);
     cover.upload(gpu, vegetation);
+    erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
-                  std::move(cover));
+                  std::move(cover), erosionCache.ground);
     villages.create(gpu, scene, shadow.field, clouds.shade, scatter, through,
                     forest.grove.view ? forest.grove : shadow.field, aircraft.map,
                     lanes::structures(field), &clouds.view);
@@ -150,7 +151,6 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                     {scene, texture(filters.map, gpu.repeat),
                      slot(22, texture(basins.coast, gpu.linear)),
                      slot(24, texture(basins.optics, gpu.linear))});
-    erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     auto alignUp = [](VkDeviceSize n, VkDeviceSize align) {
         return align ? (n + align - 1) / align * align : n;
     };

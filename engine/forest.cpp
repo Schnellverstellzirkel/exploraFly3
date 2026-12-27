@@ -1,4 +1,5 @@
 #include "forest.hpp"
+#include "root_plate.hpp"
 #include "scene.hpp"
 #include <cstring>
 #include <stdexcept>
@@ -51,7 +52,7 @@ constexpr size_t closeScratchCap = Forest::liveLimit + Forest::liveLimit / 4;
 
 void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                     const Image &cloudShade, const Image &scatter, const Image &through,
-                    const Image &cloudLayer, Survey &&cover) {
+                    const Image &cloudLayer, Survey &&cover, const Image &ground) {
     if (!field.surveyPath.empty() || (cover.cells[0].empty() && cover.cells[1].empty())) {
         return;
     }
@@ -91,9 +92,11 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     auto align = gpu.properties.limits.minStorageBufferOffsetAlignment;
     static_assert(crown_stream::chunk % batch == 0);
     // Reserve 2x liveLimit mesh slots so complementary LOD0<->1 and LOD1<->2
-    // cross-fade overlap pairs can never exceed the storage buffer.
-    stride = ((ForestPages::capacity / batch + 2 * liveLimit) * sizeof(Group) + align - 1) &
-             ~(align - 1);
+    // cross-fade overlap pairs can never exceed the storage buffer. Append a
+    // separate, bounded list for projected buttress roots.
+    stride =
+        ((ForestPages::capacity / batch + 2 * liveLimit + plateLimit) * sizeof(Group) + align - 1) &
+        ~(align - 1);
     groups.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     auto vertices = storage(geometry);
     vertices.buffer.range = indexOffset;
@@ -113,6 +116,17 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  texture(crowns.detail, gpu.linear)};
     canopy.graphics(gpu, "forest.vert", "forest.frag", raster, data, sizeof(Packet));
     boughs.graphics(gpu, "boughs.vert", "boughs.frag", raster, data, sizeof(Packet));
+    auto plates = std::make_unique<branches::RootPlate>();
+    plateOffset = sizeof(plates->vertices);
+    roots.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                 plates->vertices.data(), plateOffset, plates->indices.data(),
+                 sizeof(plates->indices));
+    auto stock = storage(roots);
+    stock.buffer.range = plateOffset;
+    rooted.graphics(gpu, "roots.vert", "roots.frag", raster,
+                    {scene, storage(stems), storage(groups, stride), texture(ground, gpu.repeat),
+                     stock, slot(9, texture(atlas, gpu.linear))},
+                    sizeof(Packet));
     grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     casters.create(gpu, groveStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
@@ -613,6 +627,7 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     const uint32_t bin0b = std::min<uint32_t>(255u, uint32_t(activeLod0Ratio * 0.56f * 255.f));
     const uint32_t bin0c = std::min<uint32_t>(255u, uint32_t(activeLod0Ratio * 0.78f * 255.f));
     const uint32_t bin1a = std::min<uint32_t>(255u, uint32_t(lod1Ratio * 0.62f * 255.f));
+    float reach = std::clamp(.035f * focal, 20.f, 128.f);
     for (uint32_t idx : closeOrder) {
         const auto &c = close[idx];
         const uint32_t bin = std::min<uint32_t>(255u, uint32_t(c.dist * invBinScale));
@@ -622,6 +637,17 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
         float l0Start = l0End * lodFadeStartRatio;
         float l1Start = l1End * lodFadeStartRatio;
         const int mv = c.baseModel / branches::levels;
+        if (c.dist < reach && stats.plates < plateLimit) {
+            uint32_t page = c.g.key & 0x3fffffu;
+            uint32_t index = c.g.first & 0x7fffffu;
+            uint32_t room = stream.rootingRoom(page & 2047u, page >> 11, stream.trees[index]);
+            if (room > 16u) {
+                // The root surface supplies its own heights. Reuse the 19 free
+                // bits for radial clearance and the actual ground-corrected range.
+                auto norm = uint32_t(std::min(1.f, c.dist / reach) * 1023.f + .5f);
+                visible[offset + stats.plates++] = {index | (room << 23), page | (norm << 22)};
+            }
+        }
         if (c.dist < l0End) {
             visible[next[c.baseModel + 0]++] = c.g;
             const int ring = (bin >= bin0a) + (bin >= bin0b) + (bin >= bin0c);
@@ -642,6 +668,14 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
         return false;
     }
     beginDrawing(cmd, &hdr, &depth, false, {}, clear);
+    if (stats.plates) {
+        auto setup = packet;
+        setup.pixel.w = float(branches::RootPlate::forms);
+        rooted.bind(cmd, frame, &setup);
+        vkCmdBindIndexBuffer(cmd, roots.handle, plateOffset, VK_INDEX_TYPE_UINT16);
+        vkCmdDrawIndexed(cmd, branches::RootPlate::indexCount, stats.plates, 0, 0, offset);
+        ++stats.draws;
+    }
     boughs.bind(cmd, frame, &packet);
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
     std::array<uint32_t, modelVariants> cursor{};

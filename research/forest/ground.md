@@ -1,0 +1,63 @@
+# Connecting trees to a sloping forest floor
+
+Compare the same frame at the foot of a roadside tree in Olden to a real
+[Scots pine stand, Os, Hordaland](https://commons.wikimedia.org/wiki/File:NorwegianScotsPineForest_Os_Hordaland.jpg)
+by Aqwis. The reference has a narrow visible transition from bole to root.
+Look also at [conifers in Oslo](https://commons.wikimedia.org/wiki/File:Conifer_Roots_-_Oslo,_Norway_2020-08-30_(02).jpg)
+for the branching of exposed roots and at
+[birches in Trollheimen](https://commons.wikimedia.org/wiki/File:Mountain-birch-Trollheimen.jpg)
+for asymmetric leaning. Photos stay outside the tree library. The inspection
+cameras use terrain adapted from [© Kartverket](../../assets/SOURCES.md)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The distinction between vertical buttresses and lateral roots is described
+in [Structure and functions of Norway spruce roots](https://www.agriculturejournals.cz/pdfs/jfs/2005/07/02.pdf).
+The dimensions here are visual hypotheses. The first experiment swept a
+set of independent arches from each trunk. They looked like separate spikes
+even where the centres touched the soil. Another experiment traced each toe
+over the road shoulder. The elevation was locally correct yet the wood
+pierced the road.
+
+## Bearing surface
+
+The outermost layer of the sliding erosion cache already evaluates a
+surface with height and derivatives at 2.5 m pitch. Retain the first
+component in a 256 KiB R32 ring. Four texture values specify the two
+rendered triangles. Choosing the SW–NE diagonal in metres relative to
+the anchor preserves fractional coordinates on distant islands. At the
+lowest density the terrain is fully expanded through 180 m. Root growth
+ends at 128 m or earlier depending on focal length.
+
+`make -f Makefile -f research/erosion/lab.mk build/erosion-cache` and
+`tools/validate build/erosion-cache` compare sliding and fully rebuilt
+rings across 72 positions. The check compares all 4,718,592 samples to the
+vertex shader's elevation, plus the height and both slopes at 4,681,800
+interior positions alternating between the two triangles. The absolute
+limits are 0.75 mm and 0.00075 m/m. No mismatches on the Radeon 780M.
+
+## Growth
+
+One angular coordinate follows bent roots from the bole outwards.
+Axial sampling concentrates initially on the shoulder and then on the ends
+of the feet. Adjacent ridges share their intervening groove and every ring
+belongs to the same surface. All 24 forms use the same indices in one draw.
+The exposed geometry is in stem radii. Anchor each vertex independently to
+its receiving triangle and use the inverse transpose of that shear for
+lighting. Clip the buried edge to keep the surface from emerging on the far
+side of a sharp terrain crease. The roots are visual detail below flight
+collision resolution.
+
+For each near tree query both the road and village spatial indices.
+Round the smallest clearance down to centimetres after reserving a 15 cm
+margin. For radius r and available room d, map r to
+`r / (1 + (r/d)^4)^(1/4)`. The map has unit derivative at the origin
+and stays inside the disk. Its convexity as a region also bounds the
+triangles between the samples. Bury the tips as they reach this limit.
+A separate fade retreats into the soil with decreasing projected size.
+The 19 bits normally holding the height residual and LOD carry this
+clearance and the fractional viewing distance instead.
+
+Run `build/inspection /tmp/base 8 1920 shoots` using
+`research/forest/lab.mk`. Check the first road edge at `roots`, the steep
+bank at `foot`, and the entire stand at `glade`. The library that builds the
+distant canopy never sees the added geometry.

@@ -44,6 +44,9 @@ class ForestPages {
     // Quantized vertical correction for the near mesh. 128 * 4 metres
     // span the near diameter plus one complete page on both boundaries.
     int rootOffset(int x, int y, unsigned sample, PackedCrown tree, const ContactLakes &lakes);
+    // Free radial soil in centimetres, measured at the streamed stem.
+    uint32_t rootingRoom(uint32_t x, uint32_t y, PackedCrown tree) const;
+
     Update update(unsigned frame, Point eye, PackedCrown *mapped);
 
     template <class Callback> void visit(unsigned x, unsigned y, Callback callback) const {

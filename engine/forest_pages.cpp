@@ -1,5 +1,6 @@
 #include "forest_pages.hpp"
 #include "lanes.hpp"
+#include "villages_clearance.hpp"
 #include "erosion.hpp"
 #include "patches.hpp"
 #include <cstring>
@@ -63,6 +64,15 @@ int ForestPages::rootOffset(int x, int y, unsigned sample, PackedCrown tree,
             std::clamp(std::lround((h - altitude(uint16_t(tree.size))) * 256.), -32767l, 32767l));
     }
     return z;
+}
+
+uint32_t ForestPages::rootingRoom(uint32_t x, uint32_t y, PackedCrown tree) const {
+    int region = int(request(x, y).region);
+    double u = (x % side) * pageMetres + (tree.xy & 65535u) / 512.;
+    double v = (y % side) * pageMetres + (tree.xy >> 16) / 512.;
+    double gap = std::min(roads.empty() ? 6. : lanes::clearance(roads, region, u, v),
+                          village::clearance(cover.clearance, region, u, v));
+    return uint32_t(std::clamp(std::floor(100. * (gap - .15)), 0., 511.));
 }
 
 ForestPages::Update ForestPages::update(unsigned frame, Point eye, PackedCrown *mapped) {
