@@ -39,6 +39,9 @@ ffmpeg -v error -ss 118 -i "$SOURCE" -an -frames:v 930 -vf extractplanes=y \
 python3 research/traveler/cabin.py .cache/traveler .cache/rhythm/meta/track-118.csv
 ```
 
+Follow [the joint profile fit](rig.md) for the refined poses and shared
+3D model used by the game. It brings the third-fastener median to 0.49 px.
+
 ## Runway 12
 
 The north-west end of the asphalt is (0, 0, 0). X runs to the right,

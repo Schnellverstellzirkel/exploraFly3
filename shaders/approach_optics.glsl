@@ -50,7 +50,7 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
         // physical dividing line from the moving eye.
         vec3 divide=vec3(-1.,-.46,.72);
         float rate=max(.10,dot(cabinRay,portNormal));
-        float region=dot(divide,pilot()+cabinRay*(.313-dot(pilot(),portNormal))/rate);
+        float region=dot(divide,pilot()+cabinRay*dot(portBend-pilot(),portNormal)/rate);
         paneMix=smoothstep(-.003,.032,region);
         if(paneMix>0.){
             Pane side=flatScreen(pilot(),cabinRay,pixelWidth,portBend,

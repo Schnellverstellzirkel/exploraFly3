@@ -21,3 +21,4 @@ const int ReceiverTop=19;
 const int ReceiverFace=20;
 const int Aerial=21;
 const int Polished=22;
+const int ReceiverPad=23;

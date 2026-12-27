@@ -394,7 +394,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 chip=vec3(.48,.55,.64)*(ew.edgeChip*.55+microTick*.38)*crest;
         return metalBase+specTint+chip;
     }
-    if(part==Panel){
+    if(part==Panel || part==ReceiverPad){
         TrimGrain tg=moldedTrimGrain(local*1.2,n);
         // Matte-satin dark crinkle-coated painted aluminum instrument panel.
         float underLip=exp(-tex.y*16.);
@@ -402,7 +402,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // Subtle metallic ambient sheen just below the eyebrow lip.
         col+=vec3(.009,.014,.024)*underLip*tg.grime;
         // Gate the "NO HOLD" placard strictly to the main instrument panel (not receiver cushion).
-        if(local.y<.535&&local.z<-.150){
+        if(part==Panel){
             float ink=noHoldStencil(tex);
             if(ink>.001){
                 float wear=.86+.14*tg.toneMult;

@@ -14,6 +14,19 @@ constexpr V3 station(double u, double v, double depth) {
     return {(u - 960.) * depth / 1575., depth, (540. - v) * depth / 1575.};
 }
 
+namespace survey {
+#include "traveler_sections.inc"
+
+constexpr V3 deck(double u, double v, double z) {
+    return station(u, v, z / (1. - dashboardCorrection));
+}
+
+constexpr V3 frame(double u, double v, double z) {
+    double rake = std::clamp((980. - u) / 840., 0., 1.);
+    return station(u, v, z / (1. - bowCorrection - rake * rakeCorrection));
+}
+} // namespace survey
+
 V3 spline(Profile line, double t) {
     auto end = int(line.size()) - 1;
     auto i = std::clamp(int(t), 0, end - 1);
@@ -85,12 +98,7 @@ struct Mesh {
 
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
-        static constexpr V3 crest[]{
-            station(452, 1411, 1.31), station(634, 1080, 1.53),  station(740, 978, 1.69),
-            station(806, 927, 1.79),  station(901, 890, 1.87),   station(1008, 859, 1.94),
-            station(1070, 850, 1.98), station(1111, 844, 2.01),  station(1168, 844, 2.01),
-            station(1272, 857, 1.93), station(1402, 878, 1.77),  station(1551, 904, 1.62),
-            station(1680, 936, 1.47), station(1824, 1046, 1.34), station(2070, 1431, 1.14)};
+        using survey::crest;
         static constexpr V3 base[]{
             station(145, 1710, .845),  station(397, 1414, .921),  station(703, 1251, .987),
             station(884, 1137, 1.05),  station(1010, 1038, 1.09), station(1169, 993, 1.11),
@@ -98,20 +106,15 @@ struct Mesh {
             station(1993, 1138, 1.02), station(2210, 1390, .98),  station(2505, 1732, .826)};
         loft(Cowling, crest, base, 6, .019);
 
-        static constexpr V3 seam[]{
-            station(354, 1376, .487), station(514, 1212, .532), station(732, 1069, .58),
-            station(881, 1013, .628), station(979, 987, .641),  station(1090, 959, .656),
-            station(1164, 946, .664), station(1295, 926, .677), station(1403, 919, .68),
-            station(1493, 918, .678), station(1606, 921, .675), station(1705, 929, .668),
-            station(1857, 949, .654), station(2040, 981, .629), station(2270, 1030, .589),
-            station(2618, 1254, .493)};
+        using survey::deck;
+        using survey::seam;
         static constexpr V3 eyebrow[]{
-            station(214, 1655, .372),  station(457, 1513, .384),  station(735, 1338, .421),
-            station(945, 1209, .448),  station(1143, 1118, .475), station(1315, 1064, .496),
-            station(1428, 1040, .503), station(1576, 1029, .514), station(1707, 1010, .518),
-            station(1844, 990, .516),  station(1954, 976, .514),  station(2080, 975, .511),
-            station(2224, 991, .501),  station(2457, 1011, .487), station(2680, 1053, .44),
-            station(2968, 1274, .361)};
+            deck(214, 1655, .372),  deck(457, 1513, .384),  deck(735, 1338, .421),
+            deck(945, 1209, .448),  deck(1143, 1118, .475), deck(1315, 1064, .496),
+            deck(1428, 1040, .503), deck(1576, 1029, .514), deck(1707, 1010, .518),
+            deck(1844, 990, .516),  deck(1954, 976, .514),  deck(2080, 975, .511),
+            deck(2224, 991, .501),  deck(2457, 1011, .487), deck(2680, 1053, .44),
+            deck(2968, 1274, .361)};
         std::array<V3, std::size(seam)> gasket{}, lip{}, front{};
         for (size_t i = 0; i < gasket.size(); ++i) {
             gasket[i] = seam[i] - .004 * zenith;
@@ -177,29 +180,30 @@ struct Mesh {
     }
 
     void receiver() {
-        static constexpr V3 shell[]{station(1745, 886, .718), station(1730, 896, .715),
-                                    station(1733, 933, .624), station(1746, 946, .598),
-                                    station(1769, 950, .578), station(1840, 939, .587)};
-        static constexpr V3 collar[]{station(1834, 886, .59),  station(1822, 897, .58),
-                                     station(1823, 932, .573), station(1831, 951, .555),
-                                     station(1841, 955, .546), station(1935, 951, .552)};
-        static constexpr V3 bottom[]{station(2048, 875, .631), station(2046, 883, .63),
-                                     station(2044, 903, .623), station(2042, 938, .618),
-                                     station(2046, 941, .615), station(2062, 951, .618)};
-        static constexpr V3 cushion[]{station(1734, 940, .605), station(1818, 946, .573),
-                                      station(2059, 930, .6)};
-        static constexpr V3 foot[]{station(1744, 947, .602), station(1827, 956, .555),
-                                   station(2070, 961, .529)};
-        loft(Panel, cushion, foot);
+        using survey::deck;
+        static constexpr V3 shell[]{deck(1745, 886, .718), deck(1730, 896, .715),
+                                    deck(1733, 933, .624), deck(1746, 946, .598),
+                                    deck(1769, 950, .578), deck(1840, 939, .587)};
+        static constexpr V3 collar[]{deck(1834, 886, .59),  deck(1822, 897, .58),
+                                     deck(1823, 932, .573), deck(1831, 951, .555),
+                                     deck(1841, 955, .546), deck(1935, 951, .552)};
+        static constexpr V3 bottom[]{deck(2048, 875, .631), deck(2046, 883, .63),
+                                     deck(2044, 903, .623), deck(2042, 938, .618),
+                                     deck(2046, 941, .615), deck(2062, 951, .618)};
+        static constexpr V3 cushion[]{deck(1734, 940, .605), deck(1818, 946, .573),
+                                      deck(2059, 930, .6)};
+        static constexpr V3 foot[]{deck(1744, 947, .602), deck(1827, 956, .555),
+                                   deck(2070, 961, .529)};
+        loft(ReceiverPad, cushion, foot);
         loft(ReceiverSide, shell, collar);
         loft(ReceiverFace, collar, bottom);
-        static constexpr V3 back[]{station(1743, 888, .717), station(1808, 881, .723),
-                                   station(1909, 878, .699), station(2025, 879, .689)};
-        static constexpr V3 crown[]{station(1746, 889, .714), station(1834, 899, .562),
-                                    station(1942, 895, .578), station(2046, 879, .629)};
+        static constexpr V3 back[]{deck(1743, 888, .717), deck(1808, 881, .723),
+                                   deck(1909, 878, .699), deck(2025, 879, .689)};
+        static constexpr V3 crown[]{deck(1746, 889, .714), deck(1834, 899, .562),
+                                    deck(1942, 895, .578), deck(2046, 879, .629)};
         loft(ReceiverTop, back, crown);
         // A sleeved aerial and a strain relief on the power lead.
-        auto start = station(1884, 884, .693), end = station(1866, 781, .706);
+        auto start = deck(1884, 884, .693), end = deck(1866, 781, .706);
         auto span = end - start;
         auto across = unit(cross(span, north)), reacross = unit(cross(span, across));
         parametric(Aerial, 16, 16, [&](double u, double v) {
@@ -207,58 +211,33 @@ struct Mesh {
             return start + span * v +
                    (across * std::sin(u * 2 * pi) + reacross * std::cos(u * 2 * pi)) * radius;
         });
-        static constexpr V3 cord[]{station(1773, 944, .581), station(1700, 939, .614),
-                                   station(1688, 931, .626), station(1705, 919, .637),
-                                   station(1754, 920, .627), station(1789, 941, .584),
-                                   station(1819, 955, .552), station(1887, 966, .639)};
+        static constexpr V3 cord[]{deck(1773, 944, .581), deck(1700, 939, .614),
+                                   deck(1688, 931, .626), deck(1705, 919, .637),
+                                   deck(1754, 920, .627), deck(1789, 941, .584),
+                                   deck(1819, 955, .552), deck(1887, 966, .639)};
         cable(cord, .00092);
         cable(Profile(cord).subspan(3, 3), .00191);
     }
 
     void bow() {
         // Inner edge, retaining flange and moulding around the side light.
-        static constexpr V3 seal[]{
-            station(-7, 1380, .308), station(53, 1075, .328),  station(82, 975, .335),
-            station(143, 845, .350), station(236, 715, .380),  station(353, 585, .417),
-            station(425, 520, .439), station(500, 458, .461),  station(600, 386, .486),
-            station(674, 339, .502), station(800, 269, .523),  station(901, 226, .537),
-            station(1000, 183, .55), station(1100, 148, .554), station(1200, 121, .557),
-            station(1300, 97, .558), station(1450, 70, .552),  station(1600, 52, .543),
-            station(1840, 32, .538), station(2170, 38, .51),   station(2550, 190, .48)};
-        static constexpr V3 flange[]{
-            station(-86, 1374, .285), station(-22, 1053, .306), station(10, 946, .313),
-            station(76, 805, .330),   station(173, 664, .359),  station(297, 531, .395),
-            station(377, 464, .416),  station(457, 402, .439),  station(561, 328, .464),
-            station(640, 280, .48),   station(770, 210, .502),  station(874, 164, .516),
-            station(978, 124, .528),  station(1082, 90, .532),  station(1184, 59, .535),
-            station(1287, 32, .536),  station(1441, 13, .532),  station(1595, 6, .523),
-            station(1838, -21, .518), station(2190, -20, .49),  station(2580, 125, .46)};
-        static constexpr V3 trim[]{
-            station(-501, 1060, .235), station(-352, 885, .246),  station(-185, 725, .264),
-            station(-59, 595, .285),   station(31, 502, .305),    station(105, 405, .331),
-            station(138, 346, .341),   station(151, 290, .344),   station(138, 256, .344),
-            station(95, 218, .342),    station(5, 163, .329),     station(-130, 87, .321),
-            station(-312, -33, .305),  station(-284, -408, .312), station(82, -508, .327),
-            station(489, -549, .357),  station(938, -561, .389),  station(1410, -544, .414),
-            station(1879, -538, .421), station(2290, -441, .423), station(2850, -289, .418)};
+        using survey::flange;
+        using survey::seal;
+        using survey::trim;
         static_assert(std::size(seal) == std::size(flange) && std::size(flange) == std::size(trim));
         loft(Gasket, seal, flange, 5, .004);
         loft(FrameLiner, flange, trim, 5, -.016);
-        static constexpr V3 side[]{
-            station(-593, 1024, .242), station(-399, 840, .251), station(-221, 671, .272),
-            station(-111, 565, .284),  station(-8, 476, .297),   station(66, 378, .315),
-            station(94, 321, .326),    station(108, 281, .330),  station(100, 246, .331),
-            station(68, 218, .326),    station(-11, 176, .319),  station(-140, 107, .312),
-            station(-330, -18, .293)};
+        using survey::side;
         loft(Reveal, side, Profile(trim).first(std::size(side)), 5, .001);
-        static constexpr V3 pad[]{station(121, -298, .38),  station(334, 0, .397),
-                                  station(424, 99, .415),   station(516, 133, .43),
-                                  station(646, 88, .449),   station(850, 9, .473),
-                                  station(1100, -85, .477), station(1670, -212, .457)};
-        static constexpr V3 top[]{station(121, -654, .289),  station(358, -645, .328),
-                                  station(514, -628, .346),  station(631, -600, .357),
-                                  station(761, -561, .365),  station(934, -539, .371),
-                                  station(1210, -543, .389), station(1740, -606, .4)};
+        using survey::frame;
+        static constexpr V3 pad[]{frame(121, -298, .38),  frame(334, 0, .397),
+                                  frame(424, 99, .415),   frame(516, 133, .43),
+                                  frame(646, 88, .449),   frame(850, 9, .473),
+                                  frame(1100, -85, .477), frame(1670, -212, .457)};
+        static constexpr V3 top[]{frame(121, -654, .289),  frame(358, -645, .328),
+                                  frame(514, -628, .346),  frame(631, -600, .357),
+                                  frame(761, -561, .365),  frame(934, -539, .371),
+                                  frame(1210, -543, .389), frame(1740, -606, .4)};
         std::array<V3, std::size(pad)> edge{}, recess{};
         for (size_t i = 0; i < edge.size(); i++) {
             auto outward =
@@ -269,20 +248,20 @@ struct Mesh {
         loft(PadStitch, pad, edge, 9, -.0009);
         loft(PadPiping, edge, recess, 9, .0006);
         loft(Headliner, pad, top, 9, .012);
-        screw(station(832, 126, .498), .25);
-        screw(station(1029, 52, .514), -.28);
-        screw(station(1229, -5, .521), .44);
+        screw(frame(832, 126, .498), .25);
+        screw(frame(1029, 52, .514), -.28);
+        screw(frame(1229, -5, .521), .44);
 
-        static constexpr V3 power[]{station(618, 360, .490),  station(690, 329, .510),
-                                    station(771, 308, .527),  station(837, 273, .538),
-                                    station(894, 263, .54),   station(957, 240, .548),
-                                    station(999, 228, .55),   station(1067, 195, .55),
-                                    station(1133, 158, .552), station(1229, 100, .556)};
-        static constexpr V3 ground[]{station(625, 353, .490),  station(692, 336, .511),
-                                     station(788, 305, .53),   station(848, 273, .538),
-                                     station(891, 263, .54),   station(969, 237, .549),
-                                     station(1015, 223, .55),  station(1074, 197, .55),
-                                     station(1111, 173, .551), station(1220, 106, .556)};
+        static constexpr V3 power[]{frame(618, 360, .490),  frame(690, 329, .510),
+                                    frame(771, 308, .527),  frame(837, 273, .538),
+                                    frame(894, 263, .54),   frame(957, 240, .548),
+                                    frame(999, 228, .55),   frame(1067, 195, .55),
+                                    frame(1133, 158, .552), frame(1229, 100, .556)};
+        static constexpr V3 ground[]{frame(625, 353, .490),  frame(692, 336, .511),
+                                     frame(788, 305, .53),   frame(848, 273, .538),
+                                     frame(891, 263, .54),   frame(969, 237, .549),
+                                     frame(1015, 223, .55),  frame(1074, 197, .55),
+                                     frame(1111, 173, .551), frame(1220, 106, .556)};
         cable(power, .00055);
         cable(ground, .00049);
     }
