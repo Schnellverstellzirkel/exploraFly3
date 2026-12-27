@@ -1,6 +1,6 @@
 // Measure the silhouette of an actual conifer shoot without choosing a
 // texture resolution. Input is a pair of triangulated OBJ files in mm.
-#include "space.hpp"
+#include "needles.hpp"
 #include <array>
 #include <charconv>
 #include <cstdio>
@@ -20,6 +20,8 @@ struct Shoot {
 
     std::vector<V3> v;
     std::vector<Triangle> t;
+
+    Shoot() = default;
 
     explicit Shoot(const std::string &filename) {
         std::ifstream input(filename);
@@ -195,9 +197,52 @@ void measure(std::string path) {
     c.include(leaves);
     c.measure(id);
 }
+
+// Run the same measurement over a swept polygon approximation of the
+// synthetic, tapered needle. Its axis and two radii also drive the rasterizer.
+void model(int count, fly::branches::detail::Needles profile) {
+    for (int k = 0; k < count; ++k) {
+        Shoot mesh;
+        double reach = profile.paired ? 78. : 65.;
+        profile.grow(reach, {uint32_t(528711u + 2371u * k)},
+                     [&](V3 p, V3 q, double a, double b, double) {
+                         V3 w = unit(q - p), u = unit(cross(north, w), east), v = cross(w, u);
+                         constexpr uint32_t sides = 10;
+                         uint32_t base = uint32_t(mesh.v.size());
+                         for (uint32_t i = 0; i < sides; ++i) {
+                             double f = 2 * pi * i / sides;
+                             V3 d = u * std::cos(f) + v * std::sin(f);
+                             mesh.v.push_back(p + a * d);
+                             mesh.v.push_back(q + b * d);
+                             uint32_t s = base + i * 2, t = base + (i + 1) % sides * 2;
+                             mesh.t.push_back({s, t, s + 1});
+                             mesh.t.push_back({s + 1, t, t + 1});
+                             if (i > 0 && i + 1 < sides) {
+                                 mesh.t.push_back({base, s, t});
+                                 mesh.t.push_back({base + 1, s + 1, t + 1});
+                             }
+                         }
+                     });
+        double step = .66 * reach / sections;
+        Comb comb{.17 * reach + .5 * step, step, {}};
+        comb.include(mesh);
+        comb.measure(std::to_string(k));
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) try {
+    if (argc == 3 && std::string_view(argv[1]) == "model") {
+        using namespace fly::branches::detail;
+        if (std::string_view(argv[2]) == "spruce") {
+            model(24, spruceNeedles);
+        } else if (std::string_view(argv[2]) == "pine") {
+            model(24, pineNeedles);
+        } else {
+            throw std::runtime_error("shoots model spruce|pine");
+        }
+        return 0;
+    }
     if (argc < 2) {
         throw std::runtime_error("shoots PATH/3D_models/ID [...]");
     }

@@ -65,3 +65,30 @@ python3 research/forest/shoots.py "$shoots" measurements.txt
 build/inspection /tmp/forest 8 1920 shoots
 build/inspection /tmp/forest 8 1920
 ```
+
+## Growth model
+
+[The sampler](../../engine/needles.hpp) grows individual needles about a
+leader in local millimetres. Pine fascicles share their insertion and
+diverge. The quoted length, pitch cosine, diameter and number of insertions
+per mm are effective parameters. A fit adjusted these jointly against the
+log errors of mean span, intercept, runs and length-biased run width
+(sum of squared widths divided by intercept). Individual dimensions are
+not uniquely identifiable from silhouettes. Twig and needle contours are
+approximated by capped ten-sided tapered segments for this test.
+
+| 24 generated shoots per species | Width | Intercept | Runs | Length-biased run vs measured |
+|---|---:|---:|---:|---:|
+| Spruce | 16.419 | 10.888 | 5.73 | 2.99 vs 3.15 mm |
+| Pine | 62.181 | 34.154 | 14.32 | 3.92 vs 4.20 mm |
+
+These are fits to aggregate geometry. Pixel sampling and shadowing can
+change the result again. Check them in the moving forest as well.
+
+```sh
+for species in spruce pine
+do
+    build/shoots model "$species" |
+      awk '{s+=$4; w+=$5; n+=$6; r+=$8} END {print s/NR,w/NR,n/NR,r/NR}'
+done
+```
