@@ -149,7 +149,7 @@ struct Wave {
 // more impulsive load in the wake of the front row.
 const Wave front{1, .403, .139, .045, .014, .004, .001};
 const Wave aft{1, .564, .271, .122, .053, .023, .010, .004, .002, .001};
-const Wave crossing{1, .33, .18, .091, .061, .041, .023, .014, .007};
+const Wave crossing{1, .38, .25, .143, .075, .05, .027, .018, .008};
 const Wave sine{1};
 
 // J4(4M) via its short alternating series over the subsonic range here.
@@ -186,8 +186,13 @@ struct PhaseOffset {
 
 struct Rotors {
     uint64_t turns{}, delta{};
+    // Pitch changes alter how narrowly a blade meets the front row's wake.
+    // The aft rotor and the two rows together share one shaft phase.
+    float hub{}, third{}, fourth{}, packet{}, pressure{}, loadMean{};
+    Band body, fastWake;
+    Noise impulses{0x3f4545db12ULL};
     PhaseOffset frontPath, rearPath, wakeLag;
-    float a{}, b{}, interaction{}, power{}, slow{}, rough{};
+    float a{}, b{}, interaction{}, slow{}, rough{};
     float wash{}, tips{};
     Band turbulence, vortex;
     Noise loading{0x71d93f1ULL};
@@ -213,20 +218,43 @@ struct Rotors {
         Pair noise = loading.next();
         float drift = limit(approach(slow, noise.l * 73, .29f), -1, 1);
         float eddy = limit(approach(rough, noise.r * 18, .016f), -1, 1);
-        float jitter = .007f * drift + .002f * eddy;
+        float jitter = .012f * drift + .004f * eddy;
         frontPath.target(path + jitter, cold);
         rearPath.target(offset + path - jitter, cold);
         // F(t - gap/U) - R(t) is a sum tone at eight times shaft speed.
-        wakeLag.target(-offset - travel + 2 * jitter + .012f * eddy, cold);
+        wakeLag.target(-offset - travel + 2 * jitter + .009f * eddy, cold);
 
         // A broad installation component remains near the hub axis. The
         // fourfold radiation mode peaks broadside, the interaction on axis.
         float density = std::sqrt(s.density * (1.f / 1.225f));
-        power = rate * rate * density * (.30f + .70f * s.power);
+        float power = rate * rate * density * (.30f + .70f * s.power);
         float single = power * disc;
-        a = .032f * single * (1 + .13f * drift);
-        b = .017f * single * (1 - .10f * drift + .08f * eddy);
-        interaction = .053f * power * (.4f + .6f * parallel) * (1 + .11f * eddy);
+        // Track the flight load on two scales. Short pressure changes
+        // brighten the encounter before the steady load reaches the hub.
+        if (cold) {
+            loadMean = s.power;
+        }
+        float attack = limit(5.f * (s.power - approach(loadMean, s.power, .24f)));
+        float incidence = limit(2 * std::abs(s.slip) + 1.5f * std::abs(s.alpha));
+        float boost = limit((s.speed - 152.f) / 60.f);
+        float drive = limit(.88f * s.power + .49f * attack + .15f * incidence + .24f * boost);
+        // Keep the passage tones mechanically exact. Load and turbulence
+        // change their relative strengths and pressure at each encounter.
+        float level = power * (1.f - .22f * s.cockpit);
+        float strength = .46f + .22f * drive;
+        a = .032f * single * (1 + .19f * drift) * strength;
+        b = .017f * single * (1 - .12f * drift + .14f * eddy) * strength;
+        hub = .026f * level * strength * (1.f - .18f * drift);
+        interaction = .053f * level * strength * (.42f + .58f * parallel) * (1.f + .17f * eddy);
+        float accent = level * (.6f + .4f * parallel);
+        third = accent * (.005f + .027f * drive * drive) * (1.f + .23f * drift);
+        fourth = accent * (.002f + .012f * drive * drive) * (1.f - .21f * drift);
+        // Individual pressure packets in the blade wake.
+        float intensity = level * (.035f + .042f * drive);
+        packet = intensity * (1.f + .22f * drift + .12f * eddy);
+        pressure = (.18f + .13f * drive) * power;
+        fastWake.tune(325.f + 245.f * drive + .7f * s.speed, .65f);
+        body.tune(51.f + .042f * s.speed, .63f);
 
         // Broadband wake encounter and blade self-noise. Frequency scales
         // with helical speed at the outer blade divided by local chord.
@@ -235,10 +263,9 @@ struct Rotors {
         float sweep = velocity / .20f;
         float mach = velocity / s.soundSpeed;
         float compressibility = float(ramp(.73, 1, mach));
-        float incidence = limit(2 * std::abs(s.slip) + 1.5f * std::abs(s.alpha));
         float broad = power * (1 + .14f * drift + .21f * incidence);
-        wash = .30f * broad;
-        tips = (.027f + .015f * compressibility) * broad;
+        wash = .23f * broad;
+        tips = (.020f + .012f * compressibility) * broad;
         turbulence.tune(40 + .13f * sweep, .96f);
         vortex.tune(160 + .92f * sweep, .88f);
     }
@@ -248,17 +275,29 @@ struct Rotors {
         turns += delta;
         uint32_t blade = rotor * 4;
         float f = front(blade + frontPath.next());
-        float r = aft(rearPath.next() - blade);
-        float both = crossing(blade * 2 + wakeLag.next());
-        // A slight once-per-revolution load asymmetry distinguishes blades.
-        float hub = .027f * power * sine(blade);
-        float tone = (hub + a * f + b * r) * (1 + .075f * sine(rotor)) + interaction * both;
+        uint32_t rear = rearPath.next();
+        float r = aft(rear - blade);
+        uint32_t encounter = wakeLag.next();
+        float both = crossing(blade * 2 + encounter);
+        // A = delayed front row, B = rear. The (1,1) phase above is
+        // A-B. Reuse 2(A-B) and B to obtain (2,2) and (2,1) without
+        // interpolating a second wake phase across every control step.
+        uint32_t doubled = blade * 4 + encounter * 2;
+        float drum = front(doubled + rear - blade);
+        float bite = front(doubled + phase(.25));
+        float pulse = hub * sine(blade) + a * f + b * r;
+        float turn = sine(rotor);
+        float tone = pulse * (1 + .15f * turn) +
+                     (interaction * both + third * drum + fourth * bite) * (1 - .13f * turn);
+        Pair excitation = impulses.next();
+        float shudder = pressure * body.sample(excitation.l);
+        float thump = packet * fastWake.sample(excitation.r) * (.92f + .35f * both + .09f * f);
         Pair e = edges.next();
         // Rotor-locked modulation keeps the broadband bursts tied to the
         // blade passage even on acceleration and during throttle transients.
         float rumble = wash * turbulence.sample(e.l) * (1 + .15f * f + .17f * r);
         float sweep = tips * vortex.sample(e.r) * (1 + .28f * both + .14f * f);
-        return tone + rumble + sweep;
+        return tone + rumble + sweep + thump + shudder;
     }
 };
 
@@ -281,8 +320,8 @@ struct Machinery {
         float motion = rate * std::sqrt(s.density * (1.f / 1.225f));
         float load = .50f + .50f * s.power;
         float intakeGain = 1.f + .33f * s.axial;
-        casing = .015f * motion * load;
-        gearbox = .010f * motion * load;
+        casing = .012f * motion * load * (1.f - .42f * s.cockpit);
+        gearbox = .016f * motion * load;
         // The compressor has groups of 36 and 70 blades on the earlier
         // Python. Keep the high orders tucked into a wider intake band.
         float runup = 4 * rate * (1 - std::min(rate, 1.f));
@@ -332,7 +371,7 @@ struct Exhaust {
         // Opening the throttle brings out throat and exhaust ahead of
         // turbine speed. The governor otherwise masks the power change.
         float attack = limit(4.f * surge);
-        flame = .187f * burn * (1 + .21f * flicker + .50f * attack);
+        flame = .225f * burn * (1 + .21f * flicker + .50f * attack);
         large = .49f * mix * aftGain;
         fine = (.020f + .033f * attack) * mix * (.87f + .13f * s.jetRear);
         combustion.tune(172 + 131 * heat, .94f);

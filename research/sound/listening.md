@@ -34,7 +34,7 @@ a manoeuvre. There is no single scalar target for a beautiful sound.
 
 ## External checks
 
-* [AeroSonicDB YPAD-0523](https://zenodo.org/records/8368882), CC BY 4.0.
+* Blake Downward, [AeroSonicDB YPAD-0523 v1.1](https://zenodo.org/records/8368882), CC BY 4.0.
   Single-channel aircraft events from the four labels below, trimmed to
   the offset and duration in sample_meta.csv. Use one-second Hann spectra
   and integrate ±3 Hz around each identified peak. For the DH8C event
@@ -66,3 +66,34 @@ passage rates. In isolated builds the propeller pair produced −31.5
 LUFS, turbine −41.3, exhaust −40.4 and airflow −43.9. The output pairs
 had 0.980 correlation despite nominal stereo. The listening impression
 was a stationary fan that got louder with power.
+
+## Varying the encounter at fixed rpm
+
+In [counter-rotation experiments](https://www.sciencedirect.com/science/article/pii/S0022460X23004200)
+different interactions radiate at different angles. [Intermittency
+measurements](https://www.sciencedirect.com/science/article/pii/S1270963826003123)
+and [NASA's sound-quality synthesis](https://ntrs.nasa.gov/api/citations/20230002310/downloads/TUSQ_v8_final.pdf)
+also motivated testing individual bursts of energy with the cyclic
+pressure. The following is our low-cost model for the game.
+
+Let A be the phase of a front blade passage reaching the rear row after
+the convective delay, B the phase of the counter-rotating rear row and
+D = A − B. From the existing B and D we can recover two further interactions
+as 2D+B and 2D, instead of clocking separate oscillators. Each is evaluated
+as a short, band-limited pressure pulse at the same mechanical phase, with
+a quarter-turn offset for the 2D waveform. At 1,200 rpm this gives 240 and
+320 Hz. Increased loading sharpens the wake, with a temporary accent when
+power rises faster than a 240 ms running average. Airframe excitation and
+blade-synchronous turbulence fill in between the orders. These coefficients
+are mix choices. They do not reconstruct an original ASP.3 recording.
+
+This stage kept propagation unchanged. The cockpit concentration fell to
+17.31%, fin to 18.17%. The fixed-speed pull grew by 9.0 LU from low to full
+power. In a separate constant-rpm test from 16% to 92% power, the 240 Hz
+order gained 12.2 dB relative to the 160 Hz order. A first version made
+steady cockpit roughness worse, 0.281 to 0.324. Reducing the shaft modulation
+and broadening the excitation brought that back to 0.279 while keeping the
+pull audible. Sharpness at matched loudness rose from 0.762 to 0.852.
+The mixer took 77.8 ns per stereo frame on a 7840HS in one 20,000-block
+run. The previous mix took about 70 ns. See [the acoustic
+background](README.md) for the initial source models and earlier measurements.

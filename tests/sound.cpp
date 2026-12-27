@@ -127,6 +127,22 @@ bool propellers() {
     return axial > 4 && disc > 4 && shift > 15 && tone(axis, 320) > tone(axis, 340) + 10;
 }
 
+// Both samples have a governed 1200 rpm propeller. A throttle pull must
+// redistribute energy between the mixed orders even at constant speed.
+bool loading() {
+    SoundState s{.rpm = 1200, .power = .16f, .speed = 125, .induced = 1.1f, .cockpit = 1};
+    auto low = clip(s);
+    s.power = .92f;
+    s.induced = 4;
+    auto high = clip(s);
+    double change = tone(high, 240) - tone(low, 240);
+    double colour = change - (tone(high, 160) - tone(low, 160));
+    double drive = Stats(high).rms - Stats(low).rms;
+    std::printf("Load · 16→92%% at cruise rpm %+.1f dB · 240 Hz %+.1f dB · 240/160 Hz %+.1f dB\n",
+                drive, change, colour);
+    return drive > 4 && drive < 14 && colour > 3 && tone(high, 240) > tone(high, 242) + 10;
+}
+
 bool machinery() {
     auto cruise = clip({.rpm = 1200, .power = .67f, .axial = 1});
     double shaft = tone(cruise, 130), first = tone(cruise, 4680), last = tone(cruise, 9100);
@@ -177,5 +193,8 @@ int main() {
     }
     if (!machinery()) {
         return 6;
+    }
+    if (!loading()) {
+        return 7;
     }
 }
