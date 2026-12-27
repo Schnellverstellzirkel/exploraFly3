@@ -2,7 +2,6 @@
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
 #include "approach_optics.glsl"
-#include "blade.glsl"
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 worldRel;
 layout(location=2) in vec3 worldNormal;
@@ -87,15 +86,6 @@ void main(){
 
     col=aerialPerspective(col,dir,dist);
 
-    // Exact propeller-blade occlusion & acrylic windshield scatter matching approach.comp!
-    vec3 cabinRay=dir*cabinAxes();
-    float coverage=blade(pilot(),cabinRay,scan);
-    float outZ=1./max(1e-5,gl_FragCoord.w);
-    if(coverage>0.){
-        vec3 bladeCol=vec3(.074,.102,.126)+vec3(.012,.016,.020)*clamp(-cabinRay.z*.8+.4,0.,1.);
-        col=mix(col,bladeCol,coverage);
-        outZ=0.;
-    }
-    col=windshieldScatter(dir,cabinRay,col);
-    hdr=vec4(col*sceneScale,outZ);
+    float pixelWidth=length(dFdy(dir));
+    hdr=throughCabin(dir,scan,col,1./max(1e-5,gl_FragCoord.w),pixelWidth);
 }

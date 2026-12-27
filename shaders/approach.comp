@@ -270,7 +270,7 @@ vec3 shadeRunway(vec2 p,mat2 J,vec2 span,vec3 n,vec3 dir,float tape){
     vec3 dryReflCol=mix(vec3(skyLum),skySample,.28);
     vec3 skyRefl=dryReflCol*Fv*(.52-rough*.22)*(1.+.36*sheenWeight)*(1.-tar*.45);
 
-    return diff+specBase+specSheen+skyRefl;
+    return .79*(diff+specBase+specSheen+skyRefl);
 }
 
 // Analytically anti-aliased dry Texas Hill Country pasture grass micro-relief
@@ -464,7 +464,10 @@ vec3 landscape(vec3 ray,vec2 pitch,out float z){
         vec3 crownTint=mix(base,vec3(.078,.112,.068),canopy*.55);
         base=mix(base,crownTint,smoothstep(.15,.75,canopy));
     }
-    base*=lit;
+    // Blend the aerial survey and sunlit straw in linear light. The
+    // survey contains lighting from another day, especially in shade.
+    vec3 daylight=mix(vec3(.240,.264,.198),vec3(.063,.092,.050),canopy);
+    base=mix(daylight,base,.57)*lit;
 
     if(runway>0.){
         // Band-limited micro-chipped paint edge warp in the near field (zero extra paint calls).
@@ -482,7 +485,6 @@ vec3 landscape(vec3 ray,vec2 pitch,out float z){
     return aerialPerspective(base,dir,t);
 }
 
-#include "blade.glsl"
 
 void main(){
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
@@ -494,14 +496,5 @@ void main(){
                                -lens.up.xyz*(screen.y*lens.up.w);
     float z;
     vec3 light=landscape(r,pitch,z);
-    vec3 cabinRay=r*cabinAxes();
-    float coverage=blade(pilot(),cabinRay,screen*.5);
-    if(coverage>0.){
-        // Matte anti-glare charcoal-slate back-face illuminated by ambient sky & sunlit runway bounce.
-        vec3 bladeCol=vec3(.074,.102,.126)+vec3(.012,.016,.020)*clamp(-cabinRay.z*.8+.4,0.,1.);
-        light=mix(light,bladeCol,coverage);
-        z=0.;
-    }
-    light=windshieldScatter(r,cabinRay,light);
-    imageStore(target,pixel,vec4(light*sceneScale,z));
+    imageStore(target,pixel,throughCabin(normalize(r),screen*.5,light,z,lens.up.w*pitch.y));
 }
