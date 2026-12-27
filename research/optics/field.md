@@ -204,3 +204,27 @@ Across strips with a measurable blade in both videos, the absolute centre
 discrepancy went from 3.57 to 0.73 px at the median, 9.97 to 2.27 at p90.
 The retained counts changed from 29,730 to 31,619. The reference was used
 for fitting, and these are local diagnostics on a single sequence.
+
+## One clock for motion and optics
+
+[Perceptual Rasterization](https://www.homepages.ucl.ac.uk/~ucactri/PerceptualRasterization/)
+treats time as part of the projection. [3DGUT](https://openaccess.thecvf.com/content/CVPR2025/papers/Wu_3DGUT_Enabling_Distorted_Cameras_and_Secondary_Rays_in_Gaussian_Splatting_CVPR_2025_paper.pdf)
+addresses nonlinear camera projections including rolling shutter.
+We keep one central depth sample for the rigid transforms already used
+by temporal resolve. Use the inverse image velocity to sample these
+layers at the [sensor position](../traveler/rotor.md). The pixel time
+tracks ray angle through zoom, aspect changes and the action lens.
+F4 uses the same horizontal direction for moving parts and for camera
+motion. The rigid approximation limits the displacement to five delivered
+pixels to avoid exposing large areas behind disoccluded edges. Rotors
+compute their own nonlinear sweep, with no such limit.
+
+A second rig solve removes the predicted displacement from landmark and
+edge observations. Otherwise some rolling distortion would enter both the
+camera pose and the final exposure. The held-out fastener's p90 error
+increases from 0.96 to 1.34 pixels when applying scan alone. Including
+it in calibration brings this back to 0.97 pixels. The residuals at the
+seal change from 0.949 to 0.933 pixels at the median. On the full video
+the first trial changed mean RGB error from 12.207 to 12.218 uncorrected
+and 12.205 after the refit. This is a timing consistency improvement.
+Image error remains dominated by other factors.

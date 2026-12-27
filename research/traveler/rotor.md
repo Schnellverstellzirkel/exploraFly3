@@ -43,13 +43,13 @@ iteration. No optimization or reference imagery is needed at runtime.
 
 | Centre residual in delivered pixels | Median | p90 | p99 |
 | --- | ---: | ---: | ---: |
-| Initial registration | 3.658 | 9.943 | 17.626 |
-| Linear scan with fresh fit, excluded frames | 1.319 | 4.657 | 13.633 |
-| Curved scan with fresh fit, excluded frames | 1.121 | 3.469 | 7.946 |
-| Curved scan using all observations | 0.592 | 1.946 | 5.221 |
+| Initial registration | 3.656 | 10.017 | 17.810 |
+| Linear scan with fresh fit, excluded frames | 1.323 | 4.666 | 13.754 |
+| Curved scan with fresh fit, excluded frames | 1.129 | 3.487 | 8.155 |
+| Curved scan using all observations | 0.591 | 1.955 | 5.355 |
 
 The middle two rows rotate which one in eight frames contributes no
-corrections or tips, then pool 32,286 high-contrast strips. The prior and
+corrections or tips, then pool 32,284 high-contrast strips. The prior and
 camera were measured from the same recording. This tests interpolated
 corrections **within this flight**. It cannot certify a camera make or a
 different flight. With all observations, the median radial residual of 1,032

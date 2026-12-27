@@ -274,7 +274,20 @@ def track(folder):
     np.savez(Path(folder) / "head.npz", head=result, obs=obs)
 
 
-def check(folder, other, head=None):
+def rolling_offset(uv):
+    """Residual motion after reading a rectified sensor (see glasses.comp).
+
+    The leading axis is time. A point may be a whole row of correspondences.
+    The gradient is the median across 930 frames of the independent rotor fit.
+    """
+    t = (uv - K[:2, 2]) / K.diagonal()[:2]
+    xy = t / np.sqrt(1 + (2 / 3) * np.sum(t * t, axis=-1, keepdims=True))
+    seconds = -0.01281 * xy[..., :1]
+    displacement = seconds * 30 * np.diff(uv, axis=0, prepend=uv[:1])
+    return displacement / np.sqrt(1 + np.sum(displacement**2, axis=-1, keepdims=True) / 25)
+
+
+def check(folder, other, head=None, rolling=False):
     # The third screw is above the image at t=131 and excluded from tracking.
     # Estimate its 3D location on every 26th sighting in the 720-line copy.
     # Score the other sightings without using them to update any camera pose.
@@ -286,8 +299,11 @@ def check(folder, other, head=None):
     train = np.arange(len(selected)) % 26 == 0
 
     def error(p):
-        x = R.from_rotvec(h[selected, :3]).apply(unproject([p])[0]) + h[selected, 3:]
-        return image(x) - 1.5 * data[selected, 7:9]
+        x = R.from_rotvec(h[:, :3]).apply(unproject([p])[0]) + h[:, 3:]
+        uv = image(x)
+        if rolling:
+            uv += rolling_offset(uv)
+        return uv[selected] - 1.5 * data[selected, 7:9]
 
     sol = least_squares(
         lambda p: error(p)[train].ravel(), [1227.0, 0.0, 0.525], loss="soft_l1"

@@ -68,11 +68,12 @@ minimum ribbon width, and samples the cover for blade clearance.
 | --- | ---: | ---: | ---: |
 | Nominal cabin | 1.41 px | 2.37 px | 4.38 px |
 | Joint sections and camera | 0.49 px | 0.96 px | 2.17 px |
+| Including scan time in the measurement | 0.49 px | 0.97 px | 2.17 px |
 
 The third fastener is excluded from pose and shape estimation. The
 check fits its location on every 26th sighting, then measures reprojection
 on the others. We used the result to compare models, so it is a
 validation measure on this landing. The side-window edge has much larger
-residuals (median 1.70 px, p90 9.45 px). These are errors against the
+residuals (median 1.70 px, p90 9.39 px). These are errors against the
 detector, including its outliers. Neither measure establishes metric
 accuracy in the hidden parts of the cabin or whole-frame image parity.

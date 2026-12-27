@@ -165,6 +165,17 @@ def fit(source):
     priors = {"dashboard": 226.0, "nose": 2100.0, "bow": 2600.0, "light": 825.0, "rake": 760.0}
     priors.update({f"tie{j}": 1450.0 if j < 2 else 620.0 for j in range(31)})
     measured, layout = solve(cabin.K, m.base, controls, priors, cabin.base)
+    # Estimate velocities from the rigid pilot solution. Correct the
+    # observations before inferring the pose at the centre of exposure.
+    rot = Rotation.from_rotvec(measured[:, :3]).as_matrix()
+    for control in controls:
+        xyz, _ = control.shape(layout)
+        curve = xyz if control.basis is None else control.basis @ xyz
+        x = (rot @ curve.T).transpose(0, 2, 1) + measured[:, None, 3:]
+        uv = cabin.K[:2, 2] + cabin.K[0, 0] * x[..., :2] / x[..., 2:]
+        shift = cabin.rolling_offset(uv)[control.frame, control.knot]
+        control.data -= np.sum(control.n * shift, axis=1)
+    measured, layout = solve(cabin.K, m.base, controls, priors, cabin.base)
     shapes = {}
     m.r = Rotation.from_rotvec(measured[:, :3]).as_matrix()
     m.base = measured
@@ -258,7 +269,7 @@ def main():
     measured, shapes, scales = fit(args.source)
     check(measured, shapes)
     if args.check:
-        cabin.check(args.source, args.check, measured)
+        cabin.check(args.source, args.check, measured, rolling=True)
     emit(args.output, measured, shapes, scales)
 
 
