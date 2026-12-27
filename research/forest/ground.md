@@ -108,3 +108,39 @@ channel error of .016216, unregularized mixing .011640, and regularized
 mixing .011458. These are effective reflectance factors for natural
 assemblies with mutual shading. Pure material albedos, local species and
 the moisture distribution in a Norwegian valley remain uncertain.
+
+## From a measured stem to its surroundings
+
+`ForestFloor` visits at most four resident 128 m pages. It takes their
+packed coordinates, canopy radii and species keys without copying a second
+world database. The ground map accumulates four quantities in XY. These are
+the contact zone, root competition and two channels for conifer or deciduous
+fall. They are heuristic spatial kernels. Their support is smaller than the
+16 m page apron even for the largest representable crown.
+
+The 80 m square uses 6.25 cm texels and moves in 8 m steps. Shading fades
+between 22 and 35 m. A usable observation is therefore always at least a
+metre inside the retained map. A change to distant streamed pages never
+invalidates these sites. Empty space and high flight skip the splats. The
+map costs 6.25 MiB, the double-buffered site list 0.5 MiB. The site limit
+is implied by the four-page bound. All geometry and material passes use the
+same stem diameter and species functions.
+
+The smaller-scale surface comes from a 1.024 m periodic field synthesized
+at startup from granules, bent twigs, curled laminae and thin needles.
+Height gradients are weighted by reflected intensity before mip reduction.
+Three independently rotated neighbourhoods blend in world coordinates with
+a split origin and variance normalization. This detail contributes normal
+and reflectance only. It cannot change the silhouette or cast a shadow.
+The kernel, patch shape, growth rates and soil moisture are artistic
+approximations. No reference photograph is projected into the renderer.
+
+The reproducibility probe crosses six cache boundaries at each of two
+sites. It also checks a substep within one cache location and climbs out
+of reach. On Radeon 780M all 19,791,872 overlapping RGBA samples matched,
+10,659,350 of them with nonzero litter. Peak input was 341 trees.
+
+```sh
+make -f Makefile -f research/forest/lab.mk -f research/optics/quality.mk build/forest-ground
+tools/validate build/forest-ground
+```

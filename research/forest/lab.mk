@@ -4,3 +4,7 @@ $(BUILD)/inspection: $(BUILD)/research/forest/inspection.o $(RENDER) | $(SHADERS
 $(BUILD)/shoots: $(BUILD)/research/forest/shoots.o
 	$(CXX) $(LDFLAGS) $^ -o $@
 -include $(BUILD)/research/forest/shoots.d
+
+$(BUILD)/forest-ground: $(BUILD)/research/forest/ground.o $(RENDER) | $(SHADERS) $(BUILD)/shaders/radiance.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/forest/ground.d
