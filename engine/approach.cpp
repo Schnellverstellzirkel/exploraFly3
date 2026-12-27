@@ -107,7 +107,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
                     texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow,
-                    slot(10, storage(roads))});
+                    slot(8, texture(sun.directory, gpu.nearest)),
+                    slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads))});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {

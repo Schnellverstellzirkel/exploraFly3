@@ -1,10 +1,13 @@
 layout(binding=8) uniform usampler2D directory;
 layout(binding=9) uniform usampler2D tiles;
-float structureVisibility(vec3 p,vec3 n){
+float pageVisibility(vec3 p,vec3 n, float bias){
     if(dot(sunlight.xyz,n)<=0.)return 0.;
     vec2 q=vec2(dot(pageU,vec4(p,1.)),dot(pageV,vec4(p,1.)));
-    uint id=texelFetch(directory,ivec2(floor(q)),0).r;
-    if(id==0u)return beamVisibility(p,n,.06);
+    ivec2 at=ivec2(floor(q));
+    if(any(lessThan(at,ivec2(0)))||any(greaterThanEqual(at,textureSize(directory,0))))
+        return beamVisibility(p,n,bias);
+    uint id=texelFetch(directory,at,0).r;
+    if(id==0u)return beamVisibility(p,n,bias);
     uint index=id-1u;
     vec2 page=vec2(index%uint(tile.x),index/uint(tile.x));
     float extent=tile.z+2.*tile.w;
@@ -53,4 +56,7 @@ float structureVisibility(vec3 p,vec3 n){
         total+=vec2(dot(w,occ[i]),dot(w,vec4(1.)));
     }
     return 1.-total.x/total.y;
+}
+float structureVisibility(vec3 p,vec3 n){
+    return pageVisibility(p,n,.06);
 }
