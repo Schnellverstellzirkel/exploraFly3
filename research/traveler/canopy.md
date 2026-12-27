@@ -152,3 +152,6 @@ deferred terrain and sky can supply the uncovered background. An opaque
 foreground still wins the usual depth test. This approximation neglects
 the correlation of crossing wire families in very small footprints.
 Overlapping meshes of different colors would require ordered blending.
+
+For the common terrain and building light field, memory budget and
+measured edge errors see the [sunlight study](sun.md).
