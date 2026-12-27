@@ -177,10 +177,13 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
            {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
             slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});
     rebind(r.landFoliage, {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr))});
-    rebind(r.landTerrain, {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr))});
-    rebind(r.shade,
-           {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
-            slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});
+    // Both terrain pipelines own the full surface descriptor set,
+    // including the views only the mixed water path samples.
+    for (const Pass *pass : {&r.landTerrain, &r.shade}) {
+        rebind(*pass,
+               {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
+                slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});
+    }
     if (r.shore.contact.pipeline) {
         rebind(r.shore.contact, {slot(3, texture(depth, gpu.nearest))});
     }

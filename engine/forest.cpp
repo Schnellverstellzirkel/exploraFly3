@@ -58,6 +58,7 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     }
     terrain = &field;
     woodland = std::make_unique<ForestPages>(field, std::move(cover));
+    substrate.create(gpu);
     close.reserve(closeScratchCap);
     visiblePages.reserve(2048);
     cutoffScratch.reserve(closeScratchCap);
@@ -141,10 +142,12 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
 bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Uniforms &view,
                      bool enabled, const Point *aircraft) {
     stats = {};
+    view.forestBed = {};
     if (!woodland) {
         return false;
     }
     grove.transition(cmd, sampled);
+    substrate.influence.transition(cmd, sampled);
     if (!enabled) {
         return false;
     }
@@ -153,6 +156,7 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     if (!stats.stream.liveChunks) {
         return false;
     }
+    view.forestBed = substrate.update(cmd, frame, stream, camera.eye);
     V3 sun = unit(view.sky.sun.xyz());
     if (sun.z <= 0.01) {
         return false;

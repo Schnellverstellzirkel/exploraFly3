@@ -56,6 +56,7 @@ vec3 terrainNormal(vec2 enc) {
 #include "geology.glsl"
 #ifndef MIRRORED
 #include "bedrock.glsl"
+#include "litter.glsl"
 #endif
 #ifndef LAND_FJORD_ONLY
 #include "regions.glsl"
@@ -196,6 +197,10 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
             g.normal=normalize(mix(g.normal,grass.normal,weight));
             g.specular*=1.-weight;
         }
+#ifndef MIRRORED
+        if(forestBed.w!=0. && dot(point,point)<1225.)
+            forestMaterial(point,p.xy,macro,footprint,1.-shape.a,g,response);
+#endif
         // Forestry and mowing cannot occupy the road surface.
         float apron=villageApron(address,local,p.xy,macro,footprint,g.snow,g.albedo,g.normal);
         float route=laneSurface(region,p.xy,point,macro,rawFootprint,g.snow,g.albedo,g.normal);

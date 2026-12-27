@@ -17,10 +17,10 @@ def replace(text, old, new):
 
 def bindings():
     source = Path("engine/renderer.cpp").read_text()
-    i = source.index('shade.compute(gpu, "land_mixed.comp"')
-    j = source.index('},\n                  sizeof(LandPush)', i)
-    source = replace(source[i:j], 'shade.compute(gpu, "land_mixed.comp"',
-                     'replay.compute(gpu, "color.comp"')
+    i = source.index("const std::initializer_list<Binding> landInputs =")
+    i = source.index("{", i)
+    j = source.index("};", i)
+    source = 'replay.compute(gpu, "color.comp", ' + source[i:j]
     source = replace(source, 'output(hdr)', 'texture(hdr, gpu.nearest)')
     source = replace(source, 'slot(18, tileBuf)', 'slot(18, storage(report))')
     return source + '}, sizeof(Request));'

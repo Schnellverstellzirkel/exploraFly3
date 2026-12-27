@@ -1,7 +1,7 @@
 #pragma once
 #include "bough_atlas.hpp"
 #include "branches.hpp"
-#include "forest_pages.hpp"
+#include "forest_floor.hpp"
 #include "frames.hpp"
 #include "terrain.hpp"
 #include "visibility.hpp"
@@ -63,6 +63,7 @@ struct Forest {
     BoughAtlas crowns;
     Pass canopy, boughs, projectShade, rooted;
     Image grove;
+    ForestFloor substrate;
     Buffer casters;
     static constexpr uint32_t groveResolution = 2048;
     static constexpr uint32_t maxGroveGroups = 256 * (crownCapacity / batch);

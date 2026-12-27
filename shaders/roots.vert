@@ -21,7 +21,7 @@ void main(){
     float angle=float((t.seed>>16)&2047u)*(6.28318530718/2048.);
     vec2 axis=vec2(cos(angle),sin(angle));
     mat2 yaw=mat2(axis,vec2(-axis.y,axis.x));
-    float size=t.extent*(.052-.0032*float((t.seed>>12)&3u));
+    float size=stemRadius(t.extent,t.seed);
     vec2 limb=yaw*(16.*size*unpackSnorm2x16(item.x));
     // Keep every triangle within the soft ground disk around the stem.
     float room=float(entry.x>>23)*.01;

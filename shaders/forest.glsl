@@ -1,5 +1,6 @@
 #include "scene.glsl"
 #include "pages.glsl"
+#include "stem.glsl"
 layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;vec4 lod;vec4 meshLod;};
 
 uint forestMix(uint seed) {
@@ -40,12 +41,9 @@ Stem rootAt(uint index,uint page) {
     ivec2 tile=ivec2(page&2047u,(page>>11)&2047u);
     vec2 xy=pageRelative(tile,word.x,eyeIndex);
     float h=float(word.y&65535u)*.0625-128.-grid.eye.z;
-    uint z=word.x*0x7feb352du;
-    z^=z>>16;
-    z*=0x846ca68bu;
-    z^=z>>16;
+    uint z=stemSeed(word.x);
     uint height=(word.y>>16)&255u,extent=word.y>>24;
-    uint kind=(z&255u)<(extent>height*2u?170u:65u)?2u:((z>>10)&1u);
+    uint kind=stemKind(z,word.y);
     return Stem(vec3(xy,h),float(height)*(1./6.),float(extent)/32.,z,kind);
 }
 #else
