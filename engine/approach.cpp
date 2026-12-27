@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <zstd.h>
+#include "read_pack.hpp"
 
 namespace fly {
 namespace {
@@ -23,28 +23,6 @@ struct alignas(256) ExposureSample {
 
 static_assert(sizeof(ExposureSample) == 256);
 
-// Limit both the file and frame size before allocating. The DEM is a
-// streaming zstd frame without a declared size. Its dimensions are fixed.
-std::vector<uint8_t> readPack(const std::string &name, size_t limit, bool fixed = false) {
-    std::ifstream file(name, std::ios::binary | std::ios::ate);
-    const auto n = file.tellg();
-    if (n <= 0 || size_t(n) > ZSTD_compressBound(limit)) {
-        throw std::runtime_error("Missing or invalid " + name);
-    }
-    std::vector<uint8_t> packed(static_cast<size_t>(n));
-    if (!file.seekg(0).read(reinterpret_cast<char *>(packed.data()), n)) {
-        throw std::runtime_error("Short read of " + name);
-    }
-    auto size = fixed ? limit : ZSTD_getFrameContentSize(packed.data(), packed.size());
-    if (!size || size > limit) {
-        throw std::runtime_error("Invalid decompressed size of " + name);
-    }
-    std::vector<uint8_t> data(size);
-    if (ZSTD_decompress(data.data(), data.size(), packed.data(), packed.size()) != size) {
-        throw std::runtime_error("Corrupt " + name);
-    }
-    return data;
-}
 } // namespace
 
 void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
@@ -86,7 +64,14 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     count = vertices.size();
     cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
                    vertices.size() * sizeof(vertices.front()));
-    auto site = buildSite(ground, readPack("assets/kerrville.props.zst", 1u << 20));
+    {
+        RoadNetwork network(readPack("assets/kerrville.roads.zst", 1u << 20), coverBounds);
+        auto grid = network.grid();
+        roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
+                     grid.size() * sizeof(uint32_t));
+        decks = std::move(network.decks);
+    }
+    auto site = buildSite(ground, readPack("assets/kerrville.props.zst", 1u << 20), decks);
     propCount = site.firstThin;
     thinCount = site.vertices.size() - propCount;
     props.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, site.vertices.data(),
@@ -109,7 +94,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
                         {uniform(parameters, sizeof(ExposureSample)), storage(props), shadow,
                          slot(8, texture(sun.directory, gpu.nearest)),
-                         slot(9, texture(sun.tiles, gpu.nearest))});
+                         slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads))});
     wire.graphics(gpu, "airfield_props.vert", "wire.frag",
                   {.color = imager.hdr.format,
                    .depth = depth.format,
@@ -123,7 +108,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     runway.compute(gpu, "approach.comp",
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
-                    texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow});
+                    texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow,
+                    slot(10, storage(roads))});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {

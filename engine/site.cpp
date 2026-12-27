@@ -1,5 +1,6 @@
 #include "site.hpp"
 #include "height_mesh.hpp"
+#include "roadway.hpp"
 #include "space.hpp"
 #include <array>
 #include <cstring>
@@ -22,7 +23,7 @@ struct Barrier {
 
 static_assert(sizeof(Header) == 16 && sizeof(Roof) == 36 && sizeof(Barrier) == 20);
 
-enum Finish { siding, roof, shutter, steel, chain, light, wall, shingle, door };
+enum Finish { siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete };
 
 struct Surface {
     Finish part;
@@ -140,6 +141,43 @@ struct Site {
         }
     }
 
+    void bridge(const RoadSpan &span) {
+        V3 origin{span.x, span.y, span.z};
+        V3 along{span.u, span.v, span.grade}, across{-span.v, span.u, -span.crossfall};
+        double length = span.halfLength, width = span.halfWidth;
+        // Every extrusion uses the same graded, cross-sloped deck.
+        auto member = [&](Surface skin, Surface edge, double x, double y, double z, double a,
+                          double b, double h) {
+            V3 o = origin + along * x + across * y + zenith * z, u = along * a, v = across * b;
+            std::array<V3, 4> top = {o - u - v, o + u - v, o + u + v, o - u + v};
+            V3 down = zenith * h;
+            face(skin, top[0], top[1], top[2], top[3]);
+            face(edge, top[3] - down, top[2] - down, top[1] - down, top[0] - down);
+            for (int i = 0; i < 4; i++) {
+                V3 p = top[i], q = top[(i + 1) & 3];
+                face(edge, p - down, q - down, q, p);
+            }
+        };
+        Surface slab{concrete, .65}, curb{concrete, 1.}, rail{steel};
+        member({pavement}, slab, 0, 0, 0, length, width, .33);
+        int n = int(std::ceil(length / 1.35));
+        for (int s : {-1, 1}) {
+            double y = s * (width - .22);
+            member(curb, slab, 0, y, .19, length, .21, .21);
+            member(rail, rail, 0, y, .79, length, .086, .14);
+            for (int i = 0; i < n; ++i) {
+                double x = length * ((2 * i + 1.) / n - 1.);
+                member(rail, rail, x, y, .68, .075, .067, .5);
+            }
+            member(slab, slab, s * (length - .48), 0, -.28, .47, width - .2, 4.4);
+        }
+        int beams = std::max(2, int(std::ceil(2 * width / 2.5)));
+        for (int i = 0; i < beams; ++i) {
+            double y = width * ((2 * i + 1.) / beams - 1.);
+            member(slab, slab, 0, y, -.31, length - .35, .22, .71);
+        }
+    }
+
     // Both sides share UVs in metres. Preserve the same support interval
     // through every direction and grade change.
     void barrier(Barrier line) {
@@ -215,7 +253,8 @@ struct Site {
 };
 } // namespace
 
-SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data) {
+SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
+                       std::span<const RoadSpan> decks) {
     auto take = [&]<class T>(T &record) {
         if (data.size() < sizeof(T)) {
             throw std::runtime_error("Truncated site");
@@ -235,6 +274,9 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data) 
         Roof r;
         take(r);
         site.building(r);
+    }
+    for (const auto &deck : decks) {
+        site.bridge(deck);
     }
     site.lighting();
     uint32_t firstThin = site.mesh.size();

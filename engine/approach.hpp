@@ -1,6 +1,7 @@
 #pragma once
 #include "camera_pipeline.hpp"
 #include "sun_field.hpp"
+#include "roadway.hpp"
 
 namespace fly {
 struct ApproachView {
@@ -19,6 +20,17 @@ struct Approach {
     Buffer cockpit;
     Buffer props;
     HeightMesh ground;
+    Buffer roads;
+    std::vector<RoadSpan> decks;
+
+    double surface(double x, double y) const {
+        double z = ground.height(x, y);
+        for (const auto &span : decks) {
+            z = span.elevation(x, y, z);
+        }
+        return z;
+    }
+
     SunField sun;
     Stand woodland;
     Buffer groundPoints, groundFaces;

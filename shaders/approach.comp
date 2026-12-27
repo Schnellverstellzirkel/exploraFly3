@@ -3,6 +3,7 @@
 #include "approach.glsl"
 #include "approach_optics.glsl"
 #include "runway.glsl"
+#include "roadway.glsl"
 #include "solar.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=1,rgba16f) uniform image2D target;
@@ -404,6 +405,16 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         base=mix(base,compact,mineral);
         base=mix(base,vec3(.033,.077,.064),water);
     }
+
+    RoadFace street=roadFinish(pos,J,false);
+    float under=street.under;
+    float gravel=street.gravel;
+    vec3 soil=mix(vec3(.122,.129,.072),vec3(.035,.081,.072),water);
+    base=mix(base,soil,under);
+    base=mix(base,vec3(.298,.267,.191),gravel*.72);
+    base=mix(base,street.base,street.coverage);
+    mineral=mix(mineral,1.,max(gravel,street.coverage));
+    water*=1.-max(gravel,street.coverage);
 
     // Subtle band-limited asphalt edge irregularity so pavement meets dirt shoulder organically.
     float footIso=sqrt(max(1e-6,span.x*span.y));

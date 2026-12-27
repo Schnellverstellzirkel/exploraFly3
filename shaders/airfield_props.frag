@@ -5,6 +5,7 @@
 #include "coverage.glsl"
 #include "solar.glsl"
 #include "solar_receiver.glsl"
+#include "roadway.glsl"
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 worldRel;
 layout(location=2) in vec3 worldNormal;
@@ -17,6 +18,7 @@ void main(){
     float dist=length(worldRel);
     vec3 dir=worldRel/max(1e-4,dist);
     vec3 v=-dir,l=sunlight.xyz;
+    mat2 J=mat2(dFdx(worldPos.xy),dFdy(worldPos.xy));
     vec2 uv=coords.xy,foot=fwidth(uv);
     float h=coords.z,extent=coords.w;
     float ndl=max(0.,dot(n,l));
@@ -69,6 +71,16 @@ void main(){
         gloss=.036;
     }else if(part==8){
         paint=vec3(.075,.066,.059);
+    }else if(part==9){
+        RoadFace street=roadFinish(worldPos,J,true);
+        paint=mix(vec3(.28,.266,.245),street.base,street.coverage);
+        float visibility=structureVisibility(worldPos,n);
+        vec3 light=vec3(.35,.410,.49)+vec3(1.07,.979,.847)*(.14+1.57*ndl)*visibility;
+        hdr=vec4(aerialPerspective(paint*light,dir,dist),1.);
+        return;
+    }else if(part==10){
+        paint=vec3(.356,.347,.321)*(.76+.25*h+.19*(grain-.5));
+        gloss=.055;
     }
     if(part==0||part==2||part==6||part==8){
         occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);

@@ -6,7 +6,8 @@
 #include <random>
 #include <stdexcept>
 #include <vector>
-#include <zstd.h>
+#include "roadway.hpp"
+#include "read_pack.hpp"
 
 using namespace fly;
 using Clock = std::chrono::steady_clock;
@@ -18,14 +19,7 @@ static void check(bool result, const char *detail) {
 }
 
 int main(int argc, char **argv) try {
-    std::ifstream file("assets/kerrville.ground.zst", std::ios::binary | std::ios::ate);
-    check(bool(file), "Ground pack missing");
-    std::vector<uint8_t> packed(size_t(file.tellg()));
-    file.seekg(0);
-    file.read(reinterpret_cast<char *>(packed.data()), packed.size());
-    std::vector<uint8_t> data(AirfieldSurvey::bytes);
-    check(ZSTD_decompress(data.data(), data.size(), packed.data(), packed.size()) == data.size(),
-          "Size");
+    auto data = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
     AirfieldSurvey survey(data);
     auto local = survey.local(), wide = survey.wide();
     auto bounds = survey.nearDomain();
@@ -116,6 +110,68 @@ int main(int argc, char **argv) try {
     printf("Peak sampled residual %.5f m, strip %.5f m, seam ±10 µm difference %.3f µm, contact "
            "%.2f µs/query\n",
            maxNear, maxRunway, maxGap * 1e6, ms / 100.);
+    RoadNetwork roads(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
+    auto cells = roads.grid();
+    int occupied = 0;
+    uint32_t peak = 0;
+    size_t refs = 0;
+    for (int i = 0; i < roads.side * roads.side; ++i) {
+        uint32_t n = cells[i] & 255u, offset = cells[i] >> 8;
+        peak = std::max(peak, n);
+        occupied += n > 0;
+        refs += n;
+        for (uint32_t j = 0; j < n; ++j) {
+            auto address = cells.at(offset + j);
+            check((address & 0x7fffffffu) + (address >> 31 ? 9 : 10) <= cells.size(),
+                  "Road grid reference");
+        }
+    }
+    printf("Road grid %zu bytes, %d active cells, %.2f mean and %u peak references\n",
+           cells.size() * 4, occupied, double(refs) / occupied, peak);
+    for (auto &span : roads.decks) {
+        double low = 1e6, high = -1e6, center = 0;
+        for (int i = 0; i <= 200; ++i) {
+            for (int sign : {-1, 1}) {
+                double s = sign * span.halfLength, t = (i - 100) * span.halfWidth / 100;
+                double x = span.x + span.u * s + span.v * t, y = span.y + span.v * s - span.u * t;
+                double diff = mesh.height(x, y) - (span.z + s * span.grade + t * span.crossfall);
+                low = std::min(low, diff);
+                high = std::max(high, diff);
+                if (i == 100) {
+                    center = std::max(center, std::abs(diff));
+                }
+            }
+        }
+        printf("Span %.1f m, central clearance %.3f m, contact centre error %.4f m, extremal "
+               "offsets %+.4f..%+.4f m\n",
+               2 * span.halfLength, span.z - mesh.height(span.x, span.y), center, low, high);
+    }
+    std::vector<double> curvature;
+    auto height = [&](RoadPoint p) {
+        double z = mesh.height(p.x, p.y);
+        for (auto &deck : roads.decks) {
+            z = deck.elevation(p.x, p.y, z);
+        }
+        return z;
+    };
+    for (auto &road : roads.lines) {
+        double previous = 0, width = 0;
+        for (size_t i = 1; i < road.nodes.size(); ++i) {
+            auto a = road.nodes[i - 1], b = road.nodes[i];
+            double d = std::hypot(b.x - a.x, b.y - a.y), grade = (height(b) - height(a)) / d;
+            if (i > 1) {
+                curvature.push_back(2 * std::abs(grade - previous) / (d + width));
+            }
+            width = d;
+            previous = grade;
+        }
+    }
+    std::sort(curvature.begin(), curvature.end());
+    printf("Absolute station curvature per metre, p50/90/99/max");
+    for (double p : {.5, .9, .99, 1.}) {
+        printf(" %.5f", curvature.at(size_t(p * (curvature.size() - 1))));
+    }
+    puts("");
     return 0;
 } catch (std::exception &e) {
 

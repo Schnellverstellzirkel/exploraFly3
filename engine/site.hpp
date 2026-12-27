@@ -5,6 +5,7 @@
 
 namespace fly {
 struct HeightMesh;
+struct RoadSpan;
 
 // Position stays full precision. Only quantities local to one piece of
 // cladding use half precision. See airfield_props.vert for the GPU layout.
@@ -21,5 +22,6 @@ struct SiteGeometry {
     uint32_t firstThin;
 };
 
-SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data);
+SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
+                       std::span<const RoadSpan> decks);
 } // namespace fly

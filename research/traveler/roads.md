@@ -88,3 +88,28 @@ comparison against unpredicted data recovered every base sample exactly.
 The runtime builds the mip pyramid from these quantized values by box
 integration and unbiased rounding. The archive is 11,449,369 bytes.
 The centreline and deck file occupies another 71,866 bytes.
+
+## Continuous road shading
+
+[Prefiltered lines](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-22-fast-prefiltered-lines)
+and [antialiasing of map joins](https://arxiv.org/abs/1906.11999)
+motivate coverage of the union. A coverage blend of separately rasterized
+strips would double-count the joins. Each 16 m cell references every
+road interval whose envelope can reach it, including a 6 m filtering
+margin. The static index is 729,884 bytes. Only 6,342 of 65,536 cells
+are active. Mean interval count in those cells is 6.85, peak 20.
+
+For axis coordinate s, lateral distance t, and radius r(u) = a + mu,
+minimize hypot(u − s, t) − r(u). Setting the derivative to zero gives
+u = s + |t|m / sqrt(1 − m²), clipped to the interval. Use that result
+for the boundary. The dash phase uses the orthogonal projection on
+the centreline and cumulative distance. The two projections differ
+when the road widens. Markings take their scale from the [MUTCD](https://mutcd.fhwa.dot.gov/pdfs/11th_Edition/mutcd11thedition.pdf)
+and [TxDOT drawings](https://ftp.txdot.gov/pub/txdot-info/hou/specinfo/2014/pdf/stdn5.pdf).
+Their actual placement is inferred.
+
+Integrate a straight paint stroke against both projected pixel edges.
+This is the difference of two trapezoidal cumulative distributions.
+The integral is exact for a locally straight continuous stripe with a
+constant projection Jacobian. Broken stripes use a separable estimate.
+Apply the same metric evaluation on lifted decks and ground.
