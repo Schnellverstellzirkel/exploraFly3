@@ -25,12 +25,20 @@ struct Exposure {
     float compression{};
 };
 
+// An incident reading and a reflected-light target from a calibrated rig.
+// With no measured key the default controller derives exposure from the sky.
+struct MeterProfile {
+    double key{};    // exposed linear luminance at the trimmed mean
+    double weight{}; // weight of the reflected estimate in log exposure
+    bool fixedFocus{};
+};
+
 struct LightMeter {
     // Two disjoint histograms, scenery first and opaque airframe second.
     using Histogram = std::array<uint32_t, 128>;
     double reference{}; // reciprocal of expected grey luminance
     Exposure advance(const SkyFrame &source, Sensor sensor, const Histogram *samples, double dt,
-                     bool pilot = false);
+                     bool pilot = false, MeterProfile profile = {});
 
   private:
     double ev{}, compression{};
@@ -102,8 +110,8 @@ struct Optics {
         write = 0;
     }
 
-    // Offline warm-up only. Initialize from the next completed automatic
-    // histogram while keeping the world clock and temporal history fixed.
+    // Initialize from the next completed automatic histogram after a cut
+    // or during stationary capture warm-up.
     void prime() { priming = true; }
 
     float focusDiopter() const { return float(af.focusDiopter); }
@@ -113,7 +121,8 @@ struct Optics {
     float maxCoc() const { return maxCocPx; }
 
     Exposure exposure;
-    void expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot = false);
+    void expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot = false,
+                MeterProfile profile = {});
     bool measure(VkCommandBuffer cmd, uint32_t frame);
     void draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly = false);
 

@@ -176,7 +176,7 @@ struct Correction {
     double shift{}, compression{};
 };
 
-Correction correction(const uint32_t *samples, double mass) {
+Correction correction(const uint32_t *samples, double mass, MeterProfile profile) {
     // The geometric mean over the central 80% estimates the reflected
     // meter shift from incident light. The broad highlight estimate
     // ignores the top 0.5%, including the solar disc and sparse glints.
@@ -197,6 +197,9 @@ Correction correction(const uint32_t *samples, double mass) {
     }
     double dark = (prefix[1] - prefix[0]) * (.25 / (mass * .035)) - 11;
     double middle = (prefix[3] - prefix[2]) * (.25 / (mass * .8)) - 11;
+    if (profile.key > 0) {
+        return {std::clamp(middle * profile.weight, -1.5, 1.5), 0.};
+    }
     double bright = (prefix[5] - prefix[4]) * (.25 / (mass * .035)) - 11;
     // Three estimates of the same illumination, in stops relative to the
     // incident meter. The brightest diffuse surfaces might be 90% white
@@ -227,7 +230,7 @@ Correction correction(const uint32_t *samples, double mass) {
             std::clamp(strength, 0., 2. / 3.) * (coverage * coverage * (3. - 2. * coverage))};
 }
 
-Correction priority(const LightMeter::Histogram &samples, bool pilot) {
+Correction priority(const LightMeter::Histogram &samples, bool pilot, MeterProfile profile) {
     constexpr unsigned mass = 2048 * 1024;
     uint32_t all[64];
     unsigned body = 0;
@@ -235,18 +238,33 @@ Correction priority(const LightMeter::Histogram &samples, bool pilot) {
         all[i] = samples[i] + samples[i + 64];
         body += samples[i + 64];
     }
+    if (pilot && profile.key > 0) {
+        // Airframe and exterior are metered separately. A camera trained
+        // on the horizon should only adapt to the panel as it fills the view.
+        const double t = std::clamp((double(body) / mass - .46) / .20, 0., 1.);
+        const auto *bins = samples.data();
+        if (t <= 0.) {
+            return correction(bins, mass - body, profile);
+        }
+        if (t >= 1.) {
+            return correction(bins + 64, body, profile);
+        }
+        return {std::lerp(correction(bins, mass - body, profile).shift,
+                          correction(bins + 64, body, profile).shift, t * t * (3. - 2. * t)),
+                0.};
+    }
     if (!pilot || body == mass / 2) {
-        return correction(all, mass);
+        return correction(all, mass, profile);
     }
     // At equal coverage use the whole view. From a 3:1 majority onward,
     // meter that subject alone. Interpolate the solved targets in stops
     // so the minority's darkest 0.5% cannot abruptly switch the camera.
     unsigned dominant = std::max(body, mass - body);
-    Correction subject = correction(samples.data() + (body > mass / 2 ? 64 : 0), dominant);
+    Correction subject = correction(samples.data() + (body > mass / 2 ? 64 : 0), dominant, profile);
     if (dominant >= mass * 3 / 4) {
         return subject;
     }
-    auto full = correction(all, mass);
+    auto full = correction(all, mass, profile);
     double t = 4. * dominant / mass - 2.;
     double w = t * t * (3. - 2. * t);
     return {std::lerp(full.shift, subject.shift, w),
@@ -268,19 +286,26 @@ double settle(double error, double dt, bool pilot) {
 } // namespace
 
 Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histogram *samples,
-                             double dt, bool pilot) {
+                             double dt, bool pilot, MeterProfile profile) {
     double gain = source.ambient.w;
     if (sensor.automatic) {
-        double sky = pi * dot(luma, source.ambient.xyz());
-        double beam = std::max(0.f, source.sun.z) * dot(luma, source.direct.xyz());
-        double lux = std::max(.01, (sky + beam) * solar);
-        reference = solar * incident / (reflected * lux);
-        double target = std::log2(100. * lux / incident);
-        Correction tone = samples ? priority(*samples, pilot) : Correction{};
+        double target;
+        if (profile.key > 0) {
+            double incidentGain = std::max(1.e-6, gain);
+            reference = incidentGain / profile.key;
+            target = std::log2(solar * scale / (saturation * incidentGain));
+        } else {
+            double sky = pi * dot(luma, source.ambient.xyz());
+            double beam = std::max(0.f, source.sun.z) * dot(luma, source.direct.xyz());
+            double lux = std::max(.01, (sky + beam) * solar);
+            reference = solar * incident / (reflected * lux);
+            target = std::log2(100. * lux / incident);
+        }
+        Correction tone = samples ? priority(*samples, pilot, profile) : Correction{};
         target += tone.shift;
         // The small sensor rides highlights with a shorter luminance range.
         // Let it briefly lag the pilot's gaze instead of boosting the entire cabin.
-        if (sensor.glasses) {
+        if (sensor.glasses && profile.key <= 0) {
             target += .08 + .18 * tone.compression;
             tone.compression *= .76;
         }
@@ -313,7 +338,8 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
     return {gain, shutter, iso, transmission, sensor.compression};
 }
 
-void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot) {
+void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot,
+                    MeterProfile profile) {
     double dt = time - seconds;
     bool reset = !sensor.automatic || !metering || sampling.cut() || dt < 0 || dt > .15;
     if (reset) {
@@ -335,14 +361,14 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
         priming = false;
     }
     exposure = meter.advance(source, sensor, hasReading ? &packet.histogram : nullptr,
-                             reset || primeNow ? -1 : dt, pilot);
+                             reset || primeNow ? -1 : dt, pilot, profile);
     ready[frame] = false;
 
     const uint32_t viewportHeight = history[0].extent.height;
     const double coc = Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
     cocScalePx = float(coc);
     maxCocPx = Autofocus::maxCoc(viewportHeight);
-    if (sensor.automatic) {
+    if (sensor.automatic && !profile.fixedFocus) {
         const bool afValid = hasReading && packet.afWeight > 1e-4f;
         af.advance(double(packet.afDiopter), afValid, reset ? -1. : dt, coc, primeNow);
     } else {

@@ -5,7 +5,7 @@ namespace fly {
 struct ApproachView {
     Camera camera;
     AirView cabin;
-    double exposure = 12.;
+    double compensation{};
     double phase{}, sweepX{}, sweepY{}, radiansPerSecond{};
 };
 

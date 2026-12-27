@@ -129,7 +129,7 @@ ApproachView Approach::sample(double seconds, double compensation) const {
         return b + t * (m + t * (3. * (c - b) - 2. * m - n + t * (m + n - 2. * (c - b))));
     };
     ApproachView out;
-    out.exposure *= std::exp2(compensation);
+    out.compensation = compensation;
     auto axes = orientation(read(3), read(4), read(5));
     out.camera = {{read(0), read(1), read(2)}, axes, 2. * std::atan(540. / 1575.), .025};
     // Survey solves give the transform from the reference cabin to
@@ -154,14 +154,21 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     auto slot = frame.index;
     auto size = imager.hdr.extent;
     auto &sensor = imager.optics;
-    Light light{unit({-.40, .90, .16}), view.exposure};
+    Light light{unit({-.40, .90, .16}), 12.};
     const AirView &craft = view.cabin;
     auto sampledView = sensor.sampling.advance(size, view.camera, craft, light, seconds);
     SkyFrame sky{sampledView.lens(double(size.width) / size.height),
                  pack(light.sun),
                  {},
                  pack({}, light.exposure)};
-    sensor.expose(slot, sky, {false, 0, .00031, 0, recording}, seconds, true);
+    // The daylight recording uses a fixed lens and a short exposure. Use the
+    // rendered scene to set gain, including during free look and after seeks.
+    if (sensor.sampling.cut()) {
+        sensor.prime();
+    }
+    constexpr MeterProfile profile{.key = .436, .weight = .60, .fixedFocus = true};
+    sensor.expose(slot, sky, {true, view.compensation, .00031, 0, recording}, seconds, true,
+                  profile);
     const auto &axis = craft.axes;
     V3 offset = axis.local(view.camera.eye - craft.centre);
     ExposureSample sampleData{

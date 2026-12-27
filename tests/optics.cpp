@@ -73,6 +73,25 @@ bool checkExposure() {
             return false;
         }
     }
+    // A calibrated fixed-focus rig uses its incident gain and applies
+    // weighted corrections in stops. A dark cockpit does not pull the
+    // exterior exposure until it takes over the view.
+    MeterProfile profile{.key = .436, .weight = .6, .fixedFocus = true};
+    Sensor rig{.automatic = true, .shutter = .00031, .glasses = true};
+    LightMeter::Histogram view{};
+    for (unsigned cabin : {0u, 860u, 1024u, 1536u, 2048u}) {
+        view[48] = (2048 - cabin) * 1024;
+        view[64 + 40] = cabin * 1024;
+        auto measured = meter.advance(day, rig, &view, -1, true, profile);
+        double t = std::clamp((cabin / 2048. - .46) / .20, 0., 1.);
+        double shift = std::lerp(.6, -.6, t * t * (3 - 2 * t));
+        if (std::abs(std::log2(measured.gain / 12.) + shift) > 1e-8 ||
+            std::abs(meter.reference * profile.key - 12.) > 1e-8 ||
+            measured.shutter != rig.shutter) {
+            return false;
+        }
+    }
+
     // Broad shade and bright daylight need compression. A uniform
     // night exposure cannot invoke it by light level alone.
     LightMeter::Histogram lit{}, uniform{};

@@ -55,3 +55,24 @@ That last operation also affects the panel and seal.
   within eight levels in every channel from 12.40% to 28.16%.
   See [native comparison](../traveler/README.md#native-video-comparison)
   for the mask and commands.
+
+## Reflected light in a fixed-focus rig
+
+[Camera exposure research](https://link.springer.com/article/10.1007/s00138-024-01623-2)
+uses predicted image content to control the next exposure. Our renderer
+already supplies a stronger signal for the cockpit case. The signed depth
+separates the exterior and airframe without a second segmentation pass.
+The 2,048 samples in the existing meter cover both classes. Compute the
+central 80% geometric mean per class and blend their solutions in stops
+when the panel occupies 46–66% of the frame. The regular uncalibrated
+controller keeps its incident light, white and shadow estimates.
+
+Fit a fixed incident reading and a reflected correction to the same six
+poses. The scene-linear outside mean varied from about 0.36 to 0.50
+after incident exposure. A target of 0.436 and 60% reflected weight
+predict the change in the stationary liner during the flare. These
+constants describe the recorded delivery. They are independent of
+playback time. An exposure change of one stop in the view produces a
+0.6 stop correction before limits and temporal settling. A cut waits
+for a fresh measurement. The shutter stays at 310 µs so automatic gain
+does not change the rotor sweep or rack focus onto the panel.
