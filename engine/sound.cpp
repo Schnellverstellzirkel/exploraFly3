@@ -1,5 +1,8 @@
 #include "sound.hpp"
 #include "acoustic_dsp.hpp"
+#include "piston_sound.hpp"
+#include "traveler_wing.hpp"
+#include <type_traits>
 #include "camera.hpp"
 #include "flight.hpp"
 #include <cstdint>
@@ -298,7 +301,7 @@ struct Airflow {
     Noise weather{0xcad4b15331ULL};
     Noise excitation{0x4813b78162ULL};
 
-    void update(const SoundState &s, float windChange, bool cold) {
+    template <class Wing> void update(const SoundState &s, float windChange, bool cold) {
         float v = s.speed;
         float q = s.density * square(v) * (1.f / (1.225f * 10000));
         float pressure = std::sqrt(q);
@@ -311,7 +314,7 @@ struct Airflow {
         // A rolling wing sees a local incidence change proportional to p*y/V.
         // Slip moves window turbulence to leeward. Project body left/right
         // onto the listener's ears, including when looking back at the tail.
-        float roll = limit(s.roll * float(.4 * Wyvern::span) / std::max(v, 42.f), -.2f, .2f);
+        float roll = limit(s.roll * float(.4 * Wing::span) / std::max(v, 42.f), -.2f, .2f);
         float load = limit((std::abs(s.load) - 1.1f) * .28f);
         balance = limit(3.2f * roll - 2.3f * s.slip, -.46f, .46f) * s.wingPan;
         swell *= 1 + .14f * load + .09f * std::abs(balance);
@@ -393,9 +396,9 @@ struct Buffet {
     Band wake, panel, flutter;
     float level{}, width{};
 
-    void update(const SoundState &s) {
-        float effective = s.alpha - float(Wyvern::zero);
-        float onset = float(effective >= 0 ? Wyvern::onset : Wyvern::inverted);
+    template <class Wing> void update(const SoundState &s) {
+        float effective = s.alpha - float(Wing::zero);
+        float onset = float(effective >= 0 ? Wing::onset : Wing::inverted);
         float margin = std::abs(effective) / onset;
         float warning = float(ramp(.71, 1.03, margin));
         float detached = s.separation;
@@ -406,7 +409,7 @@ struct Buffet {
         }
         float q = s.density * square(s.speed) * (1.f / (1.225f * 65 * 65));
         float projected = std::max(.18f, std::abs(std::sin(s.alpha)));
-        constexpr float chord = float(Wyvern::area / Wyvern::span);
+        constexpr float chord = float(Wing::area / Wing::span);
         float rate = limit(.17f * s.speed / (chord * projected), 4, 33);
         wake.tune(rate * quantum, 1.05f - .62f * detached);
         float pulse = wake.sample(random.next().l) * (38.f / std::sqrt(rate));
@@ -436,6 +439,7 @@ struct Sound::Mix {
     Rotors rotors;
     Machinery mechanics;
     Exhaust exhaust;
+    PistonDrive piston;
     Ear leftEar, rightEar;
     acoustics::Arrival nose, port, starboard;
     acoustics::Enclosure canopy;
@@ -443,7 +447,8 @@ struct Sound::Mix {
     float volume{};
     bool cold{true};
 
-    void controls(const SoundState &s) {
+    template <class Wing> void controls(const SoundState &s) {
+        constexpr bool direct = std::is_same_v<Wing, Traveler>;
         auto track = [&](float &value, float target, float lag) {
             if (cold) {
                 value = target;
@@ -451,7 +456,7 @@ struct Sound::Mix {
                 approach(value, target, lag);
             }
         };
-        track(current.rpm, limit(s.rpm, 0, 1500), .014f);
+        track(current.rpm, limit(s.rpm, 0, direct ? 3500 : 1500), .014f);
         track(current.power, limit(s.power), .018f);
         track(current.axial, limit(s.axial, -1, 1), .035f);
         float bearing = limit(s.azimuth, -.5f, .5f) - current.azimuth;
@@ -506,23 +511,37 @@ struct Sound::Mix {
         float variance = windDelta(current.windEast, s.windEast) +
                          windDelta(current.windNorth, s.windNorth) +
                          windDelta(current.windUp, s.windUp);
-        wind.update(current, std::sqrt(variance), cold);
-        buffet.update(current);
-        rotors.update(current, cold);
-        mechanics.update(current);
-        exhaust.update(current, cold);
+        wind.update<Wing>(current, std::sqrt(variance), cold);
+        buffet.update<Wing>(current);
+        if constexpr (direct) {
+            piston.update(current, cold);
+        } else {
+            rotors.update(current, cold);
+            mechanics.update(current);
+            exhaust.update(current, cold);
+        }
         current.volume = limit(s.volume);
         cold = false;
     }
 
-    void block(float *out, int frames) {
+    template <class Wing> void block(float *out, int frames) {
         for (int i = 0; i < frames; ++i) {
             Pair stereo = wind.sample();
             Pair shake = buffet.sample();
-            Pair engine = nose.sample(rotors.sample() + mechanics.sample());
-            Pair jet = exhaust.sample();
-            Pair l = port.sample(jet.l);
-            Pair r = starboard.sample(jet.r);
+            Pair engine, l, r;
+            if constexpr (std::is_same_v<Wing, Traveler>) {
+                auto p = piston.sample();
+                engine = nose.sample(p.propeller);
+                l = port.sample(p.induction);
+                r = starboard.sample(p.exhaust);
+                shake.l += p.vibration - p.side * current.wingPan;
+                shake.r += p.vibration + p.side * current.wingPan;
+            } else {
+                engine = nose.sample(rotors.sample() + mechanics.sample());
+                Pair jet = exhaust.sample();
+                l = port.sample(jet.l);
+                r = starboard.sample(jet.r);
+            }
             auto source =
                 canopy.sample({engine.l + l.l + r.l, engine.r + l.r + r.r}, current.cockpit);
             volume += std::clamp(current.volume - volume, -1.f / 512, 1.f / 1024);
@@ -530,24 +549,32 @@ struct Sound::Mix {
             out[i * 2 + 1] = volume * rightEar.sample(source.r, stereo.r, shake.r, current.cockpit);
         }
     }
+
+    template <class Wing> void render(const SoundState &s, float *out, int frames) {
+        while (frames > 0) {
+            if (!left) {
+                controls<Wing>(s);
+                left = quantum;
+            }
+            int count = std::min(frames, left);
+            block<Wing>(out, count);
+            left -= count;
+            out += 2 * count;
+            frames -= count;
+        }
+    }
 };
 
-Sound::Sound() : mix(std::make_unique<Mix>()) {
+Sound::Sound(Powerplant engine) : mix(std::make_unique<Mix>()), plant(engine) {
 }
 
 Sound::~Sound() = default;
 
 void Sound::render(const SoundState &s, float *out, int frames) noexcept {
-    while (frames > 0) {
-        if (!mix->left) {
-            mix->controls(s);
-            mix->left = quantum;
-        }
-        int count = std::min(frames, mix->left);
-        mix->block(out, count);
-        mix->left -= count;
-        out += 2 * count;
-        frames -= count;
+    if (plant == Powerplant::traveler) {
+        mix->render<Traveler>(s, out, frames);
+    } else {
+        mix->render<Wyvern>(s, out, frames);
     }
 }
 } // namespace fly

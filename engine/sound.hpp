@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <memory>
 
 namespace fly {
@@ -21,25 +22,30 @@ struct SoundState {
     float separation{}, brake{}, cockpit{};
     float windEast{}, windNorth{}, windUp{};
     float range{16}, pan{}, axial{-1}, wingPan{1};
-    float azimuth{}, phase{}; // turns about the hub, clockwise from above the aircraft
+    float azimuth{}, phase{}; // turns about the hub. Direct drive retains both crank turns.
     SoundSource port{}, starboard{};
     float jetRear{};
     float portWall{.375f}, starboardWall{.375f}; // metres from the listener
     float clearance{1000}, water{}, volume{1};
+    float groundSpeed{};
+    std::array<float, 3> compression{}; // main left, main right, nose, in metres
 };
 
 SoundState soundOf(const Airframe &aircraft, const Camera &listener, bool cockpit, double clearance,
                    bool overWater) noexcept;
+
+enum class Powerplant { wyvern, traveler };
 
 // Same synthesizer for a device and deterministic replay. One allocation in
 // the constructor. Call render on a single thread, at any block size.
 class Sound {
     struct Mix;
     std::unique_ptr<Mix> mix;
+    Powerplant plant;
 
   public:
     static constexpr int rate = 48000;
-    Sound();
+    explicit Sound(Powerplant engine = Powerplant::wyvern);
     ~Sound();
     void render(const SoundState &observation, float *interleavedStereo, int frames) noexcept;
 };

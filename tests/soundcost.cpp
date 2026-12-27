@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <string_view>
 
 using namespace fly;
 
@@ -16,13 +17,18 @@ double cpu() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    const bool piston = argc == 2 && std::string_view(argv[1]) == "traveler";
+    if (argc != 1 && !piston) {
+        std::fprintf(stderr, "Usage: soundcost [traveler]\n");
+        return 2;
+    }
     using Clock = std::chrono::steady_clock;
     constexpr int frames = 256;
     constexpr int passes = 20000;
     std::array<double, passes> us;
     std::array<float, 2 * frames> block;
-    Sound sound;
+    Sound sound(piston ? Powerplant::traveler : Powerplant::wyvern);
     SoundState s{.rpm = 1200, .power = .7f, .speed = 125, .load = 1};
     for (int i = 0; i < 256; ++i) {
         sound.render(s, block.data(), frames);
@@ -49,6 +55,13 @@ int main() {
         s.range = 18 + 10 * a;
         s.clearance = 12 + 10 * b;
         s.water = (i / 360) & 1;
+        if (piston) {
+            s.rpm = 2150 + 540 * a;
+            s.speed = 48 + 20 * b;
+            s.cockpit = 1;
+            s.groundSpeed = s.speed;
+            s.compression = {.04f + .02f * a, .03f + .02f * b, .02f};
+        }
         auto before = Clock::now();
         sound.render(s, block.data(), frames);
         us[i] = std::chrono::duration<double, std::micro>(Clock::now() - before).count();

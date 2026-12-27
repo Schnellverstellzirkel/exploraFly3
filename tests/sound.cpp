@@ -75,6 +75,32 @@ double tone(const Samples &x, double hz) {
     return db(2 * (square(real) + square(imaginary)) / square(double(x.size())));
 }
 
+bool directDrive() {
+    auto piston = [](float rpm, float power) {
+        SoundState s{.rpm = rpm, .power = power, .speed = 43.2f, .cockpit = 1.f};
+        s.range = 2.3f;
+        s.port.range = 2.1f;
+        s.starboard.range = 1.8f;
+        Sound mix(Powerplant::traveler);
+        Samples x(rate * 4);
+        mix.render(s, x.data(), rate);
+        mix.render(s, x.data(), 2 * rate);
+        return x;
+    };
+    auto approach = piston(2020, .26f);
+    auto fast = piston(2650, .86f);
+    auto loaded = piston(2020, .72f);
+    auto cut = piston(0, 0);
+    constexpr double order = 2020. / 30;
+    double near = tone(approach, order);
+    double shift = tone(fast, 2650. / 30) - tone(fast, order);
+    double pull = Stats(loaded).rms - Stats(approach).rms;
+    std::printf("O-320 · %.3f Hz %.1f dBFS · climb shift %+.1f dB · load %+.1f dB\n", order, near,
+                shift, pull);
+    return near > -54 && near > tone(cut, order) + 22 && near > tone(approach, 1500. / 30) + 12 &&
+           shift > 19 && pull > 2.5 && Stats(fast).peak < .9 && std::abs(Stats(approach).dc) < .001;
+}
+
 bool pressure() {
     Stats calm(clip({})), slow(clip({.speed = 30})), fast(clip({.speed = 60}));
     Stats cruise(clip({.speed = 125})), thin(clip({.speed = 125, .density = .6f}));
@@ -254,6 +280,9 @@ bool continuity() {
 } // namespace
 
 int main() {
+    if (!directDrive()) {
+        return 9;
+    }
     if (!pressure()) {
         return 1;
     }
