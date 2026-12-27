@@ -13,6 +13,7 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
 layout(location=3) flat in int part;
 layout(location=4) noperspective in vec2 scan;
+layout(location=5) in float seatDistance;
 layout(location=0) out vec4 hdr;
 
 // Exact 2D line-segment SDF for crisp anti-aliased cockpit stencils & compass glyphs.
@@ -436,7 +437,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // Subtle handling grime near bottom gasket seam and soft specular on pebble grain.
         float seamGrime=1.-.14*(1.-edge)*tg.grime-.08*(1.-upperSeam)*tg.grime;
         float grainSpec=cabinGGX(np,v,skyBounce,clamp(.42+tg.roughDelta,.28,.62))*.030;
-        return vinyl*(.71+.29*edge+.072*returnLip+.038*(1.-facing))*seamGrime
+        float contact=1.-.41*exp2(-max(0.,seatDistance-.0042)*640.);
+        return contact*vinyl*(.71+.29*edge+.072*returnLip+.038*(1.-facing))*seamGrime
               +vec3(.11,.13,.14)*grainSpec;
     }
     if(part==Reveal){
@@ -467,61 +469,26 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return vec3(.155,.156,.136)*seamAO*(.94+.08*tg.toneMult);
     }
     vec3 h=normalize(v+light);
-    if(part==Fastener||part==Polished){
-        float r=tex.y;
-        float ang=6.2831853*tex.x;
-        vec2 uv=r*vec2(cos(ang),sin(ang));
-        if(part==Polished){
-            // Tiny gleaming compass bezel screw with dark recessed surround rim (crop_0 REF).
-            float rimAO=1.-smoothstep(.74,.98,r)*.78;
-            float dome=sqrt(max(0.,1.-r*r*.75));
-            float glint=pow(max(0.,dot(n,normalize(v+vec3(0.,0.,.42)))),6.)*3.6
-                       +pow(max(0.,dot(n,h)),36.)*1.2;
-            return vec3(.94,1.,1.04)*(.14*dome+glint*.55)*rimAO;
-        }
-        // Protruding 3D metallic hex-washer socket-head screw matching crop_1 REF!
+    if(part==Fastener){
+        // Blur the two dominant windows by the roughness of each finish.
+        // The flats on the nut and the rounded collar reflect them from
+        // their own geometric normals, including when the eye moves.
         AnodizedWeather an=anodizedFinish(local*4.,n);
-        // Regular hexagon inscribed distance (6 faceted flats) + outer washer flange.
-        vec2 qa=abs(uv);
-        float hexR=max(qa.x,dot(qa,vec2(.5,.8660254)));
-        // Quantize azimuth to the 6 hex facet normals so each flat catches directional sky light.
-        float sector=floor((ang+3.14159265)/1.04719755+.5)*1.04719755;
-        vec2 facetDir=vec2(cos(sector),sin(sector));
-        // Build 3D perturbed screw normal on the chamfered hex flats & washer shoulder.
-        vec3 T,B;
-        weatherBasis(n,T,B);
-        float onBevel=smoothstep(.44,.64,hexR)*(1.-smoothstep(.69,.82,hexR));
-        float onWasher=smoothstep(.72,.84,r)*(1.-smoothstep(.90,.99,r));
-        vec2 slope2=facetDir*(onBevel*.72)+normalize(uv+vec2(1e-4))*(onWasher*.42);
-        vec3 screwN=normalize(n+T*slope2.x+B*slope2.y+an.normalPerturb*.6);
-
-        // Recessed center hex/Phillips socket bore + crisp inner lip catchlight.
-        float socket=1.-smoothstep(.25,.40,hexR);
-        float socketWall=smoothstep(.22,.35,hexR)*(1.-smoothstep(.36,.46,hexR));
-        float socketLipHi=socketWall*smoothstep(-.05,.78,dot(normalize(uv+vec2(1e-4)),vec2(.35,.94)));
-        // Strong 3D contact shadow under the protruding hex-washer head (deepest on upper-right).
-        float upperDir=dot(normalize(uv+vec2(1e-4)),vec2(.32,.95));
-        float outerShadow=1.-smoothstep(.76,.99,r)*(.68+.30*max(0.,upperDir));
-        float topShade=mix(.34,1.12,clamp(.50-.50*upperDir,0.,1.));
-
-        // Window sky light illuminates strongly from below-left; upper-right facets sit in shadow.
-        float facetCatch=max(0.,dot(facetDir,normalize(vec2(-.38,-.92))));
-        float cornerSpark=pow(max(0.,dot(normalize(uv+vec2(1e-4)),normalize(vec2(-.42,-.90)))),5.)
-                         *smoothstep(.45,.72,hexR)*(1.-smoothstep(.76,.90,r));
-        float specSky=cabinGGX(screwN,v,skyBounce,.18)*.26;
-        float specSun=cabinGGX(screwN,v,light,.20)*.38;
-
-        // High-contrast protruding 3D machined steel hex-washer screw matching crop_1 REF.
-        float crown=(1.-socket)*(1.-smoothstep(.46,.64,hexR));
-        float metallic=.035+.14*crown*topShade
-                      +.38*onBevel*(.14+.86*facetCatch)
-                      +.20*onWasher*(.18+.82*clamp(.50-.50*upperDir,0.,1.))
-                      +.24*socketLipHi+.48*cornerSpark
-                      +(specSky+specSun)*(.32+.68*onBevel+.35*onWasher)*topShade;
-        vec3 steel=vec3(.86,.91,.95)*metallic*an.toneMult*outerShadow;
-        // Deep shadowed recessed socket center.
-        steel=mix(steel,vec3(.010,.014,.019),socket*.92);
-        return steel;
+        vec3 r=reflect(-v,normalize(n+an.normalPerturb*(1.-tex.y)));
+        float width=mix(.72,.16,tex.y);
+        float screen=smoothstep(.33-width,.41+width,dot(r,normalize(vec3(.05,.81,-.58))));
+        float side=smoothstep(.62-width,.78+width,dot(r,normalize(vec3(-.84,.25,-.49))));
+        float lights=screen+side*.62;
+        vec3 reflected=vec3(.18,.19,.19)+tex.y*vec3(.57,.71,.85)*lights;
+        return tex.x*an.toneMult*reflected;
+    }
+    if(part==Polished){
+        float r=tex.y;
+        float rimAO=1.-smoothstep(.74,.98,r)*.78;
+        float dome=sqrt(max(0.,1.-r*r*.75));
+        float glint=pow(max(0.,dot(n,normalize(v+vec3(0.,0.,.42)))),6.)*3.6
+                   +pow(max(0.,dot(n,h)),36.)*1.2;
+        return vec3(.94,1.,1.04)*(.14*dome+glint*.55)*rimAO;
     }
     // Harness / insulated twin wires below the arch: glossy black PVC with bright sunlit sky highlight.
     float wireRim=pow(1.-clamp(facing,0.,1.),2.0);

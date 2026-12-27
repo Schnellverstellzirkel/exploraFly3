@@ -1,5 +1,7 @@
 #include "traveler.hpp"
+#include "read_pack.hpp"
 #include <array>
+#include <cstring>
 #include <span>
 
 namespace fly::traveler {
@@ -16,6 +18,7 @@ constexpr V3 station(double u, double v, double depth) {
 
 namespace survey {
 #include "traveler_sections.inc"
+#include "traveler_pad.inc"
 
 constexpr V3 deck(double u, double v, double z) {
     return station(u, v, z / (1. - dashboardCorrection));
@@ -84,13 +87,64 @@ struct Mesh {
         });
     }
 
-    void screw(V3 centre, double turn, double radius = .0048, int metal = Fastener) {
+    // Each face meets its neighbour on the same perimeter. A flat gets
+    // a single normal, a turned surface uses the meridian at each vertex.
+    // The top ring and the visible end of the stud have different finishes.
+    void locknut(Vertex seat, double turn) {
+        const auto axis = unit(seat.normal.xyz());
+        const auto side = unit(cross(zenith, axis), east);
+        const auto up = cross(axis, side);
+        const auto centre = seat.point.xyz();
+        auto radial = [&](int i, int sides) {
+            double a = turn + 2. * pi * (i % sides) / sides;
+            return side * std::cos(a) + up * std::sin(a);
+        };
+
+        struct Section {
+            double r, h;
+        };
+
+        auto strip = [&](int sides, Section low, Section high, double reflectance, double gloss) {
+            double dr = low.r - high.r, dh = high.h - low.h;
+            double rise = sides == 6 ? dr * std::cos(pi / 6) : dr;
+            auto at = [&](Section p, V3 dir, V3 meridian) {
+                auto n = unit(meridian * dh + axis * rise);
+                auto point = centre + .001 * (p.r * dir + p.h * axis);
+                return Vertex{pack(point, Fastener), pack(n), {float(reflectance), float(gloss)}};
+            };
+            for (int i = 0; i < sides; i++) {
+                auto a = radial(i, sides), b = radial(i + 1, sides);
+                auto flat = unit(a + b);
+                auto m = sides == 6 ? flat : a, n = sides == 6 ? flat : b;
+                auto p = at(low, a, m), q = at(low, b, n), r = at(high, b, n);
+                if (high.r == 0.) {
+                    vertices.insert(vertices.end(), {p, q, r});
+                } else {
+                    quad(p, q, r, at(high, a, m));
+                }
+            }
+        };
+        // Stamp, chamfer, wrench flats, rolled edge and the locking insert.
+        strip(18, {4.38, 0}, {4.38, .50}, .33, .84);
+        strip(18, {4.38, .50}, {4.12, .73}, .58, .81);
+        strip(18, {4.12, .73}, {2.84, .73}, .36, .74);
+        strip(6, {3.70, .73}, {3.92, 1.08}, .27, .68);
+        strip(6, {3.92, 1.08}, {3.92, 2.25}, .53, .81);
+        strip(6, {3.92, 2.25}, {3.25, 2.78}, .54, .82);
+        strip(6, {3.25, 2.78}, {2.63, 2.78}, .28, .65);
+        strip(18, {2.87, 2.78}, {2.87, 3.98}, .13, .53);
+        strip(18, {2.87, 3.98}, {2.56, 4.52}, .16, .62);
+        strip(18, {2.56, 4.52}, {1.68, 4.52}, .14, .55);
+        strip(18, {1.75, 4.52}, {1.75, 5.47}, .34, .43);
+        strip(18, {1.75, 5.47}, {1.51, 5.80}, .59, .70);
+        strip(18, {1.51, 5.80}, {0, 5.80}, .68, .46);
+    }
+
+    void button(V3 centre, double radius) {
         auto side = unit(cross(centre, zenith));
         auto up = unit(cross(side, centre));
-        auto r = side * std::cos(turn) + up * std::sin(turn);
-        auto u = up * std::cos(turn) - side * std::sin(turn);
-        parametric(metal, 24, 7, [&](double x, double y) {
-            auto ray = r * std::cos(x * 2 * pi) + u * std::sin(x * 2 * pi);
+        parametric(Polished, 24, 7, [&](double x, double y) {
+            auto ray = side * std::cos(x * 2 * pi + .8) + up * std::sin(x * 2 * pi + .8);
             double rim = std::max(0., 1. - std::abs(y - .82) * 9.);
             return centre + radius * (y * ray - unit(centre) * (.5625 * (1. - y * y) + rim * .115));
         });
@@ -176,7 +230,7 @@ struct Mesh {
         static constexpr V3 lip[]{station(1711, 350, .722), station(1734, 354, .708),
                                   station(1805, 335, .681), station(1873, 311, .662)};
         loft(CompassBase, foot, lip, 4, .008);
-        screw(station(1839, 316, .646), .8, .0018, Polished);
+        button(station(1839, 316, .646), .0018);
     }
 
     void receiver() {
@@ -219,6 +273,63 @@ struct Mesh {
         cable(Profile(cord).subspan(3, 3), .00191);
     }
 
+    // The liner is a single sheet. Its perimeter shares the exact samples
+    // of the flange, side return and padding. Keep the four bolt seats on
+    // this same surface when triangulation or calibration changes.
+    void liner() {
+        auto bytes = readPack("assets/kerrville.shell.zst", 1u << 20);
+
+        struct Layout {
+            char key[4];
+            uint32_t count, faces, seats;
+        };
+
+        struct Point {
+            float x, y, z, nx, ny, nz, pad, across;
+        };
+
+        static_assert(sizeof(Layout) == 16 && sizeof(Point) == 32);
+        Layout layout{};
+        if (bytes.size() >= sizeof(layout)) {
+            std::memcpy(&layout, bytes.data(), sizeof(layout));
+        }
+        size_t length = sizeof(layout) + size_t(layout.count) * sizeof(Point);
+        if (std::memcmp(layout.key, "EFR1", 4) || layout.count > 65535 ||
+            layout.seats > layout.count || layout.count - layout.seats < 4 || !layout.faces ||
+            length + size_t(layout.faces) * 3 * sizeof(uint16_t) != bytes.size()) {
+            throw std::runtime_error("Invalid cabin header");
+        }
+        std::vector<Vertex> table(layout.count);
+        for (size_t i = 0; i < table.size(); ++i) {
+            Point p;
+            std::memcpy(&p, bytes.data() + sizeof(layout) + i * sizeof(p), sizeof(p));
+            V3 pos{p.x, p.y, p.z}, n{p.nx, p.ny, p.nz};
+            if (!(norm2(pos) < 4. && p.y > 0. && std::abs(norm2(n) - 1.) < .001 && p.pad >= 0. &&
+                  p.pad < 2. && p.across >= 0. && p.across <= 1.)) {
+                throw std::runtime_error("Invalid liner vertex");
+            }
+            table[i] = {pack(pos, FrameLiner), pack(n), {p.pad, p.across}};
+        }
+        constexpr double angle[]{.38, .25, -.28, .44};
+        for (auto &v : table) {
+            double near = .05 * .05;
+            for (size_t j = 0; j < std::size(angle); j++) {
+                near = std::min(near, norm2(v.point.xyz() - table[layout.seats + j].point.xyz()));
+            }
+            v.coordinates.z = float(std::sqrt(near));
+        }
+        vertices.reserve(vertices.size() + layout.faces * 3);
+        for (size_t i = length; i < bytes.size(); i += 2) {
+            uint16_t index;
+            std::memcpy(&index, bytes.data() + i, sizeof(index));
+            vertices.push_back(table.at(index));
+        }
+        for (size_t i = 0; i < std::size(angle); ++i) {
+            const auto &seat = table[layout.seats + i];
+            locknut(seat, angle[i]);
+        }
+    }
+
     void bow() {
         // Inner edge, retaining flange and moulding around the side light.
         using survey::flange;
@@ -226,14 +337,11 @@ struct Mesh {
         using survey::trim;
         static_assert(std::size(seal) == std::size(flange) && std::size(flange) == std::size(trim));
         loft(Gasket, seal, flange, 5, .004);
-        loft(FrameLiner, flange, trim, 5, -.016);
+        liner();
         using survey::side;
         loft(Reveal, side, Profile(trim).first(std::size(side)), 5, .001);
         using survey::frame;
-        static constexpr V3 pad[]{frame(121, -298, .38),  frame(334, 0, .397),
-                                  frame(424, 99, .415),   frame(516, 133, .43),
-                                  frame(646, 88, .449),   frame(850, 9, .473),
-                                  frame(1100, -85, .477), frame(1670, -212, .457)};
+        using survey::pad;
         static constexpr V3 top[]{frame(121, -654, .289),  frame(358, -645, .328),
                                   frame(514, -628, .346),  frame(631, -600, .357),
                                   frame(761, -561, .365),  frame(934, -539, .371),
@@ -248,9 +356,6 @@ struct Mesh {
         loft(PadStitch, pad, edge, 9, -.0009);
         loft(PadPiping, edge, recess, 9, .0006);
         loft(Headliner, pad, top, 9, .012);
-        screw(frame(832, 126, .498), .25);
-        screw(frame(1029, 52, .514), -.28);
-        screw(frame(1229, -5, .521), .44);
 
         static constexpr V3 power[]{frame(618, 360, .490),  frame(690, 329, .510),
                                     frame(771, 308, .527),  frame(837, 273, .538),

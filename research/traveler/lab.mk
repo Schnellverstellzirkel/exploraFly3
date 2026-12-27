@@ -23,3 +23,7 @@ $(BUILD)/survey-crossing: $(BUILD)/research/traveler/crossing.o $(BUILD)/engine/
 $(BUILD)/survey-progressive: $(BUILD)/research/traveler/progressive.o $(BUILD)/engine/height_mesh.o $(BUILD)/engine/airfield_survey.o $(BUILD)/engine/roadway.o
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 -include $(BUILD)/research/traveler/progressive.d
+
+$(BUILD)/survey-header: $(BUILD)/research/traveler/header.o $(BUILD)/engine/traveler.o
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+-include $(BUILD)/research/traveler/header.d
