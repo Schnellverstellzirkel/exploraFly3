@@ -228,3 +228,58 @@ seal change from 0.949 to 0.933 pixels at the median. On the full video
 the first trial changed mean RGB error from 12.207 to 12.218 uncorrected
 and 12.205 after the refit. This is a timing consistency improvement.
 Image error remains dominated by other factors.
+
+## Light admitted by a curved border
+
+Moving the eye and banking the aircraft separate a dark surface's colour
+from the light it receives. The same point on the moulding can be darker
+than the old rendering against ground and brighter against sky. Compared
+eight radii of spatial scatter applied to linear HDR irradiance, following
+[the camera glare model](https://graphics.stanford.edu/papers/glare_removal/).
+An extra broad lobe improved the dark seal at the expense of neighbouring
+materials. The best unconstrained regression required a negative offset
+and a gain greater than one on the narrow lobe. We did not add it.
+
+There is a second path for light at a bonded edge. [Acrylic can guide
+light](https://www.acrylite.co/resources/knowledge-base/article/what-information-do-you-have-on-light-piping?category=product-properties).
+Use an effective scattering fit here. The exact construction and the
+relative contributions of internal scatter, reflection and flare cannot
+be identified from this recording. The input is the sky radiance through
+the adjacent clear aperture. The mesh supplies the perimeter point at
+the same station as each receiver. The distance across the seat controls
+attenuation. The two sight lines give the direction into the clear region.
+The fit uses their extrapolation by a factor of 2.38 and a 13.7 mm
+half-distance. It is an estimate for this material, independent of
+framing, output resolution and playback time.
+
+For a finite angular cone with vertical density 3(1−x²)/4, let t be the
+lower cut relative to its radius, clipped to [−1,1]. Direct integration
+gives the visible fraction (1−t)²(2+t)/4. Its conditional mean is
+3(1+t)²/(4(2+t)). Evaluate [the sky](../../shaders/airfield_light.glsl)
+once at the visible centroid and apply the remaining mass. This is finite
+even as the visible area goes to zero. The low angular frequencies permit
+vertex evaluation. The effective skyline lies about 0.038 radians above
+the geometric horizon. Distant ridge detail is averaged out by the
+0.117 radian kernel. The method would need a local horizon estimate under
+nearby mountains. This is not a measured model of an optical product.
+
+Run after the [rig fit](../traveler/rig.md). A pair of native PNG
+directories works in place of the two films.
+
+```sh
+python3 research/traveler/edge_light.py /tmp/rig "$SOURCE" approach.mp4
+```
+
+| Mean absolute RGB error at the projected stations | Fixed illumination | Aperture illumination |
+| --- | ---: | ---: |
+| Six calibration views, 2,728 interior samples | 13.021 | 5.686 |
+| Eight check views, 3,645 interior samples | 14.353 | 5.974 |
+| 930 frames, 425,394 interior samples | 14.684 | 6.573 |
+| 930 frames, 722,708 samples including the ends | 14.807 | 9.178 |
+| Whole frame over the film excluding publisher graphics | 11.767 | 11.422 |
+
+The film includes the calibration frames. The remaining discrepancy at
+the left end includes a changing width error. One A/B/B/A sequence of
+930-frame GPU runs on a laptop RTX 4060 at 1920 × 1080 measured 0.1449,
+0.1472, 0.1488 and 0.1463 ms average for the cabin. Power state and load
+varied, so differences of a few microseconds deserve a repeat test.

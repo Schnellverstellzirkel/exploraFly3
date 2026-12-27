@@ -366,13 +366,27 @@ struct Mesh {
         }
     }
 
+    // The gasket can see daylight scattered through the adjacent clear
+    // sheet. Keep each vertex tied to the same station on that edge.
+    void arch(Profile a, Profile b) {
+        size_t first = vertices.size();
+        loft(Gasket, a, b, 5, .004);
+        for (size_t index = first; index < vertices.size(); ++index) {
+            auto &v = vertices[index];
+            auto edge = spline(a, v.coordinates.x * (a.size() - 1));
+            v.normal.w = float(edge.x);
+            v.coordinates.z = float(edge.y);
+            v.coordinates.w = float(edge.z);
+        }
+    }
+
     void bow() {
         // Inner edge, retaining flange and moulding around the side light.
         using survey::flange;
         using survey::seal;
         using survey::trim;
         static_assert(std::size(seal) == std::size(flange) && std::size(flange) == std::size(trim));
-        loft(Gasket, seal, flange, 5, .004);
+        arch(seal, flange);
         liner();
         using survey::side;
         loft(Reveal, side, Profile(trim).first(std::size(side)), 5, .001);

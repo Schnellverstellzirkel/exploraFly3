@@ -9,6 +9,14 @@ float forwardLobe(float mu, float width) {
     return .5 * (1. + mu*mu) * q*q*q;
 }
 
+// The vertical marginal of the angular cone is 3(1-x*x)/4 on [-1,1].
+// Return its mass above the skyline and the first moment conditional on
+// being visible. Cancelling the common (1-t)^2 avoids 0/0 at the horizon.
+vec2 clippedCone(float elevation,float cutoff,float radius) {
+    float t=clamp((cutoff-elevation)/radius,-1.,1.);
+    return vec2(.25*(1.-t)*(1.-t)*(2.+t),.75*radius*(1.+t)*(1.+t)/(2.+t));
+}
+
 // Integral of a layer whose density halves every H metres. The logarithmic
 // mean of the endpoint densities is exact along a straight segment. Use the
 // midpoint limit at grazing incidence where the difference loses precision.

@@ -13,7 +13,7 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
 layout(location=3) flat in int part;
 layout(location=4) noperspective in vec2 scan;
-layout(location=5) in float seatDistance;
+layout(location=5) in vec3 fill;
 layout(location=0) out vec4 hdr;
 
 // Exact 2D line-segment SDF for crisp anti-aliased cockpit stencils & compass glyphs.
@@ -457,14 +457,11 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==Gasket){
         TrimGrain tg=moldedTrimGrain(local*1.4,n);
         vec3 np=normalize(n+tg.normalPerturb*.85);
-        float bevel=1.-tex.y;
+        float seam=smoothstep(0.,.07,1.-tex.y);
         float ridge=exp2(-abs(tex.y-.31)*34.);
-        // Weathered satin-matte dark rubber windscreen seal with sky grazing highlight on inner ridge.
-        vec3 lip=mix(vec3(.0006,.0011,.0016),vec3(.0085,.0155,.0255),high)*tg.toneMult;
-        float seamAO=smoothstep(0.,.09,1.-tex.y);
-        float rubberSpec=cabinGGX(np,v,skyBounce,.44)*.018*high;
-        return lip*(.64+.72*bevel+.46*ridge)*(.62+.38*seamAO)
-              +high*vec3(.024,.052,.106)*(pow(bevel,5.2)+rubberSpec*1.8);
+        float sheen=cabinGGX(np,v,skyBounce,.44)*.0003;
+        vec3 rubber=vec3(.00127,.00324,.00492)*(.60+.40*seam);
+        return (rubber+fill)*(1.+.23*ridge)*tg.toneMult+sheen;
     }
     if(part==FrameLiner){
         TrimGrain tg=moldedTrimGrain(local,n);
@@ -477,7 +474,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // Subtle handling grime near bottom gasket seam and soft specular on pebble grain.
         float seamGrime=1.-.14*(1.-edge)*tg.grime-.08*(1.-upperSeam)*tg.grime;
         float grainSpec=cabinGGX(np,v,skyBounce,clamp(.42+tg.roughDelta,.28,.62))*.030;
-        float contact=1.-.41*exp2(-max(0.,seatDistance-.0042)*640.);
+        float contact=1.-.41*exp2(-max(0.,fill.x-.0042)*640.);
         return contact*vinyl*(.71+.29*edge+.072*returnLip+.038*(1.-facing))*seamGrime
               +vec3(.11,.13,.14)*grainSpec;
     }
