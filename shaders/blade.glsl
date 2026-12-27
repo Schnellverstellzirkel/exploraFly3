@@ -5,16 +5,13 @@
 // the offset for the swept centreline. The rotor and its moving shadow
 // must see the same point in the sensor scan.
 float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
-    const vec3 hub=vec3(.1397132,2.2502174,-.6259806);
-    const vec3 axis=vec3(-.0843907,.9964279,.0031116);
-    const vec3 right=vec3(.9964327,.0843911,0.);
+#include "traveler_shaft.inc"
     const vec3 up=cross(right,axis);
     vec3 relative=origin-hub;
     float c=dot(ray,axis);
     if(c<.001)return 0.;
     float depth=-dot(relative,axis)/c;
     vec3 point=relative+ray*depth;
-    const float radius=.9271;
     float r2=dot(point,point);
     if(depth<=0.||r2>=radius*radius)return 0.;
     float r=sqrt(r2);

@@ -43,6 +43,7 @@ AirfieldSurvey::AirfieldSurvey(std::span<uint8_t> encoded) {
     if (std::memcmp(header.magic, "EFKERR02", 8) != 0 || header.nearSize != localSide ||
         header.farSize != farSide || header.airfieldSize != coverSide ||
         header.airfieldLevels != levels || !square(header.nearBounds) ||
+        !std::isfinite(header.originElevation) || std::abs(header.originElevation) > 9000 ||
         !square(header.airfieldBounds) || header.nearBounds[4] != -64 ||
         header.nearBounds[5] != 192 ||
         !std::equal(std::begin(wideBounds), std::end(wideBounds), header.farBounds)) {

@@ -111,3 +111,60 @@ The last part of the roll is less constrained as the paint becomes worn
 and the blocks pass under the nose. Flight speeds, headings and heights
 are estimates useful for reconstructing the view in this game. The
 calibration is unsuitable for navigation.
+
+## The motion of the airframe
+
+The angles returned by the solver describe a camera. They include
+head movements. The engine now keeps a separate [motion track](../../engine/approach_track.cpp)
+that can be sampled on the CPU without creating a graphics device.
+The [rotor result](rotor.md) supplies a common hub and shaft to the
+renderer and [body transform](../../engine/traveler_body.hpp). One
+angle is still free, roll about the shaft. Estimate it from the median
+wing tilt over the final 73 exposures less the local crossfall. With
+the unrotated shaft tangent the median is about 5.07°. We use a 4.55°
+reference correction. No new roll offset is applied to the footage.
+
+The [AA-5 series manual](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf#page=47)
+shows an 8 ft 3 in main track. The [station drawing](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf#page=50)
+gives the axle positions. The disk station, reference near the wing and
+extended wheel heights are estimates from those drawings. They are all
+game coordinates. Suspension travel, tyre deflection and the actual
+loading of the filmed aircraft are unknown.
+
+Transform the rigid cabin at every key, then estimate velocities at
+the reference point. [Local polynomial differentiation in motion
+analysis](https://www.nature.com/articles/s44172-024-00168-6) suggests
+a useful check against taking raw camera differences. A quadratic over
+15 frames has orthogonal columns 1, j and j² − mean(j²) when j ranges
+from −7 to +7. Derive weights once from their second and fourth moments.
+Evaluate the derivative away from the centre for the first and last
+seven samples. Use the same weights on the basis directions and take
+the skew part of the angular velocity. Work scales linearly with the
+track. Sampling needs only two adjacent velocity records.
+
+For smoothness, measure the largest acceleration from 30 Hz velocity
+differences. For consistency, compare displacements over 300 ms with
+the trapezoid through the two end velocities. These are internal checks
+on the same measurements. No independent airspeed channel is available.
+
+| Estimate | Peak acceleration / g | p95 displacement error |
+| --- | ---: | ---: |
+| Centred difference at eye, checked against airframe | .60 | 36 mm |
+| Centred difference at wing | .59 | 26 mm |
+| 15 samples | .39 | 33 mm |
+| 25 samples | .33 | 51 mm |
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-motion
+build/survey-motion
+```
+
+On this machine the track read and fit took 0.31 ms once. Over 7,440
+physics samples, the inverse frame check differed by at most 1.14e−13.
+Speed was 26.53–43.25 m/s. Against the runtime terrain the main wheels
+show first load at 26.775 and 27.979 s from clip start. Their maximum
+estimated compression is 40 and 64 mm. Both come clear after 28.53 s.
+The nose wheel stays at least 108 mm above the ground. Uncertainty in
+the last part of the trajectory can be comparable to the inferred
+contact travel. These results cannot establish whether the recorded
+aircraft bounced or whether its reconstructed altitude drifted.

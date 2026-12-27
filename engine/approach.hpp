@@ -2,20 +2,14 @@
 #include "camera_pipeline.hpp"
 #include "sun_field.hpp"
 #include "roadway.hpp"
+#include "approach_track.hpp"
 
 namespace fly {
-struct ApproachView {
-    Camera camera;
-    AirView cabin;
-    double compensation{};
-    double phase{}, sweepX{}, sweepY{}, radiansPerSecond{};
-};
-
 struct Approach {
-    static constexpr int hz = 30, samples = 930;
-    static constexpr double length = double(samples) / hz;
-    using Key = std::array<float, 16>;
-    std::array<Key, samples> path;
+    static constexpr int hz = ApproachTrack::hz, samples = ApproachTrack::samples;
+    static constexpr double length = ApproachTrack::length;
+    ApproachTrack track;
+    double elevation{};
     Buffer parameters;
     Buffer cockpit;
     VkDeviceSize firstIndex{};
@@ -41,7 +35,9 @@ struct Approach {
     uint32_t count{}, propCount{}, thinCount{};
     Pass runway, worldProps, wire, cabin, land;
     void create(const Gpu &gpu, CameraPipeline &imager);
-    ApproachView sample(double seconds, double compensation = 0.) const;
+    ApproachView sample(double seconds, double compensation = 0.) const {
+        return track.sample(seconds, compensation);
+    }
     void record(Frame &frame, CameraPipeline &imager, const ApproachView &view, double seconds,
                 bool recording);
 };
