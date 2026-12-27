@@ -49,7 +49,9 @@ void run(const Gpu &gpu, const Terrain &field) {
     Pass compare;
     compare.compute(gpu, "erosion_cachecheck.comp",
                     {texture(slide.atlas, gpu.repeat), texture(complete.atlas, gpu.repeat),
-                     storage(outputBuffer)},
+                     storage(outputBuffer), texture(slide.ground, gpu.repeat),
+                     texture(complete.ground, gpu.repeat), texture(heights, gpu.linear),
+                     texture(wet, gpu.linear), storage(grades)},
                     sizeof(Params));
     Point eye{-7040., -4800., 930.};
     GridFrame base = relativeGrid(field, eye);

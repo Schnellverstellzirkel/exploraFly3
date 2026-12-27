@@ -5,7 +5,7 @@
 namespace fly::erosion {
 struct Cache {
     static constexpr uint32_t side = 256;
-    Image atlas;
+    Image atlas, ground;
     Pass capture;
     F4 previous{};
 
