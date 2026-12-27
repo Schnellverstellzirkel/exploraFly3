@@ -1,5 +1,6 @@
 #include "height_mesh.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -40,10 +41,10 @@ struct Builder {
     const int row = side + 1;
     std::vector<Sample> samples = std::vector<Sample>(row * row);
 
-    void measure(int a, int b, int c, bool hasChildren) {
+    template <bool replay> void measure(int a, int b, int c, bool hasChildren) {
         int m = (a + b) / 2;
         Sample &mid = samples[m];
-        if (mid.error >= 1.f) {
+        if (replay ? mid.address == UINT32_MAX : mid.error >= 1.f) {
             return;
         }
         float delta = std::abs(mid.z - .5f * (samples[a].z + samples[b].z));
@@ -54,16 +55,16 @@ struct Builder {
         mid.error = std::max(mid.error, e);
     }
 
-    void refine() {
+    template <bool replay = false> void refine() {
         for (int s = 1; s < page; s *= 2) {
             for (int y = 0; y < side; y += 2 * s) {
                 for (int x = 0; x < side; x += 2 * s) {
                     int a = y * row + x, b = a + 2 * s, c = a + 2 * s * row, d = c + 2 * s,
                         m = (a + d) / 2;
-                    measure(a, b, m, s > 1);
-                    measure(b, d, m, s > 1);
-                    measure(d, c, m, s > 1);
-                    measure(c, a, m, s > 1);
+                    measure<replay>(a, b, m, s > 1);
+                    measure<replay>(b, d, m, s > 1);
+                    measure<replay>(d, c, m, s > 1);
+                    measure<replay>(c, a, m, s > 1);
                 }
             }
             for (int y = 0; y < side; y += 2 * s) {
@@ -72,11 +73,11 @@ struct Builder {
                     // Every pair of root triangles uses the same diagonal.
                     // Subdivision puts a diagonal from each corner to the centre.
                     if (s * 2 < page && ((x ^ y) & (s * 2))) {
-                        measure(b, c, a, true);
-                        measure(c, b, d, true);
+                        measure<replay>(b, c, a, true);
+                        measure<replay>(c, b, d, true);
                     } else {
-                        measure(a, d, b, true);
-                        measure(d, a, c, true);
+                        measure<replay>(a, d, b, true);
+                        measure<replay>(d, a, c, true);
                     }
                 }
             }
@@ -150,6 +151,78 @@ struct Builder {
         return v == 0 ? u : v == last ? 2 * last + u : u == 0 ? last + v : 3 * last + v;
     }
 
+    // Only collapse whole subtrees of the original triangulation. On
+    // a child facet the error of deleting its parent midpoint is affine,
+    // bounded by its magnitude at that midpoint. Adding the maximum
+    // child bound therefore covers every point of the original surface.
+    float reduce(int a, int b, int c, int levels, float allowed, std::vector<uint32_t> &out) const {
+        float loss = 0;
+        if (levels) {
+            int m = (a + b) / 2;
+            auto &q = samples[m];
+            if (q.address != UINT32_MAX) {
+                if (q.error > allowed) {
+                    float left = reduce(c, a, m, levels - 1, allowed, out);
+                    return std::max(left, reduce(b, c, m, levels - 1, allowed, out));
+                }
+                loss = q.error;
+            }
+        }
+        out.push_back(samples[a].address);
+        out.push_back(samples[b].address);
+        out.push_back(samples[c].address);
+        return loss;
+    }
+
+    void alternates(std::array<std::vector<uint32_t>, HeightMesh::reductions> &all) {
+        for (int j = 0; j <= side; ++j) {
+            for (int i = 0; i <= side; ++i) {
+                auto &q = samples[j * row + i];
+                // Retain every original edge sample and every contact. Two
+                // neighbours may now use any pair of levels independently.
+                bool fixed = q.address != UINT32_MAX &&
+                             (i % page == 0 || j % page == 0 || std::isinf(q.error));
+                q.error = fixed ? INFINITY : 0;
+                q.tolerance = 1;
+            }
+        }
+        refine<true>();
+        uint32_t which = region.first;
+        for (int y = 0; y < side; y += page) {
+            for (int x = 0; x < side; x += page) {
+                auto &p = mesh.patches[which++];
+                if (p.first == p.end) {
+                    continue;
+                }
+                // Keep the coarse perimeter fan exact, including the
+                // non-grid indices that it shares with the fine sheet.
+                auto &s = mesh.near;
+                if (!inner && p.x <= s.x + s.width && p.y <= s.y + s.width &&
+                    p.x + p.width >= s.x && p.y + p.width >= s.y) {
+                    continue;
+                }
+                int a = y * row + x, b = a + page, c = a + page * row, d = c + page;
+                uint32_t previous = p.end - p.first;
+                constexpr float cut[]{.18f, .42f, 1.05f};
+                for (int j = 0; j < HeightMesh::reductions; ++j) {
+                    auto &idx = all[j];
+                    uint32_t first = idx.size();
+                    float allowed = cut[j] * (inner ? 1 : 6);
+                    constexpr int levels = 2 * std::countr_zero(unsigned(page));
+                    float error = reduce(a, d, b, levels, allowed, idx);
+                    error = std::max(error, reduce(d, a, c, levels, allowed, idx));
+                    uint32_t size = idx.size() - first;
+                    if (size * 5 >= previous * 4) {
+                        idx.resize(first);
+                    } else {
+                        p.alternate[j] = {first, first + size, error};
+                        previous = size;
+                    }
+                }
+            }
+        }
+    }
+
     void generate() {
         refine();
         for (int y = 0; y < side; y += page) {
@@ -173,7 +246,7 @@ struct Builder {
 } // namespace
 
 void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, float precision,
-                       std::span<const F4> seams) {
+                       std::span<const F4> seams, std::vector<uint32_t> *render) {
     auto valid = [](HeightSurvey s) {
         return s.side >= 2 && s.side <= 4096 && s.data.size() == 2u * s.side * s.side &&
                s.pitch > 0 && s.range > 0 && std::isfinite(s.x0 + s.y0 + s.pitch + s.range + s.low);
@@ -208,6 +281,7 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
     if (x < 1 || y < 1 || std::max(x, y) * stride + width >= outer.side * stride || width > 4096) {
         throw std::invalid_argument("Detailed survey must fit inside the coarse survey");
     }
+    std::array<std::vector<uint32_t>, reductions> levels;
     vertices.clear();
     indices.clear();
     patches.clear();
@@ -252,12 +326,15 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
                     float t = std::clamp(((i - x0) * dx + (j - y0) * dy) / len2, 0.f, 1.f);
                     float u = i - x0 - t * dx, v = j - y0 - t * dy;
                     if (u * u + v * v <= 2.001f) {
-                        fine.samples[j * fine.row + i].error = 1;
+                        fine.samples[j * fine.row + i].error = INFINITY;
                     }
                 }
             }
         }
         fine.generate();
+        if (render) {
+            fine.alternates(levels);
+        }
     }
     far = {0, 0, outer.side * stride, stride, uint32_t(patches.size())};
     {
@@ -280,6 +357,29 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
             }
         }
         coarse.generate();
+        if (render) {
+            coarse.alternates(levels);
+        }
+    }
+    if (render) {
+        size_t n = indices.size();
+        for (auto &v : levels) {
+            n += v.size();
+        }
+        render->clear();
+        render->reserve(n);
+        render->insert(render->end(), indices.begin(), indices.end());
+        for (int level = 0; level < reductions; ++level) {
+            uint32_t base = render->size();
+            for (auto &p : patches) {
+                auto &r = p.alternate[level];
+                if (r.end) {
+                    r.first += base;
+                    r.end += base;
+                }
+            }
+            render->insert(render->end(), levels[level].begin(), levels[level].end());
+        }
     }
     // RTIN emits neighbouring faces together in depth-first order. Reuse
     // that order for a compact contact index. A group can cross a page

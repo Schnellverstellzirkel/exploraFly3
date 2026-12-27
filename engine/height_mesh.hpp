@@ -25,10 +25,18 @@ struct HeightMesh {
 
     static_assert(sizeof(Vertex) == 8);
 
+    static constexpr int reductions = 3;
+
+    struct Range {
+        uint32_t first{}, end{};
+        float metres{};
+    };
+
     struct Patch {
         uint32_t first, end;
         uint16_t x, y, width;
         float low, high;
+        Range alternate[reductions]{};
     };
 
     struct Region {
@@ -51,12 +59,23 @@ struct HeightMesh {
     // Each XY segment identifies a physical interface that must retain
     // every surveyed corner of a touching cell, independent of error budget.
     void build(HeightSurvey outer, HeightSurvey inner, float feather, float precision,
-               std::span<const F4> seams = {});
+               std::span<const F4> seams = {}, std::vector<uint32_t> *render = nullptr);
     // Evaluate the triangles used for visibility. Outside the surveyed extent
     // returns -infinity so callers can distinguish missing land from sea level.
     double height(double x, double y) const;
 
-    template <class Draw> void visible(const Camera &camera, double aspect, Draw draw) const {
+    // The projected vertical displacement is f*dz*(r.z - x*fwd.z,
+    // u.z - y*fwd.z)/depth. Bound its norm over the whole view and
+    // use the closest depth anywhere in the patch. Roll needs no special case.
+    template <class Draw>
+    void visible(const Camera &camera, double aspect, Draw draw, unsigned height = 0,
+                 double pixelBudget = .32) const {
+        auto f = camera.axes.forward;
+        double vertical = std::tan(camera.verticalFov * .5);
+        double corner = vertical * std::hypot(aspect * (1 + std::abs(camera.offsetX)),
+                                              1 + std::abs(camera.offsetY));
+        double gain = std::hypot(camera.axes.right.z, camera.axes.up.z) + std::abs(f.z) * corner;
+        double perMetre = height ? pixelBudget * (2 * vertical) / (height * gain) : 0.;
         page_detail::Plane planes[5];
         page_detail::cameraPlanes(camera, aspect, .1, planes);
         // Coalesce adjacent pages, including empty ones, into a single draw.
@@ -78,13 +97,26 @@ struct HeightMesh {
                 }
             }
             if (inside) {
-                if (p.first != end) {
+                uint32_t start = p.first, finish = p.end;
+                if (height) {
+                    double depth = f.x * (x + (f.x < 0 ? extent : 0)) +
+                                   f.y * (y + (f.y < 0 ? extent : 0)) +
+                                   f.z * ((f.z < 0 ? p.high : p.low) - camera.eye.z);
+                    double budget = perMetre * depth;
+                    for (auto &range : p.alternate) {
+                        if (range.end && range.metres <= budget) {
+                            start = range.first;
+                            finish = range.end;
+                        }
+                    }
+                }
+                if (start != end) {
                     if (first != end) {
                         draw(first, end - first);
                     }
-                    first = p.first;
+                    first = start;
                 }
-                end = p.end;
+                end = finish;
             }
         }
         if (first != end) {

@@ -19,3 +19,7 @@ $(BUILD)/survey-light: $(BUILD)/research/traveler/solar.o $(TRAVELER) $(SKY) | $
 $(BUILD)/survey-crossing: $(BUILD)/research/traveler/crossing.o $(BUILD)/engine/film.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/traveler/crossing.d
+
+$(BUILD)/survey-progressive: $(BUILD)/research/traveler/progressive.o $(BUILD)/engine/height_mesh.o $(BUILD)/engine/airfield_survey.o $(BUILD)/engine/roadway.o
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+-include $(BUILD)/research/traveler/progressive.d

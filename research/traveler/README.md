@@ -238,3 +238,6 @@ and 0.33 µs per query. The original scan took 1.82 µs. On one Ryzen 7
 7840HS logical CPU the 128,866 real root queries took 246.8 and 248.9 ms
 before grouping and 35.5 and 35.3 ms afterwards. The two arrays of float
 heights compared byte for byte. Index construction added about 3 ms.
+
+For zoom-dependent terrain submission and edge constraints on the wider
+survey see [adaptive views](views.md).
