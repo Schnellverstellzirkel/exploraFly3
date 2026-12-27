@@ -54,6 +54,9 @@ vec3 terrainNormal(vec2 enc) {
 #include "meadow.glsl"
 #include "lanes_surface.glsl"
 #include "geology.glsl"
+#ifndef MIRRORED
+#include "bedrock.glsl"
+#endif
 #ifndef LAND_FJORD_ONLY
 #include "regions.glsl"
 #else
@@ -158,6 +161,15 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         if(survey.g==0. && sward>=1.)g=Geology(vec3(0.),macro,0.,0.,0.);
         else g=geology(p,macro,shape,view,footprint,survey);
         float openLand=1.-g.snow;
+#ifndef MIRRORED
+        float exposed=openLand*(1.-g.tundra)*(1.-sward)*(1.-survey.b);
+        if(exposed>0. && macro.z>.57 && footprint<4.){
+            vec4 drift;
+            vec3 warp=geologyDeform(geologyLayers,p*geologyFrame,drift);
+            response=bedrock(p,macro,warp,footprint,exposed,g.normal);
+            g.specular*=response.x;
+        }
+#endif
         // A stand viewed from the side fills a larger share of the
         // image than the same footprint viewed from above.
         cover=survey.b;
