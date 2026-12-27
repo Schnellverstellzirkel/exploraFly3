@@ -433,10 +433,20 @@ struct Builder {
         Trunk trunk{{crooked * rnd.signedUnit(), crooked * rnd.signedUnit()},
                     {crooked * rnd.signedUnit(), crooked * rnd.signedUnit()},
                     r * (.052 - .0032 * variant)};
-        const int sides[] = {12, 6, 3}, spans[] = {18, 8, 3};
+        const int sides[] = {stemSides, 6, 3}, spans[] = {18, 8, 3};
         auto along = [](double t) { return 1.04 * t - .04; };
         tube([&](double t) { return trunk.point(along(t)); },
              [&](double t) { return trunk.at(along(t)); }, sides[lod], spans[lod], true);
+        // Keep the clip plane between rings even after bending the local
+        // frame and quantizing the vertices for boughs.vert.
+        if (lod == 0) {
+            for (int j = 0; j < 3; j++) {
+                for (int i = 0; i <= stemSides; ++i) {
+                    const auto &p = points[j * (stemSides + 1) + i];
+                    assert(j < 2 ? p.p.z < .043 * height : p.p.z > .045 * height);
+                }
+            }
+        }
 
         auto attach = [&](double t) {
             return centre([&](double v) { return trunk.point(along(v)); }, (t + .04) / 1.04,

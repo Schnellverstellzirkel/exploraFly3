@@ -33,6 +33,18 @@ float branchSun(BranchVertex b,vec3 sunDirection) {
     return clamp(b.sky+b.slope*gradient,0.,1.);
 }
 
+vec4 trunkTransfer(BranchVertex v, uint kind, float beam) {
+    float basal=1.-smoothstep(.055,.185,v.point.z);
+    return vec4(mix(vec2(beam,v.sky),vec2(.33,.56),basal),-2.-float(kind),v.point.z);
+}
+
+// Phase lives in metres relative to the root, never relative to the
+// current camera or a particular trunk ring.
+vec3 barkFrame(vec3 local,uint seed){
+    uvec3 k=uvec3(seed,seed>>9u,seed>>18u)&511u;
+    return local+vec3(k)*(1./256.);
+}
+
 // One trilinear lookup from an RGBA8_UNORM atlas. Coverage is compensated
 // in the atlas, so clipping is deterministic across projections and frames.
 const float branchCut=.5;

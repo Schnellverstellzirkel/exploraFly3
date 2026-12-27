@@ -6,9 +6,10 @@
 #include "branches.glsl"
 layout(binding=3) uniform sampler2D ground;
 layout(binding=4,std430) readonly buffer Plates { uvec4 roots[]; };
-layout(location=0) out vec2 tex;
-layout(location=1) out vec3 shade;
-layout(location=2) out vec3 light;
+layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
+layout(location=0) out vec4 details;
+layout(location=1) out vec3 grain;
+layout(location=2) out vec3 surface;
 
 void main(){
     uvec2 entry=groups[gl_InstanceIndex];
@@ -16,6 +17,10 @@ void main(){
     uint forms=uint(pixel.w);
     uint form=(t.seed>>17)%forms;
     uvec4 item=roots[uint(gl_VertexIndex)+form*(roots.length()/forms)];
+    uvec2 joint=groups[gl_InstanceIndex+uint(pixel.x)];
+    BranchVertex v=unpackBranch(vertices[joint.x+(item.w&65535u)]);
+    float dz=float(bitfieldExtract(int(joint.y),0,16))*(1./256.);
+    t.base.z+=dz;
     vec2 h=unpackSnorm2x16(item.y);
     vec3 n=unpackSnorm4x8(item.z).xyz;
     float angle=float((t.seed>>16)&2047u)*(6.28318530718/2048.);
@@ -33,21 +38,32 @@ void main(){
     vec3 bed=bearingPlane(ground,grid,xy);
     float rise=h.x*9.;
     float amount=1.-smoothstep(.66,1.,float(entry.y>>22)/1023.);
-    float organic=.088+.198*float((t.seed>>4)&31u)/31.;
-    float depth=organic+smoothstep(.63,1.14,into)*1.25;
-    float height=rise-depth-(1.-amount)*(1.25+max(0.,rise));
-    vec3 position=vec3(xy,bed.x+size*height-grid.eye.z-dropAt(xy));
-    // A triangle spanning a crease can briefly daylight below its own
-    // receiving facet. Leave only the buried seam allowance.
-    gl_ClipDistance[0]=height+.055;
-    gl_Position=project(lens,position);
-    n=normalize(vec3(yaw*n.xy-n.z*bed.yz,n.z));
-    vec3 bark=branchBark(int(t.kind),0.,-.8);
-    vec3 wood=branchBark(int(t.kind),0.,-.4);
-    vec3 albedo=mix(wood,bark,.27+.73*smoothstep(0.,2.8,rise));
-    float occlusion=h.y*smoothstep(-.44,1.06,rise);
-    light=albedo*(.14*occlusion*max(0.,dot(n,sun.xyz)));
-    shade=albedo*(occlusion*(.32+.25*n.z));
-    vec2 uv=unpackUnorm2x16(item.w);
-    tex=(vec2(t.kind,3)+.0625+.875*uv)*.25;
+    float organic=.07+.15*float((t.seed>>4)&31u)/31.;
+    float depth=organic+smoothstep(.68,1.22,into)*1.02;
+    float height=rise-depth;
+    vec3 offset=v.point*vec3(t.extent,t.extent,t.height);
+    offset.xy=yaw*offset.xy;
+    v.normal.xy=yaw*v.normal.xy;
+    surface=normalize(v.normal);
+    details=trunkTransfer(v,t.kind,branchSun(v,branchRay(sun.xyz,t.kind,t.extent,t.height)));
+    float ring=float(item.w>>16);
+    gl_ClipDistance[0]=1.;
+    if(ring>0.){
+        // Grow down from the real collar, then follow the local terrain.
+        float free=smoothstep(1.,4.,ring);
+        float lift=mix(rise*(.07555556/7.2)*t.height,bed.x-grid.eye.z-t.base.z+size*height,free);
+        if(amount>0.){
+            offset=mix(offset,vec3(limb,lift),amount);
+            n=normalize(vec3(yaw*n.xy-n.z*bed.yz*free,n.z));
+            surface=mix(surface,n,amount);
+            float light=smoothstep(-.035,.74,height);
+            float occlusion=mix(h.y,1.,smoothstep(1.25,2.65,rise))*(.33+.67*light);
+            details.xyw=mix(details.xyw,vec3(vec2(.33,.56)*occlusion,0.),amount);
+            gl_ClipDistance[0]=mix(1.,height+.055,amount);
+        }
+    }
+    vec3 relative=t.base+offset;
+    relative.z-=dropAt(relative.xy);
+    gl_Position=project(lens,relative);
+    grain=barkFrame(offset+vec3(0,0,dz),t.seed);
 }

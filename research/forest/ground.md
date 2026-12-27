@@ -53,9 +53,30 @@ margin. For radius r and available room d, map r to
 `r / (1 + (r/d)^4)^(1/4)`. The map has unit derivative at the origin
 and stays inside the disk. Its convexity as a region also bounds the
 triangles between the samples. Bury the tips as they reach this limit.
-A separate fade retreats into the soil with decreasing projected size.
-The 19 bits normally holding the height residual and LOD carry this
-clearance and the fractional viewing distance instead.
+
+The plate replaces the lower two courses of the high-detail trunk. At the
+neck each of 56 samples selects its nearest vertex on the actual bent,
+tapered 12-sided ring. Repeated vertices make degenerate triangles at
+the join. Matching projection and lighting on both sides avoids an overlap
+and a change in material there. Local position in metres is interpolated
+before wrapping. This also keeps bark cracks from stretching into long
+stripes on the root flare.
+
+Each plate has an extra eight-byte record in the frame's mapped stream
+with the first trunk vertex and its vertical correction. As the projected
+size falls, collapse the root surface into the original two courses with
+the same triangle diagonals. The remaining zero-area courses disappear.
+Finish before the first crown crossfade begins. The joint assumes one
+primary axis per tree. A split trunk would need a separate collar per axis.
+
+Use the `collars` group to follow the same root from opposite sides, above
+and through approach. In the first RTX 4060 Laptop comparison at width
+1920 the mean of nine median GPU times rose from 2.89 to 2.91 ms over two
+passes each (38 timed frames per view). These are stationary scenes.
+The bark field is still an approximation using the existing stem tiles,
+without measured flake normals. Relevant work includes
+[Lefebvre and Neyret on growth and cracking](https://www-evasion.imag.fr/Publications/2002/LN02/bark.pdf)
+and [structural analysis and procedural synthesis](https://ch.whu.edu.cn/en/article/doi/10.13203/j.whugis20250189).
 
 Run `build/inspection /tmp/base 8 1920 shoots` using
 `research/forest/lab.mk`. Check the first road edge at `roots`, the steep

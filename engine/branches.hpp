@@ -7,6 +7,8 @@ enum Species { spruce, pine, birch, speciesCount };
 
 inline constexpr int variants = 4;
 inline constexpr int levels = 3;
+// The close root surface shares the third ring of the main stem.
+inline constexpr int stemSides = 12;
 
 // Local coordinates are scaled by (crown radius, crown radius, height).
 // Use the same species, variant and yaw at every level. LOD 0 is finest.
