@@ -499,8 +499,9 @@ vec3 pilotScatter(vec3 n,vec3 v,vec3 base,float nv,float nl,float ao,float rough
     float visible=aircraftSun(aircraftMap,relative,normalize(normal)*(gl_FrontFacing?1.:-1.));
     vec3 beam=direct.rgb*(gate*visible*nl);
     vec3 ground=vec3(.057,.062,.047)*max(.0,sun.z)/pi;
-    vec3 dome=cloudAmbient(relative.xy,z);
-    vec3 sky=mix(ground,dome,accessSky);
+    float clearSky;
+    vec3 dome=cloudAmbient(relative.xy,z,clearSky);
+    vec3 sky=mix(ground,meanSky(n,dome,clearSky),accessSky);
     vec3 skyFlux=dome+direct.rgb*(gate*max(0.,sun.z)/pi);
     vec3 bounce=(1.-ao)*((.0013+.0433*ao)*skyFlux+.0098*ao*ground);
     // In a pixel with residual slope variance s², project the second

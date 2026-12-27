@@ -74,11 +74,21 @@ float cloudLight(vec2 relativeXY,float height) {
 
 // Levels 1 to 5 of the same atlas hold the slab flux seen from below.
 // As the receiver climbs, shrink its footprint on the cloud base.
-vec3 cloudAmbient(vec2 relativeXY,float height) {
+vec3 cloudAmbient(vec2 relativeXY,float height,out float clearSky) {
+    clearSky=1.;
     float gap=weather.z-height;
     if(weather.w<=0.||gap<=-cloudDepth)return ambient.rgb;
     vec3 flux=cloudFluxAt(relativeXY,gap);
     vec2 transfer=flux.xy+(1.-flux.y)*cloudGround(flux);
     vec3 response=ambient.rgb*transfer.y+direct.rgb*(max(sun.z,0.)*.318309886*transfer.x);
-    return mix(response,ambient.rgb,smoothstep(0.,cloudDepth,-gap));
+    float above=smoothstep(0.,cloudDepth,-gap);
+    // Multiple returns at the cloud base add unstructured diffuse light.
+    // Only the directly visible sky carries the angular moments.
+    clearSky=mix(flux.y,1.,above);
+    return mix(response,ambient.rgb,above);
+}
+
+vec3 cloudAmbient(vec2 relativeXY,float height) {
+    float clearSky;
+    return cloudAmbient(relativeXY,height,clearSky);
 }

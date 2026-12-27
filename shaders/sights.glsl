@@ -46,7 +46,9 @@ vec3 sightReflection(vec3 reflected){
         return environment(reflected,.09);
     vis*=cloudLight(hit.xy,z)*airLight(occlusion,gridPoint(grid,hit.xy),z);
     vec3 ground=vec3(.057,.062,.047)*max(0.,sun.z)/pi;
-    vec3 hemi=mix(ground,cloudAmbient(hit.xy,z),.5+.5*n.z);
+    float clearSky;
+    vec3 diffuseSky=cloudAmbient(hit.xy,z,clearSky);
+    vec3 hemi=ground*(.5-.5*n.z)+incidentSky(n,diffuseSky,clearSky);
     vec3 light=hemi*diffuse+environment(bounce,rough)*f0;
     float nl=dot(n,sun.xyz);
     if(nl>0.)light+=direct.rgb*(vis*nl)*(diffuse/pi+specular(n,-reflected,f0,rough));

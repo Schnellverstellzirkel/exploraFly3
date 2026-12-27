@@ -11,6 +11,7 @@ layout(location=5) in float skyShift;
 #ifdef PANEL_STAGE
 layout(location=6) in vec4 exteriorFlux;
 layout(location=7) flat in float terrainGate;
+layout(location=8) in float skyOpening;
 #endif
 
 vec3 enamel(int code,vec3 base) {
@@ -141,7 +142,8 @@ void main() {
         ?exteriorFlux.w*(terrainGate<0.?airLight(occlusion,gridPoint(grid,relative.xy),z):terrainGate)
         :0.;
 #else
-    vec3 dome=cloudAmbient(relative.xy,z);
+    float skyOpening;
+    vec3 dome=cloudAmbient(relative.xy,z,skyOpening);
     float beamGate=cloudLight(relative.xy,z);
     if(beamGate>0.)beamGate*=airLight(occlusion,gridPoint(grid,relative.xy),z);
 #endif
@@ -292,7 +294,7 @@ void main() {
     float directFactor=beamGate*unblocked*nl;
     vec3 diffuse=base*((1.-metal)*.964);
     vec3 ground=vec3(.057,.062,.047)*max(.0,sun.z)/pi;
-    vec3 skyIrradiance=mix(ground,dome,aircraftSky(n.z,details.z,skyShift));
+    vec3 skyIrradiance=mix(ground,meanSky(n,dome,skyOpening),aircraftSky(n.z,details.z,skyShift));
     vec3 lobe=vec3(0.),sheen;
     if(fabric) {
         vec3 tint=clothFuzzTint(base,cockpitClothFuzz);

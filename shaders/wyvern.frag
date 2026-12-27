@@ -160,7 +160,10 @@ void main(){
     bool inCockpit=craft.origin.w>.5;
     vec2 cloudXY=inCockpit?craft.origin.xy:relative.xy;
     float cloudZ=grid.eye.z+(inCockpit?craft.origin.z:relative.z);
-    vec3 skyIrradiance=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,cloudAmbient(cloudXY,cloudZ),skyEnergy);
+    float clearSky;
+    vec3 horizontal=cloudAmbient(cloudXY,cloudZ,clearSky);
+    vec3 skyIrradiance=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,
+                           meanSky(n,horizontal,clearSky),skyEnergy);
     vec3 beam=vec3(0.);
     // Exact terminator & shadow short-circuit: skip cloudLight, airLight,
     // multi-gather cockpitMap/aircraftMap PCF, and GGX specular on back-lit or shadowed faces.

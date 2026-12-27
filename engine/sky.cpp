@@ -2,6 +2,8 @@
 
 namespace fly {
 namespace {
+constexpr V3 tint{1, .982, .965};
+
 struct Parameters {
     float height, cosSun, limb;
     int steps;
@@ -35,7 +37,6 @@ void Sky::create(const Gpu &gpu, VkExtent2D dims) {
 SkyFrame Sky::frame(Camera camera, double aspect, Light light) const {
     double h = std::clamp(camera.eye.z * .001, .00001, air::top - .1);
     V3 dir = unit(light.sun);
-    constexpr V3 tint{1, .982, .965};
     V3 beam = hadamard(finiteSun(sun, h, dir.z).normal, tint);
     V3 diffuse = hadamard(irradiance.atHeight(h, dir.z), tint);
     return {camera.lens(aspect), pack(dir, h), pack(beam, std::asin(air::horizon(h))),
@@ -49,6 +50,7 @@ void Sky::draw(VkCommandBuffer cmd, const SkyFrame &state, int steps) {
     vkCmdDispatch(cmd, (view.extent.width + 7) / 8, (view.extent.height + 7) / 8, 1);
     view.transition(cmd, sampled);
 }
+
 // Integrate over the visible part of a uniform solar disc. The normalized
 // elevation z = sin(theta) has probability density 2 cos²(theta)/pi in
 // theta. Away from the limb two nodes reproduce its first two moments.
@@ -75,33 +77,95 @@ SolarBeam finiteSun(const air::Sun &sun, double h, double mu) {
     return {flux * (2 * half / pi), visible};
 }
 
-// E_sky/pi = 2 integral_0^1 mu <L(mu,azimuth)> dmu. For each ring,
-// integrate phase and phase*cos(azimuth) once per solar elevation. Along
-// a ray the local solar cosine is affine in cos(azimuth). The first moment
-// gives the exact azimuth average for a linear incident field. The green
-// channel's molecular/aerosol ratio supplies one shared sampling direction.
-void Irradiance::build(const air::Sun &sun, const air::Scatter &scatter) {
-    constexpr int elevations = 8, steps = 10, azimuths = 32;
-    constexpr int width = air::Scatter::width, height = air::Scatter::height;
-    constexpr double delta = pi / (2 * elevations);
-    constexpr double g = .8; // Cornette–Shanks, as in air.glsl
-    struct RingPhase {
-        double ray{}, particle{}, rayCos{}, particleCos{};
+SkyTilt Irradiance::tilt(const SkyFrame &frame) const {
+    V3 axis = unit({frame.sun.x, frame.sun.y, 0.}, east);
+    auto sample = [&](const air::Scatter &field, double scale = 1., double w = 0.) {
+        return pack(hadamard(field.atHeight(frame.sun.w, frame.sun.z), tint) * scale, w);
     };
+    double sine2 = double(frame.sun.x) * frame.sun.x + double(frame.sun.y) * frame.sun.y;
+    double sine = std::sqrt(sine2);
+    return {sample(horizon, 1., axis.x),
+            sample(first, sine, axis.y),
+            sample(slope, sine),
+            sample(second, sine2),
+            sample(radial),
+            sample(bend, sine),
+            sample(quad, sine2)};
+}
+
+namespace {
+struct ReceiverProjection {
+    double radial, slope, bend, quad;
+};
+
+// Fourier-project max(0, a+b cos(phi)) on each sky ring. Subtract the
+// exact pole and equator solutions. Least squares on the remaining terms
+// only depends on the ray elevation, never on a scene or material.
+ReceiverProjection receiverProjection(double mu, double horizontal) {
+    double radial = 0., quad = 0., evenNorm = 0.;
+    double aa = 0., ab = 0., bb = 0., odd1 = 0., odd3 = 0.;
+    for (int i = 0; i < 32; ++i) {
+        double z = (i + .5) / 32., side = 1 - z * z, l = std::sqrt(side);
+        double a = mu * z, b = horizontal * l;
+        double c = std::max(-1., -a / b), s = std::sqrt(1. - c * c), alpha = std::acos(c);
+        double e0 =
+            (a * alpha + b * s) / pi - mu * (.5 + .5 * z) - side * (horizontal / pi - .5 * mu);
+        double e1 = b * ((alpha - s * c) / pi - .5);
+        double e2 = (2. / (3. * pi)) * (b * s * s * s - side * horizontal);
+        double v = side * z * z, u = l * z, w = u * z * z;
+        radial += e0 * v;
+        quad += e2 * v;
+        evenNorm += v * v;
+        aa += u * u;
+        ab += u * w;
+        bb += w * w;
+        odd1 += u * e1;
+        odd3 += w * e1;
+    }
+    double det = aa * bb - ab * ab;
+    return {radial / evenNorm, (odd1 * bb - odd3 * ab) / det, (odd3 * aa - odd1 * ab) / det,
+            quad / evenNorm};
+}
+} // namespace
+
+// Along a sky ray the local solar cosine is affine in cos(azimuth).
+// Interpolate the incident light in that cosine. Its product with the
+// phase function through order two needs phase moments through order three.
+void Irradiance::build(const air::Sun &sun, const air::Scatter &scatter) {
+    constexpr int steps = 10, azimuths = 32;
+    // Gauss-Legendre on cos(zenith). A vertical receiver gives grazing
+    // directions the largest weight. The horizontal one barely sees them.
+    constexpr double nodes[]{.1488743389816312, .4333953941292472, .6794095682990244,
+                             .8650633666889845, .9739065285171717};
+    constexpr double weights[]{.2955242247147529, .2692667193099963, .2190863625159820,
+                               .1494513491505806, .0666713443086881};
+    constexpr int width = air::Scatter::width, height = air::Scatter::height;
+    constexpr double g = .8; // Cornette–Shanks, as in air.glsl
+
+    struct RingPhase {
+        double ray{}, particle{}, rayCos{}, particleCos{}, rayTwice{}, particleTwice{}, rayTriple{},
+            particleTriple{};
+    };
+
     double up[width], side[width];
     // Inverse of air::Scatter::atHeight's solar coordinate.
     double lo = (std::sqrt(.68) - .2) / 1.6;
     for (int x = 0; x < width; ++x) {
         double t = (1 + lo) * x / (width - 1) - lo;
         up[x] = std::clamp(t * (.2 + .8 * std::abs(t)), -.2, 1.);
-        side[x] = std::sqrt(1 - up[x] * up[x]);
+        // The directional modes vanish at the zenith. Tabulate their
+        // coefficients after dividing out sin(theta)^order. Approach
+        // the removable singularity continuously on the final column.
+        side[x] = std::max(.0001, std::sqrt(1 - up[x] * up[x]));
     }
-    table.pixels.fill({});
-    for (int j = 0; j < elevations; ++j) {
-        double theta = (j + .5) * delta;
-        double mu = std::sin(theta), horizontal = std::cos(theta);
-        // Exact projected area between two successive elevations.
-        double weight = std::sin(2 * theta) * std::sin(delta);
+    for (auto *f : {&table, &horizon, &first, &slope, &second, &radial, &bend, &quad}) {
+        f->pixels.fill({});
+    }
+    for (int j = 0; j < 10; ++j) {
+        double mu = .5 + .5 * (j < 5 ? -1. : 1.) * nodes[j % 5];
+        double horizontal = std::sqrt(1. - mu * mu);
+        double weight = weights[j % 5]; // Solid angle of ring divided by pi.
+        auto projection = receiverProjection(mu, horizontal);
         RingPhase ring[width]{};
         for (int a = 0; a < azimuths; ++a) {
             double c = std::cos(pi * (a + .5) / azimuths);
@@ -114,22 +178,40 @@ void Irradiance::build(const air::Sun &sun, const air::Scatter &scatter) {
                 ring[x].particle += particle;
                 ring[x].rayCos += c * ray;
                 ring[x].particleCos += c * particle;
+                ring[x].rayTwice += (2 * c * c - 1) * ray;
+                ring[x].particleTwice += (2 * c * c - 1) * particle;
+                ring[x].rayTriple += (4 * c * c - 3) * c * ray;
+                ring[x].particleTriple += (4 * c * c - 3) * c * particle;
             }
         }
         for (int y = 0; y + 1 < height; ++y) {
             double h = air::top * y * y / ((height - 1.) * (height - 1.));
             double r = air::radius + h, length = air::toSpace(h, mu), start = 0;
-            V3 through = air::white, sum[width]{};
+            V3 through = air::white, sum[width]{}, c1[width]{}, c2[width]{};
             for (int i = 1; i <= steps; ++i) {
                 double f = double(i) / steps, end = length * f * f;
                 double d = .5 * (start + end), dt = end - start;
                 start = end;
-                double distance = std::sqrt(r * r + d * (2 * r * mu + d));
-                double z = std::max(0., distance - air::radius);
-                V3 molecular = air::rayleigh * std::exp(-z / 8.);
-                double m = std::exp(-z / 1.2), particle = air::mie * m;
+                // Two local density samples share one light evaluation. This
+                // resolves the thin aerosol layer even on a grazing segment.
+                auto altitude = [&](double s) {
+                    return std::max(0., std::sqrt(r * r + s * (2 * r * mu + s)) - air::radius);
+                };
+                double step = std::sqrt(1. / 12.) * dt;
+                double za = altitude(d - step), zb = altitude(d + step);
+                double mieA = std::exp(-za / 1.2), mieB = std::exp(-zb / 1.2);
+                double ra = std::exp(-za / 8.), rb = std::exp(-zb / 8.);
+                double wa = air::mie * mieA + air::rayleigh.y * ra,
+                       wb = air::mie * mieB + air::rayleigh.y * rb;
+                d += step * (wb - wa) / (wb + wa);
+                double z = altitude(d), distance = air::radius + z;
+                V3 molecular = air::rayleigh * (.5 * (ra + rb));
+                double m = .5 * (mieA + mieB), particle = air::mie * m;
+                auto ozone = [](double hgt) {
+                    return std::max(0., 1. - std::abs(hgt - 25.) / 15.);
+                };
                 V3 ext = molecular + air::white * (air::mieLoss * m) +
-                         air::ozone * std::max(0., 1 - std::abs(z - 25) / 15.);
+                         air::ozone * (.5 * (ozone(za) + ozone(zb)));
                 V3 tr = air::expMinus(ext * dt);
                 V3 integral{(1 - tr.x) / ext.x, (1 - tr.y) / ext.y, (1 - tr.z) / ext.z};
                 auto w = hadamard(through, integral) * weight;
@@ -139,18 +221,44 @@ void Irradiance::build(const air::Sun &sun, const air::Scatter &scatter) {
                 double lateral = d * horizontal / distance;
                 for (int x = 0; x < width; ++x) {
                     auto &p = ring[x];
-                    V3 scatterPhase = molecular * p.ray + air::white * (particle * p.particle);
-                    double center = (p.rayCos * molecular.y + p.particleCos * particle) /
-                                    scatterPhase.y;
+                    V3 P0 = molecular * p.ray + air::white * (particle * p.particle);
+                    V3 P1 = molecular * p.rayCos + air::white * (particle * p.particleCos);
+                    V3 P2 = molecular * p.rayTwice + air::white * (particle * p.particleTwice);
                     double u = localUp * up[x];
-                    V3 beam = sun.atHeight(z, u + lateral * side[x] * center);
-                    sum[x] += hadamard(w, hadamard(beam, scatterPhase)) +
-                              hadamard(secondary, scatter.atHeight(z, u));
+                    double delta = lateral * side[x];
+                    constexpr double node = .8;
+                    V3 a = sun.atHeight(z, u + delta * node);
+                    V3 b = sun.atHeight(z, u - delta * node);
+                    V3 ma = scatter.atHeight(z, u + delta * node);
+                    V3 mb = scatter.atHeight(z, u - delta * node);
+                    auto primary = hadamard(w, a + b) * .5;
+                    auto gradient = hadamard(w, a - b) * (.5 / node);
+                    V3 P3 = molecular * p.rayTriple + air::white * (particle * p.particleTriple);
+                    sum[x] += hadamard(primary, P0) + hadamard(gradient, P1) +
+                              hadamard(secondary, ma + mb) * .5;
+                    c1[x] += hadamard(primary, P1) + .5 * hadamard(gradient, P0 + P2) +
+                             hadamard(secondary, ma - mb) * (.25 / node);
+                    c2[x] += hadamard(primary, P2) + .5 * hadamard(gradient, P1 + P3);
                 }
             }
             for (int x = 0; x < width; ++x) {
-                auto &v = table.at(x, y);
-                v = pack(v.xyz() + sum[x], 1.);
+                auto add = [&](air::Scatter &dest, V3 light, double scale) {
+                    auto &v = dest.at(x, y);
+                    v = pack(v.xyz() + light * scale, 1.);
+                };
+                add(table, sum[x], mu);
+                // The first three Fourier coefficients of max(0,cos(phi))
+                // are 1/pi, 1/2 and 2/(3 pi). Preserve their values on a
+                // vertical wall and the exact isotropic term at both poles.
+                add(horizon, sum[x], horizontal / pi - .5 * mu);
+                c1[x] *= 1. / side[x];
+                c2[x] *= 1. / (side[x] * side[x]);
+                add(first, c1[x], .5 * horizontal);
+                add(slope, c1[x], projection.slope);
+                add(second, c2[x], (2. / (3. * pi)) * horizontal);
+                add(radial, sum[x], projection.radial);
+                add(bend, c1[x], projection.bend);
+                add(quad, c2[x], projection.quad);
             }
         }
     }

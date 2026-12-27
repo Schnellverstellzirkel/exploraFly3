@@ -310,6 +310,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         data.lightX = pack(r * inv, inv);
         data.lightY = pack(cross(direction, r) * (-inv));
     }
+    data.tilt = sky.irradiance.tilt(source);
     data.regions = field.regions;
     data.weather = state.weather.phase(state.camera.eye, state.time);
     state.weather.lighting(sky, state.light.sun, data.cloudBeam, data.cloudDiffuse);

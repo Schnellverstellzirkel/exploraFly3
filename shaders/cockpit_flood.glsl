@@ -5,6 +5,7 @@
 layout(binding=3) uniform sampler2D occlusion;
 layout(location=6) out vec4 exteriorFlux;
 layout(location=7) flat out float terrainGate;
+layout(location=8) out float skyOpening;
 
 // A cabin lives inside a 2.25 m sphere in aircraft coordinates. Shear
 // its projection into the terrain-shadow lattice. Decode every touched
@@ -43,6 +44,6 @@ float terrainProof() {
 
 void cockpitIrradiance(vec3 offset) {
     float z=grid.eye.z+offset.z;
-    exteriorFlux=vec4(cloudAmbient(offset.xy,z),cloudLight(offset.xy,z));
+    exteriorFlux=vec4(cloudAmbient(offset.xy,z,skyOpening),cloudLight(offset.xy,z));
     terrainGate=terrainProof();
 }

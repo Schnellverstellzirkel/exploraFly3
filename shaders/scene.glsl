@@ -15,7 +15,26 @@ layout(std140,binding=0) uniform SceneBlock {
     vec4 breeze; // m/s at 10m, cumulative displacement XY modulo 256m
     vec4 cloudBeam,cloudDiffuse;
     vec4 groveCentre,groveX,groveY;
+    vec4 tiltHorizon,tiltFirst,tiltSlope,tiltSecond;
+    vec4 tiltRadial,tiltBend,tiltQuad;
 };
+
+// E_sky/pi. Reflect the sun's vertical plane across itself to eliminate all
+// sine terms. Horizontal receivers retain the exact radiometric scale.
+vec3 incidentSky(vec3 n,vec3 horizontal,float clearSky) {
+    float x=dot(n.xy,vec2(tiltHorizon.w,tiltFirst.w));
+    float z2=n.z*n.z,side=max(0.,1.-z2);
+    vec3 correction=(tiltHorizon.rgb+tiltRadial.rgb*z2)*side
+                   +(tiltFirst.rgb+(tiltSlope.rgb+tiltBend.rgb*z2)*n.z)*x
+                   +(tiltSecond.rgb+tiltQuad.rgb*z2)*(2.*x*x-side);
+    return max(vec3(0.),(.5+.5*n.z)*horizontal+clearSky*correction);
+}
+
+// Aircraft visibility already includes the projected area of the sky.
+// Recover the mean across the visible hemisphere before applying that weight.
+vec3 meanSky(vec3 n,vec3 horizontal,float clearSky) {
+    return incidentSky(n,horizontal,clearSky)/max(.001,.5+.5*n.z);
+}
 
 const int FJORD=0, OLDEN=1, SKYE=2, DUNES=3, CANYON=4, TUNDRA=5;
 int regionAt(vec2 cell) {

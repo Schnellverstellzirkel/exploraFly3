@@ -18,6 +18,7 @@ struct Uniforms {
     F4 breeze;
     F4 cloudBeam, cloudDiffuse;
     F4 groveCentre, groveX, groveY;
+    SkyTilt tilt;
 };
 
 constexpr VkDeviceSize sceneStride = 1024;

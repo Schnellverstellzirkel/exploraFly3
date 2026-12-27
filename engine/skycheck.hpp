@@ -15,12 +15,20 @@ struct SolarBeam {
 };
 SolarBeam finiteSun(const air::Sun &sun, double h, double mu);
 
+// Correction to horizontal irradiance scaled by (1 + n.z) / 2. Terms use
+// a sun-aligned frame. The first two W components hold its horizontal axis.
+struct SkyTilt {
+    F4 horizon, first, slope, second, radial, bend, quad;
+};
+
 // Downwelling irradiance over a horizontal receiver divided by pi. This
 // table shares coordinates with the scattering source. Only its ground row
 // also goes to the GPU. The direct solar beam remains separate.
 struct Irradiance {
-    air::Scatter table;
+    air::Scatter table, horizon, first, slope, second, radial, bend, quad;
+    SkyTilt tilt(const SkyFrame &frame) const;
     void build(const air::Sun &sun, const air::Scatter &scatter);
+
     V3 atHeight(double h, double mu) const { return table.atHeight(h, mu); }
 };
 

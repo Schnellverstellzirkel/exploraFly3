@@ -117,7 +117,7 @@ void main(){
     else if(info.y==FILM)mat=wrapped(local,footprint,seed,n);
     else mat=metal(local,footprint,seed);
     Irradiance env=illumination(relative);
-    vec3 faceLight=mix(env.bounce,env.sky,.5+.5*n.z);
+    vec3 faceLight=env.bounce*(.5-.5*n.z)+incidentSky(n,env.sky,env.clearSky);
     vec3 h=view+sun.xyz;
     h*=inversesqrt(max(1.e-9,dot(h,h)));
     float nl=max(0.,dot(n,sun.xyz)),nv=max(.001,dot(n,view));

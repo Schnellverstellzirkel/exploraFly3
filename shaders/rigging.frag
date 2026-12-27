@@ -60,7 +60,9 @@ void main() {
     gl_FragDepth=min(gl_FragCoord.z,lens.forward.w/max(.001,z));
     float rough=sqrt(sqrt(.016+min(.21,dot(g,g)/(12.*radius*radius))));
     float h=grid.eye.z+hit.z;
-    vec3 sky=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,cloudAmbient(hit.xy,h),.5+.5*n.z);
+    float clearSky;
+    vec3 horizontal=cloudAmbient(hit.xy,h,clearSky);
+    vec3 sky=vec3(.057,.062,.047)*max(.0,sun.z)/pi*(.5-.5*n.z)+incidentSky(n,horizontal,clearSky);
     float mask=cloudLight(hit.xy,h)*airLight(occlusion,gridPoint(grid,hit.xy),h)*aircraftSunPoint(aircraftMap,hit,n);
     vec3 beam=direct.rgb*max(0.,dot(n,sun.xyz))*mask;
     vec3 reflected=environment(reflect(-v,n),rough);

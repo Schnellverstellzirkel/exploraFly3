@@ -94,8 +94,10 @@ vec3 propRadiance(vec3 p,vec3 ray,float hand,float tip,vec3 a,vec3 b) {
     float ns=max(0.,dot(n,sun.xyz)),ms=max(0.,dot(m,sun.xyz));
     vec3 diffuse=base*.96;
     float altitude=grid.eye.z+hit.z;
-    vec3 skyIrradiance=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,
-        cloudAmbient(hit.xy,altitude),.5+.25*(n.z+m.z));
+    float clearSky;
+    vec3 horizontal=cloudAmbient(hit.xy,altitude,clearSky);
+    vec3 skyIrradiance=vec3(.057,.062,.047)*max(.0,sun.z)/pi*(.5-.25*(n.z+m.z))
+        +.5*(incidentSky(n,horizontal,clearSky)+incidentSky(m,horizontal,clearSky));
     vec3 beam=vec3(0.);
     if(ns+ms>0.) {
         float vis=cloudLight(hit.xy,altitude)*airLight(occlusion,gridPoint(grid,hit.xy),altitude)*

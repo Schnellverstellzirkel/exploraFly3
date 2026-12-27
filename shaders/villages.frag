@@ -515,7 +515,8 @@ void main(){
     n=vec3(axes*n.xy,n.z);
     float h=grid.eye.z+relative.z+dropAt(relative.xy);
     vec2 cell=gridPoint(grid,relative.xy);
-    vec3 diffuse=cloudAmbient(relative.xy,h);
+    float clearSky;
+    vec3 diffuse=cloudAmbient(relative.xy,h,clearSky);
     float sunlight=airLight(occlusion,cell,h)*cloudLight(relative.xy,h);
     float lit=sunlight*mat.lit;
     // The projected crown and aircraft shadow receivers share the ground's
@@ -557,7 +558,7 @@ void main(){
         fieldSun*=z*inversesqrt(z*z+width*width);
     }
     vec3 bounce=vec3(.068,.073,.043)*(diffuse+direct.rgb*max(sun.z,0.)*invPi*fieldSun);
-    vec3 sky=mix(bounce,diffuse,.5+.5*n.z);
+    vec3 sky=bounce*(.5-.5*n.z)+incidentSky(n,diffuse,clearSky);
     vec3 light=directLight+mat.albedo*sky*mat.ao;
     vec3 reflected=reflect(-v,n);
     light+=mat.ao*mat.glass*mix(bounce,diffuse,smoothstep(-.26,.24,reflected.z))*(.043+.94*pow5(1.-nv));
