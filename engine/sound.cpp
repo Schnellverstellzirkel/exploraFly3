@@ -4,6 +4,9 @@
 #include "rolling_gear.hpp"
 #include "traveler_wing.hpp"
 #include <type_traits>
+#if defined(__x86_64__) && defined(__SSE2__)
+#include <xmmintrin.h>
+#endif
 #include "camera.hpp"
 #include "flight.hpp"
 #include <cstdint>
@@ -583,10 +586,19 @@ Sound::Sound(Powerplant engine) : mix(std::make_unique<Mix>()), plant(engine) {
 Sound::~Sound() = default;
 
 void Sound::render(const SoundState &s, float *out, int frames) noexcept {
+#if defined(__x86_64__) && defined(__SSE2__)
+    // Recursive filters can ring forever in the subnormal range.
+    // Scope the policy to one mix call, including on the film thread.
+    const unsigned before = _mm_getcsr();
+    _mm_setcsr(before | _MM_FLUSH_ZERO_ON);
+#endif
     if (plant == Powerplant::traveler) {
         mix->render<Traveler>(s, out, frames);
     } else {
         mix->render<Wyvern>(s, out, frames);
     }
+#if defined(__x86_64__) && defined(__SSE2__)
+    _mm_setcsr(before);
+#endif
 }
 } // namespace fly

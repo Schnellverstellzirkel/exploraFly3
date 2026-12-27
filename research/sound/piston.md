@@ -117,3 +117,15 @@ hard-landing, parked and repeated-contact cases peaked at 0.365 or below.
 The automated check exercises a second contact, a jump to rest and
 three wheels under repeated load. A fully loaded three-wheel test took
 142 ns per stereo frame including timing, or 0.68% of one 7840HS core.
+
+## Decaying filters
+
+[Subnormal arithmetic](https://www.intel.com/content/www/us/en/docs/fortran-compiler/developer-guide-reference/2026-0/set-the-ftz-and-daz-flags.html)
+shows up in long tails. On x86-64 enable flush-to-zero inside a render call
+and restore the previous control and status register on exit. This keeps
+the simulation and offline image processing in the caller's original
+floating-point environment. After 100 blocks of 256 frames at 1,200 rpm
+and 80% load, then 400 blocks of rest, 6,000 blocks of continued rest
+took about 148 → 90 ns/frame in the Traveler and 109 → 88 ns/frame in
+the Wyvern. Residual samples are below 2 × 10⁻³⁶ in magnitude. The twelve
+Wyvern listening cases retained identical float samples.
