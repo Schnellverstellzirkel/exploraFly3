@@ -3,6 +3,7 @@
 #include "camera.hpp"
 #include "controls.hpp"
 #include "chart.hpp"
+#include "pilot_pose.hpp"
 #include "rotorview.hpp"
 
 namespace fly {
@@ -18,6 +19,7 @@ struct AirView {
     double lever{-1.};     // commanded fraction before engine lag, falls back to power
     double boost{};        // 0..1 deployment of the fictional high-speed configuration
     V3 velocity{};         // world ground velocity, including drift
+    PilotPose pilot;
 };
 
 struct Airframe;

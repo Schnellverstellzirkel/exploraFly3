@@ -1,7 +1,8 @@
 #pragma once
 #include "mount.hpp"
 #include "rotation.hpp"
-#include "head.hpp"
+#include "seated.hpp"
+#include "rhythm.hpp"
 
 namespace fly::eyewear {
 // Effective rectilinear focal length for the delivered 1280 by 720 clip.
@@ -33,7 +34,7 @@ inline double lookGain(double ratio) {
 }
 
 // Estimate relative to the midpoint of the two eyes, in the pilot's head.
-// Camera in the left corner of the spectacles, just inside the helmet visor.
+// Camera in the left corner of the spectacles.
 // Pan and tilt rotate the lens around the head, not its entrance pupil.
 constexpr V3 corner{-.069, .021, .019};
 constexpr V3 pivot{0., -.070, 0.};
@@ -52,15 +53,17 @@ inline double drift(double phase, uint32_t stream) {
     return std::lerp(sample(index), sample(index + 1), u * u * u * (10. + u * (6. * u - 15.)));
 }
 
-// The voluntary turn has already placed the physical lens. Compose the
-// shoulder and head response with small residual movement in the straps.
-inline void motion(Camera &camera, const AirView &craft, double time, unsigned mountId,
-                   V3 rates = {}, const HeadMotion &rider = HeadMotion()) {
-    if (!craft.visible) {
-        return;
-    }
+// The same physical reading drives the visible pilot and the lens.
+// Hold still during extreme telephoto inspection. Voluntary yaw and
+// shoulder travel are independent of zoom.
+struct Disturbance {
+    V3 travel, turn, rotor;
+};
+
+inline Disturbance disturbance(const AirView &craft, double time, unsigned mountId, double vertical,
+                               V3 rates = {}, const HeadMotion &rider = HeadMotion()) {
     bool pilot = mountId == 0;
-    double zoom = std::min(1., std::tan(.5 * camera.verticalFov) * 2.);
+    double zoom = std::min(1., std::tan(.5 * vertical) * 2.);
     double carry = zoom * (pilot ? 1. : mountId == 4 || mountId == 5 ? .40 : .22);
     double close = 1. / (1. + std::max(0., craft.clearance) / 55.);
     double load = std::tanh(.38 * (craft.load - 1.));
@@ -74,36 +77,53 @@ inline void motion(Camera &camera, const AirView &craft, double time, unsigned m
     double lateral = drift(3.8 * time, 4);
     double heave = drift(4.2 * time + .5, 5);
     double flutter = drift(13.45 * time, 6);
-    // Centimetres of movement over a long glance, millimetres during a bump.
-    // The short lever moves the physical camera before electronic stabilization.
     V3 turn = {
         rad(.85 * seat + .46 * scan - .31 * load) + (.0014 * heave + .0014 * flutter) * buffet,
         rad(.64 * look + .45 * seat + .75 * lean) + (.00105 * lateral - .0006 * flutter) * buffet,
         rad(1.75 * look + .9 * scan + 1.6 * lean) + (.0011 * lateral + .0007 * flutter) * buffet};
+    V3 travel{};
     if (pilot) {
         turn += rider.turn.value;
-    }
-    auto &b = camera.axes;
-    auto head = spin(b.world(turn * carry));
-    if (pilot) {
-        V3 travel{-.008 * look + .013 * buffet * lateral, .005 * seat,
+        travel = {-.008 * look + .013 * buffet * lateral, .005 * seat,
                   .006 * scan + .0075 * buffet * heave};
-        travel = travel / std::sqrt(1. + norm2(travel) / (.030 * .030)) + rider.shoulder.value;
-        // The headrest starts 149 mm behind the pivot. Reserve room for
-        // the off-centre lens (116 mm radius) and the near plane.
-        if (travel.y < 0.) {
-            travel.y = .014 * HeadMotion::soft(travel.y / .014);
-        }
-        Point centre = craft.centre + craft.axes.world(wyvern::eye + pivot);
-        auto arm = camera.eye - centre;
-        camera.eye += (head * arm - arm) + craft.axes.world(travel * zoom);
+        travel = travel * (zoom / std::sqrt(1. + norm2(travel) / (.030 * .030)));
     }
-    // A small residual follows shaft phase. This part is rotation only.
     double rotor = .00016 * power * std::sin(craft.frontAngle) * zoom;
-    auto rotation = spin(b.world({rotor, -.54 * rotor, .36 * rotor})) * head;
-    b = {rotation * b.right, rotation * b.forward, rotation * b.up};
+    return {travel, turn * carry, {rotor, -.54 * rotor, .36 * rotor}};
 }
 
+inline void motion(Camera &camera, const AirView &craft, double time, unsigned mountId,
+                   V3 rates = {}, const HeadMotion &rider = HeadMotion()) {
+    if (!craft.visible) {
+        return;
+    }
+    const auto d = disturbance(craft, time, mountId, camera.verticalFov, rates, rider);
+    auto &b = camera.axes;
+    auto q = spin(b.world(d.rotor)) * spin(b.world(d.turn));
+    b = {q * b.right, q * b.forward, q * b.up};
+}
+
+inline Camera mounted(const AirView &craft, double vertical, Rotation correction = {}) {
+    const auto &p = craft.pilot;
+    auto axes = (correction * p.head * spin(east * mount(Mount::cockpit).pitch)).axes();
+    auto body = craft.axes;
+    double ty = std::tan(vertical * .5), tx = std::tan(.5 * wide);
+    return {craft.centre + body.world(p.onHead(wyvern::eye + corner)),
+            {body.world(axes.right), body.world(axes.forward), body.world(axes.up)},
+            vertical,
+            .029 / std::sqrt(1. + ty * ty + tx * tx)};
+}
+
+inline Camera cockpit(AirView &craft, double vertical, const HeadMotion &rider,
+                      const RigStabilizer &stable, double time) {
+    auto d = disturbance(craft, time, 0, vertical, {}, rider);
+    craft.pilot = seated::solve(rider, d.travel, d.turn, stable.headTurn());
+    auto rotor = spin(craft.pilot.head * d.rotor);
+    return mounted(craft, vertical, spin(stable.correction()) * rotor);
+}
+
+// A calibration fixture without motion or restraint. Live flight uses
+// the seated chain above. Keep the fixture for optical measurements.
 inline Camera view(const AirView &craft, double vertical, double pan = 0., double tilt = 0.) {
     constexpr auto base = mount(Mount::cockpit);
     // Below the chin, keep the lens clear of the harness while the viewing

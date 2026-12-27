@@ -1,6 +1,7 @@
 #include "cockpit.hpp"
 #include "framing.hpp"
 #include "pass.hpp"
+#include "pilot_pose.hpp"
 #include <cstdio>
 #include <stdexcept>
 
@@ -12,6 +13,7 @@ namespace {
 // the moving sleeves and trousers against the complete hard seat mesh.
 struct Pose {
     F4 right, controls, rotors, engine, origin;
+    PilotFrame pilot{};
 };
 
 struct Moved {

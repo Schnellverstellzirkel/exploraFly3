@@ -168,3 +168,34 @@ sustained bank from 5 to 8 s and reversals at 10–12 s. The same angles
 occupy fewer pixels in the game at its default 124° horizontal field
 than in the cropped glasses video. [GLASSES.md](GLASSES.md) details
 the projection, motion and steady-flight comparison.
+
+## One pilot in all passes
+
+The camera, binaural listener, reflected head, pilot silhouette in the
+shadow map, shoulder harness and hand grips use one predicted pose.
+[seated.hpp](../../engine/seated.hpp) carries the skull on a bent
+lower neck above a moving thorax. The lower bend can translate the
+head even if the upper bend cancels its roll. A moving shoulder
+changes the anchor of the arm solve. The shader translates into
+that frame, solves the original two lengths, and moves back into
+the cockpit frame to preserve hand contact with each lever. The
+airframe keeps a single immutable vertex stream. Five vec4 slots
+fit in the existing 1 KiB scene stride. No allocation, dynamic
+vertex upload or extra draw is needed for animation.
+
+The game permits an unusually deep look to keep the tail in reach
+with the 124° wide lens. Thoracic yaw reaches 42°, with a smaller
+clavicle excursion in the straps. The relative neck reaches 78°
+before transient inertial correction. Elevation is reduced under
+twist and the occiput is constrained against the head pad. These
+are deliberate game limits. They are estimates for this cockpit
+and make no prediction about individual pilots.
+
+The seated sweep in [eyewear.cpp](../../tests/eyewear.cpp) covers
+14,400 samples under three loads and reversals at three elevations.
+The largest yaw in this sweep was
+119.54° and minimum lens clearance to the rear pad plane was 49 mm.
+The mirror close-up in [pilot-shot](../../tests/pilot-shot.cpp)
+aims the test sensor back at the glass while keeping the lens at
+its physical point. In play the mirror leaves the field during a
+full shoulder check.

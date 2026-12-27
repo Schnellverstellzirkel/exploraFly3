@@ -3,7 +3,58 @@
 #include <stdexcept>
 using namespace fly;
 
+void checkArticulation() {
+    double stop = 0, delta = 0, yawMax = 0, acc = 0, height = 0, near = 1, dist = 0;
+    int count = 0;
+    for (double side : {-1., 1.}) {
+        for (double slope : {-1., 0., 1.}) {
+            for (double load : {-.5, 1., 8.5}) {
+                HeadMotion h;
+                AirView v;
+                v.visible = true;
+                v.load = load;
+                v.rpm = 1180;
+                v.centre = {700001.31, 3819.18, 600.};
+                v.axes = orientation(rad(75), rad(29), rad(-62));
+                Airframe a, b;
+                b.velocity = zenith * ((load - 1) * gravity * Timeline::step);
+                for (int j = 0; j < 800; ++j) {
+                    double yaw = side * (j < 252 ? 1. : j < 576 ? -1. : 0.) * rad(144);
+                    double pitch = rad(81) * slope * (j < 252 ? 1. : -1.);
+                    h.advance(a, b, yaw, pitch, true);
+                    Camera c = eyewear::cockpit(v, rad(68), h, RigStabilizer{}, j * Timeline::step);
+                    const auto &p = v.pilot;
+                    V3 f = p.head * north;
+                    double pan = std::atan2(f.x, f.y);
+                    yawMax = std::max(yawMax, std::abs(pan));
+                    stop = std::max(stop, std::abs(pan - h.twist.value));
+                    V3 lens = v.axes.local(c.eye - v.centre);
+                    delta = std::max(delta, length(lens - p.onHead(wyvern::eye + eyewear::corner)));
+                    near = std::min(near, lens.y + .392);
+                    V3 l = p.onChest({-.183, -.241, 1.311}), r = p.onChest({.183, -.241, 1.311});
+                    dist = std::max(dist, std::abs(l.y - r.y));
+                    height = std::max(height, lens.z);
+                    acc = std::max(acc, length(lens - wyvern::eye));
+                    count++;
+                    if (j == 245 && slope == 0. && load == 1.) {
+                        printf("limit %.2f eye %.0f %.0f %.0f shoulder tips %.0f mm\n", deg(pan),
+                               1000 * lens.x, 1000 * lens.y, 1000 * lens.z, 1000 * (l.y - r.y));
+                    }
+                }
+            }
+        }
+    }
+    if (stop > rad(78.00001) || yawMax > rad(120.) || yawMax < rad(118.) || delta > 2e-10 ||
+        near < .04 || dist < .17) {
+        throw std::runtime_error("Spectacles, neck or shoulder outside the seated envelope");
+    }
+    printf("%d: limit %.4f neck %.4f yaw, eye moves %.1fmm, err %.3gmm, max z %.3f, rear clearance "
+           "%.3f shoulder excursion %.3f\n",
+           count, deg(yawMax), deg(stop), acc * 1000., delta * 1000., height, near, dist);
+}
+
 int main() {
+    checkArticulation();
     double largest = 0;
     for (double aspect : {.5625, .75, 1., 16. / 9., 2.4}) {
         double v = eyewear::setZoom(1., -999., aspect);

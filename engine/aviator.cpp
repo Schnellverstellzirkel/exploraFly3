@@ -1264,9 +1264,11 @@ void Builder::aviator() {
 
 void Builder::crew() {
     occlusion = 1;
+    part = 6.5;
     coverall(*this);
     flotation(*this);
     harness(*this);
+    part = 0;
     occlusion = 1;
     sleeve(*this, column);
     sleeve(*this, throttle);

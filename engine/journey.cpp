@@ -54,11 +54,6 @@ TraceView initialView(uint32_t location, double aspect) {
 
 Camera observer(const Terrain &field, const AirView &frame, const TraceView &control,
                 const RigStabilizer &rig, ContactSurface surface) {
-    if (control.mount == 0) {
-        auto pivot = frame.centre + frame.axes.world(wyvern::eye + eyewear::pivot);
-        return rig.pilot(eyewear::view(frame, control.verticalFov, control.pan, control.tilt),
-                         frame.axes, pivot);
-    }
     if (control.mount < 4) {
         auto local = mount(Mount(control.mount))
                          .camera(frame, control.verticalFov, control.pan, control.tilt);
@@ -256,15 +251,19 @@ bool Journey::inspectChart(bool held, double dt) {
         glance.emplace(Glance{rig.pan, rig.tilt, eyewear::focalRatio(rig.verticalFov, aspect)});
     }
     auto &g = *glance;
-    // The spectacles sit off the pilot's midline and travel around a
-    // pivot. Solve for a point of regard using the actual lens model.
+    // Solve the point of regard through the same eyes, neck and
+    // shoulder chain as in flight, with neutral seat loading.
     static const V3 target = [] {
         double pan = 0, tilt = 0;
-        for (int i = 0; i < 6; ++i) {
-            auto lens = eyewear::view({}, rad(20), pan, tilt);
-            V3 delta = Point{} + wyvern::chartCentre - lens.eye;
-            pan = std::atan2(delta.x, delta.y);
-            tilt = std::atan2(delta.z, std::hypot(delta.x, delta.y)) - mount(Mount::cockpit).pitch;
+        for (int i = 0; i < 8; i++) {
+            AirView seat;
+            HeadMotion rider(pan, tilt);
+            rider.advance({}, {}, pan, tilt, true, 3.);
+            seat.pilot = seated::solve(rider, {}, rider.turn.value);
+            auto lens = eyewear::mounted(seat, rad(20));
+            V3 delta = Point{} + wyvern::chartCentre - lens.eye, f = lens.axes.forward;
+            pan += std::atan2(delta.x, delta.y) - std::atan2(f.x, f.y);
+            tilt += std::atan2(delta.z, std::hypot(delta.x, delta.y)) - std::asin(f.z);
         }
         return V3{pan, tilt, 0.};
     }();
@@ -460,19 +459,31 @@ void Journey::sample(double fraction) {
     if (view.mount == 4 && lead > 0.) {
         view.rollOffset = chase::advance(view.rollOffset, aircraft.pose, shown.pose, lead);
     }
-    if (scene.sensor.glasses || view.mount == 0) {
-        // Predict from the canonical neck state, just as for the airframe.
-        // The extra sample cannot feed back into the next input tick.
-        HeadMotion rider = head;
-        if (lead > 0.) {
-            rider.advance(aircraft, shown, view.pan, view.tilt, view.mount == 0, lead);
-        }
-        view.pan = rider.pan.value;
-        view.tilt = rider.tilt.value;
-        scene.camera = observer(field, a, view, stable, surface);
-        eyewear::motion(scene.camera, a, scene.time, view.mount, stable.filteredRates(), rider);
+    HeadMotion rider = head;
+    if ((scene.sensor.glasses || view.mount == 0) && lead > 0.) {
+        // Predict once from the canonical neck state, just as for
+        // the airframe. Rendering cannot feed back into the next tick.
+        rider.advance(aircraft, shown, view.pan, view.tilt, view.mount == 0, lead);
+    }
+    if (view.mount == 0) {
+        scene.camera = eyewear::cockpit(a, view.verticalFov, rider, stable, scene.time);
     } else {
+        // The person in a chase shot scans into a turn independently
+        // of a spectator orbiting outside the aircraft.
+        V3 rates = stable.filteredRates();
+        double scan = HeadMotion::soft(-rates.z * 4. + rates.y * .52 - .55 * a.axes.right.z);
+        double check = rad(31.) * scan;
+        HeadMotion flying(check, rad(4.) * std::abs(scan));
+        a.pilot = seated::solve(flying, {}, {rad(3.) * a.controls.pitch, -.15 * a.axes.right.z, 0.},
+                                stable.headTurn());
+        if (scene.sensor.glasses) {
+            view.pan = rider.pan.value;
+            view.tilt = rider.tilt.value;
+        }
         scene.camera = observer(field, a, view, stable, surface);
+        if (scene.sensor.glasses) {
+            eyewear::motion(scene.camera, a, scene.time, view.mount, rates, rider);
+        }
     }
     sound = soundOf(shown, scene.camera, a.cockpit, a.clearance, ground == 0.);
 }

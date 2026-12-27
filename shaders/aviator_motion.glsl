@@ -1,3 +1,6 @@
+vec3 rotatePilot(vec4 q, vec3 v) {
+    return v+2.*cross(q.xyz,q.w*v+cross(q.xyz,v));
+}
 // Law of cosines with a rest-pose pole. Project that pole into the
 // plane of possible elbows (or knees) and keep both bone lengths.
 vec3 jointAt(vec3 root,vec3 joint,vec3 end,vec3 target) {
@@ -51,33 +54,30 @@ void limb(float bindValue,inout vec3 p,inout vec3 n) {
     }
     vec3 target=end,dummy=vec3(0.);
     grip(part,target,dummy);
-    vec3 mid=jointAt(root,joint,end,target);
+    // Solve in the translated shoulder frame. The hands stay
+    // attached to the controls as the clavicle moves.
+    vec3 travel=part==9 ? vec3(0.) : rotatePilot(pilotChest,root)+pilotTrunkShift.xyz-root;
+    vec3 mid=jointAt(root,joint,end,target-travel)+travel;
     vec3 a=p,na=n;
-    if(weight<1.) bone(joint-root,mid-root,root,root,a,na);
+    if(weight<1.) bone(joint-root,mid-(root+travel),root,root+travel,a,na);
     if(weight>1.) grip(part,a,na);
     if(weight>0.) bone(end-joint,target-mid,joint,mid,p,n);
     p=mix(p,a,abs(weight-1.));
     n=mix(n,na,abs(weight-1.));
 }
 
-// Rotate around the upper cervical joint, toward the turn. World height
-// of the right axis stays continuous through the vertical and inverted.
+// The glass, the mirror and the caster all consume the same two
+// transforms. At the waist the suit tapers to the fixed pelvis.
 void pilotMotion(float bindValue,inout vec3 p,inout vec3 n){
-    int part=int(bindValue);
-    if (part==6) {
-        vec3 pivot=vec3(0.,-.25,1.425);
-        float gaze=.27*craft.controls.y-.20*craft.right.z+.24*craft.engine.y;
-        float tilt=.033*craft.controls.y+.12*craft.right.z;
-        mat2 turn=mat2(cos(gaze),-sin(gaze),sin(gaze),cos(gaze));
-        mat2 level=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt));
-        float attached=1.-4.*fract(bindValue);
-        vec3 rest=p,original=n;
-        p-=pivot;
-        p.xy=turn*p.xy;
-        n.xy=turn*n.xy;
-        p.xz=level*p.xz;
-        n.xz=level*n.xz;
-        p=mix(rest,p+pivot,attached);
-        n=mix(original,n,attached);
-    } else limb(bindValue,p,n);
+    if(bindValue>=7.) {
+        limb(bindValue,p,n);
+    } else if(bindValue>=6.5) {
+        float w=smoothstep(.988,1.30,p.z);
+        p=mix(p,rotatePilot(pilotChest,p)+pilotTrunkShift.xyz,w);
+        n=mix(n,rotatePilot(pilotChest,n),w);
+    } else {
+        float w=1.-4.*fract(bindValue);
+        p=mix(p,rotatePilot(pilotHead,p)+pilotHeadShift.xyz,w);
+        n=mix(n,rotatePilot(pilotHead,n),w);
+    }
 }

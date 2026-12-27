@@ -65,6 +65,12 @@ void layout() {
     scene("weather", offsetof(Uniforms, weather));
     scene("regions", offsetof(Uniforms, regions));
     scene("breeze", offsetof(Uniforms, breeze));
+    constexpr auto pilot = offsetof(Uniforms, pilot);
+    scene("pilotHead", pilot + offsetof(PilotFrame, cranium));
+    scene("pilotHeadShift", pilot + offsetof(PilotFrame, headShift));
+    scene("pilotChest", pilot + offsetof(PilotFrame, chest));
+    scene("pilotTrunkShift", pilot + offsetof(PilotFrame, trunkShift));
+    scene("pilotEyes", pilot + offsetof(PilotFrame, eyes));
     std::printf("Lens right %zu\nLens forward %zu\nLens up %zu\nLens offset %zu\n",
                 offsetof(Lens, right), offsetof(Lens, forward), offsetof(Lens, up),
                 offsetof(Lens, offset));

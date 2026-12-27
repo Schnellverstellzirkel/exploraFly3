@@ -2,6 +2,7 @@
 #include "flight.hpp"
 #include "contact.hpp"
 #include "eyewear.hpp"
+#include "framing.hpp"
 #include "png.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -14,10 +15,17 @@ struct View {
     const char *name;
     V3 origin, target;
     double fov;
-    bool cockpit{}, rig{};
+    bool cockpit{}, rig{}, pose{}, mirror{};
 };
 
 constexpr View views[]{
+    {"shoulder", {0, .296, 1.473}, {0., -.232, 1.395}, 57},
+    {"mirror", {0., 0., 0.}, {}, 8, true, false, true, true},
+    {"check", {-124., 0., 0.}, {}, 77, true, false, true},
+    {"checkR", {124., 0., 0.}, {}, 77, true, false, true},
+    {"checkLow", {-124., -68., 0.}, {}, 77, true, false, true},
+    {"checkHigh", {124., 76., 0.}, {}, 77, true, false, true},
+    {"headset", {0., 0., 0.}, {}, 77, true, false, true},
     {"front", {0, .227, 1.52}, {0, -.238, 1.502}, 47},
     {"side", {-.340, -.234, 1.52}, {0, -.234, 1.495}, 62},
     {"gear", {-.317, .141, 1.395}, {0, -.188, 1.337}, 80},
@@ -99,14 +107,35 @@ int main(int argc, char **argv) try {
         scene.light.sun =
             orientation(rad(number("PILOT_SUN", -32)), rad(number("PILOT_ELEVATION", 43))).forward;
         scene.aircraft = airView(a, view->cockpit);
-        scene.aircraft.clearance = std::max(
-            0., a.location.z - contactHeight(field, a.location, {&renderer.contactLakes}));
+        scene.aircraft.clearance =
+            std::max(0., a.location.z - contactHeight(field, a.location, {&renderer.contactLakes}));
         auto f = unit(view->target - view->origin);
         auto look = a.pose * attitude(std::atan2(f.x, f.y), std::asin(f.z));
         scene.camera = {a.location + a.pose * view->origin, look.axes(), rad(view->fov), .011};
         if (view->rig) {
             scene.camera = eyewear::view(scene.aircraft, rad(view->fov), rad(view->origin.x),
                                          rad(view->origin.y + 6.5));
+        }
+        // Same flight sample for the observer and for a mirror close-up.
+        // The latter aims the diagnostic camera at the glass without moving
+        // the eye. A player turning far enough loses sight of the mirror.
+        if (view->pose || std::getenv("PILOT_LOOK")) {
+            double yaw = rad(number("PILOT_LOOK", view->origin.x));
+            double tilt = rad(number("PILOT_TILT", view->origin.y));
+            HeadMotion head(yaw, tilt);
+            head.advance(a, a, yaw, tilt, true, 2.);
+            scene.aircraft.pilot = seated::solve(head, {}, head.turn.value);
+            if (view->pose) {
+                scene.camera = eyewear::mounted(scene.aircraft, rad(view->fov));
+                if (view->mirror) {
+                    V3 to = scene.aircraft.centre +
+                            scene.aircraft.axes.world(wyvern::mirrorCentre) - scene.camera.eye;
+                    auto direction = unit(scene.aircraft.axes.local(to));
+                    scene.camera.axes = (a.pose * attitude(std::atan2(direction.x, direction.y),
+                                                           std::asin(direction.z)))
+                                            .axes();
+                }
+            }
         }
         auto cmd = gpu.begin();
         renderer.record(cmd, 0, field, scene);

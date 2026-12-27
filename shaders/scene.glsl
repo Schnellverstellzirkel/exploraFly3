@@ -17,6 +17,7 @@ layout(std140,binding=0) uniform SceneBlock {
     vec4 groveCentre,groveX,groveY;
     vec4 tiltHorizon,tiltFirst,tiltSlope,tiltSecond;
     vec4 tiltRadial,tiltBend,tiltQuad;
+    vec4 pilotHead,pilotHeadShift,pilotChest,pilotTrunkShift,pilotEyes;
 };
 
 // E_sky/pi. Reflect the sun's vertical plane across itself to eliminate all

@@ -3,7 +3,13 @@
 layout(local_size_x=64) in;
 struct InputVertex {vec4 point,normal,param;};
 struct Deformed {vec4 point,normal;};
-struct Pose {vec4 right,controls,rotors,engine,origin;};
+struct Pose {vec4 right,controls,rotors,engine,origin;
+    vec4 cranium,headShift,chest,trunkShift,eyes;};
+#define pilotHead craft.cranium
+#define pilotHeadShift craft.headShift
+#define pilotChest craft.chest
+#define pilotTrunkShift craft.trunkShift
+#define pilotEyes craft.eyes
 layout(std430,binding=0) readonly buffer Mesh {InputVertex vertices[];};
 layout(std430,binding=1) readonly buffer Poses {Pose cases[];};
 layout(std430,binding=2) writeonly buffer Output {Deformed positions[];};

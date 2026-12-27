@@ -2,6 +2,7 @@
 #include "sky.hpp"
 #include "waves.hpp"
 #include "terrain.hpp"
+#include "pilot_pose.hpp"
 
 namespace fly {
 // std140 layout shared by all camera passes in scene.glsl.
@@ -19,6 +20,7 @@ struct Uniforms {
     F4 cloudBeam, cloudDiffuse;
     F4 groveCentre, groveX, groveY;
     SkyTilt tilt;
+    PilotFrame pilot;
 };
 
 constexpr VkDeviceSize sceneStride = 1024;

@@ -1,5 +1,6 @@
 #include "cockpit.hpp"
 #include "pass.hpp"
+#include "pilot_pose.hpp"
 #include <cstdio>
 #include <map>
 
@@ -11,6 +12,7 @@ namespace {
 // exercise simultaneous extreme inputs on each independent limb.
 struct Pose {
     F4 right, controls, rotors, engine, origin;
+    PilotFrame pilot{};
 };
 
 struct Vertex {
