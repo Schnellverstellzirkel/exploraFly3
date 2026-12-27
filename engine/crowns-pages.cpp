@@ -456,6 +456,26 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
             }
         }
     }
+    // Measured woodland already has complete coverage inside its footprint.
+    // In generated areas emit planted roots with the same height bounds, LOD
+    // and shadow path as natural crowns. No per-page allocation or draw call.
+    if (!survey.planted.empty()) {
+        auto key = island * Survey::pages + page;
+        auto at = std::lower_bound(survey.planted.begin(), survey.planted.end(), key,
+                                   [](auto &q, uint32_t k) { return q.key < k; });
+        for (; at != survey.planted.end() && at->key == key; ++at) {
+            if (output.count >= out.size()) {
+                throw std::length_error("Crowded planted forest page");
+            }
+            auto tree = at->tree;
+            int x = px * 16 + tree.x, y = py * 16 + tree.y;
+            if (x >= (gridSide - 1) * 160 || y >= (gridSide - 1) * 160) {
+                continue;
+            }
+            auto p = base + x / 160 + (y / 160) * field.width;
+            output.emit(tree, {p[0], p[1], p[field.width], p[field.width + 1]}, x % 160, y % 160);
+        }
+    }
     return output.finish();
 }
 } // namespace

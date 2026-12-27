@@ -48,6 +48,26 @@ struct RegionTest {
         check(caught, "Missing capacity check");
     }
 
+    void planted() {
+        // A farm near the east side of Oldevatnet, outside the measured swath.
+        constexpr unsigned page = (20480 + 4882) / 128 + 320 * ((20480 - 2202) / 128);
+        constexpr Crown tree{uint16_t(((20480 + 4882) % 128) * 16),
+                             uint16_t(((20480 - 2202) % 128) * 16), 63, 91};
+        auto n = fillCrowns(out, atlas, coverage, Region::olden, page, lane, swath);
+        coverage.planted = {{Survey::pages + page - 1, tree},
+                            {Survey::pages + page, tree},
+                            {Survey::pages + page + 1, tree}};
+        auto grown = fillCrowns(other, atlas, coverage, Region::olden, page, lane, swath);
+        auto span = fillCrownPage(packed, atlas, coverage, Region::olden, page, lane, swath);
+        check(grown == n + 1 && span.count == grown, "Planted tree page range");
+        check(!std::memcmp(out.data(), other.data(), n * sizeof(Crown)) &&
+                  !std::memcmp(&other[n], &tree, sizeof(Crown)),
+              "Unexpected change to native forest");
+        check((packed[n].size >> 16) == (tree.height | (unsigned(tree.radius) << 8)),
+              "Loss of planted crown dimensions");
+        coverage.planted.clear();
+    }
+
     void run(Region region, bool full) {
         size_t rows = 0, measured = 0, occupied = 0, maxCrowns = 0;
         auto island = unsigned(region);
@@ -147,6 +167,7 @@ struct RegionTest {
 int main(int argc, char **argv) try {
     RegionTest data;
     data.unsupported();
+    data.planted();
     bool full = argc > 1 && std::string_view(argv[1]) == "full";
     data.run(Region::olden, full);
     data.run(Region::fjord, full);

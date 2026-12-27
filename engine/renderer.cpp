@@ -52,7 +52,6 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     loadMaterial(gpu, talus, "assets/talus.mat.zst");
     Survey cover;
     cover.read(field);
-    cover.upload(gpu, vegetation);
     loadRegionalCover(gpu, regionalCover, field);
     loadGrass(gpu, grass, &field);
     loadPlots(gpu, plots, field);
@@ -104,6 +103,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     clouds.createViews(gpu, scene, size, reflected, &depth);
     villages.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through,
                     lanes::structures(field), &clouds.view, &contactLakes, &cover);
+    cover.upload(gpu, vegetation);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
                   std::move(cover));
     auto illumination = [&](Pass &pass, const char *shader, Binding surface, Image &target,

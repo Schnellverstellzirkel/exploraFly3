@@ -1,5 +1,6 @@
 #include "survey.hpp"
 #include "resident_pages.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -28,10 +29,62 @@ std::vector<uint16_t> readTile(const char *path) {
     }
     return data;
 }
+
+// Integrate each crown's projected area into neighbouring survey cells.
+// Keep the original cells for procedural forest generation. Feeding that
+// generator this extra canopy would produce a second forest under the first.
+void blendPlantings(std::span<const Survey::Plant> plants, unsigned region,
+                    std::span<const uint16_t> data, uint8_t *dst, bool packed) {
+    if (plants.empty()) {
+        return;
+    }
+
+    struct Splat {
+        unsigned index;
+        float optical;
+    };
+
+    std::vector<Splat> area;
+    area.reserve(plants.size() * 4);
+    for (auto &p : plants) {
+        if (p.key / Survey::pages != region) {
+            continue;
+        }
+        unsigned page = p.key % Survey::pages;
+        double x = (128 * (page % 320) + (p.tree.x + .5) / 16.) * .1 - .5;
+        double y = (128 * (page / 320) + (p.tree.y + .5) / 16.) * .1 - .5;
+        int i = int(std::floor(x)), j = int(std::floor(y));
+        double r = p.tree.radius / 32.;
+        for (int v = j; v <= j + 1; ++v) {
+            for (int u = i; u <= i + 1; ++u) {
+                if (unsigned(u) >= gridSide || unsigned(v) >= gridSide) {
+                    continue;
+                }
+                double weight = (1. - std::abs(x - u)) * (1. - std::abs(y - v));
+                area.push_back({unsigned(u + v * gridSide), float(weight * pi * r * r * .01)});
+            }
+        }
+    }
+    std::sort(area.begin(), area.end(), [](auto &a, auto &b) { return a.index < b.index; });
+    for (size_t i = 0; i < area.size();) {
+        auto index = area[i].index;
+        float sum = 0.f;
+        do {
+            sum += area[i++].optical;
+        } while (i < area.size() && area[i].index == index);
+        auto cell = data[index];
+        unsigned b = 15 - unsigned(std::lround((15 - (cell >> 12)) * std::exp(-sum)));
+        if (packed) {
+            uint16_t word = uint16_t((cell & 4095u) | (b << 12));
+            std::memcpy(dst + index * 2, &word, 2);
+        } else {
+            dst[index * 4 + 2] = uint8_t(17 * b);
+        }
+    }
+}
 } // namespace
 
 void Survey::read(const Terrain &field) {
-    clearance.clear();
     constexpr std::array names{"assets/fjord.veg", "assets/olden.veg"};
     const auto &path = field.surveyPath;
     if (!path.empty() && (field.width != gridSide || field.height != gridSide ||
@@ -56,6 +109,8 @@ void Survey::read(const Terrain &field) {
         }
     }
     source = path;
+    clearance.clear();
+    planted.clear();
     for (size_t i = 0; i < cells.size(); ++i) {
         if (!needed[i] || !next[i].empty()) {
             cells[i] = std::move(next[i]);
@@ -93,7 +148,8 @@ void Survey::upload(const Gpu &gpu, Image &image) const {
     Buffer stage;
     stage.create(gpu, tiles * gridArea * bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
     auto dst = static_cast<uint8_t *>(stage.ptr);
-    for (const auto &data : cells) {
+    for (unsigned region = 0; region < cells.size(); ++region) {
+        const auto &data = cells[region];
         if (data.empty()) {
             continue;
         }
@@ -106,6 +162,7 @@ void Survey::upload(const Gpu &gpu, Image &image) const {
                 }
             }
         }
+        blendPlantings(planted, region, data, dst, packed);
         dst += data.size() * bytes;
     }
     auto cmd = gpu.begin();
