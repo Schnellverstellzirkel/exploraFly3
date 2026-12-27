@@ -61,3 +61,50 @@ Run `build/inspection /tmp/base 8 1920 shoots` using
 `research/forest/lab.mk`. Check the first road edge at `roots`, the steep
 bank at `foot`, and the entire stand at `glade`. The library that builds the
 distant canopy never sees the added geometry.
+
+## Boreal ground reflectance
+
+Two calibration sets are from Finland. Both are distributed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+* Mercier, Karlqvist, Hovi and Rautiainen (2023), [Reflectance spectra of
+  boreal forest floor elements](https://doi.org/10.17632/dddb2prk4p.1),
+  Mendeley Data v1. Use `spectral_measurements.csv`.
+* Huang, Lassila and Hovi (2026), [Understory spectral library and
+  corresponding forest attributes in northern Finland](https://doi.org/10.17632/z4tydbn245.1),
+  Mendeley Data v1. Use `other_data_quadrat_level.csv` and
+  `spectral_data_quadrat_level_smoothed.csv`.
+
+Put the three original CSVs in one folder. Use the same CIE 1931 observer
+and D65 tables as [the shoot study](shoots.md).
+
+```sh
+python3 research/forest/floor.py /path/to/measurements /path/to/cie
+```
+
+Integrate the visible range to linear sRGB relative to a unit reflector.
+For forest floor mixtures solve for five sets of effective coefficients
+with robust weights shared by all three bands. Add one observation per
+class at the median of the ten strongest examples in the training fold.
+This regularizes the extrapolation for stone, litter and moss, which are
+rarely seen in isolation. See [the reduction](floor.py).
+
+| Cover | R | G | B |
+|---|---:|---:|---:|
+| Green understory | .05057 | .07179 | .00736 |
+| Moss | .08313 | .04730 | .01211 |
+| Lichen | .15625 | .13241 | .08777 |
+| Litter and humus | .05610 | .02692 | .02115 |
+| Stone, soil and unresolved | .06775 | .06551 | .02396 |
+| Decaying wood, 15 samples | .19057 | .11895 | .07132 |
+| Ferns, 11 samples | .06262 | .09379 | .02305 |
+| May lily, 10 samples | .06673 | .08941 | .02688 |
+| Wood sorrel, 11 samples | .06812 | .09092 | .01750 |
+
+The last four rows are direct medians. Leave out each of 45 plots in
+turn, keeping the three quadrats from that plot together. Across the 135
+held-out observations, predicting a single median gives a mean absolute
+channel error of .016216, unregularized mixing .011640, and regularized
+mixing .011458. These are effective reflectance factors for natural
+assemblies with mutual shading. Pure material albedos, local species and
+the moisture distribution in a Norwegian valley remain uncertain.
