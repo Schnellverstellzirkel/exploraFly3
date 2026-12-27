@@ -6,6 +6,7 @@
 #include "flightdeck.hpp"
 #include "host.hpp"
 #include "journey.hpp"
+#include "look_offset.hpp"
 #include "png.hpp"
 #include "resident_resize.hpp"
 #include "rotation.hpp"
@@ -340,7 +341,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     bool glasses = settings.airfieldGlasses;
     double rate = 1.;
     bool freeLook = false;
-    double yawOffset = 0., pitchOffset = 0.;
+    LookOffset head;
     double zoomScale = 1.;
     unsigned submitted = 0;
     bool quit = false, openMenu = false;
@@ -353,8 +354,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         freeLook = on;
         SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
         if (!on) {
-            yawOffset = 0.;
-            pitchOffset = 0.;
+            head.centre();
         }
     };
     while (!quit && !openMenu && (!settings.frames || submitted < settings.frames)) {
@@ -366,9 +366,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
             if (isWindowClose(event, host.window)) {
                 quit = true;
             } else if (event.type == SDL_MOUSEMOTION && freeLook) {
-                yawOffset = std::clamp(yawOffset + event.motion.xrel * 0.0022 / zoomScale, -1.1, 1.1);
-                pitchOffset =
-                    std::clamp(pitchOffset - event.motion.yrel * 0.0022 / zoomScale, -0.75, 0.75);
+                head.push(event.motion.timestamp, event.motion.xrel, event.motion.yrel);
             } else if (event.type == SDL_MOUSEBUTTONDOWN) {
                 if (event.button.button == SDL_BUTTON_RIGHT) {
                     setLook(!freeLook);
@@ -404,6 +402,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                     elapsed = 0.;
                     paused = false;
                     setLook(false);
+                    head.reset();
                     zoomScale = 1.;
                 } else if (sc == SDL_SCANCODE_LEFT) {
                     elapsed = std::clamp(elapsed - 1.0, 0., Approach::length - 1. / 30.);
@@ -434,6 +433,9 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         }
         if (quit || openMenu) {
             break;
+        }
+        if (freeLook && !host.focused()) {
+            setLook(false);
         }
         if (previous != elapsed) {
             ++segment;
@@ -469,12 +471,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
             }
         }
         auto view = approach->sample(elapsed, settings.compensation);
-        if (yawOffset != 0. || pitchOffset != 0.) {
-            auto turn = spin({0., 0., -yawOffset}) * spin({pitchOffset, 0., 0.});
-            auto &ax = view.camera.axes;
-            auto localAxes = turn.axes();
-            ax = {ax.world(localAxes.right), ax.world(localAxes.forward), ax.world(localAxes.up)};
-        }
+        head.apply(view.camera, dtNs, SDL_GetTicks(), .0022 / zoomScale, glasses);
         if (zoomScale != 1.) {
             view.camera.verticalFov =
                 2. * std::atan(std::tan(view.camera.verticalFov * .5) / zoomScale);

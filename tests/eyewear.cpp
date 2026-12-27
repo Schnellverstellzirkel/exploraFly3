@@ -1,4 +1,5 @@
 #include "eyewear.hpp"
+#include "look_offset.hpp"
 #include <cstdio>
 #include <stdexcept>
 using namespace fly;
@@ -53,7 +54,57 @@ void checkArticulation() {
            count, deg(yawMax), deg(stop), acc * 1000., delta * 1000., height, near, dist);
 }
 
+void checkOffset() {
+    constexpr auto base = uint32_t(-151);
+    auto difference = [](Camera a, Camera b) {
+        return std::max({length(a.eye - b.eye), length(a.axes.right - b.axes.right),
+                         length(a.axes.forward - b.axes.forward), length(a.axes.up - b.axes.up)});
+    };
+    double worst = 0., travel = 0.;
+    std::array<Camera, 50> reference;
+    for (int fps : {1000, 10, 20, 30, 50, 60, 90, 120, 240}) {
+        LookOffset look;
+        int packet = 114;
+        int64_t last = 0;
+        for (int frame = 1; frame <= 5 * fps; ++frame) {
+            auto ns = 1000000000LL * frame / fps;
+            while (packet * 1000000LL <= ns && packet <= 750) {
+                look.push(base + packet, packet < 344 ? -2 : 1, packet < 550 ? 0 : 1);
+                ++packet;
+            }
+            double t = ns * 1.e-9;
+            Camera c{{5. + 33. * t, 15. + 8. * t, 32. - .6 * t},
+                     orientation(.1 * t, .02 * t, .01 * t)};
+            auto origin = c;
+            look.apply(c, ns - last, base + uint32_t(ns / 1000000), .0022, true);
+            if (frame == fps) {
+                look.centre();
+            }
+            if (t < .11 || t >= 4.) {
+                if (difference(c, origin) != 0.) {
+                    throw std::runtime_error("Carrier still moving at rest");
+                }
+            }
+            travel = std::max(travel, length(c.eye - origin.eye));
+            if (frame % (fps / 10) == 0) {
+                auto &ref = reference[frame / (fps / 10) - 1];
+                if (fps == 1000) {
+                    ref = c;
+                }
+                worst = std::max(worst, difference(c, ref));
+            }
+            last = ns;
+        }
+    }
+    printf("Carrier · 10–1000 Hz · peak lens travel %.2f mm · cadence error %.3g\n", 1000. * travel,
+           worst);
+    if (worst > 1e-10 || travel < .05 || travel > .32) {
+        throw std::runtime_error("Carrier motion");
+    }
+}
+
 int main() {
+    checkOffset();
     checkArticulation();
     double largest = 0;
     for (double aspect : {.5625, .75, 1., 16. / 9., 2.4}) {

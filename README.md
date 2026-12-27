@@ -20,7 +20,7 @@ The bare-headed pilot in the rear mirror follows the same head and shoulder moti
 
 ## Kerrville approach
 
-`./fly --airfield` plays a 31-second reconstruction of the approach to Runway 12 in a Grumman Traveler. **Space** pauses, **comma / period** step by one recorded frame, the **arrow keys** seek by a second, **1–5** jump between stations, and **F4** switches between the glasses view and clean optics. You can look around with the mouse. The aircraft follows a measured track.
+`./fly --airfield` plays a 31-second reconstruction of the approach to Runway 12 in a Grumman Traveler. **Space** pauses, **comma / period** step by one recorded frame, the **arrow keys** seek by a second, **1–5** jump between stations, and **F4** switches between the glasses view and clean optics. Right-click to look around, even while paused. The pilot turns and leans relative to the recorded head motion. Right-click again to return to the recorded viewpoint. The aircraft follows a measured track.
 
 ```sh
 ./fly --airfield --capture runway.png --size 1920x1080 --start 13
