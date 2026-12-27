@@ -7,8 +7,9 @@ using namespace fly;
 
 int main(int argc, char **argv) try {
     bool crossing = argc == 5 && std::string_view(argv[4]) == "crossing";
-    if (argc != 4 && !crossing) {
-        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ [crossing]");
+    bool zoom = argc == 5 && std::string_view(argv[4]) == "zoom";
+    if (argc != 4 && !crossing && !zoom) {
+        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ [crossing|zoom]");
     }
     auto width = uint32_t(std::atoi(argv[2]));
     int hz = std::atoi(argv[3]);
@@ -70,6 +71,14 @@ int main(int argc, char **argv) try {
                 {5831. - travel, 3224.2 - .24 * u * travel, 314.5 + 3. * t + .68 * t * t},
                 view,
                 rad(54.)};
+        }
+        if (zoom) {
+            // Fixed nodal point. Project the same ray throughout a
+            // sixfold change in magnification, including the return.
+            double m = std::pow(6., ease(.25, 3.25) - ease(3.75, 6.75));
+            auto view = orientation(rad(110.), rad(-4.));
+            scene.camera = {Point{5397.719, 2890.031, 184.3} - view.forward * 6.5, view,
+                            2. * std::atan(std::tan(rad(28.)) / m)};
         }
         scene.time = t;
         auto cmd = slot.begin();

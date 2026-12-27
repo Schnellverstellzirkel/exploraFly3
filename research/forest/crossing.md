@@ -60,3 +60,23 @@ and 30.8% of the full atlas cells. Each parent stamp inherits the openings
 in its children. The existing coverage solve limits drift over the distant
 mips. Use `build/forest-sprays` for the geometry and `build/branches 1 woodland`
 for projected coverage.
+
+## Distinguishing a real change in detail from a brightness jump
+
+At a fixed observation point in a mixed stand, magnify the image six times
+and return over seven seconds. Avoid a comparison of the same pixels
+during zoom. They cover different rays. The integral of displayed luma
+over each of 144 fixed angular rectangles can instead be evaluated at
+fractional pixel edges. Take frame differences, and report a second set
+with the median frame-wide step subtracted. This suppresses the response
+of the light meter. The outbound/inbound discrepancy mixes temporal
+reconstruction, exposure and changes in details.
+
+```sh
+tools/validate build/forest-orbit /tmp/zoom.rgba 960 40 zoom
+python3 research/forest/zoom.py 960 /tmp/zoom.rgba
+```
+
+The test compares temporal behaviour at this location. A uniform green
+card might score perfectly, so inspect real leaf geometry and coverage
+in the fixed shots too.
