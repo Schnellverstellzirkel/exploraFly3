@@ -126,3 +126,19 @@ At this stage the new profile reaches 6.09% on the fit poses and 6.84% on the ot
 The [temporal antialiasing survey](https://www.leiy.cc/publications/TAA/TemporalAA.pdf) discusses history reconstruction, neighbourhood clipping and the influence of dynamic range. Our neighbourhood bounds still use reversible luminance compression with signed chroma. Once the new sample is accumulated, the camera stores radiance and signed axial depth in the same RGBA16F image. The reprojected cubic taps are now interpolated before compression. Aperture, glare and shutter interpolation can use linear samples directly. A camera cut and zero-depth analytic coverage preserve the original source pixel.
 
 This change alone made little difference to the natural edge test. Across 930 frames the mean RGB error stayed at 13.960, within-eight coverage went from 35.14% to 35.11%, and temporal luma error from 5.334 to 5.332. It removed per-tap colour inversions and restored 1080p F4 performance to 3.556 and 3.549 ms on the same laptop and route. The moving silhouette test measured a maximum one-level trail. This representation also serves the clean camera, so test focus and transitions as well as glasses mode.
+
+## Pile depth and grazing light
+
+The [2024 multiscale cloth work](https://doi.org/10.1145/3641519.3657426), [2025 ray and wave model](https://research.nvidia.com/labs/rtr/publication/yu2025realistic/) and [OpenPBR fuzz discussion](https://blog.selfshadow.com/publications/s2025-shading-course/openpbr/s2025_pbs_openpbr_notes_v1.3.pdf#page=51) distinguish scale, fibre scattering and the appearance of an aggregate. We use a low-cost model for the part of a felt pile that projects over neighbouring roots. The seat, clothing and coaming share the same [integrated lobe](../cockpit/cloth.py). No wave calculation is used.
+
+For local normal n and direction v toward the eye, the tangent-plane shift per metre of pile height is v/(v·n) − n. Integrate the metric root field and its slopes at five heights along this shift. The binomial-like weights sum to one. The second moment sets pile depth and the screen footprint controls the remaining variance. This approximation neglects detailed self-occlusion and bounds travel at grazing incidence. Individual stray fibres are a separate layer.
+
+To check the effect, select the inside of the coaming (material Felt, local v from 0.19 to 0.81) in the 1080p material buffer at the six fit poses. Use positions for which horizontal and vertical offsets of 1, 2, 4, 8 and 16 pixels remain on the part and clear of captions. Measure nonlinear Rec.709 luma in the same windows of the footage and game. For differences, omit starting pixels more than 35 levels from each median and take half the 16th-to-84th percentile interval.
+
+| Signal | Median | 1 px horizontal | 1 px vertical | 8 px horizontal | 8 px vertical |
+|---|---:|---:|---:|---:|---:|
+| Recording | 128.2 | 3.0 | 3.0 | 8.9 | 10.5 |
+| Surface only | 110.1 | 3.9 | 7.0 | 15.0 | 17.0 |
+| Finite pile | 128.1 | 2.9 | 3.0 | 8.4 | 9.0 |
+
+The 172,749 samples measure aggregate appearance. They do not establish that individual fibres coincide. Full-frame mean channel error on the other eight poses dropped from 13.253 to 12.944.

@@ -560,24 +560,36 @@ struct CarpetRelief {
     float fineFibre;    // Anisotropically filtered fine fuzzy fibre grain [-1..1]
 };
 
-CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv){
+// Sample a root field in a moving ray bundle through a distribution
+// of upright fibres. At grazing incidence a single point on an infinitely
+// thin textile would compress all the nap into transverse streaks.
+vec3 feltPile(vec2 root,vec2 slope){
+    vec2 p=weatherRot37*(root*715.);
+    vec2 stepRay=weatherRot37*(slope*(.00048*715.));
+    vec3 a=weatherNoiseGrad2(p);
+    vec3 b=weatherNoiseGrad2(p+stepRay)+weatherNoiseGrad2(p-stepRay);
+    vec3 c=weatherNoiseGrad2(p+2.*stepRay)+weatherNoiseGrad2(p-2.*stepRay);
+    return .40*a+.24*b+.06*c;
+}
+CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
     CarpetRelief c;
     vec2 xy = p.xy;
     vec2 fp2 = max(vec2(1e-5), fwidth(xy));
     float fpIso = min(fp2.x, fp2.y) * 0.72 + max(fp2.x, fp2.y) * 0.28;
 
-    float fClump = weatherFilter(fpIso * 340.0);
+    vec2 slope=(view/max(.14,abs(dot(n,view)))-n).xy;
+    float fClump = weatherFilter(fpIso * 715.0);
     float fNap   = weatherFilter(fpIso * 680.0);
     float fFuzz  = weatherFilter(fpIso * 1240.0);
 
     float broad = weatherNoise2(xy * 18.0 + vec2(3.7, -5.2));
     vec2 q = xy + vec2(broad, -broad) * 0.0008;
 
-    vec3 clump = weatherNoiseGrad2(weatherRot37 * (q * 340.0));
-    float nap  = weatherNoise2(weatherRotN41 * (q * vec2(620.0, 780.0)) + vec2(17.3, -8.4));
+    vec3 clump=feltPile(q,slope);
+    float nap  = weatherNoise2(weatherRotN41 * (q * vec2(930.0, 1060.0)) + vec2(17.3, -8.4));
     float fuzz = (weatherHash(floor(weatherRot67 * (xy * 1180.0))) * 2.0 - 1.0) * fFuzz;
 
-    float pileRaw = clump.x * 0.44 * fClump + nap * 0.36 * fNap + fuzz * 0.30;
+    float pileRaw = clump.x * .78 * fClump + nap * .17 * fNap + fuzz * .13;
     float height  = clamp(0.54 + 0.52 * pileRaw, 0.0, 1.0);
     float crevice = smoothstep(-0.56, 0.44, pileRaw * 1.18 + 0.08 * broad);
     crevice = mix(0.68, crevice, clamp(fClump * 0.65 + fNap * 0.45, 0.0, 1.0));
@@ -587,7 +599,7 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv){
 
     // Sparse loose curved millimeter stray wool threads & raised carpet loops.
     float thread = 0.0;
-    vec2 tp = weatherRot37 * (xy * 105.0);
+    vec2 tp = weatherRot37 * (xy * 116.0);
     vec3 tRnd = weatherHash23(floor(tp) * 2.41 + 9.3);
     if(tRnd.z > 0.55){
         vec2 tDir = tRnd.xy - 0.5 + vec2(1e-4, 0.0);
@@ -596,11 +608,13 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv){
         vec2 tRel = fract(tp) - (vec2(0.5) + (tRnd.yz - 0.5) * 0.26);
         float along = dot(tRel, tT);
         float perp = dot(tRel, tN) - (tRnd.x - 0.5) * 0.85 * along * along;
-        float wPhys = 0.018 + 0.014 * tRnd.x;
-        float wEff = max(wPhys, fpIso * 105.0 * 0.9);
+        float wPhys = .020 + .015*tRnd.x;
+        float wEff = max(wPhys, fpIso * 116.0 * 0.9);
         if(abs(perp) < wEff * 1.4){
             float lenFade = 1.0 - smoothstep(0.14, 0.34, abs(along));
-            thread = (1.0 - smoothstep(0.0, wEff * 1.4, abs(perp))) * (wPhys / wEff) * lenFade;
+            // The outermost loop is exposed over its own shadow.
+            float crest=smoothstep(.72,.97,tRnd.z);
+            thread=(1.-smoothstep(0.,wEff*1.4,abs(perp)))*(wPhys/wEff)*lenFade*(.32+crest);
         }
     }
 

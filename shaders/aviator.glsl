@@ -511,7 +511,7 @@ vec3 pilotScatter(vec3 n,vec3 v,vec3 base,float nv,float nl,float ao,float rough
     float a=1.-1.5*loss;
     float x=sqrt(nv);
     float uniformTerm=(1.+x*(4.367251-.723210*x))/(1.+x*(4.455123+3.839783*x));
-    float lobe=a*fibreLobe(n,v,nv,nl)+(.5/pi)*loss/max(.0001,nv+nl-nv*nl);
+    float lobe=a*fibreLobe(n,v,sun.xyz,nv,nl)+(.5/pi)*loss/max(.0001,nv+nl-nv*nl);
     float hemi=a*fibreIntegral(nv)+uniformTerm*loss;
     return beam*(diffuse/pi+tint*lobe)+bounce*diffuse+
            sky*ao*(diffuse+tint*hemi);

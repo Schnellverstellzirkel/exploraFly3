@@ -299,7 +299,7 @@ void main() {
     if(fabric) {
         vec3 tint=clothFuzzTint(base,cockpitClothFuzz);
         diffuse=base*(1.-.75*tint);
-        if(directFactor>0.)lobe=tint*fibreLobe(n,v,nv,nl);
+        if(directFactor>0.)lobe=tint*fibreLobe(n,v,sun.xyz,nv,nl);
         sheen=skyIrradiance*tint*fibreIntegral(nv);
     }else{
         if(directFactor>0.) {

@@ -4,6 +4,7 @@
 #include "traveler.inc"
 #include "blade.glsl"
 #include "weathering.glsl"
+#include "fibre.glsl"
 layout(location=0) in vec3 local;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
@@ -352,23 +353,21 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return col;
     }
     if(part==Felt){
-        // Coarse matted wool/needle-punch glareshield carpet (anisotropically filtered, zero blobs).
-        CarpetRelief cf=mattedCarpetFelt(local,tex);
-        vec3 np=normalize(n+cf.normalPerturb*.48);
-        // Grazing sky light catches raised fibrous wool nap while micro-pockets stay shadowed.
-        float crownLight=.68+.32*clamp(dot(np,skyBounce),.0,1.);
-        float grazingVelvet=pow(1.-clamp(dot(np,v),0.,1.),2.0)*.18*cf.crevice;
-        // Front windscreen lip catches brighter sky scatter on raised fuzzy felt tufts.
+        CarpetRelief cf=mattedCarpetFelt(local,tex,n,v);
+        vec3 np=normalize(n+cf.normalPerturb*.37);
+        float nv=clamp(dot(np,v),.001,1.);
+        float nl=max(0.,dot(np,light));
+        float absorption=.58+.42*cf.crevice;
+        float scattering=fibreIntegral(nv)+nl*fibreLobe(np,v,light,nv,nl);
+        // Exposure to the sky opening falls along the instrument coaming.
+        float aperture=1.-.24*smoothstep(.35,1.,tex.y);
+        vec3 sky=vec3(.86,.95,1.04)*(.68+.32*max(0.,dot(np,skyBounce)));
+        float groundLight=.185+.065*cf.crevice+.021*cf.sunFade;
+        float nap=absorption*(.16+.08*cf.height)*scattering;
+        vec3 col=sky*aperture*(groundLight+nap)*(.84+.32*cf.height+.08*cf.fineFibre);
         float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
-        vec3 deepCharcoal=vec3(.112,.126,.140);
-        vec3 tuftGrey=vec3(.242,.265,.286);
-        vec3 fadedLint=vec3(.355,.372,.384);
-        vec3 base=mix(deepCharcoal,tuftGrey,cf.crevice);
-        base=mix(base,fadedLint,cf.sunFade*.34*cf.height);
-        float relief=(.74+.44*cf.height+.18*cf.fineFibre)*crownLight*frontLipBoost;
-        vec3 col=base*relief+vec3(.10,.11,.12)*grazingVelvet;
         // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
-        col+=vec3(.17,.18,.19)*cf.strayThread*(.45+.55*frontLipBoost);
+        col+=vec3(.54,.56,.58)*cf.strayThread*(.31+.69*frontLipBoost);
         // Organic irregular bumpy hem shadow along front windscreen & aft eyebrow overhang.
         float frontShadow=smoothstep(0.,.050,tex.y+cf.fineFibre*.016);
         col*=(.065+.935*cf.hemMask)*(.72+.28*frontShadow);
