@@ -1,14 +1,157 @@
 #include "journey.hpp"
+#include "approach.hpp"
 #include "film.hpp"
 #include "filmgpu.hpp"
 #include "flightdeck.hpp"
 #include "png.hpp"
 #include "telemetry.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
 namespace fly {
-void exportFlight(const Settings &settings) {
+namespace {
+struct RecordedFrame {
+    FlightdeckData overlay;
+    SoundState sound;
+};
+
+// Only the frame producer knows about the scene. The capture queue, history
+// warm-up, GPU packing, output order and encoder are shared across maps.
+template <typename Draw>
+void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer, unsigned frames,
+             Draw draw) {
+    const auto size = settings.size;
+    const bool video = !settings.film.empty();
+    const bool airfield = settings.map == StartMap::airfield;
+    std::optional<Film> film;
+    std::optional<Sound> synthesis;
+    if (video && !airfield && !settings.mute) {
+        synthesis.emplace();
+    }
+    FilmNV12 packed;
+    Buffer image[framesInFlight];
+    SoundState sound[framesInFlight];
+    Flightdeck deck;
+    bool overlay = settings.help || settings.instruments || settings.profile || settings.hints;
+    if (overlay) {
+        deck.create(gpu, renderer.final);
+    }
+    const bool nv12 =
+        video && settings.film.ends_with(".mp4") && size.width % 4 == 0 && size.height % 2 == 0;
+    if (nv12) {
+        packed.create(gpu, renderer.final);
+    } else {
+        for (auto &slot : image) {
+            slot.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        true);
+        }
+    }
+    if (video) {
+        FilmOptions options{.threads = 2, .nvenc = settings.nvenc, .nv12 = nv12};
+        if (airfield) {
+            options.credit = "Kerrville Municipal Airport. Elevation from USGS 3DEP, imagery from "
+                             "USDA NAIP. See assets/SOURCES.md.";
+        } else {
+            options.credit +=
+                ". Icelandic terrain adapted from © Náttúrufræðistofnun (https://www.natt.is/), "
+                "CC BY 4.0. Contains modified Copernicus Sentinel data 2018 and 2026. See "
+                "assets/SOURCES.md.";
+        }
+        film.emplace(settings.film, size.width, size.height, settings.rate, 1, options);
+    }
+    Telemetry timing;
+    Frames queue;
+    queue.create(gpu, true);
+    // Warm temporal history at the requested pose. A locked replay leaves
+    // the recorded meter and shutter unchanged. No world tick elapses.
+    for (unsigned i = 0; i < 12; ++i) {
+        Frame &f = queue.slots[i % framesInFlight];
+        f.wait();
+        draw(f, 0, i == framesInFlight);
+        f.submit();
+    }
+    queue.drain();
+    auto write = [&](uint32_t id) {
+        auto &f = queue.slots[id];
+        f.wait();
+        timing.push(f.report.total, &f.report);
+        if (!video) {
+            savePng(settings.capture.c_str(), size, image[id]);
+            return;
+        }
+        auto audio = film->pcm();
+        if (synthesis) {
+            synthesis->render(sound[id], audio.data(), int(audio.size() / 2));
+        } else {
+            std::fill(audio.begin(), audio.end(), 0.f);
+        }
+        film->frame(nv12 ? packed.pixels(id) : image[id].ptr);
+    };
+    for (unsigned i = 0; i < frames; ++i) {
+        unsigned slot = i % framesInFlight;
+        if (i >= framesInFlight) {
+            write(slot);
+        }
+        auto &f = queue.slots[slot];
+        auto state = draw(f, i, false);
+        sound[slot] = state.sound;
+        if (overlay) {
+            state.overlay.performance = settings.profile;
+            state.overlay.timing = &timing;
+            deck.draw(f, renderer.final, state.overlay);
+        }
+        if (nv12) {
+            packed.record(f.cmd, slot);
+        } else {
+            renderer.final.readback(f.cmd, image[slot]);
+        }
+        f.mark("readback");
+        f.submit();
+    }
+    for (unsigned i = frames - std::min(frames, framesInFlight); i < frames; ++i) {
+        write(i % framesInFlight);
+    }
+    if (film) {
+        film->finish();
+    }
+    auto stats = timing.stats();
+    printf("%s · %u frames · %ux%u · GPU including capture median %.4f ms p99 "
+           "%.4f ms\n",
+           video ? settings.film.c_str() : settings.capture.c_str(), frames, size.width,
+           size.height, stats.p50, stats.p99);
+    for (const auto &stage : timing.stages()) {
+        printf("  %-16s mean %7.4f  peak %7.4f ms\n", stage.name, stage.mean(), stage.peak);
+    }
+}
+
+void exportAirfield(const Settings &settings) {
+    Gpu gpu;
+    gpu.open();
+    CameraPipeline camera;
+    camera.allocateSensor(gpu, settings.size);
+    camera.createOptics(gpu);
+    Approach approach;
+    approach.create(gpu, camera);
+    unsigned frames = settings.film.empty()
+                          ? 1u
+                          : std::max(1u, unsigned(std::lround(settings.seconds * settings.rate)));
+    capture(settings, gpu, camera, frames, [&](Frame &f, unsigned i, bool) {
+        // Derive every time from the frame index. Loop at the same seam as
+        // live playback, with a history cut when the track goes backwards.
+        double time = std::fmod(settings.start + double(i) / settings.rate, Approach::length);
+        auto view = approach.sample(time, settings.compensation);
+        f.begin();
+        approach.record(f, camera, view, time, settings.airfieldGlasses);
+        return RecordedFrame{{.hints = settings.hints || settings.help || settings.instruments,
+                              .glasses = settings.airfieldGlasses,
+                              .airfieldMode = true},
+                             {}};
+    });
+}
+
+void exportWyvern(const Settings &settings) {
     Terrain field;
     loadWorld(field, settings);
     Journey journey(field, settings);
@@ -38,115 +181,37 @@ void exportFlight(const Settings &settings) {
                           1u + (journey.log->ticks() - uint32_t(first)) / unsigned(ticksPerFrame));
     }
 
-    std::optional<Film> film;
-    Sound synthesis;
-    FilmNV12 packed;
-    Buffer image[framesInFlight];
-    SoundState sound[framesInFlight];
-    Flightdeck deck;
-    bool overlay = settings.help || settings.instruments || settings.profile || settings.hints;
-    if (overlay) {
-        deck.create(gpu, renderer.final);
-    }
-    const bool nv12 =
-        video && settings.film.ends_with(".mp4") && size.width % 4 == 0 && size.height % 2 == 0;
-    if (nv12) {
-        packed.create(gpu, renderer.final);
-    } else {
-        for (auto &slot : image) {
-            slot.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                        true);
-        }
-    }
-    if (video) {
-        FilmOptions options{.threads = 2, .nvenc = settings.nvenc, .nv12 = nv12};
-        options.credit +=
-            ". Icelandic terrain adapted from © Náttúrufræðistofnun (https://www.natt.is/), "
-            "CC BY 4.0. Contains modified Copernicus Sentinel data 2018 and 2026. See assets/SOURCES.md.";
-        film.emplace(settings.film, size.width, size.height, settings.rate, 1, options);
-    }
-    Telemetry timing;
-    Frames queue;
-    queue.create(gpu, true);
-    // Warm temporal history at the requested pose. A locked replay leaves
-    // the recorded meter and shutter unchanged. No world tick elapses.
-    for (unsigned i = 0; i < 12; ++i) {
-        Frame &f = queue.slots[i % framesInFlight];
-        f.wait();
-        journey.sample(0.);
-        // A still frame has no wall-clock interval for the light meter to settle.
-        // Consume its first completed measurement, unless the replay owns it.
-        if (i == framesInFlight && !journey.player) {
-            renderer.optics.prime();
-        }
-        journey.render(f, renderer);
-        f.submit();
-    }
-    queue.drain();
-    auto write = [&](uint32_t id) {
-        auto &f = queue.slots[id];
-        f.wait();
-        timing.push(f.report.total, &f.report);
-        if (!video) {
-            savePng(settings.capture.c_str(), size, image[id]);
-            return;
-        }
-        auto audio = film->pcm();
-        synthesis.render(sound[id], audio.data(), int(audio.size() / 2));
-        film->frame(nv12 ? packed.pixels(id) : image[id].ptr);
-    };
-    for (unsigned i = 0; i < frames; ++i) {
-        unsigned slot = i % framesInFlight;
-        if (i >= framesInFlight) {
-            write(slot);
-        }
+    capture(settings, gpu, renderer, frames, [&](Frame &f, unsigned i, bool prime) {
         if (i) {
             for (int j = 0; j < ticksPerFrame; ++j) {
                 journey.step({});
             }
         }
-        auto &f = queue.slots[slot];
         journey.sample(0.);
-        sound[slot] = journey.sound;
-        if (settings.mute) {
-            sound[slot].volume = 0.f;
+        if (prime && !journey.player) {
+            renderer.optics.prime();
         }
         journey.render(f, renderer);
-        if (overlay) {
-            deck.draw(f, renderer.final,
-                      {.help = settings.help,
-                       .performance = settings.profile,
-                       .telemetry = settings.instruments,
-                       .aircraft = &journey.shown,
-                       .agl = journey.scene.aircraft.clearance,
-                       .timing = &timing,
-                       .hints = settings.hints,
-                       .glasses = journey.scene.sensor.glasses});
-        }
-        if (nv12) {
-            packed.record(f.cmd, slot);
-        } else {
-            renderer.final.readback(f.cmd, image[slot]);
-        }
-        f.mark("readback");
-        f.submit();
-    }
-    for (unsigned i = frames - std::min(frames, framesInFlight); i < frames; ++i) {
-        write(i % framesInFlight);
-    }
-    if (film) {
-        film->finish();
-    }
+        return RecordedFrame{{.help = settings.help,
+                              .telemetry = settings.instruments,
+                              .aircraft = &journey.shown,
+                              .agl = journey.scene.aircraft.clearance,
+                              .hints = settings.hints,
+                              .glasses = journey.scene.sensor.glasses},
+                             journey.sound};
+    });
     if (journey.recording) {
         journey.save(settings.record.c_str());
     }
-    auto stats = timing.stats();
-    printf("%s · %u frames · %ux%u · last tick %lld · GPU including capture median %.4f ms p99 "
-           "%.4f ms\n",
-           video ? settings.film.c_str() : settings.capture.c_str(), frames, size.width,
-           size.height, (long long)journey.tick, stats.p50, stats.p99);
-    for (const auto &stage : timing.stages()) {
-        printf("  %-16s mean %7.4f  peak %7.4f ms\n", stage.name, stage.mean(), stage.peak);
+    printf("Last flight tick %lld\n", (long long)journey.tick);
+}
+} // namespace
+
+void exportFlight(const Settings &settings) {
+    if (settings.map == StartMap::airfield) {
+        exportAirfield(settings);
+    } else {
+        exportWyvern(settings);
     }
 }
 } // namespace fly

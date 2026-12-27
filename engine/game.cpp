@@ -27,10 +27,11 @@ void usage() {
     puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4 & Kerrville KERV Rwy 12\n"
          "./fly [--menu | --fjords | --airfield] [--route 1] [--mount chase] [--size 1440x810]\n"
          "      [--single] [--ev 0] [--fullscreen] [--vsync] [--mute] [--hud] [--stats]\n"
-         "      [--controls] [--glasses] [--hints | --no-hints]\n"
+         "      [--controls] [--glasses | --no-glasses] [--hints | --no-hints]\n"
          "      [--record flight.eft | --replay flight.eft] [--frames n]\n"
          "./fly --capture photo.png [--start seconds] [options]\n"
          "./fly --film video.mp4|master.mkv [--seconds 6] [--fps 60] [--nvenc] [--start seconds]\n"
+         "--airfield also supports --capture and --film. The 31-second approach loops with glasses on.\n"
          "Cameras   cockpit  fin  port  starboard  chase  orbit\n"
          "Locations");
     int i = 0;
@@ -100,8 +101,8 @@ Settings arguments(int argc, char **argv) {
             s.mute = true;
         } else if (arg == "--stats") {
             s.profile = true;
-        } else if (arg == "--glasses") {
-            s.glasses = true;
+        } else if (arg == "--glasses" || arg == "--no-glasses") {
+            s.airfieldGlasses = s.glasses = arg == "--glasses";
         } else if (arg == "--hints" || arg == "--no-hints") {
             s.hints = arg == "--hints";
             s.hideHints = !s.hints;
@@ -147,6 +148,10 @@ Settings arguments(int argc, char **argv) {
     }
     if (Timeline::hz % s.rate) {
         throw std::invalid_argument("Film FPS must divide 240");
+    }
+    if (s.map == StartMap::airfield && (!s.replay.empty() || !s.record.empty())) {
+        throw std::invalid_argument(
+            "Flight traces require the Wyvern. Use --film to save the Kerrville approach");
     }
     if (s.offline() || !s.replay.empty() || !s.record.empty() || s.frames) {
         if (s.map == StartMap::menu) {
@@ -324,7 +329,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     Telemetry stats;
     double elapsed = settings.start > 0. ? std::fmod(settings.start, Approach::length) : 0.;
     bool paused = false;
-    bool glasses = true;
+    bool glasses = settings.airfieldGlasses;
     double rate = 1.;
     bool freeLook = false;
     double yawOffset = 0., pitchOffset = 0.;
@@ -446,7 +451,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                 elapsed = std::fmod(elapsed, Approach::length);
             }
         }
-        auto view = approach->sample(elapsed);
+        auto view = approach->sample(elapsed, settings.compensation);
         if (yawOffset != 0. || pitchOffset != 0.) {
             auto turn = spin({0., 0., -yawOffset}) * spin({pitchOffset, 0., 0.});
             auto &ax = view.camera.axes;
@@ -784,9 +789,13 @@ void flyLive(Settings settings) {
 
 int main(int argc, char **argv) try {
     auto settings = fly::arguments(argc, argv);
-    puts("Adapted terrain © Kartverket and Náttúrufræðistofnun CC BY 4.0 · "
-         "Contains modified Copernicus Sentinel data 2018 and 2026 "
-         "· assets/SOURCES.md");
+    if (!settings.offline() || settings.map != fly::StartMap::airfield) {
+        puts("Adapted terrain © Kartverket and Náttúrufræðistofnun CC BY 4.0 · "
+             "Contains modified Copernicus Sentinel data 2018 and 2026 · assets/SOURCES.md");
+    }
+    if (!settings.offline() || settings.map == fly::StartMap::airfield) {
+        puts("Kerrville · USGS 3DEP and USDA NAIP · assets/SOURCES.md");
+    }
     if (settings.offline()) {
         fly::exportFlight(settings);
     } else {

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Compare the shipped CLI (or an unpacked launcher) with the scene-only probe.
+set -euo pipefail
+binary=$(realpath "${1:-build/fly}")
+cd "$(dirname "$0")"/../..
+probe=${BUILD:-build}/traveler-probe
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+scene=(--airfield --size 640x360)
+capture() {
+    "$binary" "${scene[@]}" "$@" >/dev/null
+}
+
+# One output frame after twelve stationary samples at the requested pose.
+"$probe" "$scratch/direct.png" 13 13 640 1 >/dev/null
+capture --start 13 --capture "$scratch/cli.png"
+capture --start 44 --capture "$scratch/wrapped.png"
+cmp "$scratch/direct.png" "$scratch/cli.png"
+cmp "$scratch/direct.png" "$scratch/wrapped.png"
+"$probe" "$scratch/direct-clean.png" 13 13 640 0 >/dev/null
+capture --no-glasses --start 13 --capture "$scratch/clean.png"
+cmp "$scratch/direct-clean.png" "$scratch/clean.png"
+! cmp -s "$scratch/cli.png" "$scratch/clean.png" || exit 1
+
+capture --start 13 --seconds .4 --fps 30 --film "$scratch/master.mkv"
+capture --start 30.9 --seconds .4 --fps 30 --film "$scratch/loop.mp4"
+for video in "$scratch/master.mkv" "$scratch/loop.mp4"; do
+    count=$(ffprobe -v error -select_streams v -count_frames -show_entries stream=nb_read_frames \
+                      -of default=nw=1:nk=1 "$video")
+    [[ $count == 12 ]]
+done
+first() {
+    ffmpeg -v error -i "$1" -map 0:v -frames:v 1 -pix_fmt rgba -f hash -
+}
+[[ $(first "$scratch/cli.png") == "$(first "$scratch/master.mkv")" ]]
+ffmpeg -v error -i "$scratch/master.mkv" -map 0:a -f f32le "$scratch/silence"
+[[ $(stat -c%s "$scratch/silence") == $((48000 * 2 * 4 * 12 / 30)) ]]
+cmp -n "$(stat -c%s "$scratch/silence")" /dev/zero "$scratch/silence"
+if capture --record "$scratch/trace.eft" --capture "$scratch/invalid.png" 2>"$scratch/error"; then
+    exit 1
+fi
+grep -q 'Flight traces require the Wyvern' "$scratch/error"
+echo 'Kerrville capture passed on both views, loop, lossless frame, PCM and MP4.'

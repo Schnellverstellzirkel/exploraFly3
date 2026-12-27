@@ -113,7 +113,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                     texture(airfield, gpu.linear)});
 }
 
-ApproachView Approach::sample(double seconds) const {
+ApproachView Approach::sample(double seconds, double compensation) const {
     // Hermite interpolation retains the registered 30 Hz poses exactly.
     // Angles in this take are continuous, including the unwrapped rotor.
     double time = std::clamp(seconds * hz, 0., samples - 1.);
@@ -126,6 +126,7 @@ ApproachView Approach::sample(double seconds) const {
         return b + t * (m + t * (3. * (c - b) - 2. * m - n + t * (m + n - 2. * (c - b))));
     };
     ApproachView out;
+    out.exposure *= std::exp2(compensation);
     auto axes = orientation(read(3), read(4), read(5));
     out.camera = {{read(0), read(1), read(2)}, axes, 2. * std::atan(540. / 1575.), .025};
     // Survey solves give the transform from the reference cabin to

@@ -20,7 +20,7 @@ struct Settings {
     StartMap map = StartMap::menu;
     uint32_t route = 0, mount = 4;
     bool single{}, fullscreen{}, sync{}, mute{}, help{}, profile{}, instruments{}, nvenc{};
-    bool glasses{}, hints{}, hideHints{};
+    bool glasses{}, airfieldGlasses = true, hints{}, hideHints{};
     unsigned frames{}, rate = 60;
     double seconds = 6., start{}, compensation{};
     std::string capture, record, replay, film;

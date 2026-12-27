@@ -22,7 +22,7 @@ struct Approach {
     uint32_t count{}, propCount{};
     Pass runway, worldProps, cabin;
     void create(const Gpu &gpu, CameraPipeline &imager);
-    ApproachView sample(double seconds) const;
+    ApproachView sample(double seconds, double compensation = 0.) const;
     void record(Frame &frame, CameraPipeline &imager, const ApproachView &view, double seconds,
                 bool recording);
 };
