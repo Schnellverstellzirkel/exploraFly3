@@ -10,3 +10,7 @@ $(BUILD)/optics-meter: $(BUILD)/research/optics/meter.o $(RENDER) | $(SHADERS) $
 $(BUILD)/optics-photometry: $(BUILD)/research/optics/photometry.o $(RENDER) $(FLIGHT) | $(SHADERS) $(BUILD)/shaders/radiance.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/optics/photometry.d
+
+$(BUILD)/sight: $(BUILD)/research/optics/sight.o $(RENDER) $(FLIGHT) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/optics/sight.d
