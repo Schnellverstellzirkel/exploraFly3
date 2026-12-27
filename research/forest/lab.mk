@@ -11,3 +11,9 @@ $(BUILD)/forest-ground: $(BUILD)/research/forest/ground.o $(RENDER) | $(SHADERS)
 
 $(BUILD)/forest-bank: $(BUILD)/research/forest/bank.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+
+$(BUILD)/forest-sun: $(BUILD)/research/forest/sun.o $(RENDER) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+
+$(BUILD)/forest-orbit: $(BUILD)/research/forest/orbit.o $(RENDER) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@

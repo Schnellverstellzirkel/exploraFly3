@@ -244,3 +244,40 @@ terrain anchor keeps the 31.25 mm cells fixed in space. Read optical
 thickness once per receiving point and attenuate diffuse light. The
 optical model approximates each small neighbourhood by its local plane,
 ignores multiple scattering, and softens over a leaf width. Directional visibility is handled separately.
+
+### Sunlight and moving eyes
+
+A directional D16 projection covers a 16 m square with 1,536 samples on
+each side. Compute the global light-plane phase in double precision, then
+project relative coordinates in floats. The growth transform and gust are
+shared with the view. Terrain and foliage sample the depth at their actual
+position. The four bilinear visibility estimates have a small separation
+controlled by receiver-to-blocker depth, an inexpensive relative of
+[percentage-closer soft shadows](https://developer.download.nvidia.com/shaderlibrary/docs/shadow_PCSS.pdf).
+It resolves just the first opaque blocker. A multilayer transmission method
+such as [real-time importance deep shadow maps](https://onlinelibrary.wiley.com/doi/10.1111/cgf.70178)
+would be useful for several overlapping translucent leaves. The local
+projection costs 4.5 MiB. The mesh remains active for potential sunlight
+contributors outside the camera frustum, including plants well uphill.
+Limit growth by radial distance to the positive solar ray, and bound the
+axial search within the active patch of forest floor.
+
+`forest-sun` compares a 144 by 144 patch of this projection in two places
+with no wind, a moving observer, 32 evenly spaced headings and alternating
+zoom. Map coordinates are aligned by whole texels. Two D16 units cover the
+eye-height quantization and interpolation allowance. At the roadside,
+camera culling changed 50.602% of occupied samples. A spherical guard
+reduced this to 6.339%, a larger guard reached 7.423%. Extending the disk
+along the light reduced this to 36 of 137,208 (0.0262%). The second
+site reached 94 of 100,306 (0.0937%). The changed denominators count
+the union of both occupied footprints for each comparison. The comparison measures depth stability in the two selected regions.
+
+Reproduce the fixed 7 s approach in an RGBA8 stream, or rerun the light
+comparison, with
+
+```sh
+make -f Makefile -f research/forest/lab.mk build/forest-orbit build/forest-sun
+tools/validate build/forest-sun
+build/forest-orbit /tmp/bank.rgba 1280 48
+ffplay -f rawvideo -video_size 1280x720 -pixel_format rgba -framerate 48 /tmp/bank.rgba
+```

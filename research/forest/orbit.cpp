@@ -1,0 +1,77 @@
+#include "views.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <stdexcept>
+using namespace fly;
+
+int main(int argc, char **argv) try {
+    if (argc != 4) {
+        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ");
+    }
+    auto width = uint32_t(std::atoi(argv[2]));
+    int hz = std::atoi(argv[3]);
+    if (width < 160 || width > 3840 || width % 32 || hz < 1 || hz > 240) {
+        throw std::runtime_error("Bad width or rate");
+    }
+    VkExtent2D size{width, 9 * width / 16};
+    auto ref = reference("olden");
+    Terrain field;
+    field.load({&ref.map, 1}, 1);
+    Gpu gpu;
+    gpu.open();
+    Renderer renderer;
+    renderer.create(gpu, field, size);
+    Frames queue;
+    queue.create(gpu);
+    Buffer copy[framesInFlight];
+    size_t bytes = size.width * size.height * 4ull;
+    for (auto &b : copy) {
+        b.create(gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    }
+    auto *file = std::fopen(argv[1], "wb");
+    if (!file) {
+        throw std::runtime_error("Cannot record orbit");
+    }
+    auto scene = ref.scene;
+    scene.sensor.automatic = true;
+    renderer.optics.prime();
+    // Ease through the central trunk and hold the final site. Filming
+    // positions are fixed in the survey, independent of vegetation LOD.
+    constexpr int pre = 6;
+    int total = hz * 7;
+    for (int i = -pre; i < total + int(framesInFlight); i++) {
+        unsigned index = (i + pre) % framesInFlight;
+        auto &slot = queue.slots[index];
+        slot.wait();
+        if (i >= int(framesInFlight) && std::fwrite(copy[index].ptr, 1, bytes, file) != bytes) {
+            throw std::runtime_error("Cannot write frame");
+        }
+        if (i >= total) {
+            continue;
+        }
+        double t = std::max(i, 0) / double(hz);
+        auto ease = [&](double start, double end) {
+            double u = std::clamp((t - start) / (end - start), 0., 1.);
+            return u * u * (3. - 2. * u);
+        };
+        double sweep = ease(0., 6.7), dive = ease(2.4, 6.1);
+        auto axes = orientation(rad(238. + 48. * sweep), rad(-12. + 5. * sweep - 14. * dive));
+        Point centre{3979.094 + .11 * dive, 1423.844 - 1.42 * dive, 3.54 - .37 * dive};
+        double distance = 5.7 - 2.5 * sweep - 1.64 * dive;
+        scene.camera = {centre - axes.forward * distance, axes, rad(47.39)};
+        scene.time = t;
+        auto cmd = slot.begin();
+        renderer.record(cmd, slot.index, field, scene, &slot);
+        renderer.final.readback(cmd, copy[index]);
+        slot.submit();
+    }
+    queue.drain();
+    if (std::fclose(file) != 0) {
+        throw std::runtime_error("Incomplete orbit");
+    }
+    return 0;
+} catch (const std::exception &e) {
+
+    std::fprintf(stderr, "%s\n", e.what());
+    return 1;
+}
