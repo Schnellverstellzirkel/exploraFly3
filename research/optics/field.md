@@ -76,3 +76,39 @@ playback time. An exposure change of one stop in the view produces a
 0.6 stop correction before limits and temporal settling. A cut waits
 for a fresh measurement. The shutter stays at 310 µs so automatic gain
 does not change the rotor sweep or rack focus onto the panel.
+
+## Sensor footprint and local compression
+
+At 131 s the horizontal mean absolute one-pixel difference in exposed
+luma in the runway sample was 0.41 levels in the source versus 1.15
+in the game. The dashboard fabric gave 2.69 and 2.73. A change to one
+global blur radius would erase the fibres.
+
+[Mosleh et al., CVPR 2026](https://openaccess.thecvf.com/content/CVPR2026/papers/Mosleh_RAW-Domain_Degradation_Models_for_Realistic_Smartphone_Super-Resolution_CVPR_2026_paper.pdf)
+model capture degradation before development. [Live HDR+](https://research.google/blog/live-hdr-and-dual-exposure-controls-on-pixel-4-and-4a/)
+also motivates local tone adjustment. The game has linear radiance and
+depth for each sample. It has no access to the original raw sensor or
+the phone's processing. The following approximation uses this extra
+geometry to bound work.
+
+Four bilinear taps integrate the in-focus image even with no motion.
+Let r be half the motion over the shutter and s the static spread.
+The continuous box shutter adds covariance rrᵀ/3. Apply the positive
+square root of s²I + rrᵀ/3 to the corners of a unit square by a
+rank-one update. This avoids an angular discontinuity when motion
+crosses zero. Antisymmetric changes to tap weights shift the colour
+centroids without another fetch. All channel weights sum to one.
+The separate defocus gather takes over near the foreground.
+
+The glare pyramid stores average RGB. Its unused fourth component at
+120 × 68 now carries average log luminance. Use a bounded correction
+to the local base in stops. Differences far across an edge tend back
+to zero weight to avoid lifting a dark instrument by the brightness
+of its background. No additional image, dispatch or readback is needed.
+
+In two adjacent Oldedalen runs on the RTX 4060 Laptop GPU the change
+in the whole F4 resolve pass at 1080p was 0.599 to 0.617 ms. The two
+1440p measurements were within 0.03 ms. These include temporal
+resolve, display and compression. Use the [flight benchmark](../engine/README.md#camera-performance-during-flight)
+to repeat. The eight held-out PNGs went from 14.33 to 13.22 mean
+absolute RGB error.

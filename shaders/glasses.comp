@@ -16,32 +16,7 @@ layout(push_constant) uniform Reprojection {
     vec4 taps,sensor;
 };
 
-vec3 expandColor(vec3 c) {
-    float r=c.x-c.z;
-    return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-12.*max(0.,c.x));
-}
-
-// Thin-lens Circle-of-Confusion (in output pixels) matching optics_bloom.comp.
-// Rectified capture uses calibrated fixed-focus optics; wide playable mode uses
-// live center-weighted autofocus diopter (packed in taps.y).
-float nearCoC(float depth,float wide,float scaleY,float focusD) {
-    float d=abs(depth);
-    if(d<.05)return 0.;
-    if(wide<.5) {
-        if(d>=64000.)return 0.;
-        return min(1.40*scaleY*max(0.,1./d-1./1.50),2.6*scaleY);
-    }
-    float diopter=d>=64000.?0.:(1./d);
-    float diff=diopter-focusD;
-    float mag=max(0.,abs(diff)-.62);
-    float cap=diff>=0.?7.5*scaleY:3.2*scaleY;
-    return min(mag*2.00*scaleY,cap);
-}
-
-float maxCoc4(vec4 d4,float wide,float scaleY,float focusD) {
-    return max(max(nearCoC(d4.x,wide,scaleY,focusD),nearCoC(d4.y,wide,scaleY,focusD)),
-               max(nearCoC(d4.z,wide,scaleY,focusD),nearCoC(d4.w,wide,scaleY,focusD)));
-}
+#include "wearable.glsl"
 
 vec2 apparentMotion(vec2 centre,float depth){
     if(depth==0.||depth<=-65500.||taps.z>=1.)return vec2(0.);
@@ -69,7 +44,7 @@ const vec2 apertureRing[8]=vec2[8](
     vec2( 0.619740, -0.414098)
 );
 
-const vec3 weights=vec3(.2126,.7152,.0722);
+
 shared vec2 chroma[64];
 shared vec2 flow[4];
 shared float a[64],b[64];
@@ -115,50 +90,31 @@ void main(){
     vec4 tightData=textureLod(glareTight,q,0.);
     vec3 psfTight=tightData.rgb;
     float tileMaxCoC=tightData.a;
-    vec3 psfWide=textureLod(glareWide,q,0.).rgb;
+    vec4 guide=textureLod(glareWide,q,0.);
+    vec3 psfWide=guide.rgb;
 
-    // Radial dispersion field (zero on optical axis, active in both rectified and wide).
-    vec2 radialField=corner*(.36+.64*d);
-    vec2 latPx=radialField*mix(.72,1.05,taps.x)*scaleY;
-
+    // Match the sensor footprint even when the head is still. Combine
+    // shutter integration and colour dispersion in the same four bilinear
+    // samples. Each channel has unit total weight. Radial shifts use the
+    // first moment of the footprint and shrink in motion and near bokeh.
     vec3 sharpLin=vec3(0.);
-    float speedLen=length(radius);
     if(centerCoC<=.08) {
-        if(speedLen>.18) {
-            vec2 footprint=mix(.06,.18,smoothstep(.18,2.,speedLen))*pitch;
-            vec2 axis=radius*pitch*.55;
-            vec2 a0=footprint+axis;
-            vec2 a1=vec2(footprint.x,-footprint.y)-axis;
-            sharpLin=.25*(max(vec3(0.),expandColor(textureLod(history,q+a0,0.).rgb))
-                         +max(vec3(0.),expandColor(textureLod(history,q-a0,0.).rgb))
-                         +max(vec3(0.),expandColor(textureLod(history,q+a1,0.).rgb))
-                         +max(vec3(0.),expandColor(textureLod(history,q-a1,0.).rgb)));
-        } else {
-            sharpLin=max(vec3(0.),expandColor(textureLod(history,q,0.).rgb));
-        }
-        // Physical thin-lens lateral chromatic dispersion: applies strictly to
-        // in-focus sharp background rays BEFORE foreground defocus occlusion,
-        // never overwriting blurred foreground bokeh channels (zero green/cyan halo).
-        if(d>.04) {
-            float caBlend=1./(1.+.35*speedLen);
-            vec2 qR=q-latPx*.18*pitch;
-            vec2 qB=q+latPx*.14*pitch;
-            float wR=caBlend, wB=caBlend;
-            if(tileMaxCoC>=.05) {
-                // Reject shifted taps whose 2x2 bilinear footprint touches defocused
-                // foreground geometry so hard silhouette spikes never leak into sharpLin.
-                wR*=1.-smoothstep(.08,.55,maxCoc4(textureGather(history,qR,3),taps.x,scaleY,focusD));
-                wB*=1.-smoothstep(.08,.55,maxCoc4(textureGather(history,qB,3),taps.x,scaleY,focusD));
-            }
-            if(wR>1e-3) {
-                float rShift=max(0.,expandColor(textureLod(history,qR,0.).rgb).r);
-                sharpLin.r=mix(sharpLin.r,rShift,wR);
-            }
-            if(wB>1e-3) {
-                float bShift=max(0.,expandColor(textureLod(history,qB,0.).rgb).b);
-                sharpLin.b=mix(sharpLin.b,bShift,wB);
-            }
-        }
+        float speed2=dot(radius,radius);
+        float spread=mix(.69,.46,taps.x)*scaleY*(1.+.14*d);
+        float protection=1.-smoothstep(.06,.68,tileMaxCoC);
+        spread*=mix(.22,1.,protection);
+        // Square root of spread² I + rrᵀ/3 for a box shutter over [-r,r].
+        vec2 stretch=radius/(3.*(sqrt(spread*spread+speed2/3.)+spread));
+        vec2 a0=(vec2(spread)+stretch*(radius.x+radius.y))*pitch;
+        vec2 a1=(vec2(spread,-spread)+stretch*(radius.x-radius.y))*pitch;
+        vec3 p0=max(vec3(0.),expandColor(textureLod(history,q+a0,0.).rgb));
+        vec3 m0=max(vec3(0.),expandColor(textureLod(history,q-a0,0.).rgb));
+        vec3 p1=max(vec3(0.),expandColor(textureLod(history,q+a1,0.).rgb));
+        vec3 m1=max(vec3(0.),expandColor(textureLod(history,q-a1,0.).rgb));
+        vec2 shift=corner*((.083+.187*d)*protection/(1.+speed2));
+        vec2 tilt=clamp(vec2(shift.x+shift.y,shift.x-shift.y),vec2(-.8),vec2(.8));
+        sharpLin=.25*(p0+m0+p1+m1+vec3(-1.,0.,.85)*
+                         (tilt.x*(p0-m0)+tilt.y*(p1-m1)));
     }
 
     vec3 lin=sharpLin;
@@ -169,7 +125,7 @@ void main(){
         // occupancy high while producing smooth bokeh and authentic sky bleed
         // across thin backlit foreground silhouettes (wire, arch, compass rim).
         float centerD=(abs(depth)>=.05&&abs(depth)<64000.)?abs(depth):1e5;
-        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.18,0.45*scaleY,mix(2.8,7.8,taps.x)*scaleY);
+        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.18,0.45*scaleY,mix(2.8,5.6,taps.x)*scaleY);
         float softBand=.65*scaleY;
         float rRing=.745356*gatherR;
         vec2 srcScale=vec2(sourceSize)*pitch;
@@ -293,17 +249,22 @@ void main(){
     // Subtle natural real-ISP corner vignetting (keeps fjord sky rich and vivid).
     light*=(1.-(.040+.020*taps.x)*d);
 
-    // 3. Natural, color-faithful camera shadow response:
-    //    Tight-knee shadow toe lifts deep crushed cockpit blacks cleanly without
-    //    washing out Norwegian fjord pine forests; local backlit awareness lifts
-    //    dark backlit bezels surrounded by bright sky just like real wearable HDR.
+    // Compress the local base in stops. Near edges, trust the finer
+    // scale. A change in the coarse guide must never lift a black rim
+    // by the same amount as the bright window next to it.
     float level=max(0.,dot(light,weights)*exposure);
-    float backlit=smoothstep(.06,.38,lumW);
-    float baseRange=.50+.16*sensor.x;
-    float range=mix(baseRange,mix(.70,.56,taps.x),backlit);
-    float pivot2=mix(.0042,.0130,backlit*(1.-.42*taps.x));
-    float toe=exp2(.5*range*log2(1.+pivot2/(level*level+2.e-6)));
-    vec3 rgb=displayRGB(light*toe,taps.w,p);
+    float detail=stops(level)-guide.a;
+    float guided=detail/(1.+1.8*detail*detail);
+    float key=level*exp2(-.58*guided);
+    float backlit=smoothstep(.04,.40,lumW);
+    float range=.652+.105*sensor.x+.042*backlit;
+    float pivot2=.014+.002*backlit;
+    float gain=exp2(.5*range*log2(1.+pivot2/(key*key+blackFloor*blackFloor)));
+    // A soft luminance detail limit keeps the sharpening response finite
+    // near clipped highlights. Avoid a dark overshoot on black lettering.
+    float local=(level-lumT)/(.12+level+lumT);
+    float edge=clamp(local,-.055,.33);
+    vec3 rgb=displayRGB(light*gain*(1.+.31*edge),taps.w,p);
     float y=dot(weights,rgb);
 
     // Subtle modern CMOS sensor micro-grain (no contrast distortion or heavy grey noise).
