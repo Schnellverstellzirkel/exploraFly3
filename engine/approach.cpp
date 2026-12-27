@@ -43,7 +43,12 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         auto local = survey.local(), wide = survey.wide();
         nearBounds = survey.nearDomain();
         coverBounds = survey.coverDomain();
-        ground.build(wide, local, 220.f, .075f);
+        RoadNetwork network(readPack("assets/kerrville.roads.zst", 1u << 20), coverBounds);
+        ground.build(wide, local, 220.f, .075f, network.contacts());
+        auto grid = network.grid();
+        roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
+                     grid.size() * sizeof(uint32_t));
+        decks = std::move(network.decks);
         groundPoints.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ground.vertices.data(),
                             ground.vertices.size() * sizeof(HeightMesh::Vertex));
         groundFaces.upload(gpu,
@@ -64,13 +69,6 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     count = vertices.size();
     cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
                    vertices.size() * sizeof(vertices.front()));
-    {
-        RoadNetwork network(readPack("assets/kerrville.roads.zst", 1u << 20), coverBounds);
-        auto grid = network.grid();
-        roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
-                     grid.size() * sizeof(uint32_t));
-        decks = std::move(network.decks);
-    }
     auto site = buildSite(ground, readPack("assets/kerrville.props.zst", 1u << 20), decks);
     propCount = site.firstThin;
     thinCount = site.vertices.size() - propCount;

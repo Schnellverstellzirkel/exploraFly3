@@ -23,10 +23,11 @@ int main(int argc, char **argv) try {
     AirfieldSurvey survey(data);
     auto local = survey.local(), wide = survey.wide();
     auto bounds = survey.nearDomain();
+    RoadNetwork roads(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
     HeightMesh mesh;
     auto start = Clock::now();
     float epsilon = argc > 1 ? std::stof(argv[1]) : .075f;
-    mesh.build(wide, local, 220.f, epsilon);
+    mesh.build(wide, local, 220.f, epsilon, roads.contacts());
     double time = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     printf("%zu vertices %zu triangles %.2f MiB %.2f ms build\n", mesh.vertices.size(),
            mesh.indices.size() / 3, (mesh.vertices.size() * 8 + mesh.indices.size() * 4) / 1048576.,
@@ -110,7 +111,6 @@ int main(int argc, char **argv) try {
     printf("Peak sampled residual %.5f m, strip %.5f m, seam ±10 µm difference %.3f µm, contact "
            "%.2f µs/query\n",
            maxNear, maxRunway, maxGap * 1e6, ms / 100.);
-    RoadNetwork roads(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
     auto cells = roads.grid();
     int occupied = 0;
     uint32_t peak = 0;
@@ -142,6 +142,7 @@ int main(int argc, char **argv) try {
                 }
             }
         }
+        check(low >= -.005 && high < 0., "Deck contact exceeds the 3 mm setback plus quantization");
         printf("Span %.1f m, central clearance %.3f m, contact centre error %.4f m, extremal "
                "offsets %+.4f..%+.4f m\n",
                2 * span.halfLength, span.z - mesh.height(span.x, span.y), center, low, high);

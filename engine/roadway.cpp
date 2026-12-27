@@ -78,6 +78,18 @@ RoadNetwork::RoadNetwork(std::span<const uint8_t> data, F4 domain) : area(domain
     }
 }
 
+std::vector<F4> RoadNetwork::contacts() const {
+    std::vector<F4> edges;
+    for (auto &d : decks) {
+        for (float s : {-d.halfLength, d.halfLength}) {
+            float x = d.x + s * d.u, y = d.y + s * d.v;
+            float tx = d.halfWidth * d.v, ty = -d.halfWidth * d.u;
+            edges.push_back({x - tx, y - ty, x + tx, y + ty});
+        }
+    }
+    return edges;
+}
+
 std::vector<uint32_t> RoadNetwork::grid() const {
     struct Extent {
         int x0, y0, x1, y1;

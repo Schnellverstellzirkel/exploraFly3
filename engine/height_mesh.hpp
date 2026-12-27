@@ -48,7 +48,10 @@ struct HeightMesh {
     Region far{}, near{};
     F4 lattice{};
     // Construct once, independently of camera trajectory, field of view or time.
-    void build(HeightSurvey outer, HeightSurvey inner, float feather, float precision);
+    // Each XY segment identifies a physical interface that must retain
+    // every surveyed corner of a touching cell, independent of error budget.
+    void build(HeightSurvey outer, HeightSurvey inner, float feather, float precision,
+               std::span<const F4> seams = {});
     // Evaluate the triangles used for visibility. Outside the surveyed extent
     // returns -infinity so callers can distinguish missing land from sea level.
     double height(double x, double y) const;

@@ -172,7 +172,8 @@ struct Builder {
 };
 } // namespace
 
-void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, float precision) {
+void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, float precision,
+                       std::span<const F4> seams) {
     auto valid = [](HeightSurvey s) {
         return s.side >= 2 && s.side <= 4096 && s.data.size() == 2u * s.side * s.side &&
                s.pitch > 0 && s.range > 0 && std::isfinite(s.x0 + s.y0 + s.pitch + s.range + s.low);
@@ -230,6 +231,29 @@ void HeightMesh::build(HeightSurvey outer, HeightSurvey inner, float feather, fl
                     q.error = 1;
                     q.address = fine.perimeter(node);
                     vertices[q.address] = {uint16_t(near.x + i), uint16_t(near.y + j), q.z};
+                }
+            }
+        }
+        // Pin every node within a grid diagonal of each interface.
+        // Marking the split before measuring the hierarchy propagates
+        // the constraint through the same shared midpoints as slope error.
+        for (auto seam : seams) {
+            float x0 = (seam.x - lattice.x) / lattice.z - near.x,
+                  y0 = (seam.y - lattice.y) / lattice.z - near.y;
+            float x1 = (seam.z - lattice.x) / lattice.z - near.x,
+                  y1 = (seam.w - lattice.y) / lattice.z - near.y;
+            auto in = [&](float a) { return a > 2 && a < width - 2; };
+            if (!in(x0) || !in(x1) || !in(y0) || !in(y1)) {
+                throw std::invalid_argument("Surface contact outside fine lattice");
+            }
+            float dx = x1 - x0, dy = y1 - y0, len2 = std::max(1e-10f, dx * dx + dy * dy);
+            for (int j = int(std::min(y0, y1)) - 1; j <= int(std::max(y0, y1)) + 2; ++j) {
+                for (int i = int(std::min(x0, x1)) - 1; i <= int(std::max(x0, x1)) + 2; ++i) {
+                    float t = std::clamp(((i - x0) * dx + (j - y0) * dy) / len2, 0.f, 1.f);
+                    float u = i - x0 - t * dx, v = j - y0 - t * dy;
+                    if (u * u + v * v <= 2.001f) {
+                        fine.samples[j * fine.row + i].error = 1;
+                    }
                 }
             }
         }

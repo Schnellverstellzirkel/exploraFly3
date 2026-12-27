@@ -32,5 +32,6 @@ struct RoadNetwork {
     // Flat cell headers, a compact list per cell and then the primitives.
     // Addresses in every table count uint32_t words from the same base.
     std::vector<uint32_t> grid() const;
+    std::vector<F4> contacts() const;
 };
 } // namespace fly

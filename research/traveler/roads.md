@@ -62,9 +62,27 @@ towards the fitted plane only at its abutments.
 On 7,347 station intervals, the 99th percentile of absolute road curvature
 in the height field fell from 0.00646 to 0.00370 per metre. The maximum
 fell from 0.05315 to 0.01599. Both use the fitted deck where present.
-These figures precede resampling onto the triangle mesh. Width estimates
+After adaptive triangulation at 7.5 cm tolerance, the corresponding
+values are 0.00363 and 0.01473. Width estimates
 and classification are still approximate. A road crossing between lidar
 passes may differ from both surveys.
+
+## Physical contacts
+
+A height tolerance alone cannot preserve a shared boundary. With a
+smoothed approach, the 38 m bridge initially met the road within
+16.3 mm at its centre but missed the road by 201.4 mm at one corner.
+Require all cells crossed by a deck's end segment to lie on the approach
+plane. This constrains the adjacent sample centres within one grid
+diagonal. Leave a 3 mm setback for separate depth surfaces. Pin the
+samples before propagating subdivision decisions. The method is generic
+to line contacts and leaves the rest of the landscape adaptive.
+
+Across 804 probes at the two abutments of each bridge, the largest
+setback was 4.6 mm and the smallest 1.3 mm. All were below the deck
+at 3.8, 7.5 and 14 cm terrain budgets. These are geometric measurements
+of the reconstructed surfaces. Their absolute accuracy depends on the
+laser scan and plane fit.
 
 ## Surface parameters
 
@@ -86,7 +104,7 @@ The 25,763,936 byte payload delta-codes successive rows independently
 for each material channel and each 16-bit elevation grid. An offline
 comparison against unpredicted data recovered every base sample exactly.
 The runtime builds the mip pyramid from these quantized values by box
-integration and unbiased rounding. The archive is 11,449,369 bytes.
+integration and unbiased rounding. The archive is 11,449,357 bytes.
 The centreline and deck file occupies another 71,866 bytes.
 
 ## Continuous road shading

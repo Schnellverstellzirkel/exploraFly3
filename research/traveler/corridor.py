@@ -229,10 +229,14 @@ def grade(surface, paths, x0, y0, step, decks):
             return t * t * (3.0 - 2.0 * t)
 
         keep = fade((8.0 - v) / 4.0) * fade((0.5 - u) / 3.7)
-        end = fade((5.0 - np.abs(u)) / 2.7) * fade((6.0 - v) / 4.0)
+        # A contact segment must lie on the approach plane even between
+        # grid points. Constrain every possible corner of an intersected
+        # cell. A millimetric setback keeps the deck visible at the seam.
+        gap = np.hypot(u, np.maximum(0.0, v))
+        end = fade((step * np.sqrt(2.0) + 2.25 - gap) / 2.25)
         base = result[yy, xx]
         bed = base + (surface[yy, xx] - base) * keep
-        result[yy, xx] = bed + (h - bed) * end * (1.0 - keep)
+        result[yy, xx] = bed + (h - 0.003 - bed) * end
 
     def curvature():
         values = []
