@@ -319,7 +319,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     V3 drift = state.gustOffset + wind * state.time;
     auto wrap = [](double t) { return float(t - 256. * std::floor(t / 256.)); };
     data.breeze = {float(wind.x), float(wind.y), wrap(drift.x), wrap(drift.y)};
-    if (forest.prepare(cmd, frame, camera, data, !state.surfaceMask)) {
+    const bool onboard = state.aircraft.visible && state.aircraft.cockpit;
+    if (forest.prepare(cmd, frame, camera, data, !state.surfaceMask,
+                       onboard ? &state.aircraft.centre : nullptr)) {
         measure(timer, "grove");
     }
     memcpy(static_cast<char *>(uniforms.ptr) + frame * sceneStride, &data, sizeof data);
@@ -407,7 +409,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (needMirror) {
         relief.draw(
             cmd, frame, field, mirrorZ, reflected,
-            viewDensity(reflected, mirrorZ.extent.height, std::max(minDensity, .70 * state.density)),
+            viewDensity(reflected, mirrorZ.extent.height, state.density),
             true, plane.level);
         mirrorZ.transition(cmd, sampled);
         mirror.transition(cmd, storeOnly);

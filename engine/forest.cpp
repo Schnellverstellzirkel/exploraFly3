@@ -125,7 +125,7 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
 }
 
 bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Uniforms &view,
-                     bool enabled) {
+                     bool enabled, const Point *aircraft) {
     stats = {};
     if (!woodland) {
         return false;
@@ -145,36 +145,6 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     }
     V3 x = unit(cross(zenith, sun), east), y = cross(sun, x);
 
-    // Anchor the orthographic forest shadow volume on the visible terrain ahead
-    // of the aircraft rather than at camera.eye in the sky, and adapt its extent
-    // via discrete altitude/FOV tiers with hysteresis to prevent texel swimming.
-    const double groundHere = terrain ? terrain->ground(camera.eye) : 0.;
-    const double aglHere = std::max(0., camera.eye.z - groundHere);
-    const V3 fwd = camera.axes.forward;
-    const double horizLen = std::hypot(fwd.x, fwd.y);
-    const V3 horizDir = horizLen > 1e-4 ? V3{fwd.x / horizLen, fwd.y / horizLen, 0.} : north;
-
-    // Intersect the camera's forward look ray (depressed slightly during level or
-    // climbing flight) with the ground heightfield so ridge/valley transitions
-    // keep the shadow volume centered squarely on the visible forest floor.
-    const double lookSlope = std::min(fwd.z, -0.22);
-    const double rayHoriz = std::sqrt(std::max(0., 1. - lookSlope * lookSlope));
-    double rayShift = std::clamp(aglHere / std::max(0.22, -lookSlope), 40., 1850.) * horizLen;
-    double focusGround = groundHere;
-    if (terrain) {
-        double t = std::clamp(aglHere / std::max(0.22, -lookSlope), 40., 1850.);
-        for (int iter = 0; iter < 5; ++iter) {
-            double hDist = t * rayHoriz * horizLen;
-            Point probe{camera.eye.x + horizDir.x * hDist, camera.eye.y + horizDir.y * hDist,
-                        camera.eye.z + lookSlope * t};
-            double g = terrain->ground(probe);
-            t = std::clamp(t + (probe.z - g) / std::max(0.35, -lookSlope), 30., 1900.);
-        }
-        rayShift = std::clamp(t * rayHoriz * horizLen, 0., 1850.);
-        focusGround = terrain->ground(
-            {camera.eye.x + horizDir.x * rayShift, camera.eye.y + horizDir.y * rayShift, 0.});
-    }
-
     // Discrete extent tiers with ±20% hysteresis prevent scale breathing and
     // preserve >95% shadow-map cache hit rates during steady flight.
     struct Tier {
@@ -191,49 +161,91 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     static constexpr std::array<double, 3> tierUp{300., 460., 660.};
     static constexpr std::array<double, 3> tierDown{240., 370., 540.};
 
-    const double halfV = camera.verticalFov * 0.5;
-    const double effectiveAlt = std::max(aglHere, std::max(0., camera.eye.z - focusGround) * 0.72);
-    const double fovScale = std::clamp(std::tan(halfV) / std::tan(rad(28.)), 0.70, 1.35);
-    const double desiredExtent = (180. + effectiveAlt * 0.85) * fovScale;
-    int tier = lastTier;
-    if (tier < 0) {
-        tier = desiredExtent < 270. ? 0 : desiredExtent < 415. ? 1 : desiredExtent < 600. ? 2 : 3;
+    // A ground intersection can jump between a ridge and the valley behind
+    // it in one frame. In the cockpit cover the entire near field at one
+    // fixed texel pitch, independent of head angle and ground clearance.
+    int tier = 2;
+    Point anchor{};
+    if (aircraft) {
+        anchor = *aircraft;
+        anchor.z = std::clamp(anchor.z, 0., 850.);
     } else {
-        while (tier < 3 && desiredExtent > tierUp[tier]) {
-            ++tier;
+        // Anchor the orthographic forest shadow volume on the visible terrain ahead
+        // of the aircraft rather than at camera.eye in the sky, and adapt its extent
+        // via discrete altitude/FOV tiers with hysteresis to prevent texel swimming.
+        const double groundHere = terrain ? terrain->ground(camera.eye) : 0.;
+        const double aglHere = std::max(0., camera.eye.z - groundHere);
+        const V3 fwd = camera.axes.forward;
+        const double horizLen = std::hypot(fwd.x, fwd.y);
+        const V3 horizDir = horizLen > 1e-4 ? V3{fwd.x / horizLen, fwd.y / horizLen, 0.} : north;
+
+        // Intersect the camera's forward look ray (depressed slightly during level or
+        // climbing flight) with the ground heightfield so ridge/valley transitions
+        // keep the shadow volume centered squarely on the visible forest floor.
+        const double lookSlope = std::min(fwd.z, -0.22);
+        const double rayHoriz = std::sqrt(std::max(0., 1. - lookSlope * lookSlope));
+        double rayShift = std::clamp(aglHere / std::max(0.22, -lookSlope), 40., 1850.) * horizLen;
+        double focusGround = groundHere;
+        if (terrain) {
+            double t = std::clamp(aglHere / std::max(0.22, -lookSlope), 40., 1850.);
+            for (int iter = 0; iter < 5; ++iter) {
+                double hDist = t * rayHoriz * horizLen;
+                Point probe{camera.eye.x + horizDir.x * hDist, camera.eye.y + horizDir.y * hDist,
+                            camera.eye.z + lookSlope * t};
+                double g = terrain->ground(probe);
+                t = std::clamp(t + (probe.z - g) / std::max(0.35, -lookSlope), 30., 1900.);
+            }
+            rayShift = std::clamp(t * rayHoriz * horizLen, 0., 1850.);
+            focusGround = terrain->ground(
+                {camera.eye.x + horizDir.x * rayShift, camera.eye.y + horizDir.y * rayShift, 0.});
         }
-        while (tier > 0 && desiredExtent < tierDown[tier - 1]) {
-            --tier;
+
+        const double halfV = camera.verticalFov * 0.5;
+        const double effectiveAlt = std::max(aglHere, std::max(0., camera.eye.z - focusGround) * 0.72);
+        const double fovScale = std::clamp(std::tan(halfV) / std::tan(rad(28.)), 0.70, 1.35);
+        const double desiredExtent = (180. + effectiveAlt * 0.85) * fovScale;
+        tier = lastTier;
+        if (tier < 0) {
+            tier = desiredExtent < 270. ? 0 : desiredExtent < 415. ? 1 : desiredExtent < 600. ? 2 : 3;
+        } else {
+            while (tier < 3 && desiredExtent > tierUp[tier]) {
+                ++tier;
+            }
+            while (tier > 0 && desiredExtent < tierDown[tier - 1]) {
+                --tier;
+            }
         }
+        const double halfExtent = tiers[tier].halfExtent;
+        const double halfDepth = .5 * tiers[tier].depthSpan;
+        // Compute exact ground hit of the lower frustum edge so narrow telephoto
+        // FOVs and high-altitude level flight place groveMap squarely on the
+        // visible terrain ahead, while keeping immediate foreground covered when low.
+        double frustumShift = 0.78 * halfExtent + aglHere * 0.55;
+        const double pitch = std::asin(std::clamp(fwd.z, -1., 1.));
+        const double bottomAngle = -pitch + halfV;
+        if (bottomAngle > 0.18) {
+            const double nearGround =
+                (bottomAngle < 1.50 ? aglHere / std::tan(bottomAngle) : 0.) * horizLen;
+            frustumShift = std::max(frustumShift, nearGround + 0.80 * halfExtent);
+        }
+        const double maxShift = std::min(
+            {frustumShift, 1850., double(ForestPages::range) - halfExtent - halfDepth - 256.});
+        const double shift = std::clamp(rayShift, 0., std::max(0., maxShift));
+        anchor = {camera.eye.x + horizDir.x * shift, camera.eye.y + horizDir.y * shift, groundHere};
+        if (terrain) {
+            // Sample focus plus midpoint ground so steep valley walls center cleanly.
+            double gFocus = terrain->ground(anchor);
+            double gMid = terrain->ground({camera.eye.x + horizDir.x * (0.5 * shift),
+                                           camera.eye.y + horizDir.y * (0.5 * shift), 0.});
+            anchor.z = std::clamp(0.65 * gFocus + 0.35 * gMid, 0., 850.);
+        }
+
     }
     const double halfExtent = tiers[tier].halfExtent;
     const double depthSpan = tiers[tier].depthSpan;
     const double halfDepth = 0.5 * depthSpan;
     const double xyStep = tiers[tier].snapTexels * (2. * halfExtent / double(groveResolution));
     const double zStep = depthSpan / 64.;
-
-    // Compute exact ground hit of the lower frustum edge so narrow telephoto
-    // FOVs and high-altitude level flight place groveMap squarely on the
-    // visible terrain ahead, while keeping immediate foreground covered when low.
-    double frustumShift = 0.78 * halfExtent + aglHere * 0.55;
-    const double pitch = std::asin(std::clamp(fwd.z, -1., 1.));
-    const double bottomAngle = -pitch + halfV;
-    if (bottomAngle > 0.18) {
-        const double nearGround =
-            (bottomAngle < 1.50 ? aglHere / std::tan(bottomAngle) : 0.) * horizLen;
-        frustumShift = std::max(frustumShift, nearGround + 0.80 * halfExtent);
-    }
-    const double maxShift = std::min(
-        {frustumShift, 1850., double(ForestPages::range) - halfExtent - halfDepth - 256.});
-    const double shift = std::clamp(rayShift, 0., std::max(0., maxShift));
-    Point anchor{camera.eye.x + horizDir.x * shift, camera.eye.y + horizDir.y * shift, groundHere};
-    if (terrain) {
-        // Sample focus plus midpoint ground so steep valley walls center cleanly.
-        double gFocus = terrain->ground(anchor);
-        double gMid = terrain->ground({camera.eye.x + horizDir.x * (0.5 * shift),
-                                       camera.eye.y + horizDir.y * (0.5 * shift), 0.});
-        anchor.z = std::clamp(0.65 * gFocus + 0.35 * gMid, 0., 850.);
-    }
 
     // Snap along all three light-space axes to exact multiples of shadow-map
     // texels so static tree shadows cannot crawl or shimmer during flight.
