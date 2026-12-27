@@ -95,7 +95,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                  {scene, texture(sky.direct, gpu.linear), texture(sky.indirect, gpu.linear),
                   texture(shadow.field, gpu.repeat), output(scatter), output(through),
                   slot(6, texture(clouds.shade, gpu.repeat))});
-    VkExtent2D reflected{(size.width + 15) / 16 * 8, (size.height + 15) / 16 * 8};
+    VkExtent2D reflected = mirrorSize(size);
     mirrorZ.create(gpu, reflected, VK_FORMAT_D32_SFLOAT,
                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     mirror.create(gpu, reflected, VK_FORMAT_R16G16B16A16_SFLOAT,

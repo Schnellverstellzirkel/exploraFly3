@@ -53,10 +53,13 @@ void main() {
     vec3 p=ray*d;
     float level=isLake?(grid.eye.z+p.z+dropAt(p.xy)):0.;
     float footprint=d*2.*lens.up.w/float(dims.y);
-    vec3 light=water(p,ray,footprint,level);
+    float historyDistance=d;
+    vec3 light=water(p,ray,footprint,level,historyDistance);
     light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);
     light=mix(light,skyAt(ray),smoothstep(.72*volumeRange,1.3*volumeRange,d));
+    float surfaceDistance=d;
     cloudView((vec2(pixel)+.5)/vec2(dims),ray,light,d);
+    if(d==surfaceDistance)d=historyDistance;
     float axial=min(65000.,d*axialCos);
     imageStore(result,pixel,vec4(light,axial));
 }

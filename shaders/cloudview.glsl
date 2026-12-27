@@ -15,7 +15,14 @@ void cloudView(vec2 uv,vec3 ray,inout vec3 light,inout float hit){
     vec4 q=textureLod(cloudLayer,uv,0.);
     if(q.z<=.00001)return;
     float d=q.w/q.z;
-    if(d>=hit)return;
+    // A filtered cloud texel describes a volume by its mean depth. Fade
+    // its contribution as that mean crosses a slope, preserving clear sky.
+    float opacity=q.z;
+    if(hit<65000.){
+        float width=clamp(.035*d,32.,240.);
+        opacity*=smoothstep(-width,width,hit-d);
+        if(opacity<=0.)return;
+    }
     vec3 cloud=cloudRadiance(q,eye+d*ray.z+dropAt(d*ray.xy),d*ray.xy)/q.z;
 #ifdef MIRRORED
     float segment=max(0.,d-(grid.eye.z-options.z)/max(ray.z,.0001));
@@ -25,6 +32,13 @@ void cloudView(vec2 uv,vec3 ray,inout vec3 light,inout float hit){
 #else
     cloud=travel(scatter,through,uv,d,cloud);
 #endif
-    light=mix(light,cloud,q.z);
-    if(q.z>.5)hit=d;
+    light=mix(light,cloud,opacity);
+#ifdef MIRRORED
+    // Water offsets scale with 1 - receiverDistance / hit. Blend in that
+    // same space so a translucent cloud does not switch the reflection
+    // between the cloud layer and the background at half opacity.
+    hit=1./mix(1./hit,1./max(d,.001),clamp(opacity,0.,1.));
+#else
+    if(opacity>.5)hit=min(d,hit);
+#endif
 }

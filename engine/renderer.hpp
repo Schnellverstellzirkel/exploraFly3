@@ -17,6 +17,12 @@
 #include "tufts.hpp"
 
 namespace fly {
+// Render a half-resolution mirror. Round to whole workgroups
+// and keep the same allocation across small window size changes.
+inline VkExtent2D mirrorSize(VkExtent2D size) {
+    return {(size.width + 15) / 16 * 8, (size.height + 15) / 16 * 8};
+}
+
 struct Scene {
     Camera camera{{7200., 9690., 680.}, orientation(rad(-66), rad(-12)), rad(53)};
     Light light{orientation(rad(238), rad(25)).forward, 12};

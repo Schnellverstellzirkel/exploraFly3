@@ -111,7 +111,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
         h.create(gpu, size, r.optics.history[0].format, colorUsage);
     }
 
-    VkExtent2D reflected{(size.width + 15) / 16 * 8, (size.height + 15) / 16 * 8};
+    VkExtent2D reflected = mirrorSize(size);
     if (r.clouds.rays.pipeline) {
         Clouds::allocateViews(gpu, size, reflected, cloudView, cloudMirror);
     }

@@ -333,7 +333,7 @@ void Clouds::allocateViews(const Gpu &gpu, VkExtent2D size, VkExtent2D reflected
                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
     };
     allocate(mainView, size, 3);
-    allocate(reflection, reflected, 4);
+    allocate(reflection, reflected, 2);
 }
 
 void Clouds::createViews(const Gpu &gpu, Binding scene, VkExtent2D size, VkExtent2D reflected,

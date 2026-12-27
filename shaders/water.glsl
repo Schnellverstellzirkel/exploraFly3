@@ -40,7 +40,7 @@ vec4 sampleMirrorTap(vec2 uv,float lod,float dist){
     return vec4(s.rgb,1.)*(inside*behind);
 }
 
-vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongShare,vec3 skyFallback){
+vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongShare,float mpp,vec3 skyFallback,inout float virtualDepth){
     float dist=length(p);
     vec3 flatReflection=vec3(ray.xy,-ray.z);
     vec4 rc=project(mirrorLens,flatReflection);
@@ -52,10 +52,20 @@ vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongSha
     // The mirror holds radiance and the distance to the reflected object.
     // Avoid pulling a nearby piece of shore into a distant patch of water.
     vec4 object=textureLod(mirror,centre.xy,0.);
+    virtualDepth=mix(dist,max(dist,object.a),centreValid);
     float leeway=clamp(1.-dist/max(1.,object.a),0.,1.);
     vec3 uv=projectMirror(reflected);
     float uvValid=mirrorBorder(uv);
-    vec2 baseUv=mix(centre.xy,uv.xy,leeway*uvValid);
+    // A distant pixel covers many different facets. Keep its reflection
+    // centred on the plane as the footprint grows. The wave normal still
+    // drives glints, Fresnel and the near-field reflection.
+    vec2 mirrorDims=vec2(textureSize(mirror,0));
+    vec2 delta=(uv.xy-centre.xy)*(leeway*uvValid);
+    vec2 texels=delta*mirrorDims;
+    float distant=smoothstep(.25,3.,mpp);
+    float limit=1.5;
+    float attenuation=inversesqrt(1.+distant*distant*dot(texels,texels)/(limit*limit));
+    vec2 baseUv=centre.xy+delta*attenuation;
 
     // Unresolved water roughness is strongly anisotropic at grazing fjord angles:
     // azimuthal spread scales with cos(theta_i) = -ray.z while elevation spread
@@ -78,7 +88,6 @@ vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongSha
     vec4 rh=project(mirrorLens,th);
     vec2 duvV=.5*(rv.xy-rc.xy*(rv.w*invW))*invW;
     vec2 duvH=.5*(rh.xy-rc.xy*(rh.w*invW))*invW;
-    vec2 mirrorDims=vec2(textureSize(mirror,0));
     vec2 stepV=duvV*(.65*leeway*sigmaV);
     vec2 stepH=duvH*(.65*leeway*c*sigmaH);
     float pxV=length(stepV*mirrorDims);
@@ -88,26 +97,26 @@ vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongSha
     // rough open ocean stays ghost-free without smearing fjord ridges to mip 3.
     float lodH=.5*log2(1.+.25*pxH*pxH);
     float lodV=min(2.5,max(lodH,log2(max(1.,pxV*.16))));
+    // Integrate over neighbouring mirror samples even in still water.
+    // The projected ridge may move by a fraction of a texel per frame.
+    lodV=max(lodV,.64+.48*smoothstep(1800.,5200.,object.a));
     vec3 reflectedColor;
-    if(pxV<=1.25||pxV>=20.||lodH>=2.){
-        float lod=pxV<=1.25?lodH:lodV;
-        vec4 s=textureLod(mirror,baseUv,lod);
-        float ok=smoothstep(.92*dist,1.02*dist,s.a);
-        reflectedColor=mix(object.rgb,s.rgb,ok);
-    }else{
-        float weight=smoothstep(1.25,3.,pxV)*(1.-smoothstep(14.,20.,pxV));
+    float weight=smoothstep(1.25,3.,pxV)*(1.-smoothstep(14.,20.,pxV))
+                *(1.-smoothstep(1.5,2.,lodH));
+    vec4 acc=sampleMirrorTap(baseUv,lodV,dist);
+    if(weight>0.){
         vec2 span=stepV*(.85*weight);
-        // Unimodal 3-tap filter [0.25, 0.5, 0.25] avoids double-image ghosting
-        // on thin snow streaks and sharp ridges while staying lean.
-        vec4 acc=sampleMirrorTap(baseUv-span,lodV,dist)*.25
-                +sampleMirrorTap(baseUv,lodV,dist)*.5
-                +sampleMirrorTap(baseUv+span,lodV,dist)*.25;
-        reflectedColor=acc.a>1.e-4?acc.rgb/acc.a:object.rgb;
+        acc=.5*acc+.25*(sampleMirrorTap(baseUv-span,lodV,dist)
+                       +sampleMirrorTap(baseUv+span,lodV,dist));
     }
+    // A clipped tap gives its weight back to the undistorted ray.
+    // Normalizing by the surviving fraction amplifies a vanishing sliver
+    // of foreground into a full-strength reflection at the shoreline.
+    reflectedColor=acc.rgb+(1.-acc.a)*object.rgb;
     return mix(skyFallback,reflectedColor,centreValid);
 }
 
-vec3 water(vec3 p,vec3 ray,float footprint,float level){
+vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance){
     vec2 cell=gridPoint(grid,p.xy);
     // Evaluate terrain occlusion before wave intermediates are live.
     float axial=max(.1,dot(lens.forward.xyz,ray));
@@ -126,8 +135,14 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level){
     vec3 beam=direct.rgb*terrainShadow;
     vec3 skyFallback=skyAt(reflected);
     float share=options.w*(1.-smoothstep(.75,4.+footprint,abs(level-options.z)));
-    vec3 skyReturn=share>0.?mix(skyFallback,sampleReflection(p,ray,reflected,sigma2,ripple.alongShare,skyFallback),share):skyFallback;
+    float virtualDepth=length(p);
+    vec3 skyReturn=share>0.?mix(skyFallback,sampleReflection(p,ray,reflected,sigma2,ripple.alongShare,mpp,skyFallback,virtualDepth),share):skyFallback;
     float f=fresnelWater(sqrt(nv*nv+sigma2*.85));
+    // The reflected scene moves with its virtual image behind the plane.
+    // Reproject at that distance when it dominates. Retain the surface
+    // motion for opaque water and close wave detail.
+    historyDistance=1./mix(1./max(.001,length(p)),1./max(.001,virtualDepth),
+                           share*smoothstep(.04,.22,f)*smoothstep(40.,95.,length(p)));
     float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
     vec3 skyFlux=cloudAmbient(p.xy,level)*mix(.12,1.,viewSky);
     vec3 incoming=.933542*skyFlux+beam*max(0.,sun.z)*(1.-fresnelWater(sun.z))/pi;

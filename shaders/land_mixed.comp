@@ -37,6 +37,7 @@ void main() {
         imageStore(result,pixel,vec4(label,1));
         return;
     }
+    float historyDistance=d;
     vec3 light=vec3(0.);
     if(d>1.e10) {
         light=skyAt(ray)+direct.rgb*solarDisc(ray,sun.xyz,lens,lens.up.w/float(dims.y),direct.w);
@@ -48,14 +49,17 @@ void main() {
                                  pixel,pitch,ray,nw,flatDistance,waveZ);
         if(edge.water<1.) light=landscape(p,h,footprint);
         if(edge.water>0.) {
-            vec3 wet=water(p,ray,footprint,edge.lake?h:0.);
+            vec3 wet=water(p,ray,footprint,edge.lake?h:0.,historyDistance);
+            historyDistance=mix(d,historyDistance,edge.water);
             light=mix(light,wet,edge.water);
         }
         light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);
         light=mix(light,skyAt(ray),smoothstep(.72*volumeRange,1.3*volumeRange,d));
     }
+    float surfaceDistance=d;
     cloudView((vec2(pixel)+.5)/vec2(dims),ray,light,d);
     // Signed axial depth in HDR alpha. Opaque aircraft use negative metres.
+    if(d==surfaceDistance)d=historyDistance;
     float axial=min(65000.,d*dot(lens.forward.xyz,ray));
     imageStore(result,pixel,vec4(light,axial));
 }

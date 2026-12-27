@@ -34,7 +34,7 @@ void main(){
         vec3 p=ray*d;
         float h=grid.eye.z+p.z+dropAt(p.xy);
         if(landDistance<seaDistance && !isLake)light=landscape(p,h,d*2.*lens.up.w/float(dims.y));
-        else light=water(p,ray,d*2.*lens.up.w/float(dims.y),isLake?h:0.);
+        else {float unused; light=water(p,ray,d*2.*lens.up.w/float(dims.y),isLake?h:0.,unused);}
         light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);
         light=mix(light,skyAt(ray),smoothstep(.72*volumeRange,1.3*volumeRange,d));
     }
