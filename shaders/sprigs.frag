@@ -1,0 +1,53 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest.glsl"
+#include "foliage.glsl"
+#include "botanics.glsl"
+
+layout(location=0) in vec3 worldNormal;
+layout(location=1) in vec3 toEye;
+layout(location=2) in vec4 details;
+layout(location=3) flat in vec4 visibility;
+layout(location=4) flat in uint kind;
+layout(location=5) flat in uvec3 boundary;
+layout(location=0) out vec4 color;
+
+void main(){
+    float vein=abs(details.x);
+    float pitch=max(fwidth(details.x),.0001);
+    vec3 V=normalize(toEye);
+    vec3 n=normalize(worldNormal);
+    if(dot(V,n)<0.)n=-n;
+    float mu=dot(n,sun.xyz);
+    vec3 r,t;
+    botanicalMaterial(kind,r,t);
+    float sunAccess=visibility.w;
+    float skyAccess=visibility.z;
+    float gloss=0.;
+    if(details.z<0.){
+        r=vec3(.118,.067,.034)*abs(details.z);
+        t=vec3(0.);
+    }else{
+        float center=max(0.,1.-vein/max(.043,pitch))*.043/max(.043,pitch);
+        vec3 pigment=vec3(1.+details.w,1.,1.-.53*details.w)*(details.z*visibility.y);
+        r*=pigment*(1.+.21*center);t*=pigment*(1.-.59*center);
+        vec3 H=normalize(V+sun.xyz);
+        float nh=max(0.,dot(H,n));
+        float a2=.068;
+        float q=1.+nh*nh*(a2-1.);
+        float nv=abs(dot(V,n));
+        float F=.031+.969*pow(max(0.,1.-dot(V,H)),5.);
+        float k=.5*sqrt(a2);
+        // GGX, multiplied by pi and the incident cosine.
+        gloss=F*.25*a2*max(0.,mu)/(q*q*max(.0001,(k+nv*(1.-k))*(k+max(0.,mu)*(1.-k))));
+    }
+    vec3 directTerm=(r*max(0.,mu)+t*max(0.,-mu)+vec3(gloss))*sunAccess;
+    vec3 ambientTerm=(.5*(r+t)+.5*n.z*(r-t))*skyAccess;
+    vec2 blue=unpackHalf2x16(boundary.z);
+    vec3 transfer=1.25*visibility.y*abs(details.z)*vec3(1.+details.w,1.,1.-.54*details.w);
+    vec3 previousBeam=vec3(unpackHalf2x16(boundary.x),blue.x)*transfer;
+    vec3 previousSky=vec3(unpackHalf2x16(boundary.y),blue.y)*transfer;
+    vec3 beam=mix(sqrt(max(vec3(0.),previousBeam)),sqrt(max(vec3(0.),directTerm)),visibility.x);
+    vec3 dome=mix(sqrt(max(vec3(0.),previousSky)),sqrt(max(vec3(0.),ambientTerm)),visibility.x);
+    color=vec4(packFoliage(beam*beam),packFoliage(dome*dome));
+}
