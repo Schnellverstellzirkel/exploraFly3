@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "windscreen.glsl"
+
+layout(local_size_x=64) in;
+layout(binding=0) uniform sampler2D pane;
+layout(binding=1,std430) readonly buffer Observers {vec4 eyes[];};
+struct Target {vec4 position; vec4 normal;};
+layout(binding=2,std430) readonly buffer Targets {Target targets[];};
+layout(binding=3,std430) writeonly buffer Results {vec4 results[];};
+
+void main(){
+    uint i=gl_GlobalInvocationID.x, k=gl_GlobalInvocationID.y;
+    if(i>=targets.length() || k>=eyes.length())return;
+    vec3 e=eyes[k].xyz;
+    vec3 p=targets[i].position.xyz;
+    vec3 d=normalize(p-e);
+    ScreenHit hit=screenHit(pane,e,d);
+    vec3 initial=supportPlane(pane,e+.78*d,false);
+    float t=planeRange(e,d,initial);
+    vec3 plain=supportPlane(pane,e+t*d,false);
+    results[k*targets.length()+i]=vec4(length(hit.position-p),length(hit.normal-targets[i].normal.xyz),
+                                       length(e+d*planeRange(e,d,plain)-p),dot(d,hit.normal));
+}

@@ -226,3 +226,35 @@ dictionary. These test consistency with the reconstruction. A bright line
 in the real video near (1579,590) at 131 s showed very different apparent
 parallax in different sections of the approach. It is excluded as a
 surface constraint. Its cause is still undetermined.
+
+### Testing the runtime approximation
+
+Store the components of each supporting plane with the inverse depth
+at its own bearing. Given a translated eye, start 78 cm along a
+normalized ray. Intersect the sampled plane and repeat at the predicted
+point. On this second lookup, call the bilinear interpolation weights
+`w_i`. The two inverse depth estimates are
+
+    A = Σ w_i F(s_i)
+    B = Σ w_i [ F(s_i) + ∇F(s_i) · (s - s_i) ]
+
+The linear error vanishes because the weights reproduce the bearing.
+For a quadratic, the two second-order errors are equal and opposite,
+so add (A-B)/2 to the interpolated plane's Y coefficient. This costs
+one extra channel, a dot product and a multiply-add. The table occupies
+25,600 bytes at 80 × 40, using the existing filterable RGBA16 SNORM
+device requirement. Neither iterative ray marching nor a depth texture
+of the view is involved.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-windscreen
+tools/validate build/survey-windscreen
+```
+
+The check aims 2,048 rays from each of the 930 solved eye positions at
+locations on the full double-precision surface. On the laptop RTX 4060
+the 99th percentile intersection error falls from 844 µm with interpolated
+planes alone to 78 µm. On the 780M it falls from 844 µm to 54 µm.
+The largest observed normal error on either GPU is 4.74 mrad or less.
+These are numerical errors relative to the fit, independent of its
+accuracy against the real windshield.

@@ -27,3 +27,8 @@ $(BUILD)/survey-progressive: $(BUILD)/research/traveler/progressive.o $(BUILD)/e
 $(BUILD)/survey-header: $(BUILD)/research/traveler/header.o $(BUILD)/engine/traveler.o
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 -include $(BUILD)/research/traveler/header.d
+
+$(BUILD)/survey-windscreen: $(BUILD)/research/traveler/windscreen.o $(GPU) | $(BUILD)/shaders/windcheck.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/traveler/windscreen.d
+-include $(BUILD)/shaders/windcheck.comp.spv.d
