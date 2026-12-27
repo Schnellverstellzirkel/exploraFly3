@@ -84,3 +84,36 @@ estimator can warn about a zero divisor in its subband modulation search.
 The returned metrics above were finite. Before wheel synthesis the mixer
 took 116 ns per stereo frame including timing on a Ryzen 7 7840HS.
 All twelve Wyvern listening cases remained sample-identical.
+
+## Ground contact
+
+Evaluate the three tyre positions against the same surface the aircraft
+sees. Keep each rim speed in m/s through loss of contact. The
+[FAA spin-up discussion](https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_23-19A.pdf#page=54)
+and [NASA touchdown model](https://ntrs.nasa.gov/api/citations/19960009449/downloads/19960009449.pdf#page=4)
+motivate a tangential acceleration bound proportional to normal load
+divided by wheel inertia over radius squared. Use estimated bounds of
+358 and 262 m/s² per unit effective strut load, respectively, and cap
+each increment at the current velocity error. Compression is in metres.
+A new shot starts with the loaded wheels matching runway speed.
+
+Excite separate mechanisms from positive loading rate, frictional work
+and rolling speed. Loading is filtered and saturates at large impulses.
+Sliding can produce [self-excited vibration](https://www.jstage.jst.go.jp/article/jsme1958/27/231/27_231_2016/_article/-char/en).
+One bounded feedback term in the contact mode can overcome its damping
+briefly while the rolling velocity catches up. Patch stiffness varies
+continuously. Encounter rate with [road roughness](https://www.sciencedirect.com/science/article/pii/S0022460X08006317)
+changes with speed. The coefficients are listening choices.
+Vibration enters the floor through the loaded side, bypassing engine
+propagation. Silent wheels skip all four per-sample filters.
+
+Subtract the `offground` test from `flight` to isolate the gear. With
+the measured runway and nominal aircraft geometry, the first nonzero
+sample is at 26.775 s. The last response decays around 28.73 s. This
+includes the [uncertainty in the inferred wheel heights](../traveler/trajectory.md).
+The first rig could reach 2.23 times full scale on a sudden 90 mm stroke
+on all three wheels. After bounding energy in the impact model, six
+hard-landing, parked and repeated-contact cases peaked at 0.365 or below.
+The automated check exercises a second contact, a jump to rest and
+three wheels under repeated load. A fully loaded three-wheel test took
+142 ns per stereo frame including timing, or 0.68% of one 7840HS core.

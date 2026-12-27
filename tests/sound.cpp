@@ -75,6 +75,44 @@ double tone(const Samples &x, double hz) {
     return db(2 * (square(real) + square(imaginary)) / square(double(x.size())));
 }
 
+bool gear() {
+    Sound mix(Powerplant::traveler);
+    SoundState s{.cockpit = 1.f, .groundSpeed = 35};
+    Samples pressure(rate);
+    mix.render(s, pressure.data(), rate / 2);
+    if (Stats(pressure).peak > 0) {
+        return false;
+    }
+    s.compression[0] = .045f;
+    mix.render(s, pressure.data(), rate / 2);
+    Stats touchdown(pressure);
+    // Closed throttle and stationary air keep the other paths silent.
+    // Spin fully up, let go, then bounce back on the same wheel.
+    s.compression[0] = 0;
+    mix.render(s, pressure.data(), rate / 2);
+    s.compression[0] = .045f;
+    mix.render(s, pressure.data(), rate / 2);
+    Stats bounce(pressure);
+    s.groundSpeed = 0;
+    ++s.segment;
+    mix.render(s, pressure.data(), rate / 2);
+    mix.render(s, pressure.data(), rate / 2);
+    double rest = Stats(pressure).peak;
+    double peak = 0;
+    s.groundSpeed = 110;
+    Samples tick(400);
+    for (int i = 0; i < 720; ++i) {
+        auto z = .09f * std::abs(std::sin(i * .675f));
+        s.compression.fill(i < 120 ? .09f : z);
+        mix.render(s, tick.data(), 200);
+        peak = std::max(peak, Stats(tick).peak);
+    }
+    std::printf(
+        "Tyres · left main R−L %+.1f dB · high band on bounce %+.1f dB · rest %.3g · stress %.3f\n",
+        touchdown.balance, bounce.high - touchdown.high, rest, peak);
+    return touchdown.balance < -3 && bounce.high < touchdown.high - 1 && rest < 1.e-6 && peak < .9;
+}
+
 bool directDrive() {
     auto piston = [](float rpm, float power) {
         SoundState s{.rpm = rpm, .power = power, .speed = 43.2f, .cockpit = 1.f};
@@ -280,6 +318,9 @@ bool continuity() {
 } // namespace
 
 int main() {
+    if (!gear()) {
+        return 10;
+    }
     if (!directDrive()) {
         return 9;
     }

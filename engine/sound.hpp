@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <memory>
 
 namespace fly {
@@ -28,6 +29,7 @@ struct SoundState {
     float portWall{.375f}, starboardWall{.375f}; // metres from the listener
     float clearance{1000}, water{}, volume{1};
     float groundSpeed{};
+    uint32_t segment{}; // increments on a seek, wrap or respawn
     std::array<float, 3> compression{}; // main left, main right, nose, in metres
 };
 

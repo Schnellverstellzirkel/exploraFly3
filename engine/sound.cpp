@@ -1,6 +1,7 @@
 #include "sound.hpp"
 #include "acoustic_dsp.hpp"
 #include "piston_sound.hpp"
+#include "rolling_gear.hpp"
 #include "traveler_wing.hpp"
 #include <type_traits>
 #include "camera.hpp"
@@ -440,6 +441,7 @@ struct Sound::Mix {
     Machinery mechanics;
     Exhaust exhaust;
     PistonDrive piston;
+    RollingGear gear;
     Ear leftEar, rightEar;
     acoustics::Arrival nose, port, starboard;
     acoustics::Enclosure canopy;
@@ -514,7 +516,16 @@ struct Sound::Mix {
         wind.update<Wing>(current, std::sqrt(variance), cold);
         buffet.update<Wing>(current);
         if constexpr (direct) {
+            bool seek = s.segment != current.segment;
+            current.segment = s.segment;
+            float groundSpeed = limit(s.groundSpeed, 0, 115);
+            if (seek) {
+                current.groundSpeed = groundSpeed;
+                gear = RollingGear{};
+            }
+            track(current.groundSpeed, groundSpeed, .012f);
             piston.update(current, cold);
+            gear.update(s, current, cold || seek);
         } else {
             rotors.update(current, cold);
             mechanics.update(current);
@@ -531,11 +542,12 @@ struct Sound::Mix {
             Pair engine, l, r;
             if constexpr (std::is_same_v<Wing, Traveler>) {
                 auto p = piston.sample();
+                auto wheels = gear.sample();
                 engine = nose.sample(p.propeller);
                 l = port.sample(p.induction);
                 r = starboard.sample(p.exhaust);
-                shake.l += p.vibration - p.side * current.wingPan;
-                shake.r += p.vibration + p.side * current.wingPan;
+                shake.l += p.vibration - p.side * current.wingPan + wheels.l;
+                shake.r += p.vibration + p.side * current.wingPan + wheels.r;
             } else {
                 engine = nose.sample(rotors.sample() + mechanics.sample());
                 Pair jet = exhaust.sample();
