@@ -1,6 +1,7 @@
 #include "crowns-format.hpp"
 #include "lanes.hpp"
 #include "survey.hpp"
+#include "villages_clearance.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -354,6 +355,7 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
         }
     }
     const Library &lib = library();
+    const auto buildings = village::pageAt(survey.clearance, int(island), px / 128, py / 128);
     const bool roads =
         laneWords.size() >= lanes::roots && (laneWords[island * 320 * 320 + page] >> 16);
     const int x0 = (px - 2) / 10, y0 = (py - 2) / 10;
@@ -444,6 +446,10 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                     if (gap < std::max(.35, tree.radius * (.085 / 32))) {
                         continue;
                     }
+                }
+                if (buildings && buildings.clearance((xx + .5) / 16., (yy + .5) / 16.) <
+                                     std::max(.56, tree.radius * (.45 / 32.))) {
+                    continue;
                 }
                 output.emit({uint16_t(xx), uint16_t(yy), tree.height, tree.radius}, {a, b, c, d}, s,
                             t);

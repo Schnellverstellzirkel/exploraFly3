@@ -43,8 +43,11 @@ float villageApron(int region,vec2 metres,vec3 macro,float footprint,float snow,
     float tyre=(1.-smoothstep(.07,.31,abs(gap.w+.63+drift*.42)))*
                (1.-smoothstep(.09,.62,footprint));
     float verge=smoothstep(-.37,.19,gap.w-drift);
-    vec3 fill=vec3(.238,.210,.169)*(1.-.26*tyre-.27*verge);
-    float strip=.94*drive;
+    // Exposed gravel and the darker damp fines of an unsealed yard.
+    float soil=clamp(.56-1.42*drift+.35*rake,0.,1.);
+    vec3 fill=mix(vec3(.171,.155,.132),vec3(.081,.072,.054),soil);
+    fill*=1.-.19*tyre-.27*verge;
+    float strip=(.86+.10*tyre)*drive;
     tint=mix(tint,fill,strip);
     disturbed=max(disturbed,strip);
     albedo=mix(albedo,tint*clamp(aggregate,.43,1.75),disturbed);

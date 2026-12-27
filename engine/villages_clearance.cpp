@@ -116,40 +116,4 @@ std::vector<uint32_t> makeClearance(std::span<const Enclosure> boxes) {
     return out;
 }
 
-double clearance(std::span<const uint32_t> table, int region, double x, double y) {
-    if (region < 0 || region >= regions || table.size() < 3 * regions ||
-        !(x >= 0 && y >= 0 && x < 40960 && y < 40960)) {
-        return saturation;
-    }
-    int i = int(x) / tile, j = int(y) / tile;
-    auto header = table.subspan(region * 3);
-    int u = i / perPage - int(header[0] & 65535);
-    int v = j / perPage - int(header[0] >> 16);
-    unsigned width = header[1] & 65535;
-    if (unsigned(u) >= width || unsigned(v) >= (header[1] >> 16)) {
-        return saturation;
-    }
-    auto page = table[header[2] + v * width + u];
-    if (!page) {
-        return saturation;
-    }
-    auto list = table[page + (j % perPage) * perPage + (i % perPage)];
-    double result = saturation;
-    x -= tile * (i + .5);
-    y -= tile * (j + .5);
-    for (unsigned k = 0, n = list & 255, at = list >> 8; k < n; k++, at += 3) {
-        uint32_t centre = table[at], axis = table[at + 1], extent = table[at + 2];
-        double dx = x - int16_t(centre) / 256., dy = y - int16_t(centre >> 16) / 256.;
-        double c = int16_t(axis) / 32767., s = int16_t(axis >> 16) / 32767.;
-        double a = std::abs(dx * c + dy * s) - (extent & 16383) / 256.;
-        if (extent & 0x8000u) {
-            double distance = std::hypot(std::max(a, 0.), dy * c - dx * s);
-            result = std::min(result, distance - ((extent >> 16) & 16383) / 256.);
-            continue;
-        }
-        double b = std::abs(dy * c - dx * s) - ((extent >> 16) & 16383) / 256.;
-        result = std::min(result, a > 0 && b > 0 ? std::sqrt(a * a + b * b) : std::max(a, b));
-    }
-    return result;
-}
 } // namespace fly::village

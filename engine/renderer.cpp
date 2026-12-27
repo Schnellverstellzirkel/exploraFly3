@@ -103,7 +103,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 4);
     clouds.createViews(gpu, scene, size, reflected, &depth);
     villages.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through,
-                    lanes::structures(field), &clouds.view, &contactLakes);
+                    lanes::structures(field), &clouds.view, &contactLakes, &cover);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
                   std::move(cover));
     auto illumination = [&](Pass &pass, const char *shader, Binding surface, Image &target,

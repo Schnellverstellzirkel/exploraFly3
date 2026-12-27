@@ -17,3 +17,13 @@ Use `make -f Makefile -f research/engine/lab.mk build/habitat`, then `build/habi
 In the 900 × 700 m valley around the test flight the median count within 100 m changes from 15 to 4. The 120 surveyed roofs are unchanged. Identical dimensions now occur by chance at quarter-metre quantisation. Matching these statistics does not validate a parcel's surroundings or reconstruct the actual houses. Inspect the oblique and roadside frames as well. The denser survey and sparse outlying sites differ in land use.
 
 Terrain adapted from [© Kartverket](https://www.kartverket.no/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [data sources](../../assets/SOURCES.md).
+
+## Entrances and woodland
+
+[Galin et al.](https://perso.liris.cnrs.fr/egalin/Articles/2011-network.pdf) model the influence of terrain and hierarchy on connections. [Research on small-town planning](https://www.sciencedirect.com/science/article/pii/S1524070323000012) describes how land-use constraints influence growth. For this engine the public network already exists. The unsolved problem is the last few metres to the actual steps and service doors.
+
+Each doorway proposes up to 16 local connections, to either a segment projection or an existing private branch. The link price combines construction length, turns, grade, road access, clearance of regrowth and distance along the door normal. Chord length and junction cost bound solutions before expensive terrain and occlusion queries. The network grows out from roads. An accepted branch always has a parent route. A second search permits foot access where vehicle access fails. It has the same constraints on protected trees, wet ground and occupied structures. This is a bounded local solver. It can miss safe connections requiring a long detour.
+
+The linked ground uses a union of metric capsules. The page directory already used for roof clearance has two unused bits per half extent. One now selects the capsule distance. The renderer, roadside props and streaming trees share this geometry. The crown worker reads an immutable directory once per 128 m page. Outside settlements it skips the distance work. Measured trees stay in place. Treating every partly wooded 10 m cell as a solid obstacle would reject valid entrances.
+
+On Olden the planner found 566 vehicle links and 15 additional walking links for 616 candidate entrances, with 150 shared connections. It left 35 unresolved. The renderer lab reports counts at load. Surveyed roofs, landings and service doors are included, as are generated buildings. This is an engine coverage measure, not a reconstruction of actual driveway locations.

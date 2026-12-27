@@ -31,6 +31,7 @@ std::vector<uint16_t> readTile(const char *path) {
 } // namespace
 
 void Survey::read(const Terrain &field) {
+    clearance.clear();
     constexpr std::array names{"assets/fjord.veg", "assets/olden.veg"};
     const auto &path = field.surveyPath;
     if (!path.empty() && (field.width != gridSide || field.height != gridSide ||

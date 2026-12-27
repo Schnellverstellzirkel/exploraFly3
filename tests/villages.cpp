@@ -1,4 +1,5 @@
 #include "villages.hpp"
+#include "driveway.hpp"
 #include "villages_footing.hpp"
 #include "views.hpp"
 #include <cstdio>
@@ -14,6 +15,24 @@ void require(bool ok, const char *why) {
     if (!ok) {
         throw std::runtime_error(why);
     }
+}
+
+void lastMetres() {
+    village::Driveway plan{{}, north, 1.4};
+    auto clear = [](V3, V3, double, bool) { return 0.; };
+    plan.offer({-12., 25.}, {12., 25.}, false, false);
+    auto through = plan.solve(clear);
+    require(!through.shared && !through.turns && through.end.y == 25., "Straight driveway");
+    auto detour = plan.solve([](V3 a, V3 b, double radius, bool) {
+        V3 mid{0., 12.5}, v = b - a;
+        double t = std::clamp(dot(mid - a, v) / norm2(v), 0., 1.);
+        return length(a + t * v - mid) < 2.5 + radius ? 1.e12 : 0.;
+    });
+    require(detour.turns && std::abs(detour.bend.x) > 4., "Drive through obstacle");
+    plan.offer({6., 2.}, {6., 25.}, true, false);
+    require(plan.solve(clear).shared, "Share existing driveway");
+    auto blocked = plan.solve([](V3, V3, double, bool) { return 1.e12; });
+    require(blocked.score >= 1.e10, "Path without safe construction");
 }
 
 struct alignas(16) Built {
@@ -163,6 +182,7 @@ void bench(Villages &town, const View &v) {
 } // namespace
 
 int main(int argc, char **) try {
+    lastMetres();
     auto v = reference("olden");
     Terrain field;
     field.load({&v.map, 1}, 1);

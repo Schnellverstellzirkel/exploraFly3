@@ -40,6 +40,9 @@ int main(int argc, char **argv) try {
     Renderer renderer;
     renderer.create(gpu, field, settings.size);
     Point base = field.origin + V3{regionWidth / 2, regionWidth / 2, 0};
+    const auto &access = renderer.villages.access;
+    std::printf("%u entrances, %u drives, %u footpaths, %u shared, %u bends\n",
+                access.entrances, access.drives, access.foot, access.shared, access.bends);
     std::ofstream out(folder / "roofs.tsv");
     for (auto &b : renderer.villages.roofs) {
         auto p = b.anchor - base;

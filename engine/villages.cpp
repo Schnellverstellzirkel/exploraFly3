@@ -1,4 +1,6 @@
 #include "villages.hpp"
+#include "driveway.hpp"
+#include "survey.hpp"
 #include "villages_footing.hpp"
 #include "villages_clearance.hpp"
 #include "plots_enclosures.hpp"
@@ -202,7 +204,8 @@ struct LaneData {
 
     // Signed distance to nearest road/stream in island SW-origin metres [0, 40960).
     // Returns up to 10 m outside road edges.
-    double clearance(int region, double x, double y, bool includeStreams = true) const {
+    enum class Feature { all, roads, streams };
+    double clearance(int region, double x, double y, Feature type = Feature::all) const {
         if (words.size() < roots || unsigned(region) > 1 ||
             !(x >= 0 && x < 40960 && y >= 0 && y < 40960)) {
             return 10.;
@@ -224,7 +227,8 @@ struct LaneData {
         double gap = 10. * 32.;
         for (unsigned i = 0; i < count; ++i) {
             uint32_t a = words[base + 2 * i], b = words[base + 2 * i + 1];
-            if (!includeStreams && ((a & b) >> 31)) {
+            bool stream = (a & b) >> 31;
+            if (type == (stream ? Feature::roads : Feature::streams)) {
                 continue;
             }
             double ax = a & 2047u, ay = (a >> 11) & 2047u;
@@ -733,7 +737,7 @@ struct SiteValidator {
         int reg = int(region);
         double vx = -uy, vy = ux;
         auto checkPt = [&](double px, double py, double req) {
-            return lanes->clearance(reg, px + 20480., py + 20480., true) >= req;
+            return lanes->clearance(reg, px + 20480., py + 20480.) >= req;
         };
         if (!checkPt(ex, ny, minRoadGap)) {
             return false;
@@ -995,7 +999,7 @@ int placeFarmstead(SiteValidator &sv, double roadX, double roadY, double tx, dou
                 continue;
             }
             if (sv.lanes &&
-                sv.lanes->clearance(int(sv.region), fx + 20480., fy + 20480., true) < 1.3) {
+                sv.lanes->clearance(int(sv.region), fx + 20480., fy + 20480.) < 1.3) {
                 continue;
             }
             if (sv.occupied.overlaps({fx, fy, tx, ty, 3.0, 0.5, false}, 1.5)) {
@@ -1106,11 +1110,146 @@ int growNeighbourhood(SiteValidator &sv, const std::vector<RoadSeg> &segments,
     return total;
 }
 
-void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *propsOut) {
+// Plan after occupation so that a later building can never sever a route.
+// A porch is anchored at the outside of its landing, a shed at its gable.
+template <class PublicRoads>
+void connectSites(SiteValidator &sv, PublicRoads publicRoads, std::vector<Villages::Prop> &props,
+                  size_t firstProp, Villages::Access &stats) {
+    auto &boxes = *sv.boxes;
+    const int region = int(sv.region);
+    const size_t firstLink = boxes.size();
+    Occupancy links;
+
+    struct Spur {
+        V3 a, b;
+    };
+
+    std::vector<Spur> network;
+    // The local visibility test includes protected steps and real buildings.
+    for (const auto &q : boxes) {
+        if (q.region == region && q.flag == 1) {
+            sv.occupied.add(
+                {q.x, q.y, std::cos(q.angle), std::sin(q.angle), q.length * .5, q.width * .5});
+        }
+    }
+    auto append = [&](V3 a, V3 b, double radius) {
+        double d = length(b - a);
+        V3 mid = (a + b) * .5, u = (b - a) / d;
+        links.add({mid.x, mid.y, u.x, u.y, d * .5 + radius, radius});
+        boxes.push_back({mid.x, mid.y, std::atan2(u.y, u.x), d, radius * 2, 4, region});
+        network.push_back({a, b});
+    };
+    auto price = [&](V3 a, V3 b, double radius, bool withinYard) {
+        constexpr double blocked = 1.e12;
+        double d = length(b - a);
+        V3 mid = (a + b) * .5, u = (b - a) / d;
+        if (sv.occupied.overlaps({mid.x, mid.y, u.x, u.y, d * .5, radius}, .06)) {
+            return blocked;
+        }
+        int n = int(std::ceil(d / 2.5));
+        double prev = 0., cost = 0.;
+        for (int i = 0; i <= n; ++i) {
+            V3 p = a + (b - a) * (double(i) / n);
+            if ((withinYard && sv.lanes->clearance(region, p.x + 20480., p.y + 20480.,
+                                                   LaneData::Feature::roads) < .3) ||
+                sv.isWetPoint(p.x, p.y, radius) ||
+                sv.lanes->clearance(region, p.x + 20480., p.y + 20480.,
+                                    LaneData::Feature::streams) < radius ||
+                (sv.crowns && !sv.crowns->footprintClear(p.x, p.y, radius))) {
+                return blocked;
+            }
+            double z = sv.elev(p.x, p.y);
+            if (i) {
+                double grade = std::abs(z - prev) * n / d;
+                if (grade > .30) {
+                    return blocked;
+                }
+                // Clearing procedural regrowth has a cost. A whole 10 m cell
+                // of fractional cover cannot locate an individual trunk.
+                bool wooded = sv.veg && !sv.veg->pointTreeFree(p.x, p.y, radius);
+                cost += d / n * (grade * grade * 17. + (wooded ? .53 : 0.));
+            }
+            prev = z;
+        }
+        return cost;
+    };
+    // Place house links first, then branch service traffic from them.
+    std::vector<uint8_t> served(firstLink);
+    std::vector<uint32_t> nearby;
+    for (int flag : {1, 3, 0}) {
+        // Once the yard network exists, try a narrower foot connection
+        // for unresolved entrances. It must still be dry and unobstructed.
+        bool walking = flag == 0;
+        for (size_t i = 0; i < firstLink; ++i) {
+            auto q = boxes[i];
+            if (q.region != region || served[i] ||
+                (walking ? (q.flag != 1 && q.flag != 3) : q.flag != flag)) {
+                continue;
+            }
+            bool home = q.flag == 1;
+            double radius = walking ? .52 : (home ? 1.28 : std::clamp(.19 * q.width, 1.1, 1.8));
+            V3 axis{std::cos(q.angle), std::sin(q.angle), 0.};
+            V3 facing = home ? cross(axis, zenith) : axis;
+            V3 door = V3{q.x, q.y, 0.} + facing * (.5 * (home ? q.width : q.length));
+            V3 start = door + (radius + .16) * facing;
+            village::Driveway plan{start, facing, radius};
+            publicRoads(plan);
+            // Index only the local road branches. The order of proposals
+            // stays independent of hash allocation and bucket iteration.
+            nearby.clear();
+            int cx = int(std::floor(start.x / Occupancy::cellSize));
+            int cy = int(std::floor(start.y / Occupancy::cellSize));
+            for (int j = cy - 2; j <= cy + 2; ++j) {
+                for (int k = cx - 2; k <= cx + 2; ++k) {
+                    auto it = links.grid.find(Occupancy::key(k, j));
+                    if (it != links.grid.end()) {
+                        nearby.insert(nearby.end(), it->second.begin(), it->second.end());
+                    }
+                }
+            }
+            std::sort(nearby.begin(), nearby.end());
+            auto last = std::unique(nearby.begin(), nearby.end());
+            for (auto it = nearby.begin(); it != last; ++it) {
+                auto &link = network[*it];
+                plan.offer(link.a, link.b, true, false);
+            }
+            auto chosen = plan.solve(price);
+            if (!walking) {
+                ++stats.entrances;
+            }
+            if (chosen.score >= 1.e10) {
+                continue;
+            }
+            served[i] = 1;
+            stats.foot += walking;
+            stats.drives += !walking;
+            stats.shared += chosen.shared;
+            stats.bends += chosen.turns;
+            append(start, chosen.bend, radius);
+            if (chosen.turns) {
+                append(chosen.bend, chosen.end, radius);
+            }
+        }
+    }
+    // A gate crosses a fence, so remove only the prop sections it cuts.
+    props.erase(std::remove_if(props.begin() + std::ptrdiff_t(firstProp), props.end(),
+                               [&](const auto &prop) {
+                                   V3 p = prop.anchor - sv.centre;
+                                   double ux = int16_t(prop.axis) / 32767.,
+                                          uy = int16_t(prop.axis >> 16) / 32767.;
+                                   return links.overlaps(
+                                       {p.x, p.y, ux, uy, prop.mesh == 3 ? 3. : .25, .25}, .25);
+                               }),
+                props.end());
+}
+
+void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *propsOut,
+                             Villages::Access &access) {
     if (!sv.lanes) {
         return;
     }
     int reg = int(sv.region);
+    size_t firstProp = propsOut ? propsOut->size() : 0;
     auto segs = extractRoads(*sv.lanes, reg);
     if (segs.empty()) {
         return;
@@ -1316,7 +1455,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                     double sy = my + ny * (s.radius + 2.4);
                     if (!sv.inOldenSurveyCore(sx, sy) && !sv.isWetPoint(sx, sy, 5.0) &&
                         sv.slopeMag(sx, sy, 8.) < 0.22 &&
-                        sv.lanes->clearance(reg, sx + 20480., sy + 20480., true) >= 1.3 &&
+                        sv.lanes->clearance(reg, sx + 20480., sy + 20480.) >= 1.3 &&
                         (!sv.veg || sv.veg->pointTreeFree(sx, sy, 3.0))) {
                         double z = sv.exactGround(sx, sy);
                         if (z > 0.9) {
@@ -1728,7 +1867,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                     double px = mx + lx * (s.radius + 2.3);
                     double py = my + ly * (s.radius + 2.3);
                     if (!sv.isWetPoint(px, py, 3.5) && sv.slopeMag(px, py, 8.) < 0.42 &&
-                        sv.lanes->clearance(reg, px + 20480., py + 20480., true) >= 1.6 &&
+                        sv.lanes->clearance(reg, px + 20480., py + 20480.) >= 1.6 &&
                         !sv.occupied.overlaps({px, py, tx, ty, 0.8, 0.8, false}, 2.0)) {
                         double z = sv.exactGround(px, py);
                         if (z >= 0.8) {
@@ -1769,7 +1908,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                 }
                 double z = sv.exactGround(px, py);
                 if (z >= 0.6 && std::abs(z - zRoad) < 1.8 &&
-                    sv.lanes->clearance(reg, px + 20480., py + 20480., true) >= 0.20) {
+                    sv.lanes->clearance(reg, px + 20480., py + 20480.) >= 0.20) {
                     uint32_t axis = snorm(tx) | (snorm(ty) << 16);
                     propsOut->push_back(
                         {sv.centre + V3{px, py, z}, axis, 1u, 0.f, 760.f * 760.f});
@@ -1832,7 +1971,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                             double fx = mx + tx * dAlong + nx * (s.radius + 3.0);
                             double fy = my + ty * dAlong + ny * (s.radius + 3.0);
                             if (sv.isWetPoint(fx, fy, 3.0) ||
-                                sv.lanes->clearance(reg, fx + 20480., fy + 20480., true) < 1.3 ||
+                                sv.lanes->clearance(reg, fx + 20480., fy + 20480.) < 1.3 ||
                                 sv.occupied.overlaps({fx, fy, tx, ty, 3.0, 0.5, false}, 1.5)) {
                                 continue;
                             }
@@ -1855,10 +1994,30 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
             }
         }
     }
+    if (sv.boxes) {
+        auto localRoads = [&](village::Driveway &plan) {
+            int x = int((plan.start.x + 20480.) / 256.);
+            int y = int((plan.start.y + 20480.) / 256.);
+            for (int j = y - 1; j <= y + 1; ++j) {
+                for (int i = x - 1; i <= x + 1; ++i) {
+                    auto it = segGrid.find(cellKey256(i, j));
+                    if (it == segGrid.end()) {
+                        continue;
+                    }
+                    for (auto id : it->second) {
+                        const auto &s = segs[id];
+                        plan.offer({s.ax, s.ay, 0.}, {s.bx, s.by, 0.}, false, s.kind == 0);
+                    }
+                }
+            }
+        };
+        connectSites(sv, localRoads, *propsOut, firstProp, access);
+    }
 }
 
-// Generate Scottish Highlands crofting townships (Isle of Skye) or Icelandic valley farmsteads (Tundra).
-// Spatially stratified per 2.5 km sector so every habitable coastal apron and valley glen is populated.
+// Generate Scottish Highlands crofting townships (Isle of Skye) or Icelandic valley farmsteads
+// (Tundra). Spatially stratified per 2.5 km sector so every habitable coastal apron and valley glen
+// is populated.
 void generateRegionalSettlements(SiteValidator &sv, std::vector<Villages::Prop> *propsOut) {
     RegionalCover cover;
     if (!cover.load(sv.region)) {
@@ -2194,7 +2353,8 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
               std::vector<Villages::RoofCluster> &roofClusters,
               std::vector<village::Enclosure> *boxes, const ContactLakes *lakes,
               std::vector<village::TreadCurve> &stairs, std::vector<Villages::Prop> *propsOut,
-              std::vector<Villages::PropCluster> *propClustersOut) {
+              std::vector<Villages::PropCluster> *propClustersOut, Villages::Access &access) {
+    access = {};
     roofs.clear();
     roofClusters.clear();
     stairs.clear();
@@ -2281,7 +2441,7 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
                              stairs};
 
             if (id == Region::fjord || id == Region::olden) {
-                generateNorwegianRegion(sv, propsOut);
+                generateNorwegianRegion(sv, propsOut, access);
             } else {
                 generateRegionalSettlements(sv, propsOut);
             }
@@ -2306,7 +2466,7 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
 void Villages::place(const Terrain &field, const ContactLakes *lakes) {
     props.clear();
     propClusters.clear();
-    populate(field, roofs, roofClusters, nullptr, lakes, stairs, nullptr, nullptr);
+    populate(field, roofs, roofClusters, nullptr, lakes, stairs, nullptr, nullptr, access);
     farNoShadow.reserve(roofs.size());
 }
 
@@ -2882,15 +3042,18 @@ struct Pattern {
 void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                       const Image &cloudShade, const Image &scatter, const Image &through,
                       std::span<const village::Structure> structures, const Image *cloudLayer,
-                      const ContactLakes *lakes) {
+                      const ContactLakes *lakes, Survey *land) {
     extensions.clear();
     {
         std::vector<village::Enclosure> boxes;
-        populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters);
+        populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters, access);
         farNoShadow.reserve(roofs.size());
         auto table = village::makeClearance(boxes);
         cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(),
                      table.size() * sizeof(uint32_t));
+        if (land) {
+            land->clearance = std::move(table);
+        }
     }
     if (roofs.empty() && structures.empty() && props.empty()) {
         return;
