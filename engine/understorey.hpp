@@ -15,11 +15,13 @@ struct Understorey {
         VkDrawIndexedIndirectCommand draw;
         uint32_t start, firstVertex, step;
         float radius;
-        uint32_t reserved[3];
+        uint32_t end, hidden, pad;
         VkDrawIndirectCommand footprint;
+        VkDrawIndexedIndirectCommand all;
+        uint32_t reserved[3];
     };
 
-    static_assert(sizeof(Record) == 64);
+    static_assert(sizeof(Record) == 96);
     static_assert(sizeof(Record) * undergrowth::kinds + 4 * sites * 32 <= stride);
 
     Buffer geometry, stream;
@@ -34,7 +36,7 @@ struct Understorey {
                 const Image &climate, const Image &grove, const Image &grass, Binding influence,
                 const Buffer &lanes, const Buffer &villages);
     void prepare(VkCommandBuffer cmd, uint32_t frame, float focal);
-    void emit(VkCommandBuffer cmd, uint32_t frame, const Pass &pass) const;
+    void emit(VkCommandBuffer cmd, uint32_t frame, const Pass &pass, VkDeviceSize offset) const;
     void draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth, bool clear) const;
 };
 } // namespace fly

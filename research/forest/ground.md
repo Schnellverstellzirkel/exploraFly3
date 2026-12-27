@@ -281,3 +281,20 @@ tools/validate build/forest-sun
 build/forest-orbit /tmp/bank.rgba 1280 48
 ffplay -f rawvideo -video_size 1280x720 -pixel_format rgba -framerate 48 /tmp/bank.rgba
 ```
+
+The expanded donor set would make the eye process sun-only plants. Use
+the two ends of each family's reserved range for these disjoint sets.
+The light traverses both halves and the eye only the visible prefix.
+Every indirect count shares one placement dispatch. Including the
+additional header and alignment the current frames use 288 bytes of
+commands per slot within the original one MiB.
+
+In the 110-frame bank orbit this reduced the eye's input to 18,304 of
+102,255 plant instances, keeping every light donor. The two light checks
+remained identical. The largest ground error measured was 0.023 mm.
+The time saving is much smaller than the reduction in eye geometry
+because the shadow draws and placement still run. At 1,920 pixels wide,
+an alternating pair of runs for each build on the RTX 4060 Laptop
+reduced the mean of nine collar medians from 3.205 to 3.178 ms and of
+twelve shoot medians from 2.838 to 2.810 ms. Run-to-run spread was of
+the same order.

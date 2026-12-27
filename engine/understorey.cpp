@@ -39,12 +39,14 @@ void Understorey::create(const Gpu &gpu, Binding scene, const Image &ground, con
         // Encode the family in the unused high bits of the local vertex
         // index. This keeps firstInstance zero on every Vulkan device.
         c.draw = {shape.indexCount, 0, shape.firstIndex, int32_t(k << 16), 0};
+        c.all = c.draw;
         c.footprint = {6 * 5, 0, k * 6 * 5, 0};
         c.start = base;
         c.firstVertex = shape.firstVertex;
         c.step = shape.vertexCount;
         c.radius = shape.radius;
         base += sites * (k == undergrowth::dwarf ? 2 : 1);
+        c.end = base;
     }
     assert(base == 4 * sites);
     indexOffset = sizeof(undergrowth::Vertex) * plants3d.vertices.size();
@@ -107,7 +109,7 @@ void Understorey::prepare(VkCommandBuffer cmd, uint32_t frame, float focal) {
     vkCmdEndRendering(cmd);
     shade.transition(cmd, sampled);
     beginDrawing(cmd, nullptr, &direct, true);
-    emit(cmd, frame, sun);
+    emit(cmd, frame, sun, offsetof(Record, all));
     vkCmdEndRendering(cmd);
     direct.transition(cmd, sampled);
 }
@@ -115,15 +117,17 @@ void Understorey::prepare(VkCommandBuffer cmd, uint32_t frame, float focal) {
 void Understorey::draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth,
                        bool clear) const {
     beginDrawing(cmd, &hdr, &depth, false, {}, clear);
-    emit(cmd, frame, plants);
+    emit(cmd, frame, plants, offsetof(Record, draw));
     vkCmdEndRendering(cmd);
 }
 
-void Understorey::emit(VkCommandBuffer cmd, uint32_t frame, const Pass &pass) const {
+void Understorey::emit(VkCommandBuffer cmd, uint32_t frame, const Pass &pass,
+                       VkDeviceSize offset) const {
     pass.bind(cmd, frame);
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
     for (unsigned k = 0; k < commands.size(); ++k) {
-        vkCmdDrawIndexedIndirect(cmd, stream.handle, frame * stride + k * sizeof(Record), 1, 0);
+        vkCmdDrawIndexedIndirect(cmd, stream.handle, frame * stride + k * sizeof(Record) + offset,
+                                 1, 0);
     }
 }
 } // namespace fly

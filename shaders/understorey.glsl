@@ -4,8 +4,10 @@ struct Batch {
     uint indexCount,instanceCount,firstIndex,vertexOffset,firstInstance;
     uint start,firstVertex,step;
     float radius;
-    uint pad0,pad1,pad2;
+    uint end,hidden,pad;
     uvec4 footprint;
+    uint casterIndices,casters,firstCaster,casterBase,casterStart;
+    uint pad0,pad1,pad2;
 };
 struct Colony {
     vec4 root;
@@ -19,6 +21,12 @@ layout(std430,binding=1) readonly buffer GroundCover {
     Batch batches[3];
     Colony colonies[];
 };
+
+// The camera consumes a dense prefix. The light sees both ends of
+// the same storage. A site can enter exactly one of the two sequences.
+uint colonyRow(Batch batch,uint id) {
+    return id<batch.instanceCount ? batch.start+id : batch.end-1u-(id-batch.instanceCount);
+}
 
 mat3 growthFrame(uint kind,vec2 axis,vec2 normal) {
     // Rotate from vertical into the growth direction. The trunk tends

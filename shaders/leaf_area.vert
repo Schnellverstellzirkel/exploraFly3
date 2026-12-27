@@ -10,7 +10,7 @@ void main(){
     uint k=uint(gl_VertexIndex);
     uint kind=k/30u;
     Batch range=batches[kind];
-    Colony plant=colonies[range.start+gl_InstanceIndex];
+    Colony plant=colonies[colonyRow(range,gl_InstanceIndex)];
     uint first=range.firstVertex+range.step*(1u+plant.attributes.w)-5u;
     uvec4 item=vertices[first+(k/6u)%5u];
     vec4 normal=unpackSnorm4x8(plant.attributes.y);

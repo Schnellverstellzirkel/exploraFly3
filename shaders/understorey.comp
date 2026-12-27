@@ -105,9 +105,15 @@ void main(){
     vec2 random=unpackUnorm2x16(mixBits(C));
     float angle=6.28318530718*random.x;
     vec2 axis=vec2(cos(angle),sin(angle));
-    float weight;
-    float beam=groveSun(root+.15*n,n,weight);
-    float transmission=mix(light,beam,weight);
+    float radius=batches[kind].radius*height;
+    bool seen=clip.w>=-radius && all(lessThanEqual(abs(clip.xy),
+                  clip.ww+radius*sqrt(1.+1./(slopeLimit*slopeLimit))));
+    float transmission=0.;
+    if(seen){
+        float weight;
+        float beam=groveSun(root+.15*n,n,weight);
+        transmission=mix(light,beam,weight);
+    }
     float sky=.39+.51*light+.10*site.green;
     vec2 bend=grassBend(metres-20480.,2.)*light;
     Colony plant;
@@ -115,7 +121,10 @@ void main(){
     plant.attributes=uvec4(packSnorm2x16(axis),packSnorm4x8(vec4(n.xy,bend)),
                            packUnorm4x8(vec4(transmission,sky,random.y,shape.y)),
                            uint(forms * (float(mixBits(C^0xce30529fu)>>16u)*(1./65536.))));
-    uint index=atomicAdd(batches[kind].instanceCount,1u);
-    colonies[batches[kind].start+index]=plant;
+    uint index;
+    if(seen) index=batches[kind].start+atomicAdd(batches[kind].instanceCount,1u);
+    else index=batches[kind].end-1u-atomicAdd(batches[kind].hidden,1u);
+    colonies[index]=plant;
+    atomicAdd(batches[kind].casters,1u);
     atomicAdd(batches[kind].footprint.y,1u);
 }

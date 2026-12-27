@@ -63,7 +63,7 @@ int main() try {
     scene.light.sun = orientation(rad(238), rad(40)).forward;
     std::array<uint32_t, undergrowth::kinds> peak{}, seen{};
     std::vector<double> errors;
-    uint64_t matches = 0;
+    uint64_t matches = 0, visible = 0;
     double maxShift = 0., gap = 100.;
     unsigned step = 0;
     auto visit = [&](Point focus, double yaw, double pitch, double range, double fov,
@@ -86,15 +86,20 @@ int main() try {
         Plants next;
         for (int k = 0; k < undergrowth::kinds; ++k) {
             auto &c = out.batch[k];
-            auto count = c.draw.instanceCount;
+            auto count = c.all.instanceCount;
+            visible += c.draw.instanceCount;
+            require(count == c.footprint.instanceCount && c.draw.instanceCount + c.hidden == count,
+                    "Caster stream disagrees with visible and hidden plant counts");
             auto &header = pass.commands[k];
-            require(c.start == header.start && c.step == header.step && c.radius == header.radius &&
-                        count <= Understorey::sites * (k == 0 ? 2 : 1),
+            require(c.start == header.start && c.end == header.end && c.step == header.step &&
+                        c.radius == header.radius && count <= Understorey::sites * (k == 0 ? 2 : 1),
                     "Corrupt plant stream");
             peak[k] = std::max(peak[k], count);
             seen[k] += count;
             for (unsigned i = 0; i < count; ++i) {
-                auto &plant = out.shoots[c.start + i];
+                unsigned record =
+                    i < c.draw.instanceCount ? c.start + i : c.end - 1 - (i - c.draw.instanceCount);
+                auto &plant = out.shoots[record];
                 auto p = plant.p;
                 require(p.w >= .025 && p.w < 2.8 && plant.data[3] < undergrowth::variants,
                         "Unbounded specimen");
@@ -138,6 +143,7 @@ int main() try {
                     seen[i]);
         require(seen[i] > 30, "No examples in orbit");
     }
+    std::printf("%llu camera plants\n", (unsigned long long)visible);
     std::sort(errors.begin(), errors.end());
     std::printf("%u frames, %zu root samples, p95 %.3f mm max %.3f mm, min clearance %.3f m, %llu "
                 "repeat sites max shift %.4f mm\n",
