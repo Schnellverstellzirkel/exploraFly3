@@ -40,6 +40,7 @@ class ForestPages {
     std::unique_ptr<PackedCrown[]> trees;
 
     ForestPages(const Terrain &field, Survey &&cover);
+    const Survey &landUse() const { return cover; }
     // Quantized vertical correction for the near mesh. 128 * 4 metres
     // span the near diameter plus one complete page on both boundaries.
     int rootOffset(int x, int y, unsigned sample, PackedCrown tree, const ContactLakes &lakes);

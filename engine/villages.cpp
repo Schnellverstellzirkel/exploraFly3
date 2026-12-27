@@ -1,5 +1,6 @@
 #include "villages.hpp"
 #include "driveway.hpp"
+#include "field_edges.hpp"
 #include "survey.hpp"
 #include "villages_footing.hpp"
 #include "villages_clearance.hpp"
@@ -1189,6 +1190,142 @@ void growFields(const SiteValidator &sv, std::vector<village::Meadow> &out) {
             double state = rng.uniform();
             double phase = .07 + .93 * state * state;
             sow(p, angle, a, b, phase, rng);
+        }
+    }
+}
+
+// The planted population owns no rendering resources. It contributes
+// sparse, page-local Crown records to the same immutable source as a survey.
+void plantFields(SiteValidator &sv, std::span<const village::Meadow> fields, Survey &land) {
+    if (fields.empty()) {
+        return;
+    }
+    const int region = int(sv.region);
+    for (auto &q : *sv.boxes) {
+        if (q.flag != 4 || q.region != region) {
+            continue;
+        }
+        sv.occupied.add({q.x, q.y, std::cos(q.angle), std::sin(q.angle), .5 * (q.length + q.width),
+                         .5 * q.width});
+    }
+    PointSpacing roots(8.);
+    auto plant = [&](V3 p, double h, double r) {
+        // Quantize before validation. Only new trees may be rejected.
+        int x = int(std::floor((p.x + 20480.) * 16.)), y = int(std::floor((p.y + 20480.) * 16.));
+        p = {(x + .5) / 16. - 20480., (y + .5) / 16. - 20480., 0.};
+        if (std::abs(p.x) > 20280. || std::abs(p.y) > 20280. ||
+            (sv.region == Region::olden && p.x >= 2790. && p.x <= 6906. && p.y >= 990. &&
+             p.y <= 5106.) ||
+            roots.near(p.x, p.y, std::max(2.9, r * 1.41)) || sv.isWetPoint(p.x, p.y, r) ||
+            sv.slopeMag(p.x, p.y, 5.) > .48 ||
+            sv.lanes->clearance(region, p.x + 20480., p.y + 20480.) < std::max(1.7, r * .82) ||
+            (sv.veg && !sv.veg->pointTreeFree(p.x, p.y, r + .86)) ||
+            sv.occupied.overlaps({p.x, p.y, 1., 0., r, r}, .63)) {
+            return;
+        }
+        roots.add(p.x, p.y);
+        auto page = unsigned(x >> 11) + 320u * unsigned(y >> 11);
+        auto key = Survey::pages * unsigned(region) + page;
+        Crown tree{uint16_t(x & 2047), uint16_t(y & 2047), uint8_t(std::lround(6. * h)),
+                   uint8_t(std::lround(32. * r))};
+        land.planted.push_back({key, tree});
+    };
+    using Frame = village::FieldFrame;
+    std::vector<Frame> frames;
+    frames.reserve(fields.size());
+    Occupancy support;
+    for (auto &q : fields) {
+        auto &f = frames.emplace_back(q);
+        support.add({q.x, q.y, f.along.x, f.along.y, q.a, q.b});
+    }
+    std::vector<const Frame *> near;
+    for (auto &f : frames) {
+        V3 c = f.centre, u = f.along, v = f.across;
+        Rng rng(hash2(int(c.x * 8.), int(c.y * 8.), 389277u + region));
+        auto cluster = [&](V3 p, double size, int count) {
+            for (int i = 0; i < count; ++i) {
+                double a = rng.range(-pi, pi);
+                double d = i == 0 ? 0. : rng.range(3.2, 9.);
+                double h = std::max(3.6, size * (i == 0 ? 1. : rng.range(.42, 1.12)));
+                // Open-grown crowns spread wider than closed-stand trees.
+                double r = std::clamp(h * rng.range(.245, .41), 1.32, 4.9);
+                plant(p + d * V3{std::cos(a), std::sin(a)}, h, r);
+            }
+        };
+        bool garden = f.a < 30.;
+        if (garden) {
+            // Shade beside the house and a second group behind it. Keep
+            // the steps, the service court and the road sightline free.
+            int groups = rng.randint(2, 4);
+            double side = rng.next() & 1u ? 1. : -1.;
+            for (int i = 0; i < groups; ++i) {
+                double offset = side * rng.range(9.5, 17.);
+                double back = i == 0 ? rng.range(-10., 4.) : rng.range(5., 22.);
+                double size = rng.range(6., 15.);
+                int count = rng.randint(3, 7);
+                cluster(c + u * offset + v * back, size, count);
+                side = -side;
+            }
+        }
+        if (garden && rng.uniform() < .18 && sv.slopeMag(c.x, c.y, 18.) < .14) {
+            // Small orchard on part of the back slope. Stagger the
+            // trees in successive rows and leave space to turn at the ends.
+            double spacing = rng.range(4.8, 6.7);
+            double age = rng.range(4.5, 7.8);
+            int perRow = int(f.a * 1.48 / spacing);
+            for (int j = 0; j < 2; ++j) {
+                for (int i = 0; i < perRow; ++i) {
+                    if (rng.uniform() < .13) {
+                        continue;
+                    }
+                    double x = spacing * (i - .5 * perRow + .5 * j) + rng.range(-.45, .45);
+                    double y = 12. + j * spacing + rng.range(-.63, .63);
+                    double h = age * rng.range(.78, 1.15);
+                    double r = std::min(.51 * spacing, h * rng.range(.32, .44));
+                    plant(c + x * u + y * v, h, r);
+                }
+            }
+        }
+        if (rng.uniform() < (garden ? .36 : .23)) {
+            continue;
+        }
+        // Limit the competition search to overlapping holdings.
+        near.clear();
+        double radius = std::hypot(f.a, f.b);
+        auto tile = [](double x) { return int(std::floor(x / Occupancy::cellSize)); };
+        for (int j = tile(c.y - radius); j <= tile(c.y + radius); ++j) {
+            for (int i = tile(c.x - radius); i <= tile(c.x + radius); ++i) {
+                auto it = support.grid.find(Occupancy::key(i, j));
+                if (it == support.grid.end()) {
+                    continue;
+                }
+                for (uint32_t id : it->second) {
+                    auto &s = frames[id];
+                    if (&s != &f) {
+                        near.push_back(&s);
+                    }
+                }
+            }
+        }
+        std::sort(near.begin(), near.end());
+        near.erase(std::unique(near.begin(), near.end()), near.end());
+        int side = rng.randint(0, 3);
+        V3 outward = side < 2 ? u * f.a : v * f.b;
+        if (side & 1) {
+            outward = -outward;
+        }
+        V3 parallel = side < 2 ? v * f.b : u * f.a;
+        double along = rng.range(-.86, .22);
+        double h = rng.range(6., 14.);
+        for (int i = 0, steps = rng.randint(6, 21); i < steps && along < .93; ++i) {
+            V3 edge = f.edge(outward + parallel * along, near);
+            double jitter = rng.range(-1.9, 1.9);
+            double height = h * rng.range(.69, 1.17);
+            int members = rng.uniform() < .49 ? rng.randint(2, 5) : 1;
+            if (rng.uniform() > .16) {
+                cluster(edge + u * jitter, height, members);
+            }
+            along += rng.range(2.5, 6.4) / length(parallel);
         }
     }
 }
@@ -2437,7 +2574,7 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
               std::vector<village::Enclosure> *boxes, const ContactLakes *lakes,
               std::vector<village::TreadCurve> &stairs, std::vector<Villages::Prop> *propsOut,
               std::vector<Villages::PropCluster> *propClustersOut, Villages::Access &access,
-              std::vector<village::Meadow> *fields = nullptr) {
+              std::vector<village::Meadow> *fields = nullptr, Survey *land = nullptr) {
     access = {};
     roofs.clear();
     roofClusters.clear();
@@ -2527,7 +2664,11 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
             if (id == Region::fjord || id == Region::olden) {
                 generateNorwegianRegion(sv, propsOut, access);
                 if (fields && sv.boxes && sv.lanes) {
+                    size_t first = fields->size();
                     growFields(sv, *fields);
+                    if (land) {
+                        plantFields(sv, std::span{*fields}.subspan(first), *land);
+                    }
                 }
             } else {
                 generateRegionalSettlements(sv, propsOut);
@@ -3134,8 +3275,11 @@ void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const
     {
         std::vector<village::Enclosure> boxes;
         std::vector<village::Meadow> fields;
+        if (land) {
+            land->planted.clear();
+        }
         populate(field, roofs, roofClusters, &boxes, lakes, stairs, &props, &propClusters, access,
-                 &fields);
+                 &fields, land);
         farNoShadow.reserve(roofs.size());
         auto table = village::makeClearance(boxes, fields);
         access.parcels = uint32_t(fields.size());
@@ -3143,6 +3287,9 @@ void Villages::create(const Gpu &gpu, const Terrain &field, Binding scene, const
         cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(),
                      table.size() * sizeof(uint32_t));
         if (land) {
+            std::stable_sort(land->planted.begin(), land->planted.end(),
+                             [](auto &a, auto &b) { return a.key < b.key; });
+            access.planted = uint32_t(land->planted.size());
             land->clearance = std::move(table);
         }
     }

@@ -1,5 +1,6 @@
 #include "journey.hpp"
 #include "png.hpp"
+#include "villages_clearance.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -32,7 +33,11 @@ int main(int argc, char **argv) try {
     Settings settings;
     settings.size = {1440, 960};
     settings.single = true;
-    settings.route = 6;
+    bool fjord = argc > 2 && std::string(argv[2]) == "fjord";
+    settings.route = fjord ? 1 : 6;
+    if (itinerary::routes.at(settings.route).region != (fjord ? Region::fjord : Region::olden)) {
+        throw std::runtime_error("Habitat route moved");
+    }
     Gpu gpu;
     gpu.open();
     Terrain field;
@@ -41,9 +46,26 @@ int main(int argc, char **argv) try {
     renderer.create(gpu, field, settings.size);
     Point base = field.origin + V3{regionWidth / 2, regionWidth / 2, 0};
     const auto &access = renderer.villages.access;
-    std::printf("%u entrances, %u drives, %u footpaths, %u shared, %u bends\n",
-                access.entrances, access.drives, access.foot, access.shared, access.bends);
-    std::printf("%u fields, %u bytes land use\n", access.parcels, access.bytes);
+    std::printf("%u entrances, %u drives, %u footpaths, %u shared, %u bends\n", access.entrances,
+                access.drives, access.foot, access.shared, access.bends);
+    std::printf("%u fields, %u plantings, %u bytes land use\n", access.parcels, access.planted,
+                access.bytes);
+    const auto &land = renderer.forest.woodland->landUse();
+    double closest = 8.;
+    for (auto &q : land.planted) {
+        auto page = q.key % Survey::pages;
+        double x = 128 * (page % 320) + (q.tree.x + .5) / 16.;
+        double y = 128 * (page / 320) + (q.tree.y + .5) / 16.;
+        double free = village::clearance(land.clearance, int(q.key / Survey::pages), x, y);
+        closest = std::min(closest, free - q.tree.radius / 32.);
+    }
+    std::printf("minimum planted crown to built land %.3f m\n", closest);
+    if (closest < 0. || !access.planted || land.planted.size() != access.planted) {
+        throw std::runtime_error("Missing or obstructed plantings");
+    }
+    if (fjord) {
+        return 0;
+    }
     std::ofstream out(folder / "roofs.tsv");
     for (auto &b : renderer.villages.roofs) {
         auto p = b.anchor - base;
