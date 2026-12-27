@@ -165,3 +165,46 @@ of reach. On Radeon 780M all 19,791,872 overlapping RGBA samples matched,
 make -f Makefile -f research/forest/lab.mk -f research/optics/quality.mk build/forest-ground
 tools/validate build/forest-ground
 ```
+
+## Field layer
+
+The photographed [Oslo bilberry](https://commons.wikimedia.org/wiki/File:Common_Bilberry_(Vaccinium_myrtillus)_-_Oslo,_Norway_2020-08-07_(03).jpg)
+and [Eidfjord lingonberry](https://commons.wikimedia.org/wiki/File:Lingonberry_(Vaccinium_vitis-idaea)_-_Eidfjord,_Norway_2021-07-24.jpg)
+by Ryan Hodnett show open green stems, a broad moving blade and small
+gaps at the rib. The reference for the spacing is
+[the Norwegian inventory model of bilberry cover](https://www.sciencedirect.com/science/article/pii/S0378112718305188).
+Its interactions motivate a joint effect of light, overstorey and moisture.
+See also [Deussen et al. on plant associations](https://www.graphics.stanford.edu/papers/ecosys/).
+The local equations are a visual model. We have no ages for the trees
+and the plots used for colour measurements contain no individual plant
+positions.
+
+The compute pass samples the existing forest floor at fixed sites on the
+two triangles of each fully resolved ground cell. Each of 16 strata
+permutes two shrub sites, a fern site and a grass site. Stable hashes
+select the actual form and orientation. Eligibility combines litter,
+light, damp and competition. A spherical bound accounts for inclination
+and the maximum gust before accepting a site near a road or structure.
+The visible radius follows projected size, up to 26 m, with an individual
+transition for each site. The plant bends gradually from zero at
+ground level under the same advected gust field as the pasture.
+
+The 22 by 22 maximum work grid proves a fixed 15,488 + 7,744 + 7,744
+instance bound. Each double-buffered slot holds a 144-byte header and
+32-byte records within one MiB. The three topologies each share a single
+index range across twelve physical shapes. Three indirect draws write
+directional coefficients into the same visibility pass as the trees.
+This avoids per-frame vertex generation and fragment lighting on obscured
+leaves. The shapes have no collision volume.
+
+On Radeon 780M, two 55-frame arcs in Olden yielded 21,737 individual
+observations. The CPU ground evaluator and GPU contact differed by
+0.022 mm at worst. Of 20,624 consecutive pairs the bearing and template
+always matched. The largest displacement was 0.0104 mm. Minimum road or
+building clearance was 49 mm. Independent CPU and GPU lane queries use
+different rounding. Reproduce from the project root with
+
+```sh
+make -f Makefile -f research/forest/lab.mk build/forest-bank
+tools/validate build/forest-bank
+```
