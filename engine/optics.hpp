@@ -23,6 +23,7 @@ struct Sensor {
     double shutter{};
     float compression{}; // manual dynamic range compression, normally zero
     bool glasses{};
+    bool lockedEye{}; // a trace has supplied the observer's measured gain
 };
 
 struct Exposure {
@@ -36,6 +37,7 @@ struct MeterProfile {
     double key{};    // exposed linear luminance at the trimmed mean
     double weight{}; // weight of the reflected estimate in log exposure
     bool fixedFocus{};
+    bool vision{}; // unaided view, independent of the photographic meter
 };
 
 struct LightMeter {
@@ -46,7 +48,7 @@ struct LightMeter {
                      bool pilot = false, MeterProfile profile = {});
 
   private:
-    double ev{}, compression{};
+    double ev{}, compression{}, fast{}, slow{};
 };
 
 // Center-weighted diopter (1/m) autofocus with anti-hunting hysteresis,
@@ -148,6 +150,6 @@ struct Optics {
     VkDeviceSize dofTileStride{}, dofParamStride{};
     float cocScalePx{}, maxCocPx{};
     double seconds{};
-    bool autofocus{}, metering{}, priming{}, ready[framesInFlight]{};
+    bool autofocus{}, metering{}, observing{}, priming{}, ready[framesInFlight]{};
 };
 } // namespace fly

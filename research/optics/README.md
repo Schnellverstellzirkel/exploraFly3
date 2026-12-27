@@ -5,6 +5,9 @@ All landscape views use the game's live renderer and terrain derived from
 User photographs stay local. The calibrated poses and pixel rectangles live
 in [matching](../matching/README.md).
 
+The direct view now has an independent [daylight response](daylight.md).
+The photographic meter below still applies to F4 and the camera studies.
+
 ## 1. Which subpixel points fit a short history?
 
 The [NVIDIA research survey](https://research.nvidia.com/labs/rtr/publication/yang2020survey/)

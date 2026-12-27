@@ -553,7 +553,12 @@ void TraceSample::apply(Scene &s, bool lockExposure) const {
     s.temporal = w.temporal;
     if (lockExposure && w.measuredGain > 0 && w.measuredShutter > 0) {
         s.light.exposure = w.measuredGain;
-        s.sensor = {false, 0., w.measuredShutter, w.measuredCompression, w.sensor.glasses};
+        s.sensor = {false,
+                    0.,
+                    w.measuredShutter,
+                    w.measuredCompression,
+                    w.sensor.glasses,
+                    w.sensor.automatic && !w.sensor.glasses};
     }
 }
 

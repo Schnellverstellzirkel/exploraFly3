@@ -125,10 +125,11 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
                  pack({}, light.exposure)};
     // The daylight recording uses a fixed lens and a short exposure. Use the
     // rendered scene to set gain, including during free look and after seeks.
-    if (sensor.sampling.cut()) {
+    if (recording && sensor.sampling.cut()) {
         sensor.prime();
     }
-    constexpr MeterProfile profile{.key = .436, .weight = .60, .fixedFocus = true};
+    const MeterProfile profile{
+        .key = .436, .weight = .60, .fixedFocus = true, .vision = !recording};
     sensor.expose(slot, sky, {true, view.compensation, .00031, 0, recording}, seconds, true,
                   profile);
     const auto &axis = craft.axes;

@@ -291,7 +291,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     auto source = sky.frame(camera, double(size.width) / size.height, state.light);
     optics.expose(frame, source, state.surfaceMask ? Sensor{} : state.sensor, state.time,
-                  state.aircraft.visible && state.aircraft.cockpit);
+                  state.aircraft.visible && state.aircraft.cockpit,
+                  {.vision = !state.surfaceMask && !state.sensor.glasses &&
+                             (state.sensor.automatic || state.sensor.lockedEye)});
     if (shadow.update(cmd, state.light.sun)) {
         measure(timer, "shadow");
     }

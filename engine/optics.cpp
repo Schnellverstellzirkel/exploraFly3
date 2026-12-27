@@ -271,6 +271,30 @@ Correction priority(const LightMeter::Histogram &samples, bool pilot, MeterProfi
             std::lerp(full.compression, subject.compression, w)};
 }
 
+// Pool the field before the temporal filters. Luminance stays relative
+// to the same diffuse reference as the physical camera. Each input
+// saturates smoothly at bright emittances so the solar disc cannot
+// control adaptation. A square root preserves the influence of shade.
+double fieldShift(const LightMeter::Histogram &h) {
+    constexpr double mass = 2048. * 1024.;
+    static const auto weight = [] {
+        std::array<double, 64> w{};
+        for (size_t i = 0; i < w.size(); ++i) {
+            const double r = std::exp2(.25 * double(i) - 11.);
+            w[i] = std::sqrt(5 * r / (4 + r)) / mass;
+        }
+        return w;
+    }();
+    double total = 0.;
+    for (size_t i = 0; i < 64; ++i) {
+        total += weight[i] * (h[i] + h[64 + i]);
+    }
+    // Partial constancy in daylight. A single dark surface is weak
+    // evidence of a change in illumination, even across the whole field.
+    const double s = 1.75 * std::log2(std::max(.0001, total));
+    return s / std::sqrt(1. + s * s / (2.5 * 2.5));
+}
+
 double settle(double error, double dt, bool pilot) {
     // Integrate a constant EV/s slew, then exponential settling with
     // matching slope. The head-mounted profile follows the measured
@@ -301,8 +325,18 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
             reference = solar * incident / (reflected * lux);
             target = std::log2(100. * lux / incident);
         }
-        Correction tone = samples ? priority(*samples, pilot, profile) : Correction{};
-        target += tone.shift;
+        Correction tone{};
+        if (profile.vision) {
+            if (profile.key > 0.) {
+                target += std::log2(profile.key / (.18 / .82));
+            }
+            if (samples) {
+                target += fieldShift(*samples);
+            }
+        } else if (samples) {
+            tone = priority(*samples, pilot, profile);
+            target += tone.shift;
+        }
         // The small sensor rides highlights with a shorter luminance range.
         // Let it briefly lag the pilot's gaze instead of boosting the entire cabin.
         if (sensor.glasses && profile.key <= 0) {
@@ -317,8 +351,16 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
             target = std::min(target, std::log2(aperture2 / shortest) + sensor.compensation);
         }
         if (dt < 0) {
-            ev = target;
+            fast = slow = ev = target;
             compression = tone.compression;
+        } else if (profile.vision) {
+            // Rapid contrast recovery and slower adjustment of the field
+            // level. Exact step solutions in stops, independent of cadence.
+            const double tau = target > fast ? .080 : .045;
+            fast += (target - fast) * (1. - std::exp(-dt / tau));
+            slow += (target - slow) * (1. - std::exp(-dt / .50));
+            ev = .8 * fast + .2 * slow;
+            compression = 0.;
         } else {
             ev += settle(target - ev, dt * (sensor.glasses ? .72 : 1.), pilot);
             compression +=
@@ -341,7 +383,12 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
 void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot,
                     MeterProfile profile) {
     double dt = time - seconds;
-    bool reset = !sensor.automatic || !metering || sampling.cut() || dt < 0 || dt > .15;
+    // Losing correspondence between successive images invalidates temporal
+    // antialiasing and focus. A continuous observer keeps adapting through
+    // a rapid glance. Scene changes and seeks still explicitly reset().
+    const bool reset = !sensor.automatic || !metering || observing != profile.vision ||
+                       (sampling.cut() && !profile.vision) || dt < 0 || dt > .15;
+    observing = profile.vision;
     if (reset) {
         for (auto &valid : ready) {
             valid = false;
@@ -371,7 +418,8 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     autofocus = sensor.automatic && !profile.fixedFocus && !sensor.glasses;
     if (autofocus) {
         const bool afValid = hasReading && packet.afWeight > 1e-4f;
-        af.advance(double(packet.afDiopter), afValid, reset ? -1. : dt, coc, primeNow);
+        af.advance(double(packet.afDiopter), afValid, reset || sampling.cut() ? -1. : dt, coc,
+                   primeNow);
     } else {
         af.reset();
         if (sensor.glasses && !profile.fixedFocus) {
@@ -386,7 +434,7 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     sampling.data.sensor.z = float(rate * Sensor::scanSeconds);
     sampling.data.sensor.w = sensor.glasses ? -1.f - float(std::fmod(std::abs(time), 4096.)) : 0.f;
     source.lens.offset.z = float(exposure.shutter);
-    source.lens.offset.w = sampling.data.sensor.x = exposure.compression;
+    source.lens.offset.w = sampling.data.sensor.x = profile.vision ? -1.f : exposure.compression;
     source.ambient.w = sampling.data.filter.w = float(exposure.gain);
 }
 

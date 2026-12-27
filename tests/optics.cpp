@@ -11,6 +11,53 @@ V3 previousPixel(Reprojection m, double x, double y, double depth) {
     return {h(m.x) / h(m.z), h(m.y) / h(m.z), depth * h(m.z)};
 }
 
+bool checkVision() {
+    SkyFrame day{};
+    day.sun.z = 1;
+    day.direct = pack(V3{1, .982, .965} * (100000. / 133100.));
+    Sensor eye{.automatic = true};
+    MeterProfile profile{.vision = true};
+    LightMeter meter;
+    auto read = [&](unsigned cabin, unsigned shade, double dt) {
+        LightMeter::Histogram view{};
+        view[44] = (2048 - cabin) * 1024;
+        view[64 + shade] = cabin * 1024;
+        return meter.advance(day, eye, &view, dt, true, profile).gain;
+    };
+    double neutral = read(0, 44, -1);
+    // The cockpit is an object in the field. Merely relabelling a pixel
+    // must not change its brightness weight, even at 50 or 75% coverage.
+    double previous = neutral;
+    for (unsigned n = 0; n <= 2048; n++) {
+        if (read(n, 44, -1) != neutral) {
+            return false;
+        }
+        double gain = read(n, 17, -1);
+        if (gain < previous || gain > previous * 1.001 || gain >= neutral * std::exp2(2.5)) {
+            return false;
+        }
+        previous = gain;
+    }
+    const double shade = previous;
+    for (int rate : {24, 60, 120, 240, 1000}) {
+        for (bool out : {false, true}) {
+            const double from = read(out ? 2048 : 0, 17, -1);
+            const double to = out ? neutral : shade;
+            for (int i = 1; i <= rate; ++i) {
+                double t = double(i) / rate;
+                double actual = read(out ? 0 : 2048, 17, 1. / rate);
+                double remain = .8 * std::exp(-t / (out ? .08 : .045)) + .2 * std::exp(-t / .50);
+                if (std::abs(std::log2(actual / to) - remain * std::log2(from / to)) > 1.e-10) {
+                    return false;
+                }
+            }
+        }
+    }
+    printf("Photopic gain %.3f to %.3f · all 2049 airframe fractions · 24–1000 Hz\n", neutral,
+           shade);
+    return true;
+}
+
 bool checkExposure() {
     // At 100 klux the incident exposure at ISO 100 and f/2.8 is 196 μs.
     SkyFrame day{};
@@ -248,7 +295,7 @@ bool checkAutofocus() {
 } // namespace
 
 int main() {
-    if (!checkExposure()) {
+    if (!checkVision() || !checkExposure()) {
         return 10;
     }
     if (!checkAutofocus()) {
