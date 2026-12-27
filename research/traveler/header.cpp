@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 using namespace fly;
@@ -94,7 +95,7 @@ static void latch(const std::vector<traveler::Vertex> &mesh) {
 
 int main() try {
     struct Count {
-        int liner = 0, flange = 0, trim = 0, pad = 0;
+        int liner = 0, flange = 0, trim = 0, pad = 0, winding = 0;
     };
 
     std::map<Edge, Count> counts;
@@ -125,30 +126,57 @@ int main() try {
             }
             auto x = key(a.point), y = key(b.point);
             auto &c = counts[{std::min(x, y), std::max(x, y)}];
-            c.liner += part == FrameLiner;
+            if (part == FrameLiner) {
+                ++c.liner;
+                c.winding += x < y ? 1 : -1;
+            }
             c.flange += part == Gasket;
             c.trim += part == Reveal;
             c.pad += part == Headliner;
         }
     }
-    int outside = 0, flange = 0, trim = 0, pad = 0;
+    std::set<Key3> points;
+    std::map<Key3, Key3> perimeter;
+    int edges = 0, flange = 0, trim = 0, pad = 0;
     for (auto &[edge, c] : counts) {
         if (!c.liner) {
             continue;
         }
-        if (c.liner > 2 || c.liner + c.flange + c.trim + c.pad > 2) {
+        ++edges;
+        points.insert(edge[0]);
+        points.insert(edge[1]);
+        if (std::abs(c.winding) > 1 || c.liner + c.flange + c.trim + c.pad > 2) {
             throw std::runtime_error("Non-manifold cabin header");
         }
         if (c.liner == 1) {
-            outside++;
+            auto first = c.winding < 0 ? 1 : 0;
+            if (!perimeter.emplace(edge[first], edge[1 - first]).second) {
+                throw std::runtime_error("Branched cabin header edge");
+            }
             flange += c.flange;
             trim += c.trim;
             pad += c.pad;
         }
     }
-    std::printf("%zu faces, %d perimeter edges. Exact joins to flange %d, return %d, pad %d.\n",
+    // The closed joints are prescribed. Hidden spans are subdivided by
+    // length, so their count can change when a survey is refined. Require
+    // a disk with one oriented boundary and no interior cracks.
+    if (perimeter.empty() || int(points.size()) - edges + int(faces) != 1) {
+        throw std::runtime_error("Invalid cabin header topology");
+    }
+    const auto outside = perimeter.size();
+    Key3 start = perimeter.begin()->first, next = start;
+    do {
+        auto it = perimeter.find(next);
+        if (it == perimeter.end()) {
+            throw std::runtime_error("Broken cabin header edge");
+        }
+        next = it->second;
+        perimeter.erase(it);
+    } while (next != start);
+    std::printf("%zu faces, %zu perimeter edges. Exact joins to flange %d, return %d, pad %d.\n",
                 faces, outside, flange, trim, pad);
-    if (outside != 306 || flange != 100 || trim != 60 || pad != 63) {
+    if (!perimeter.empty() || flange != 100 || trim != 60 || pad != 63) {
         throw std::runtime_error("Split in cabin trim");
     }
     return 0;
