@@ -1,4 +1,5 @@
 #include "../engine/rotorview.inc"
+#include "shutter_interval.glsl"
 // Meridional blade sections, generated from the same indexed triangles as
 // the stationary propeller. A local +Z blade rotates towards +X when hand=1.
 layout(binding=1) uniform sampler2D sections;
@@ -183,13 +184,7 @@ float exposed(vec2 band,float travel,float footprint) {
     float width=band.y-band.x;
     if(width<=0.)return 0.;
     if(width+travel+footprint>period)return coverage(band,travel);
-    float h=.5*(travel+footprint);
-    float narrow=min(travel,footprint);
-    vec2 x=max(h-abs(band),vec2(0.));
-    vec2 d=min(x,vec2(narrow));
-    vec2 c=d*(x-.5*d)/(travel*footprint);
-    c=mix(c,1.-c,greaterThan(band,vec2(0.)));
-    return clamp(c.y-c.x,0.,1.);
+    return shutterInterval(band,travel,footprint);
 }
 
 // The far layer is visible precisely when it covers a ray while the near
