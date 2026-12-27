@@ -62,3 +62,13 @@ also needs the [write-after-write memory dependency](https://docs.vulkan.org/gui
 Extend the existing meter dependency to cover compute writes and include
 the tile slice with the half-resolution buffer before resolve. In the
 same interactive test on llvmpipe the count went from 112 to zero.
+
+The recording path now compiles the shared reprojection kernel without
+the defocus declarations, shared workgroup storage or tile writes. Its
+own lens still samples the same linear history. The ordinary view uses
+both reuse dependencies. The meter dependency remains in both modes.
+In alternating 930-frame 1080p runs on the RTX 4060 Laptop the reported
+resolve stage averaged 0.603 ms with the general shader and 0.594 ms
+with the specialized shader. Total frame medians overlapped. Five RADV
+PNG captures at 0, 7, 13, 24 and 28 seconds matched byte for byte.
+The live test also passed with two F4 switches and five F5 captures.

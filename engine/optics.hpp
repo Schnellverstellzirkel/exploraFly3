@@ -110,7 +110,7 @@ static_assert(sizeof(MeterRequest) == 8);
 struct Optics {
     Sampling sampling;
     Image history[2];
-    Pass pass[2], resolved[2];
+    Pass pass[2], resolved[2], sensorHistory[2];
     unsigned write{};
     void create(const Gpu &gpu, const Image &hdr, const Image &final);
 

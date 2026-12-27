@@ -12,7 +12,8 @@ layout(binding=1) uniform sampler2D history;
 layout(binding=2,rgba16f) uniform writeonly image2D nextFrame;
 #ifndef HISTORY_ONLY
 DISPLAY_IMAGE(3) uniform writeonly image2D result;
-#else
+#elif !defined(SENSOR_HISTORY)
+#define DEFOCUS_TILES
 layout(binding=4,std430) writeonly buffer DofTiles { uint tiles[]; };
 layout(binding=5,std140) uniform DofParams {
     vec4 dofLens; // x: focusDiopter, y: cocScalePx, z: maxCocPx, w: cutFlag
@@ -67,7 +68,7 @@ float nearer(float a,float b) {
     return abs(a)<abs(b)?a:b;
 }
 
-#ifdef HISTORY_ONLY
+#ifdef DEFOCUS_TILES
 float pixelSignedCoC(float rawDepth) {
     if (dofLens.y<=0. || abs(rawDepth)<1e-4) return 0.;
     float ad=abs(rawDepth);
@@ -155,7 +156,7 @@ void main(){
 #endif
         }
     }
-#ifdef HISTORY_ONLY
+#ifdef DEFOCUS_TILES
     // When DoF is enabled, perform BOTH:
     // 1. CoC-weighted half-resolution (or 1/4-res >4K) Karis prefilter downsample
     //    into halfPlanes[0 .. halfCap-1] (eliminates sub-pixel specular beading and

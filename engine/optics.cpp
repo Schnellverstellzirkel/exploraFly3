@@ -485,6 +485,10 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
                        slot(5, uniform(dofParams, dofParamStride)), slot(6, storage(dofHalf))});
 
     for (unsigned i = 0; i < 2; ++i) {
+        sensorHistory[i].compute(
+            gpu, "sensor_history.comp",
+            {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear), output(history[i])},
+            sizeof(ResolveFrame));
         resolved[i].compute(gpu, "resolved.comp",
                             {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear),
                              output(history[i]), slot(4, storage(dofTiles, dofTileStride)),
@@ -501,6 +505,20 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
 
 void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     auto size = history[write].extent;
+    VkImageMemoryBarrier2 preResolveImages[2]{imageBarrier(history[write ^ 1], sampled),
+                                              imageBarrier(history[write], storeOnly)};
+    VkDependencyInfo preResolveDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    preResolveDep.imageMemoryBarrierCount = 2;
+    preResolveDep.pImageMemoryBarriers = preResolveImages;
+    if (historyOnly) {
+        // Fixed-focus footage has its own lens response. It shares the
+        // linear history but touches none of the split-focus scratch.
+        vkCmdPipelineBarrier2(cmd, &preResolveDep);
+        sensorHistory[write].bind(cmd, frame, &sampling.data);
+        vkCmdDispatch(cmd, (size.width + 15) / 16, (size.height + 15) / 16, 1);
+        write ^= 1;
+        return;
+    }
     const uint32_t tilesX = std::min((size.width + 15) / 16, dofMaxTileSide);
     const uint32_t tilesY = std::min((size.height + 15) / 16, dofMaxTileSide);
     uint32_t halfScale = 2;
@@ -510,8 +528,7 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
         halfW = (size.width + 3) / 4;
         halfH = (size.height + 3) / 4;
     }
-    const bool dofActive = !historyOnly && cocScalePx > 0.f &&
-                           uint64_t(halfW) * halfH <= dofHalfCapacity;
+    const bool dofActive = cocScalePx > 0.f && uint64_t(halfW) * halfH <= dofHalfCapacity;
     // Scale the DoF deadzone linearly with viewport height so 1080p, 1440p, and 4K share
     // identical angular sharpness and tile-bypass efficiency. On ultra-wide cockpit views
     // focused near infinity (where the entrance-pupil floor boosts headrest bokeh above
@@ -542,9 +559,6 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
                 sizeof(params));
 
     // Batch pre-resolve image transitions and half-res scratch reuse into a single barrier.
-    VkImageMemoryBarrier2 preResolveImages[2]{
-        imageBarrier(history[write ^ 1], sampled),
-        imageBarrier(history[write], storeOnly)};
     VkBufferMemoryBarrier2 preResolveBuf{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     preResolveBuf.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     preResolveBuf.srcAccessMask =
@@ -555,9 +569,7 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     preResolveBuf.buffer = dofHalf.handle;
     preResolveBuf.offset = 0;
     preResolveBuf.size = dofHalfTotalBytes;
-    VkDependencyInfo preResolveDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    preResolveDep.imageMemoryBarrierCount = 2;
-    preResolveDep.pImageMemoryBarriers = preResolveImages;
+
     VkBufferMemoryBarrier2 reuse[2]{preResolveBuf, preResolveBuf};
     reuse[1].buffer = dofTiles.handle;
     reuse[1].offset = frame * dofTileStride;
@@ -569,7 +581,7 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     resolved[write].bind(cmd, frame, &sampling.data);
     vkCmdDispatch(cmd, (size.width + 15) / 16, (size.height + 15) / 16, 1);
 
-    if (!historyOnly) {
+    {
         const VkDeviceSize sliceBase = frame * dofTileStride;
         if (dofActive) {
             bufferDependency(cmd, dofTiles, sliceBase, dofTileBytes,
