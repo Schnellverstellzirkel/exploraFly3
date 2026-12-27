@@ -13,3 +13,7 @@ $(BUILD)/habitat: $(BUILD)/research/engine/habitat.o $(filter-out $(BUILD)/engin
 $(BUILD)/sky-tilt: $(BUILD)/research/engine/sky-tilt.o $(GPU) $(BUILD)/engine/sky.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(BUILD)/research/engine/sky-tilt.d
+
+$(BUILD)/glass: $(BUILD)/research/engine/glass.o $(RENDER) $(FLIGHT) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/research/engine/glass.d

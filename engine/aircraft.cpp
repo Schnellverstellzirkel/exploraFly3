@@ -5,6 +5,7 @@
 #include "lettering.hpp"
 #include "cockpit_faces.hpp"
 #include "seat_fabric.hpp"
+#include "glass.hpp"
 #include "aviator.hpp"
 #include "stencil.hpp"
 #include "aircraftlight.hpp"
@@ -172,6 +173,7 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
         stencils.upload(gpu, {ink.width, ink.width}, VK_FORMAT_R8G8B8A8_UNORM, ink.atlas.data(),
                         ink.atlas.size() * sizeof(wyvern::Stencil::Ink), ink.levels);
     }
+    GlassWear(0x8a4c02).upload(gpu, glass);
     wyvern::uploadSeatFinish(gpu, hides);
     {
         wyvern::Twill cloth;
@@ -219,7 +221,8 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
                          slot(12, uniform(rearCamera, rearStride)),
                          slot(13, texture(reflected ? sky : rearImage, gpu.linear)),
                          slot(14, texture(cockpitMap, gpu.nearest)),
-                         slot(17, texture(fabric, gpu.repeat))};
+                         slot(17, texture(fabric, gpu.repeat)),
+                         slot(18, texture(glass, gpu.repeat))};
         pass.graphics(gpu, vert, frag, mode, bindings, sizeof(State));
     };
     Raster depthOnly{};

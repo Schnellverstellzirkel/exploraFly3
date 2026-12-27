@@ -33,6 +33,8 @@ const mat2 rot67=mat2(.390731,.920505,-.920505,.390731);
 #include "airfield_light.glsl"
 #include "windshield.glsl"
 #include "blade.glsl"
+#include "abrasion.glsl"
+layout(binding=5) uniform sampler2D paneMarks;
 
 vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelWidth) {
     float mu=clamp(dot(worldRay,sunlight.xyz),-1.,1.);
@@ -40,7 +42,22 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
     float transmission=paneTransmission(p.cosine);
     float film=1.-.42*p.side;
     vec3 scatter=paneVeil(mu,film,vec3(.044,.052,.062),vec3(.125,.222,.224));
-    return radiance*transmission+scatter;
+    vec3 passing=radiance*transmission+scatter;
+    if(mu>.62) {
+        vec3 change=sunlight.xyz*cabinAxes()-cabinRay;
+        // Dual of the chart on the raked sheet. Its along-height tangent
+        // changes at the shoulder where the side window meets the bow.
+        vec2 q=vec2(change.x-.88*p.uv.x*change.y,
+                    (change.z-.72*change.y)*.811534);
+        q.x=mix(q.x,-sign(p.uv.x)*change.y,p.side);
+        // Finite entrance pupil focused outside the cabin.
+        float cone=sqrt(p.footprint*p.footprint+1.3e-6);
+        Abrasion marks=abrasion(paneMarks,p.uv,cone,q);
+        float beam=forwardLobe(mu,18.)*film*smoothstep(.62,.8,mu);
+        float direct=beam*(24.*marks.glint+17.*marks.dust+.45*marks.area);
+        passing+=vec3(.98,1.,1.)*direct;
+    }
+    return passing;
 }
 
 // Both rasterized objects and the landscape see the same rotor in front of

@@ -5,6 +5,8 @@
 #include "blade.glsl"
 #include "weathering.glsl"
 #include "fibre.glsl"
+#include "abrasion.glsl"
+layout(binding=5) uniform sampler2D paneMarks;
 layout(location=0) in vec3 local;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 tex;
@@ -234,7 +236,9 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 domeN=normalize(n+T*(tex.x*.34)+B*(tex.y*.34));
         float glassFres=pow(1.-clamp(abs(dot(v,domeN)),0.,1.),3.2);
         // Subtle aged plexiglass micro-haze & fine cover dust.
-        AcrylicImperfection gl=acrylicScratches(tex*.5+.5,v,light,domeN,max(0.,1.-r)*.45,.55);
+        Abrasion cover=abrasion(paneMarks,tex*.033,.033*length(fwidth(tex)),
+                                  vec2(dot(v+light,T),dot(v+light,B)));
+        float rimFilm=smoothstep(.95,1.,r);
         // Dial sits recessed inside housing -> soft vignette shadow on upper-right & outer rim.
         float bezelAO=1.-smoothstep(.82,1.01,r)*.62;
         float shadeDir=clamp(.78-.26*tex.x-.18*tex.y,.42,1.08);
@@ -247,8 +251,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float domeSpot=exp(-dot(tex-vec2(-.42,.26),tex-vec2(-.42,.26))*1.65);
         float lowerGlaze=exp(-dot(tex-vec2(-.28,-.52),tex-vec2(-.28,-.52))*2.4);
         vec3 glassVeil=vec3(.024,.034,.042)*(domeSpot*1.05+lowerGlaze*.60+glassFres*.65)
-                      +vec3(.013,.016,.019)*(gl.dust*.55+gl.edgePatina*.55+gl.crazing*.45)
-                      +gl.glintRGB*vec3(.016,.019,.022);
+                      +vec3(.013,.016,.019)*(cover.dust+.18*rimFilm)
+                      +cover.glint*vec3(.16,.19,.22);
         return (cardBase+cardPaint)*(1.-glassFres*.14)+glassVeil;
     }
     if(part==ReceiverSide){

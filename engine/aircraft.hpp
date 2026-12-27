@@ -49,7 +49,7 @@ struct Aircraft {
     RotorView rotorView;
     Pass hull, panel, canopy, caster, wires, rear;
     Pass hullDepth, panelDepth, hullEqual, panelEqual, canopyInside, canopyOutside;
-    Image map, cockpitMap, lettering, scales, stencils, hides, fabric, rearImage, rearDepth;
+    Image map, cockpitMap, lettering, scales, stencils, hides, fabric, glass, rearImage, rearDepth;
     Buffer rearCamera, rearIndices;
     uint32_t rearCount{};
     VkDeviceSize rearStride{};

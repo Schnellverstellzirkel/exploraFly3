@@ -1,5 +1,6 @@
 #include "approach.hpp"
 #include "traveler.hpp"
+#include "glass.hpp"
 #include "rotation.hpp"
 #include <array>
 #include <cstring>
@@ -104,16 +105,18 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                  mesh.size() - header);
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    GlassWear(0x15df20).upload(gpu, glass);
+    auto film = slot(5, texture(glass, gpu.repeat));
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
-                        {uniform(parameters, sizeof(ExposureSample)), storage(props)});
+                        {uniform(parameters, sizeof(ExposureSample)), storage(props), film});
     cabin.graphics(gpu, "traveler.vert", "traveler.frag",
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
-                   {uniform(parameters, sizeof(ExposureSample)), storage(cockpit)});
+                   {uniform(parameters, sizeof(ExposureSample)), storage(cockpit), film});
     runway.compute(gpu, "approach.comp",
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
-                    texture(airfield, gpu.linear)});
+                    texture(airfield, gpu.linear), film});
 }
 
 ApproachView Approach::sample(double seconds, double compensation) const {

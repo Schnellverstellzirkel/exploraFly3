@@ -3,7 +3,11 @@
 #include "metal.glsl"
 #include "sights.glsl"
 #include "weathering.glsl"
+#include "abrasion.glsl"
+#include "scattering.glsl"
+layout(binding=18) uniform sampler2D paneMarks;
 layout(location=5) in float skyShift;
+layout(early_fragment_tests) in;
 
 // Average unpolarised light AFTER the multiple internal reflections
 // of the clear canopy sheet. Evaluate both faces at once, from either
@@ -73,18 +77,42 @@ void main(){
     // so concentric chamois swirls always align radially around the sun at every bank/pitch.
     vec2 archXZ=vec2(localPos.x,max(.05,localPos.z-1.02));
     vec2 glassUv=front
-        ?vec2(localPos.x*1.15,localPos.y*.85+localPos.z*.72)
+        ?vec2(localPos.x,dot(localPos.yz,vec2(-.83269,.55374)))
         :vec2(atan(archXZ.x,archXZ.y)*.56,localPos.y);
-    vec3 tanB=normalize(craft.forward.xyz-outN*dot(outN,craft.forward.xyz));
-    vec3 tanT=normalize(cross(tanB,outN));
+    // The front plate is nearly perpendicular to the aircraft's forward
+    // direction. Use its horizontal edge as the chart axis there.
+    vec3 tanT=front ? normalize(craft.right.xyz-outN*dot(outN,craft.right.xyz))
+                    : normalize(cross(craft.forward.xyz,outN));
+    vec3 tanB=cross(outN,tanT);
+    if(front && dot(tanB,craft.up.xyz)<0.)tanB=-tanB;
     float edgeDist=front
         ?(abs(localPos.x)<.156
             ?min(min(details.x,1.-details.x),min(details.y,1.-details.y))
             :min(min(details.x,details.y),max(0.,1.-details.x-details.y)))
         :min(min(details.x,1.-details.x)*1.12,min(details.y,1.-details.y)*1.32);
-    // Perspex sliding hood carries dense chamois wipe swirls; laminated armoured glass
-    // carries lighter swirls plus subtle concentric wiper-blade micro-arc wear.
-    AcrylicImperfection acr=acrylicScratches(glassUv,v,sun.xyz,outN,tanT,tanB,max(0.,edgeDist),front?.45:1.,canopyMacroVis);
+    float fp=length(fwidth(glassUv));
+    float clearFrame=smoothstep(.008,.045,edgeDist);
+    float patina=1.-smoothstep(.0,.02,edgeDist);
+    if(edgeDist<.02)patina*=.22+.13*weatherNoise2(glassUv*48.);
+    vec3 q=v+sun.xyz;
+    vec2 change=vec2(dot(q,tanT),dot(q,tanB));
+    Abrasion layer=abrasion(paneMarks,glassUv,fp,change);
+    float mu=clamp(dot(-v,sun.xyz),-1.,1.);
+    float forward=max(0.,mu);
+    float f2=forward*forward,f4=f2*f2,f8=f4*f4;
+    float cone=f4*.45+f8*1.35+f8*f8*2.2;
+    float grazing=(1.-nv)*(1.-nv);
+    float strength=clearFrame*(front?.72:1.);
+    float energy=(.012+.055*grazing)*(.25+.75*abs(dot(outN,sun.xyz)))+cone;
+    float glint=layer.glint*strength*energy;
+    float grit=layer.dust*clearFrame*(.08+.95*min(2.,cone)+.15*grazing);
+    float craze=layer.area*patina;
+    float veil=(min(.32,4.135*forwardLobe(mu,624.79))+.665*forwardLobe(mu,40.))
+              *(.72+.55*grazing)*strength;
+    if(veil>.015)veil*=.80+.20*weatherNoise2(glassUv*vec2(9.5,4.8)+vec2(2.3,-4.1))
+                               +.09*weatherNoise2(weatherRotN41*glassUv*22.);
+    float haze=min(.8,veil+(.14*layer.area+.18*grit+.12*patina+.16*craze)*min(1.8,cone));
+    float roughDelta=layer.area*.025+layer.dust*.015+patina*.05+craze*.04+veil*.07;
     float wiperArc=0.;
     // `front` is driven by flat `material`, so fwidth stays in primitive-uniform flow.
     float uvFp=front?max(1e-4,length(fwidth(details.xy))):1e-4;
@@ -110,17 +138,17 @@ void main(){
             }
         }
     }
-    reflection=mix(reflection,ambient.rgb*.32,acr.roughDelta*1.15);
+    reflection=mix(reflection,ambient.rgb*.32,roughDelta*1.15);
     // Combine all direct-sun glass responses BEFORE sampling cockpitMap/aircraftMap so
     // off-sun dome pixels with negligible (< 0.1/255) direct sunlight skip shadow fetches.
     vec3 directResp=vec3(0.);
     if(canopyMacroVis>.001){
         float nlSun=max(0.,dot(n,sun.xyz));
-        vec3 specTerm=nlSun>0.?nlSun*specular(n,v,vec3(.041),.13+acr.roughDelta*.5):vec3(0.);
-        vec3 scratchTerm=acr.glintRGB*(inside?.44:.68)
+        vec3 specTerm=nlSun>0.?nlSun*specular(n,v,vec3(.041),.13+roughDelta*.5):vec3(0.);
+        vec3 scratchTerm=vec3(glint)*(inside?.44:.68)
                         +vec3(wiperArc*(inside?.12:.18))
-                        +vec3(.96,.98,1.03)*(acr.forwardHaze*(inside?.13:.07));
-        float dustDirect=(.055*acr.dust+.016*acr.edgePatina+.042*acr.crazing)*(inside?1.:.75);
+                        +vec3(.96,.98,1.03)*(haze*(inside?.13:.07));
+        float dustDirect=(.055*grit+.016*patina+.042*craze)*(inside?1.:.75);
         vec3 unshadowed=direct.rgb*(specTerm+scratchTerm+vec3(dustDirect));
         float directNeed=max(unshadowed.r,max(unshadowed.g,unshadowed.b))*canopyMacroVis;
         float sunVis=canopyMacroVis;
@@ -134,7 +162,7 @@ void main(){
         }
         directResp=unshadowed*sunVis;
     }
-    vec3 dustAmbient=ambient.rgb*(.008*acr.dust+.018*acr.edgePatina+.030*acr.crazing)*(inside?1.:.75);
+    vec3 dustAmbient=ambient.rgb*(.008*grit+.018*patina+.030*craze)*(inside?1.:.75);
     vec3 aeroGlaze=vec3(0.);
     if(craft.instruments.x>.01||craft.engine.x>400.){
         float boost=clamp(craft.instruments.x,0.,1.);
@@ -161,8 +189,8 @@ void main(){
         }
     }
     float alpha=1.-rt.y;
-    float patinaAlpha=clamp(acr.edgePatina*.12+acr.crazing*.10+acr.dust*.030
-                           +acr.glint*.022+acr.forwardHaze*.065+wiperArc*.015,0.,.26);
+    float patinaAlpha=clamp(patina*.12+craze*.10+grit*.030
+                           +glint*.022+haze*.065+wiperArc*.015,0.,.26);
     float outAlpha=clamp(alpha+patinaAlpha+min(.45,dot(aeroGlaze,vec3(.25))),alpha,1.);
     color=vec4((rt.x*reflection+directResp+dustAmbient+aeroGlaze)/max(.001,outAlpha),outAlpha);
 }
