@@ -21,18 +21,19 @@ using Inputs = std::array<uint64_t, 46>;
 using History = std::array<std::array<uint64_t, 3>, 46>;
 using State = std::array<uint64_t, 47>;
 using HeadState = std::array<uint64_t, 16>;
+using MotionState = std::array<uint64_t, 4>;
 using Header = std::array<uint64_t, 3>;
 constexpr uint64_t magic =
     0x03544645u | uint64_t(Timeline::hz) << 32 | uint64_t(Trace::stride) << 48;
 constexpr uint64_t key = 1ull << 46, jump = key | 1, initialKey = key | 2;
 // A named extension of full records only. Leave the hot delta representation
 // and the position of the metering channels unchanged.
-constexpr uint64_t withHead = 4;
+constexpr uint64_t withHead = 4, withBody = 8;
 constexpr uint16_t extended = 1u << 15;
 constexpr size_t snapshot = 6 + sizeof(int64_t) + sizeof(Inputs) + sizeof(State);
 // A push can encode into the unused end, then commit its exact length. A cut
 // is the largest possible record, including the preceding verification state.
-constexpr size_t guard = snapshot + sizeof(State) + sizeof(HeadState);
+constexpr size_t guard = snapshot + sizeof(State) + sizeof(HeadState) + sizeof(MotionState);
 static_assert(6 + (std::tuple_size_v<Inputs> + 1) / 2 + sizeof(Inputs) + 8 <= guard);
 constexpr size_t overhead = sizeof(Header) + sizeof(State);
 constexpr auto lowBytes = [] {
@@ -103,6 +104,71 @@ template <class H, class F> auto pose(H &h, F visit) {
     return visit(h.pan.value, h.pan.rate, h.tilt.value, h.tilt.rate, s.value.x, s.value.y,
                  s.value.z, s.rate.x, s.rate.y, s.rate.z, r.value.x, r.value.y, r.value.z, r.rate.x,
                  r.rate.y, r.rate.z);
+}
+
+template <class H, class F> auto motion(H &h, F visit) {
+    return visit(h.panAcceleration, h.tiltAcceleration, h.twist.value, h.twist.rate);
+}
+
+// Old EFT3 checkpoints contain the legacy spring state. Keep its exact update
+// order isolated from live flight so existing recordings can still be checked
+// at every seek, including a cut in the middle of a glance.
+void previousGlance(HeadMotion &memory, const Airframe &before, const Airframe &after, double yaw,
+                    double pitch, bool cockpit, double dt = Timeline::step) {
+    auto &pan = memory.pan, &tilt = memory.tilt;
+    auto &shoulder = memory.shoulder, &turn = memory.turn;
+    if (dt <= 0.) {
+        return;
+    }
+    {
+        double dx = std::remainder(yaw - pan.value, 2. * pi);
+        double dy = pitch - tilt.value;
+        // A common bandwidth preserves diagonal direction. Include the
+        // deceleration distance so bandwidth doesn't spike when passing
+        // through a target at speed. See research/rhythm/GLANCES.md.
+        constexpr double coast = .18;
+        double reach = std::sqrt(dx * dx + dy * dy +
+                                 coast * coast * (pan.rate * pan.rate + tilt.rate * tilt.rate));
+        double omega = 3. + 1. / (.012 + .007 * deg(reach));
+        pan.approach(pan.value + dx, omega, dt);
+        pan.value = std::remainder(pan.value, 2. * pi);
+        tilt.approach(pitch, omega, dt);
+    }
+    // An external observer can pan, but is not in the seat.
+    if (!cockpit) {
+        return;
+    }
+
+    V3 f = HeadMotion::support(before, after, dt);
+    // Bound each component separately. The exploration drive can
+    // otherwise suppress the lateral response or push through the pad.
+    double side = HeadMotion::soft(-f.x * 1.6), surge = HeadMotion::soft(-f.y * 1.3);
+    double drop = HeadMotion::soft((f.z - 1.) * .62);
+    double sweep = HeadMotion::soft(pan.rate / rad(98.));
+    double nod = HeadMotion::soft(tilt.rate / rad(75.));
+    double down = std::max(0., -std::sin(tilt.value));
+    double leftRight = std::sin(pan.value);
+    double aft = .5 * (1. - std::cos(pan.value));
+    double brace = 1. - .32 * std::abs(drop);
+    // The torso follows the chin with a delay. Lean around the seat
+    // to look behind, or forward to inspect instruments. This motion
+    // has parallax even when electronic correction steadies the horizon.
+    V3 follow{.038 * leftRight + .016 * sweep, .053 * down * down + .030 * aft,
+              -.018 * down - .013 * sweep * sweep + .009 * nod};
+    V3 slip{.022 * side, .020 * surge, -.028 * drop};
+    shoulder.approach(follow * brace + slip, 14., dt);
+
+    // Roll partially toward earth-up in the current sightline. At
+    // inverted or vertical attitudes this projection has no pole.
+    V3 up = after.pose.inverse() * zenith;
+    V3 right{std::cos(pan.value), -leftRight, 0.};
+    double horizon = dot(up, right);
+    double tiltBack = HeadMotion::soft(after.rates.y * .72);
+    double lookIn = HeadMotion::soft(-after.rates.z * 3. + after.rates.y * .25);
+    V3 rotation{rad(-1.9 * drop - 2.6 * sweep * sweep - 1.25 * surge + 1.45 * nod),
+                rad(11.5 * horizon - 3.5 * tiltBack + 3.7 * leftRight + 5.9 * sweep + 2.8 * side),
+                rad(-3.9 * lookIn - 1.25 * side)};
+    turn.approach(rotation * brace, 21., dt);
 }
 
 template <class A, class F> auto dynamics(A &a, auto &&rig, F visit) {
@@ -292,8 +358,9 @@ size_t packDelta(std::byte *dest, uint64_t mask, const Inputs &last, const Input
 }
 
 struct Record {
-    bool full, cut, hasHead;
+    bool full, cut, hasHead, hasBody;
     HeadState head;
+    MotionState body;
     const std::byte *before{};
     int64_t tick{};
     State state;
@@ -318,8 +385,9 @@ struct Record {
         }
         full = mask >= key;
         hasHead = full && (mask & withHead);
+        hasBody = hasHead && (mask & withBody);
         if (hasHead) {
-            mask ^= withHead;
+            mask &= ~(withHead | withBody);
         }
         cut = mask == jump || mask == initialKey;
         if (full) {
@@ -331,6 +399,9 @@ struct Record {
             take(state);
             if (hasHead) {
                 take(head);
+                if (hasBody) {
+                    take(body);
+                }
             }
             if (!peek) {
                 history = {};
@@ -507,6 +578,7 @@ void Trace::begin(const Airframe &start, const TraceInput &input, int64_t simTic
         throw std::invalid_argument("Negative trace tick");
     }
     used_ = 0;
+    oldGlances_ = false;
     checkpoints_.clear();
     count_ = 0;
     full_ = false;
@@ -545,7 +617,8 @@ bool Trace::push(const Airframe &after, const TraceInput &input, bool cut, int64
                     : cut        ? jump
                     : checkpoint ? key
                                  : difference(lastInput_, values);
-    auto *dest = writeMask(data_.get() + used_, mask | ((head && mask >= key) ? withHead : 0));
+    auto *dest =
+        writeMask(data_.get() + used_, mask | ((head && mask >= key) ? withHead | withBody : 0));
     auto put = [&](const auto &value) {
         std::memcpy(dest, &value, sizeof(value));
         dest += sizeof(value);
@@ -566,6 +639,7 @@ bool Trace::push(const Airframe &after, const TraceInput &input, bool cut, int64
         put(state);
         if (head) {
             put(pose(*head, packWords));
+            put(motion(*head, packWords));
         }
         if (mask == jump) {
             put(lastState_);
@@ -704,6 +778,7 @@ Trace Trace::load(const char *path, size_t maxBytes) {
     // Build the sparse index while validating the file, without running any physics.
     size_t offset = 0;
     TraceSample sample;
+    bool seenHead = false;
     RigMemory memory;
     for (uint32_t i = 0; i <= count; ++i) {
         Record r(t.stream().subspan(offset), t.lastInput_, t.history_);
@@ -728,6 +803,14 @@ Trace Trace::load(const char *path, size_t maxBytes) {
             dynamics(sample.aircraft, memory, unpack<true>(r.state));
             if (r.hasHead) {
                 pose(sample.head, unpack<true>(r.head));
+                if (seenHead && t.oldGlances_ == r.hasBody) {
+                    throw std::runtime_error("Mixed head motion formats in one flight");
+                }
+                seenHead = true;
+                t.oldGlances_ = !r.hasBody;
+                if (r.hasBody) {
+                    motion(sample.head, unpack<true>(r.body));
+                }
             }
         }
         inputs(sample.input, sample.aircraft.wind, unpack<true>(t.lastInput_));
@@ -783,7 +866,11 @@ void Playback::read(bool restore) {
         a.wind = wind;
         current_.tick = r.tick;
         if (r.hasHead) {
+            current_.head = HeadMotion();
             pose(current_.head, unpack<false>(r.head));
+            if (r.hasBody) {
+                motion(current_.head, unpack<false>(r.body));
+            }
         } else {
             current_.head = HeadMotion(v.pan, v.tilt);
         }
@@ -792,11 +879,16 @@ void Playback::read(bool restore) {
         integrate(a, current_.input.pilot, wind, Timeline::step);
         if (priorMount != v.mount || v.snap) {
             current_.head = HeadMotion(v.pan, v.tilt);
+        } else if (trace_.oldGlances_) {
+            previousGlance(current_.head, previous, a, v.pan, v.tilt, v.mount == 0);
         } else {
             current_.head.advance(previous, a, v.pan, v.tilt, v.mount == 0);
         }
         rig.advance(a.rates);
         ++current_.tick;
+    }
+    if (trace_.oldGlances_) {
+        current_.head.twist.value = HeadMotion::torso(current_.head.pan.value);
     }
     current_.cut = r.cut;
     offset_ += r.size;
@@ -804,6 +896,7 @@ void Playback::read(bool restore) {
         auto check = dynamics(a, rig.memory(), packWords);
         if ((r.full && check != r.state) ||
             (r.hasHead && pose(current_.head, packWords) != r.head) ||
+            (r.hasBody && motion(current_.head, packWords) != r.body) ||
             (position_ == trace_.count_ && check != trace_.lastState_) ||
             encode(a.wind.x) != encode(wind.x) || encode(a.wind.y) != encode(wind.y) ||
             encode(a.wind.z) != encode(wind.z)) {
@@ -851,7 +944,12 @@ TraceSample Playback::frame(uint64_t i, uint32_t numerator, uint32_t denominator
         auto before = s.aircraft;
         integrate(s.aircraft, target.pilot, wind, f * Timeline::step);
         const auto &v = s.input.view;
-        s.head.advance(before, s.aircraft, v.pan, v.tilt, v.mount == 0, f * Timeline::step);
+        if (trace_.oldGlances_) {
+            previousGlance(s.head, before, s.aircraft, v.pan, v.tilt, v.mount == 0,
+                           f * Timeline::step);
+        } else {
+            s.head.advance(before, s.aircraft, v.pan, v.tilt, v.mount == 0, f * Timeline::step);
+        }
         s.stabilization.advance(s.aircraft.rates, f * Timeline::step);
         present(s.input, target, f);
     }

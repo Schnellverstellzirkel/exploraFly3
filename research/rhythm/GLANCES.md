@@ -83,6 +83,67 @@ discusses separate gaze and head trajectories. A glasses camera rides
 on the latter. The timing ranges here constrain large looks, with faster
 response reserved for small player corrections.
 
+## Rapid reversals and shoulder checks
+
+The [pilot-facing exercise at 566 s](https://youtu.be/zLqrlcw3DSk?t=566)
+separates turning the face from moving in the straps. The chin starts
+high, comes down and crosses the centre of the face between 566.10 and
+566.40 s. An earcup then stays in profile while the torso continues
+to move. [shoulder.py](shoulder.py) follows the buckle and controls
+at the right edge of the cockpit. On the silent 640 × 360 copy, 17 and
+34 points respectively survived bidirectional tracking every frame
+from 566.099 to 567.467 s. The median static landmark excursion was
+at most 2.26 px. Subtracting that motion gives a −52.69 px horizontal
+buckle displacement with first 10–90% crossings 0.701 s apart.
+The movement includes a second push after 566.8 s. These are projected
+distances and timings from a single maneuver. Inferring neck angles
+from them alone would require more information.
+
+```sh
+python3 research/rhythm/shoulder.py /path/to/silent-360p.mp4
+```
+
+[Anthony Oshinuga's aerobatic flight](https://youtu.be/F47RnAjDi-M?t=131)
+also shows why measuring whole-frame roll can be misleading. The
+airframe rotates in the image. Use the canopy bow as a local reference.
+[Fast-jet head checks](https://researchsystem.canberra.edu.au/ws/portalfiles/portal/62485050/The_effect_of_helmet_mass_and_aircraft_acceleration_on_cervical_spine_loads_during_typical_fast_jet_aircraft_pilot_head_motions.pdf)
+motivate separate rearward and upward checks, with the pilot bracing under
+acceleration. [Dynamic biplanar imaging](https://pubmed.ncbi.nlm.nih.gov/34038861/)
+shows that upper and lower neck rotations include opposing bends. The
+net head rotation does not determine the path of the skull base.
+
+[HeadMotion](../../engine/head.hpp) replans a minimum squared jerk
+quintic from current position, speed and acceleration to rest on every
+240 Hz tick. The two axes share effort. Coupling vanishes with the
+remaining error on the shorter axis. This lets a short vertical check
+settle as a wide horizontal sweep continues. Input reversals carry
+both derivatives across the change. The trajectory is causal and
+requires no prediction of later mouse commands.
+
+The horizon needs special care. For error *e* and horizon *T*, the
+initial jerk from rest is 60 *e* / *T*³. An early fit to step times
+made *T* grow too fast. Alternating equal left and right goals at each
+tick amplified the slight asymmetry from the first tick until the head
+turned all the way to one side. Making *T*³ affine in reach gives
+monotone, saturating drive. The controller also shortens the effective
+reach with speed when moving toward the goal. The same 4,800-tick
+stress case now stays inside 3°. See [tests/head.cpp](../../tests/head.cpp).
+The reference timings include actual pilots choosing how fast to turn.
+A step in the game requests the quick end of that range. A slow sweep
+follows the mouse. The constants are game design choices.
+
+| Input step | Earlier 10–90% | Replanned 10–90% | Peak voluntary rate |
+|---|---:|---:|---:|
+| 41° | .412 s | .179 s | 242°/s |
+| 73° | .538 s | .258 s | 305°/s |
+| 96° | .600 s | .317 s | 336°/s |
+
+The external camera can still cross the rear seam. Cockpit commands
+stop independently in both directions. The pilot crosses forward to
+check the other shoulder. F4 switches optics in place during the turn.
+[Replay checkpoints](../trace/README.md#head-motion-in-f4) capture the
+extra state, including the shoulder rotation and angular accelerations.
+
 ## Repeatable in-game flight
 
 [pilot.cpp](pilot.cpp) applies integer relative mouse counts, recenter

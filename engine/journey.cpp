@@ -158,7 +158,8 @@ void Journey::launchAt(uint32_t chosen) {
     scene.light.sun = wind.sun = start.sun();
     scene.wind = wind.breeze;
     scene.weather.wind = wind.aloft();
-    const auto weather = chosen < routeClouds.size() ? routeClouds[chosen] : CloudPreset{start.base, start.cover};
+    const auto weather =
+        chosen < routeClouds.size() ? routeClouds[chosen] : CloudPreset{start.base, start.cover};
     scene.weather.base = weather.base;
     scene.weather.cover = weather.cover;
     startFlight(*point, start.bearing, start.slope, start.bank);
@@ -207,7 +208,7 @@ void Journey::toggleGlasses() {
     scene.sensor.glasses = !scene.sensor.glasses;
     if (player) {
         playbackGlasses = scene.sensor.glasses;
-    } else {
+    } else if (rig.mount != 0) {
         snapLook();
     }
     cut = true;
@@ -235,8 +236,13 @@ void Journey::look(double dx, double dy, double zoom) {
     }
     double ratio = eyewear::focalRatio(rig.verticalFov, aspect);
     double gain = eyewear::lookGain(ratio);
-    rig.pan = std::remainder(rig.pan + dx * gain, 2 * pi);
-    rig.tilt = std::clamp(rig.tilt + dy * gain, rad(-84), rad(84));
+    if (rig.mount == 0) {
+        rig.pan = std::clamp(rig.pan + dx * gain, -HeadMotion::panStop, HeadMotion::panStop);
+        rig.tilt = std::clamp(rig.tilt + dy * gain, HeadMotion::lowStop, HeadMotion::highStop);
+    } else {
+        rig.pan = std::remainder(rig.pan + dx * gain, 2 * pi);
+        rig.tilt = std::clamp(rig.tilt + dy * gain, rad(-84), rad(84));
+    }
     if (zoom != 0.) {
         rig.verticalFov = eyewear::setZoom(ratio, zoom, aspect);
     }

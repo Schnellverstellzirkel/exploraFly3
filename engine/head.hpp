@@ -4,30 +4,77 @@
 #include "wyvern.hpp"
 
 namespace fly {
-// The mouse sets a point of regard. It never directly rotates the spectacles.
-// Pan/tilt are the voluntary part of the look. The second pair of springs
-// represents the movement of the neck base (m) and the residual turn (rad).
+// A point of regard is an input. Where a strapped pilot can put the
+// spectacles depends on neck travel and how far the shoulders have caught up.
 struct HeadMotion {
     Spring<double> pan{}, tilt{};
     Spring<V3> shoulder{}, turn{};
+    double panAcceleration{}, tiltAcceleration{};
+    Spring<double> twist{};
 
-    explicit constexpr HeadMotion(double yaw = 0., double pitch = 0.) : pan{yaw}, tilt{pitch} {}
+    // Command stops are wider than the anatomical range. The last few
+    // degrees are absorbed by the compliant stop at the neck.
+    static constexpr double panStop = rad(124.), lowStop = rad(-69.), highStop = rad(77.);
+    static constexpr double twistStop = rad(42.);
+
+    static constexpr double torso(double yaw) {
+        double f = std::clamp(yaw / panStop, -1., 1.);
+        return twistStop * f * (.21 + .79 * f * f);
+    }
+
+    explicit constexpr HeadMotion(double yaw = 0., double pitch = 0.)
+        : pan{yaw}, tilt{pitch}, twist{torso(yaw)} {}
 
     static double soft(double x) { return x / std::sqrt(1. + x * x); }
 
-    void aim(double yaw, double pitch, double dt) {
-        double dx = std::remainder(yaw - pan.value, 2. * pi);
-        double dy = pitch - tilt.value;
-        // A common bandwidth preserves diagonal direction. Include the
-        // deceleration distance so bandwidth doesn't spike when passing
-        // through a target at speed. See research/rhythm/GLANCES.md.
-        constexpr double coast = .18;
-        double reach = std::sqrt(dx * dx + dy * dy +
-                                 coast * coast * (pan.rate * pan.rate + tilt.rate * tilt.rate));
-        double omega = 3. + 1. / (.012 + .007 * deg(reach));
-        pan.approach(pan.value + dx, omega, dt);
-        pan.value = std::remainder(pan.value, 2. * pi);
-        tilt.approach(pitch, omega, dt);
+    // Minimum integral of squared jerk to arrive at rest at a moving
+    // target. Replanning uses position, velocity AND acceleration at the
+    // current tick. Evaluate only the short prefix in normalized time.
+    static void reach(Spring<double> &joint, double &accel, double error, double squaredReach,
+                      double dt) {
+        double d = deg(std::sqrt(squaredReach));
+        // At rest j(0) = 60*error/t^3. Making t^3 affine in angular
+        // reach keeps the initial drive increasing all the way to the
+        // stop. A steeper law steers *away* from a sweeping target when
+        // alternating updates straddle the current look direction.
+        double t = std::cbrt(.022 * .022 * .022 + .00026 * d);
+        // Foreshorten the next reach as kinetic energy builds. Keep
+        // full braking authority for a reversal.
+        if (error * joint.rate > 0.) {
+            double w = joint.rate / rad(243.);
+            double w2 = w * w;
+            error /= std::sqrt(1. + w2 * w2 * w2);
+        }
+        double s = joint.rate * t, k = accel * t * t;
+        double b = 10. * error - 6. * s - 1.5 * k;
+        double c = -15. * error + 8. * s + 1.5 * k;
+        double e = 6. * error - 3. * s - .5 * k;
+        double u = std::min(dt / t, 1.);
+        joint.value += u * (s + u * (.5 * k + u * (b + u * (c + u * e))));
+        joint.rate = (s + u * (k + u * (3. * b + u * (4. * c + u * 5. * e)))) / t;
+        accel = (k + u * (6. * b + u * (12. * c + u * 20. * e))) / (t * t);
+    }
+
+    void aim(double yaw, double pitch, double dt, bool seated = true) {
+        if (dt <= 0.) {
+            return;
+        }
+        double dx = seated ? std::clamp(yaw, -panStop, panStop) - pan.value
+                           : std::remainder(yaw - pan.value, 2. * pi);
+        double dy = (seated ? std::clamp(pitch, lowStop, highStop) : pitch) - tilt.value;
+        // A shared reach time pins every diagonal to a straight line.
+        // Couple the axes through effort but let elevation arrive first.
+        constexpr double coast = .030;
+        double x = dx * dx + coast * coast * pan.rate * pan.rate;
+        double y = dy * dy + coast * coast * tilt.rate * tilt.rate;
+        // Release that coupling as one axis arrives. Otherwise a wide
+        // pan keeps the pitch horizon long even after a small nod.
+        double product = x * y;
+        reach(pan, panAcceleration, dx, x + .55 * product / (x + .18 * y + 1e-18), dt);
+        reach(tilt, tiltAcceleration, dy, y + .18 * product / (y + .18 * x + 1e-18), dt);
+        if (!seated) {
+            pan.value = std::remainder(pan.value, 2. * pi);
+        }
     }
 
     // Specific force at the seat, in g, including rotation around the centre
@@ -45,43 +92,40 @@ struct HeadMotion {
         if (dt <= 0.) {
             return;
         }
-        aim(yaw, pitch, dt);
-        // An external observer can pan, but is not in the seat.
+        aim(yaw, pitch, dt, cockpit);
         if (!cockpit) {
             return;
         }
-
         V3 f = support(before, after, dt);
-        // Bound each component separately. The exploration drive can
-        // otherwise suppress the lateral response or push through the pad.
         double side = soft(-f.x * 1.6), surge = soft(-f.y * 1.3);
         double drop = soft((f.z - 1.) * .62);
-        double sweep = soft(pan.rate / rad(98.));
-        double nod = soft(tilt.rate / rad(75.));
+        double sweep = soft(pan.rate / rad(155.));
+        double nod = soft(tilt.rate / rad(116.));
         double down = std::max(0., -std::sin(tilt.value));
         double leftRight = std::sin(pan.value);
-        double aft = .5 * (1. - std::cos(pan.value));
         double brace = 1. - .32 * std::abs(drop);
-        // The torso follows the chin with a delay. Lean around the seat
-        // to look behind, or forward to inspect instruments. This motion
-        // has parallax even when electronic correction steadies the horizon.
-        V3 follow{.038 * leftRight + .016 * sweep, .053 * down * down + .030 * aft,
-                  -.018 * down - .013 * sweep * sweep + .009 * nod};
+        // The chin leads. The shoulder girdle turns further for a
+        // sustained check, with a delayed release on the way home.
+        twist.approach(torso(pan.value), 18. * brace, dt);
+        double across = twist.value / twistStop;
+        V3 follow{.033 * leftRight + .009 * sweep - .079 * across,
+                  .072 * down * down + .019 * leftRight * leftRight,
+                  -.030 * down - .018 * sweep * sweep + .010 * nod};
         V3 slip{.022 * side, .020 * surge, -.028 * drop};
-        shoulder.approach(follow * brace + slip, 14., dt);
+        shoulder.approach(follow * brace + slip, 17., dt);
 
-        // Roll partially toward earth-up in the current sightline. At
-        // inverted or vertical attitudes this projection has no pole.
         V3 up = after.pose.inverse() * zenith;
         V3 right{std::cos(pan.value), -leftRight, 0.};
         double horizon = dot(up, right);
         double tiltBack = soft(after.rates.y * .72);
         double lookIn = soft(-after.rates.z * 3. + after.rates.y * .25);
-        V3 rotation{
-            rad(-1.9 * drop - 2.6 * sweep * sweep - 1.25 * surge + 1.45 * nod),
-            rad(11.5 * horizon - 3.5 * tiltBack + 3.7 * leftRight + 5.9 * sweep + 2.8 * side),
-            rad(-3.9 * lookIn - 1.25 * side)};
-        turn.approach(rotation * brace, 21., dt);
+        // Unload the neck by drawing the chin in during a fast sweep.
+        // Elevation and cant recover on their own time scales.
+        V3 rotation{rad(-1.9 * drop - 7.7 * sweep * sweep - 1.25 * surge + 2.0 * nod),
+                    rad(11.5 * horizon - 3.5 * tiltBack + 2.5 * leftRight + 8.2 * sweep +
+                        2.8 * side - 9.5 * across),
+                    rad(-3.9 * lookIn - 1.25 * side)};
+        turn.approach(rotation * brace, 26., dt);
     }
 };
 } // namespace fly

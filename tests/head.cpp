@@ -26,7 +26,8 @@ void measure(double degrees, double low, double high) {
         if (!ninety && h.pan.value >= .9 * target) {
             ninety = t;
         }
-        check(h.pan.value >= previous - 1e-14 && h.pan.value <= target + 1.e-12,
+        check((h.pan.value >= previous || std::abs(h.pan.value - target) < rad(.003)) &&
+                  h.pan.value <= target + rad(.003),
               "Glance overshoot");
     }
     printf("Look %6.2f°   10–90%% %.3f s    peak %6.1f°/s\n", degrees, ninety - ten, deg(peak));
@@ -40,16 +41,45 @@ void reversal() {
         h.aim(rad(75.), rad(-30.), Timeline::step);
     }
     auto previous = h.pan.value;
-    check(h.pan.rate > 0 && std::abs(h.tilt.value + .4 * h.pan.value) < 1e-10, "Diagonal arc");
+    double bend = std::abs(deg(h.tilt.value + .4 * h.pan.value));
+    check(h.pan.rate > 0 && bend > .5 && bend < 12., "Elevation did not lead the diagonal");
+    double priorPitch = h.tilt.rate;
+    double priorTwist = h.twist.value;
     h.aim(rad(-40.), rad(17.), Timeline::step);
-    check(h.pan.value > previous && h.pan.rate > 0, "Turn lost angular momentum on reversal");
+    check(h.pan.value > previous && h.pan.rate > 0 && h.tilt.rate * priorPitch > 0,
+          "Turn lost angular momentum on reversal");
     for (int i = 0; i < 480; ++i) {
         h.aim(rad(-40.), rad(17.), Timeline::step);
     }
     check(std::abs(h.pan.value - rad(-40.)) < 1e-8, "Missed return");
     HeadMotion wrap(rad(179.), 0.);
-    wrap.aim(rad(-179.), 0., Timeline::step);
-    check(wrap.pan.rate > 0, "Long arc across rear seam");
+    wrap.aim(rad(-179.), 0., Timeline::step, false);
+    check(wrap.pan.rate > 0, "External look took the long arc across the rear seam");
+    Airframe a;
+    HeadMotion seated;
+    for (int i = 0; i < 960; ++i) {
+        seated.advance(a, a, rad(815.), rad(-800.), true);
+        check(seated.pan.value < HeadMotion::panStop + rad(.01) &&
+                  seated.tilt.value > HeadMotion::lowStop - rad(.01),
+              "Exceeded cockpit stop");
+    }
+    check(std::abs(seated.twist.value - HeadMotion::twistStop) < 1.e-10 &&
+              seated.twist.value > priorTwist,
+          "No shoulder check at the stop");
+    bool forward = false;
+    for (int i = 0; i < 480; ++i) {
+        seated.advance(a, a, rad(-124.), 0., true);
+        if (std::abs(seated.pan.value) < rad(1.1)) {
+            forward = true;
+        }
+        check(seated.pan.value < HeadMotion::panStop + rad(.01), "Wrapped behind the seat");
+    }
+    check(forward && seated.pan.value < rad(-123.), "Shoulder reversal must cross forward");
+    HeadMotion noise;
+    for (int i = 0; i < 4800; ++i) {
+        noise.advance(a, a, (i % 2 ? 1. : -1.) * HeadMotion::panStop, 0., true);
+        check(std::abs(noise.pan.value) < rad(3.), "Amplified alternating commands");
+    }
 }
 
 void seat() {
@@ -75,7 +105,7 @@ void seat() {
         h.advance(a, a, rad(-71.), rad(-56.), true);
     }
     p = h.shoulder.value;
-    check(p.x < -.027 && p.y > .035 && p.z < -.010, "No shoulder movement in a down look");
+    check(p.x < -.008 && p.y > .035 && p.z < -.010, "No shoulder movement in a down look");
     b = a;
     b.pose = attitude(rad(180.), 0., rad(60.));
     b.velocity = (b.pose * zenith - zenith) * (gravity * Timeline::step);
@@ -88,10 +118,10 @@ void seat() {
 
 int main() {
     measure(.25, .02, .075);
-    measure(5., .1, .2);
-    measure(41., .35, .53);
-    measure(73., .45, .60);
-    measure(96., .5, .7);
+    measure(5., .05, .11);
+    measure(41., .14, .25);
+    measure(73., .23, .36);
+    measure(96., .27, .42);
     reversal();
     seat();
 }

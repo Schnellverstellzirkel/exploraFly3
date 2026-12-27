@@ -386,6 +386,10 @@ void headMotion() {
         auto &ref = saved[i];
         require(same(got.pan.value, ref.pan.value) && same(got.pan.rate, ref.pan.rate) &&
                     same(got.turn.value, ref.turn.value) &&
+                    same(got.panAcceleration, ref.panAcceleration) &&
+                    same(got.tiltAcceleration, ref.tiltAcceleration) &&
+                    same(got.twist.value, ref.twist.value) &&
+                    same(got.twist.rate, ref.twist.rate) &&
                     same(got.shoulder.value, ref.shoulder.value),
                 "Mid-glance checkpoint changed");
     }

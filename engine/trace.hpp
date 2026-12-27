@@ -121,7 +121,7 @@ class Trace {
     uint32_t segment_{};
     size_t used_{};
     size_t lastOffset_{};
-    bool full_{}, lastSnapshot_{};
+    bool full_{}, lastSnapshot_{}, oldGlances_{};
 };
 
 // Borrows an immutable trace. Each playback has an independent cursor.

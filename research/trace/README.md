@@ -123,13 +123,17 @@ The standalone 4,357-step stress flight includes four replacements, seven displa
 Full records carrying a head checkpoint set bit 2 of the record kind
 alongside bit 46. The sixteen binary64 channels follow the flight state,
 before the prior state on a cut. They store pan, tilt, shoulder displacement
-and residual rotation, each with its derivative. At a half-second stride
-this adds 256 bytes per second plus the initial pose and cuts. All 46 input
+and residual rotation, each with its derivative. The seated controller
+also sets bit 3 and appends four binary64 values for the pan and tilt
+accelerations, shoulder angle and shoulder angular rate. At a half-second
+stride the 20 values add 320 bytes per second plus the initial pose and
+cuts. A recording has a single controller version. All 46 input
 channels retain their layout. Sensor bit 34 marks an explicit look reset.
 A mouse delta updates the target. Playback advances the physical state at
 each aircraft step and checks it against any saved pose at the end of the
 interval. A fractional prediction advances a copy.
 
-Previous recordings remain readable. Seeking directly to an old checkpoint
-initializes the voluntary pose from the recorded angles. Older builds cannot
+EFT3 recordings with the earlier 16-value checkpoints retain the original
+integrator for verification and seeking. Checkpoints without a head state
+initialize the voluntary pose from the recorded angles. Older builds cannot
 decode the extended checkpoint kinds.
