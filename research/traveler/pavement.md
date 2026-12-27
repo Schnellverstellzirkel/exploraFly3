@@ -124,3 +124,37 @@ at 1920 × 1080 over all 930 poses in F4. The airport pass including
 the lens and sky went from 0.368–0.372 ms to 0.295–0.296 ms.
 The view as a whole ran at 698–700 GPU frames/s in the headless timing
 harness. This excludes display, input and video encoding.
+
+## Finite tracks and aggregate
+
+Following the frequency separation in [sparse convolution noise](https://graphics.cs.kuleuven.be/publications/LLDD09PNSGC/),
+use elongated kernels in runway coordinates for the tyres. A pass has
+bounded length, width, offset and a small change of heading. The
+cross-section uses interval coverage along the projected tyre normal,
+with smooth compact support in the rolling direction. A deposited trace
+can obscure paint, absorb diffuse light and polish the surface at the
+same location. An independent stone field loses its fine variation as
+the footprint grows. The filtering is approximate. No scanned tyre
+image or repeated pavement tile is needed.
+
+An experiment with a narrower polished centre and two darker edges
+made every trace look freshly cut and too parallel. The 80th percentile
+of 8-pixel lateral brightness changes in the wheel paths rose to 6.0
+levels where the reference is 4.1. The single-pressure trace measured
+3.8, up from 1.0 on smooth asphalt. Over 32 horizontal pixels the
+result is still too quiet, 7.1 against 9.1. Checks used five views
+from seconds 134, 137, 138, 142 and 148, within 85 m of the eye and 5 m
+of the strip axis on unmarked pavement.
+
+With the [plane-aware solar resolve](sun.md), the eight-view whole-strip
+error is 7.44 (aggregate 6.78, paint 7.01). On the 930-frame encoded
+comparison the complete frame went from 10.993 to 10.463 levels and
+the temporal brightness residual from 4.643 to 4.600. Exact equality
+went from 0.26172% to 0.26149%, with 43.91% within eight levels in all
+channels. The held-out cameras still image the same site.
+
+An additional four 1080p runs alternating the old and textured versions
+on the same GPU gave 0.394–0.397 ms for the original airport pass and
+0.336–0.337 ms for the textured one. Overall GPU rates were 613–617
+and 630–646 frames/s. Power and host load differ across runs. Compare
+within a session, not across the two experiments.
