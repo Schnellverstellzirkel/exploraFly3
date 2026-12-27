@@ -1,31 +1,20 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "understorey.glsl"
-layout(std430,binding=2) readonly buffer Library {uvec4 vertices[];};
+#include "plant_geometry.glsl"
 layout(location=0) out vec3 beam;
 layout(location=2) out vec2 leaf;
 layout(location=1) out vec3 diffuse;
 
 void main(){
-    uint kind=uint(gl_VertexIndex)>>16;
-    Batch range=batches[kind];
-    Colony plant=colonies[range.start+gl_InstanceIndex];
-    uint address=range.firstVertex+range.step*plant.attributes.w+(uint(gl_VertexIndex)&65535u);
-    uvec4 item=vertices[address];
+    uvec4 item;
+    vec4 lighting;
+    mat3 pose;
+    vec3 q=plantPoint(item,lighting,pose);
     leaf=unpackUnorm4x8(item.y).zw*vec2(2.,1.)-vec2(1.,0.);
-    vec2 h=unpackSnorm2x16(item.y);
-    vec3 p=vec3(unpackSnorm2x16(item.x),h.x);
-    h.y=max(0.,p.z+.2*length(p.xy));
     vec4 g=unpackUnorm4x8(item.z);
-    vec3 n=g.xyz*2.-1.;
+    vec3 n=pose*(g.xyz*2.-1.);
     vec4 color=unpackUnorm4x8(item.w);
-    vec4 flex=unpackSnorm4x8(plant.attributes.y);
-    vec4 lighting=unpackUnorm4x8(plant.attributes.z);
-    mat3 pose=growthFrame(kind,unpackSnorm2x16(plant.attributes.x),flex.xy);
-    p=pose*p;
-    n=pose*n;
-    p.xy+=flex.zw*(min(.11,.47*h.y)*h.y);
-    vec3 q=plant.root.xyz+p*plant.root.w;
     gl_Position=project(lens,q);
     float nl=dot(sun.xyz,n);
     float directLight=max(0.,nl)+.68*color.a*max(0.,-nl);

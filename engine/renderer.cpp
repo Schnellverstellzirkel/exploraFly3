@@ -106,6 +106,10 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
                   std::move(cover), erosionCache.ground);
+    if (forest.substrate.influence.view) {
+        understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
+                           forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);
+    }
     villages.create(gpu, scene, shadow.field, clouds.shade, scatter, through,
                     forest.grove.view ? forest.grove : shadow.field, aircraft.map,
                     lanes::structures(field), &clouds.view);
@@ -171,13 +175,16 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                           texture(lakeMask, gpu.linear), texture(hdr, gpu.nearest),
                           storage(landIndirect, landIndirectStride), tileBuf},
                          sizeof(LandPush));
-    landFoliage.compute(
-        gpu, "land_foliage.comp",
-        {scene, slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
-         slot(5, texture(shadow.field, gpu.nearest)), slot(8, texture(scatter, gpu.linear)),
-         slot(9, texture(through, gpu.linear)), slot(18, tileBuf),
-         slot(20, texture(clouds.shade, gpu.repeat)), slot(21, texture(clouds.view, gpu.linear))},
-        sizeof(LandPush));
+    auto plantShadow =
+        slot(35, texture(understorey.direct.view ? understorey.direct : shadow.field, gpu.nearest));
+    landFoliage.compute(gpu, "land_foliage.comp",
+                        {scene, slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
+                         slot(5, texture(shadow.field, gpu.nearest)),
+                         slot(8, texture(scatter, gpu.linear)),
+                         slot(9, texture(through, gpu.linear)), slot(18, tileBuf),
+                         slot(20, texture(clouds.shade, gpu.repeat)),
+                         slot(21, texture(clouds.view, gpu.linear)), plantShadow},
+                        sizeof(LandPush));
     landSky.compute(gpu, "land_sky.comp",
                     {scene,
                      slot(2, texture(sky.view, gpu.linear)),
@@ -211,10 +218,6 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     // The full and mixed terrain kernels execute the same material
     // functions. One schema prevents plants, roads and geology from
     // silently losing an input on one side of a tile boundary.
-    if (forest.substrate.influence.view) {
-        understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
-                           forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);
-    }
     const std::initializer_list<Binding> landInputs = {
         scene,
         texture(depth, gpu.nearest),
@@ -249,7 +252,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
         forest.substrate.fieldBinding(gpu, rock),
         forest.substrate.grainBinding(gpu, rock),
-        slot(34, texture(understorey.shade.view ? understorey.shade : rock, gpu.linear))};
+        slot(34, texture(understorey.shade.view ? understorey.shade : rock, gpu.linear)),
+        slot(35,
+             texture(understorey.direct.view ? understorey.direct : shadow.field, gpu.nearest))};
     landTerrain.compute(gpu, "land_terrain.comp", landInputs, sizeof(LandPush));
     shade.compute(gpu, "land_mixed.comp", landInputs, sizeof(LandPush));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
@@ -317,6 +322,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (forest.prepare(cmd, frame, camera, data, !state.surfaceMask,
                        onboard ? &state.aircraft.centre : nullptr)) {
         measure(timer, "grove");
+    }
+    if (data.forestBed.w) {
+        understorey.project(data, camera.eye);
     }
     memcpy(static_cast<char *>(uniforms.ptr) + frame * sceneStride, &data, sizeof data);
     aircraft.updateChart(cmd, frame, field.origin, state.camera, state.aircraft, state.time);
@@ -433,6 +441,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         !state.surfaceMask && data.forestBed.w > 0.f && mesh.clearanceSquared < 35.f * 35.f;
     if (understorey.shade.view) {
         understorey.shade.transition(cmd, sampled);
+        understorey.direct.transition(cmd, sampled);
     }
     if (brush) {
         understorey.prepare(cmd, frame, .5f * size.height / source.lens.up.w);

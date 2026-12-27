@@ -15,6 +15,7 @@
 #include "caster.glsl"
 #include "grove.glsl"
 #include "leaf_area.glsl"
+#include "plant_sun.glsl"
 layout(binding=34) uniform sampler2D closeShade;
 #include "erosion_cache.glsl"
 layout(binding=29) uniform sampler2DArray erosionAtlas;
@@ -245,7 +246,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     float axial=max(.1,-dot(view,lens.forward.xyz));
     float litBase=cloudLight(point.xy,h)
         *receiverLight(occlusion,cell,macro,view,rawFootprint*axial*sqrt(axial));
-    if(litBase>0.)litBase*=planeShade(aircraftMap,point,macro);
+    if(litBase>0.)litBase*=planeShade(aircraftMap,point,macro)*smallSun(point);
     float treeSun=1.;
     if(region<=OLDEN&&h<1005.&&litBase>.005&&(stand<1.||cover<.85)){
         float groveCov=0.;

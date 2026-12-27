@@ -21,7 +21,7 @@ struct Uniforms {
     F4 groveCentre, groveX, groveY;
     SkyTilt tilt;
     PilotFrame pilot;
-    F4 forestBed;
+    F4 forestBed, bedX, bedY;
 };
 
 constexpr VkDeviceSize sceneStride = 1024;

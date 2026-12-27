@@ -1,5 +1,6 @@
 #include "understorey.hpp"
 #include "buffer_dependency.hpp"
+#include "scene.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -13,6 +14,19 @@ constexpr auto write = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 constexpr auto read = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
 constexpr auto transfer = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 } // namespace
+
+void Understorey::project(Uniforms &data, Point eye) const {
+    // Keep an 8 m half extent at a fixed world phase in both axes.
+    // Quantize before converting the phase to the scene's float frame.
+    V3 axis = unit(data.sky.sun.xyz());
+    V3 x = unit(cross(zenith, axis), east);
+    auto row = [&](V3 v) {
+        double centre = dot(eye - Point{}, v) * (lightSide / 16.);
+        return pack(v * .125, (centre - std::round(centre)) * (2. / lightSide));
+    };
+    data.bedX = row(x);
+    data.bedY = row(cross(axis, x));
+}
 
 void Understorey::create(const Gpu &gpu, Binding scene, const Image &ground, const Image &lakeMask,
                          const Image &climate, const Image &grove, const Image &grass,
@@ -50,6 +64,12 @@ void Understorey::create(const Gpu &gpu, Binding scene, const Image &ground, con
                   sizeof(float) * 4);
     auto library = storage(geometry);
     library.buffer.range = indexOffset;
+    direct.create(gpu, {lightSide, lightSide}, VK_FORMAT_D16_UNORM,
+                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    sun.graphics(gpu, "plant_sun.vert", nullptr,
+                 {VK_FORMAT_UNDEFINED, VK_FORMAT_D16_UNORM, VK_CULL_MODE_NONE},
+                 {scene, instances, library});
     shade.create(gpu, {768, 768}, VK_FORMAT_R8_UNORM,
                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     integrate.graphics(gpu, "leaf_area.vert", "leaf_area.frag",
@@ -66,7 +86,7 @@ void Understorey::create(const Gpu &gpu, Binding scene, const Image &ground, con
 
 void Understorey::prepare(VkCommandBuffer cmd, uint32_t frame, float focal) {
     float reach = std::clamp(focal * .025f, 11.f, 26.f);
-    auto half = uint32_t(reach * .4f) + 1;
+    auto half = side / 2;
     assert(half * 2 <= side);
     float settings[]{reach, float(half), focal, float(undergrowth::variants)};
     bufferDependency(cmd, stream, frame * stride, stride, consume | produce | updateStages,
@@ -86,16 +106,24 @@ void Understorey::prepare(VkCommandBuffer cmd, uint32_t frame, float focal) {
     }
     vkCmdEndRendering(cmd);
     shade.transition(cmd, sampled);
+    beginDrawing(cmd, nullptr, &direct, true);
+    emit(cmd, frame, sun);
+    vkCmdEndRendering(cmd);
+    direct.transition(cmd, sampled);
 }
 
 void Understorey::draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth,
                        bool clear) const {
     beginDrawing(cmd, &hdr, &depth, false, {}, clear);
-    plants.bind(cmd, frame);
+    emit(cmd, frame, plants);
+    vkCmdEndRendering(cmd);
+}
+
+void Understorey::emit(VkCommandBuffer cmd, uint32_t frame, const Pass &pass) const {
+    pass.bind(cmd, frame);
     vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
     for (unsigned k = 0; k < commands.size(); ++k) {
         vkCmdDrawIndexedIndirect(cmd, stream.handle, frame * stride + k * sizeof(Record), 1, 0);
     }
-    vkCmdEndRendering(cmd);
 }
 } // namespace fly

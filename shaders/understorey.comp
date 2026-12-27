@@ -31,12 +31,12 @@ void main(){
     if(region>SKYE)return;
     vec2 corner=relativeXY(grid,cell);
     vec2 nearXY=max(abs(corner+1.25)-1.25,vec2(0.));
-    if(dot(nearXY,nearXY)>range*range)return;
+    if(dot(nearXY,nearXY)>25.*25.)return;
     ivec2 at=q&(textureSize(ground,0)-1);
     vec4 z=textureGather(ground,vec2(at+1)/vec2(textureSize(ground,0))).wzxy;
     float high=max(max(z.x,z.y),max(z.z,z.w));
     float low=min(min(z.x,z.y),min(z.z,z.w));
-    if(high<.18||low>1100.||low>grid.eye.z+range||high<grid.eye.z-range)return;
+    if(high<.18||low>1100.||low>grid.eye.z+34.||high<grid.eye.z-10.)return;
     // Each 2x2 stratum has two dwarf shrub candidates and one each
     // of the other families. Permute locally to avoid parallel rows.
     uvec2 ij=gl_LocalInvocationID.xy;
@@ -56,11 +56,19 @@ void main(){
     vec3 root=vec3(xy,h-grid.eye.z-dropAt(xy));
     float dist=length(root);
     uint kind=slot<=1u?0u:slot-1u;
+    // The solar receiver disk extruded toward the sun defines all
+    // potential donors, including those behind the eye and up the slope.
+    float axial=dot(sun.xyz,root);
+    vec3 radial=root-sun.xyz*max(0.,axial);
+    float shadow=1.-smoothstep(5.5,8.5,length(radial));
+    shadow*=1.-smoothstep(29.,34.,dist);
     float reach=min(range,max(6.,focal*(kind==2u?.014:.023)));
     float limit=reach*(.62+.38*chance.x);
-    if(dist>=limit)return;
     vec4 clip=project(lens,root);
-    if(clip.w<-.94||any(greaterThan(abs(clip.xy),clip.ww+1.1/vec2(lens.right.w,lens.up.w))))return;
+    vec2 slopeLimit=vec2(lens.right.w,lens.up.w);
+    bool visible=clip.w>=-1.&&all(lessThanEqual(abs(clip.xy),clip.ww+sqrt(1.+1./(slopeLimit*slopeLimit))));
+    float growth=max(shadow,visible?1.-smoothstep(.69,1.,dist/limit):0.);
+    if(growth<=0.)return;
     // Sample the unfaded field to keep plant identities independent of
     // the camera. Only the projected silhouette at the outer edge shrinks.
     vec4 woods=textureLod(duffMap,.5+(xy-forestBed.xy)*forestBed.z,0.);
@@ -90,7 +98,7 @@ void main(){
     float clear=min(laneClearance(region,metres),villageClearance(region,metres));
     height=min(height,(clear-.05)/batches[kind].radius);
     if(height<.3)return;
-    height*=1.-smoothstep(.69,1.,dist/limit);
+    height*=growth;
     if(height<.025)return;
     // Arrival direction, topographic normal and plant colour are fixed
     // in the substrate. Only incident light and flex are time-dependent.

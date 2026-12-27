@@ -1,6 +1,7 @@
 #pragma once
 #include "ground_flora.hpp"
 #include "pass.hpp"
+#include "space.hpp"
 
 namespace fly {
 struct Understorey {
@@ -24,13 +25,16 @@ struct Understorey {
     Buffer geometry, stream;
     VkDeviceSize indexOffset{};
     std::array<Record, undergrowth::kinds> commands{};
-    Pass place, plants, integrate;
-    Image shade;
+    Pass place, plants, integrate, sun;
+    Image shade, direct;
+    static constexpr int lightSide = 1536;
 
+    void project(struct Uniforms &data, Point eye) const;
     void create(const Gpu &gpu, Binding scene, const Image &ground, const Image &lakeMask,
                 const Image &climate, const Image &grove, const Image &grass, Binding influence,
                 const Buffer &lanes, const Buffer &villages);
     void prepare(VkCommandBuffer cmd, uint32_t frame, float focal);
+    void emit(VkCommandBuffer cmd, uint32_t frame, const Pass &pass) const;
     void draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth, bool clear) const;
 };
 } // namespace fly
