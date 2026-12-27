@@ -1,7 +1,6 @@
 #include "journey.hpp"
-#include "telemetry.hpp"
+#include "measure.hpp"
 #include <charconv>
-#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <string_view>
@@ -29,49 +28,13 @@ void run(const Terrain &field, Settings settings, Renderer &renderer, Frames &qu
     for (int i = 0; i < 960; ++i) {
         trip.step({});
     }
-    auto draw = [&](Frame &f) {
+    const char *names[]{"chase", "cockpit", "glasses"};
+    printf("%u %s route %u  ", settings.size.width, names[mode], settings.route + 1);
+    research::measureSequence(queue, count, 96, [&](Frame &f, unsigned, bool) {
         trip.step({});
         trip.sample(0.);
         trip.render(f, renderer);
-        f.submit();
-    };
-    for (int i = 0; i < 96; ++i) {
-        auto &slot = queue.slots[i % framesInFlight];
-        slot.wait();
-        draw(slot);
-    }
-    queue.drain();
-    Telemetry stats;
-    using Clock = std::chrono::steady_clock;
-    auto start = Clock::now();
-    for (unsigned i = 0; i < count; ++i) {
-        auto &slot = queue.slots[i % framesInFlight];
-        slot.wait();
-        if (i >= framesInFlight) {
-            stats.push(slot.report.total, &slot.report);
-        }
-        draw(slot);
-    }
-    queue.drain();
-    double seconds = std::chrono::duration<double>(Clock::now() - start).count();
-    for (unsigned i = count - framesInFlight; i < count; ++i) {
-        auto &slot = queue.slots[i % framesInFlight];
-        stats.push(slot.report.total, &slot.report);
-    }
-    auto v = stats.stats();
-    if (v.samples != count || stats.droppedMarks()) {
-        throw std::runtime_error("Incomplete timing data");
-    }
-    const char *names[]{"chase", "cockpit", "glasses"};
-    printf("%u %s %.1f FPS median %.3f p99 %.3f peak %.3f GPU ms (%u frames, route %u)\n",
-           settings.size.width, names[mode], count / seconds, v.p50, v.p99, v.peak, v.samples,
-           settings.route + 1);
-    // Amortize passes that run only on a subset of frames.
-    for (const auto &stage : stats.stages()) {
-        printf("  %s %.4f", stage.name, stage.sum / count);
-    }
-    puts("");
-    fflush(stdout);
+    });
 }
 } // namespace
 
