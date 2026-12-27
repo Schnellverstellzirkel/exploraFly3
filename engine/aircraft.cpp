@@ -1,4 +1,5 @@
 #include "aircraft.hpp"
+#include "frames.hpp"
 #include "wyvern.hpp"
 #include "flight.hpp"
 #include "heights.hpp"
@@ -438,7 +439,7 @@ void Aircraft::drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye
 }
 
 void Aircraft::drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera &eye,
-                               const AirView &craft, Image &hdr, Image &depth) {
+                               const AirView &craft, Image &hdr, Image &depth, Frame *timer) {
     if (!craft.visible) {
         return;
     }
@@ -450,6 +451,7 @@ void Aircraft::drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera
     bool behind = dot(eye.eye - craft.centre, craft.axes.forward) < 1.6;
     if (craft.rpm != 0. && behind) {
         rotorView.draw(cmd, frame, &params, hdr.extent.height);
+        measure(timer, "rotors");
     }
     wires.bind(cmd, frame, &params);
     vkCmdDrawIndexed(cmd, wyvern::riggingIndices, 1, opaqueEnd, 0, 0);
@@ -463,9 +465,11 @@ void Aircraft::drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera
         vkCmdDrawIndexed(cmd, end - sightsStart, 1, sightsStart, 0, 0);
     }
     if (craft.rpm != 0. && !behind) {
+        measure(timer, "canopy");
         rotorView.draw(cmd, frame, &params, hdr.extent.height);
     }
     vkCmdEndRendering(cmd);
+    measure(timer, craft.rpm != 0. && !behind ? "rotors" : "canopy");
 }
 
 void Aircraft::draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,

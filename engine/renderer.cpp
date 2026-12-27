@@ -516,8 +516,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "forest");
     }
     if (hasAircraft) {
-        aircraft.drawTranslucent(cmd, frame, state.camera, state.aircraft, hdr, depth);
-        measure(timer, "canopy");
+        aircraft.drawTranslucent(cmd, frame, state.camera, state.aircraft, hdr, depth, timer);
     }
     resolve(cmd, frame, temporal, state.sensor.glasses, display, timer);
     return n;

@@ -21,6 +21,7 @@ struct AirView {
 };
 
 struct Airframe;
+struct Frame;
 AirView airView(const Airframe &a, bool cockpit = false);
 Camera cockpitCamera(const Airframe &a, double verticalFov = rad(65));
 
@@ -67,7 +68,7 @@ struct Aircraft {
     void drawOpaque(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
                     Image &hdr, Image &depth, bool rearReady = false);
     void drawTranslucent(VkCommandBuffer cmd, uint32_t frame, const Camera &eye,
-                         const AirView &craft, Image &hdr, Image &depth);
+                         const AirView &craft, Image &hdr, Image &depth, Frame *timer = nullptr);
     void draw(VkCommandBuffer cmd, uint32_t frame, const Camera &eye, const AirView &craft,
               Image &hdr, Image &depth, bool rearReady = false);
 };
