@@ -98,7 +98,16 @@ int main() try {
     };
 
     std::map<Edge, Count> counts;
-    auto mesh = traveler::interior();
+    auto geometry = traveler::interior();
+    std::vector<traveler::Vertex> mesh;
+    mesh.reserve(geometry.indices.size());
+    for (auto i : geometry.indices) {
+        mesh.push_back(geometry.vertices.at(i));
+    }
+    std::printf("%zu vertices, %zu indices, %zu bytes total.\n", geometry.vertices.size(),
+                mesh.size(),
+                geometry.vertices.size() * sizeof(traveler::Vertex) +
+                    geometry.indices.size() * sizeof(uint16_t));
     latch(mesh);
     size_t faces = 0;
     for (size_t i = 0; i < mesh.size(); i += 3) {

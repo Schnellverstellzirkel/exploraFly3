@@ -166,3 +166,21 @@ evaluate identical corner positions across each seam. One subdivision
 per patch border costs 108 triangles per closed solid. In
 `build/survey-header` all 1,296 edges pair and no handle triangle crosses
 the roof, gasket or surround.
+
+## Keeping shared vertices
+
+A general-purpose [vertex remap](https://github.com/zeux/meshoptimizer#optimization-pipeline)
+compares all the attributes of a vertex. The parametric builder already
+knows exactly which evaluations are shared. Sample each lattice once,
+keep the existing header indices, and share the diagonal on each quad.
+Preserve separate normals at hard edges. Check each range before
+narrowing to 16 bits. Upload the vertices and indices together.
+
+The staged data went from 44,958 × 48 = 2,157,984 bytes to
+12,563 × 48 + 44,958 × 2 = 692,940 bytes. Expanding the indices produced
+the original vertex bytes in order. All 15 native 1080p RADV captures,
+including the high view at 146.5 s, were byte identical. Building the
+mesh 100 times on one Ryzen 7840HS logical CPU including decompression
+took about 1.0 ms each, previously 3.7 ms. Excluding the cold start in
+six alternating 930-frame runs, the cabin pass on the laptop RTX 4060
+took 0.137–0.138 ms at 1080p with indexing and 0.140 ms without.

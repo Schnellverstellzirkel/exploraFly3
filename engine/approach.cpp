@@ -68,10 +68,12 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
 
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
-    auto vertices = traveler::interior();
-    count = vertices.size();
-    cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vertices.data(),
-                   vertices.size() * sizeof(vertices.front()));
+    auto mesh = traveler::interior();
+    count = mesh.indices.size();
+    firstIndex = mesh.vertices.size() * sizeof(traveler::Vertex);
+    cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                   mesh.vertices.data(), firstIndex, mesh.indices.data(),
+                   mesh.indices.size() * sizeof(uint16_t));
     auto site = buildSite(ground, readPack("assets/kerrville.props.zst", 1u << 20), decks);
     propCount = site.firstThin;
     thinCount = site.vertices.size() - propCount;
@@ -208,7 +210,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     beginDrawing(cmd, &imager.hdr, &depth, false, {}, true);
     if (craft.cockpit) {
         cabin.bind(cmd, slot);
-        vkCmdDraw(cmd, count, 1, 0, 0);
+        vkCmdBindIndexBuffer(cmd, cockpit.handle, firstIndex, VK_INDEX_TYPE_UINT16);
+        vkCmdDrawIndexed(cmd, count, 1, 0, 0, 0);
     }
     frame.mark("cabin");
     worldProps.bind(cmd, slot);

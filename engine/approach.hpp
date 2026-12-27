@@ -18,6 +18,7 @@ struct Approach {
     std::array<Key, samples> path;
     Buffer parameters;
     Buffer cockpit;
+    VkDeviceSize firstIndex{};
     Buffer props;
     HeightMesh ground;
     Buffer roads;

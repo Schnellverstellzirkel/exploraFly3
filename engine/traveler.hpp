@@ -10,5 +10,10 @@ struct Vertex {
     F4 point, normal, coordinates;
 };
 
-std::vector<Vertex> interior();
+struct Geometry {
+    std::vector<Vertex> vertices;
+    std::vector<uint16_t> indices;
+};
+
+Geometry interior();
 } // namespace fly::traveler

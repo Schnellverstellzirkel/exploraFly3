@@ -40,11 +40,31 @@ V3 spline(Profile line, double t) {
            ((c - a) + ((2. * a - 5. * b + 4. * c - d) + (3. * (b - c) - a + d) * s) * s) * (.5 * s);
 }
 
-struct Mesh {
-    std::vector<Vertex> vertices;
+// The builder knows all grid and surface adjacencies. Preserve them while
+// emitting, without comparing or welding vertices with different shading.
+struct Mesh : Geometry {
+    Mesh() {
+        vertices.reserve(13312);
+        indices.reserve(49152);
+    }
+
+    size_t startOfBlock(size_t count) {
+        const auto first = vertices.size();
+        if (count > 65536 - first) {
+            throw std::length_error("Cabin exceeds 16-bit vertex range");
+        }
+        return first;
+    }
+
+    void face(size_t a, size_t b, size_t c, size_t d) {
+        indices.insert(indices.end(), {uint16_t(a), uint16_t(b), uint16_t(c), uint16_t(a),
+                                       uint16_t(c), uint16_t(d)});
+    }
 
     void quad(Vertex a, Vertex b, Vertex c, Vertex d) {
-        vertices.insert(vertices.end(), {a, b, c, a, c, d});
+        size_t first = startOfBlock(4);
+        vertices.insert(vertices.end(), {a, b, c, d});
+        face(first, first + 1, first + 2, first + 3);
     }
 
     template <typename Surface> void parametric(int part, int nx, int ny, Surface surface) {
@@ -56,13 +76,17 @@ struct Mesh {
             V3 n = unit(cross(dx, dy));
             return Vertex{pack(p, part), pack(dot(n, p) > 0. ? -n : n), pack({x, y, 0.})};
         };
-        for (int j = 0; j < ny; j++) {
-            auto a = at(0, j), d = at(0, j + 1);
-            for (int i = 1; i <= nx; i++) {
-                auto b = at(i, j), c = at(i, j + 1);
-                quad(a, b, c, d);
-                a = b;
-                d = c;
+        const size_t step = nx + 1;
+        size_t first = startOfBlock(step * (ny + 1));
+        for (int j = 0; j <= ny; ++j) {
+            for (int i = 0; i <= nx; ++i) {
+                vertices.push_back(at(i, j));
+            }
+        }
+        for (int j = 0; j < ny; ++j) {
+            for (int i = 0; i < nx; ++i) {
+                auto a = first + j * step + i;
+                face(a, a + 1, a + step + 1, a + step);
             }
         }
     }
@@ -119,7 +143,10 @@ struct Mesh {
                 auto m = sides == 6 ? flat : a, n = sides == 6 ? flat : b;
                 auto p = at(low, a, m), q = at(low, b, n), r = at(high, b, n);
                 if (high.r == 0.) {
+                    auto first = startOfBlock(3);
                     vertices.insert(vertices.end(), {p, q, r});
+                    indices.insert(indices.end(),
+                                   {uint16_t(first), uint16_t(first + 1), uint16_t(first + 2)});
                 } else {
                     quad(p, q, r, at(high, a, m));
                 }
@@ -354,11 +381,15 @@ struct Mesh {
             }
             v.coordinates.z = float(std::sqrt(near));
         }
-        vertices.reserve(vertices.size() + layout.faces * 3);
+        auto first = startOfBlock(table.size());
+        vertices.insert(vertices.end(), table.begin(), table.end());
         for (size_t i = length; i < bytes.size(); i += 2) {
             uint16_t index;
             std::memcpy(&index, bytes.data() + i, sizeof(index));
-            vertices.push_back(table.at(index));
+            if (index >= table.size()) {
+                throw std::runtime_error("Invalid liner face");
+            }
+            indices.push_back(uint16_t(first + index));
         }
         for (size_t i = 0; i < std::size(angle); ++i) {
             const auto &seat = table[layout.seats + i];
@@ -423,13 +454,13 @@ struct Mesh {
 };
 } // namespace
 
-std::vector<Vertex> interior() {
+Geometry interior() {
     Mesh m;
     m.bow();
     m.nose();
     m.compass();
     m.latch();
     m.receiver();
-    return std::move(m.vertices);
+    return m;
 }
 } // namespace fly::traveler
