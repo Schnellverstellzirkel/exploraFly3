@@ -268,3 +268,63 @@ sampling interval) fell from 14.6 to 12.8. The eight check views went
 from 11.215 to 11.033 over the whole view. On the RTX 4060, the median
 airport pass across three 930-frame runs increased from 0.344 to 0.366
 ms at 1080p. The end-to-end medians were 643.7 and 640.2 FPS.
+
+## Parallax of paired profiles
+
+The coarse pose and scalar rake tracked the fasteners well, but the
+bottom of the windscreen moved sideways relative to its retaining strip.
+In the first head turn the error at the lower end could exceed 20 pixels.
+Measuring the edge on both sides showed related errors in the same
+direction. Treating the seam as one flat strip would also give it the
+wrong apparent width as the pilot moved.
+
+[Curve-Aware Gaussian Splatting](https://openaccess.thecvf.com/content/ICCV2025/papers/Gao_Curve-Aware_Gaussian_Splatting_for_3D_Parametric_Curve_Reconstruction_ICCV_2025_paper.pdf)
+optimizes a 3D curve directly against image evidence.
+[CGGT](https://arxiv.org/abs/2609.14521) uses evidence from several views
+to infer editable parametric curves. Our application already knows which
+curves meet, and how the engine joins their knots. That makes a much
+smaller inverse problem possible.
+
+* [paired.py](paired.py) remeasures both silhouettes on the original Y
+  plane after the aperture solve. Allow ±44 pixels of travel and use
+  opposite signed derivatives of a Gaussian. The cable clamp and latch
+  can hide the edge. Reduce confidence toward the hardware.
+* On the physical length of the extruded section, construct two
+  Matérn-3/2 covariance matrices. For distance d and correlation length l
+  each element is (1 + t) exp(−t), with t = √3 d / l. The common bend
+  has length 185 mm. The differential bend has length 125 mm and 12%
+  of the amplitude. Retain the significant eigenmodes and give them
+  independent penalties in the same bundle adjustment. One displacement
+  moves both sides in reciprocal depth. The other moves them oppositely.
+  Keep a separate transverse correction on each spline.
+* Compute the derivative with respect to the individual depths once.
+  A matrix multiply then supplies derivatives for all shared modes.
+  Checking 3,400 samples on each of six curves with central differences,
+  the largest absolute discrepancy was below 0.00000005.
+* Preserve information from the point tracks and the other silhouettes.
+  With excessive weight on one long edge the camera can rotate and
+  translate together to improve it while displacing the propeller at
+  the other end of the nose. One such fit raised p99 on the separate
+  [blade study](rotor.md) from 8.21 to 8.69 pixels. Rebalancing the
+  point and curve evidence gave 8.12. The visible sample sets vary
+  slightly with the fitted pose.
+
+Run the same rig commands above. The optional check withholds 24 consecutive
+frames out of every 90 from both new refinements. The coarse calibration
+and remaining landmarks are shared. Errors in pixels along the edge normal
+are relative to the original measurement rays.
+
+| Excluded refinements | Count | Mean before → after | Median | p90 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clear edge | 22,272 | 1.48 → 1.34 | 0.77 → 0.69 | 3.04 → 3.39 | 13.28 → 8.88 |
+| Retaining edge | 20,178 | 2.07 → 1.38 | 0.83 → 0.76 | 5.82 → 3.21 | 17.12 → 9.51 |
+| Clear edge, port end | 7,769 | 2.60 → 2.48 | 1.01 → 1.87 | 7.80 → 5.18 | 17.54 → 11.32 |
+| Retaining edge, port end | 6,977 | 4.53 → 2.55 | 2.64 → 1.74 | 11.42 → 5.68 | 21.23 → 12.26 |
+
+This improves the large misses more than the small ones. The independent
+fastener check now gives 0.48 / 0.91 / 2.11 pixels. On the curved glass
+the median withheld depth residual changed from 1.74 to 1.94 mm. These
+are consistency measurements within one flight. Absolute depth is weakly
+constrained. The regenerated shell has 2,388 faces and 223 exact joints.
+The test walks the oriented boundary and checks the Euler characteristic
+so that changing the spacing of hidden edges is safe.

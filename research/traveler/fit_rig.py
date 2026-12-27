@@ -9,6 +9,7 @@ import aperture
 import cabin
 import contours
 import numpy as np
+import paired
 from rigsolve import Profile, solve
 from scipy.interpolate import CubicHermiteSpline
 from scipy.spatial.transform import Rotation
@@ -178,6 +179,7 @@ def fit(source, verify=False):
         control.data -= np.sum(control.n * shift, axis=1)
     measured, layout = solve(cabin.K, m.base, controls, priors, cabin.base)
     measured, layout = aperture.return_fit(m, controls, priors, measured, layout, verify)
+    measured, layout = paired.survey(m.frames, controls, priors, measured, layout, verify)
     shapes = {}
     m.r = Rotation.from_rotvec(measured[:, :3]).as_matrix()
     m.base = measured

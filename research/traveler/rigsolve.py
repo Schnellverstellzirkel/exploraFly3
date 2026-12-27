@@ -112,9 +112,11 @@ class Profile:
             local = np.einsum("ni,nij->nj", g, r[a])
             if self.transverse is not None:
                 shape.append(((local @ self.transverse.T) / inv) * self.basis[b])
-            for f in self.factors.T:
-                direction = self.basis @ (v * (f / inv)[:, None])
-                shape.append(np.sum(local * direction[b], axis=1))
+            if self.depth:
+                # The same per-knot gradients contribute to every correlated
+                # mode. Contract them once, then apply the depth basis.
+                influence = (local @ (v / inv[:, None]).T) * self.basis[b]
+                shape.append(influence @ self.factors)
         elif self.depth:
             # g.x = 0. Only translation makes point depth observable.
             shape.append(-np.sum(g * t[a], axis=1, keepdims=True) * self.factors[b] / inv[b, None])
