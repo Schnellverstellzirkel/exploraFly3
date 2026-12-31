@@ -41,12 +41,6 @@ vec2 desertHash2(ivec2 cell){
     return vec2(q&65535u)*(2./65535.)-1.;
 }
 
-float desertHash1(ivec2 cell){
-    uint h=uint(cell.x)*374761393u+uint(cell.y)*668265263u;
-    h=(h^(h>>13u))*1274126177u;
-    return float((h^(h>>16u))&65535u)*(1./65535.);
-}
-
 // Returns (value, d/dx, d/dy) with quintic C2 interpolation (no grid creases).
 vec3 desertNoiseD(vec2 p){
     vec2 pi=floor(p);
@@ -69,16 +63,6 @@ vec3 desertNoiseD(vec2 p){
     return vec3(v,g);
 }
 
-// Band-limited asymmetric aeolian ripple wave returning (height, dh/ds).
-// Phase reduction keeps trig arguments inside [0, 2*pi] across the 40 km map.
-vec2 desertWave(float s,float asym){
-    float ph=(s-floor(s))*6.283185307;
-    float s1=sin(ph),c1=cos(ph);
-    float ph2=ph+ph;
-    float s2=sin(ph2),c2=cos(ph2);
-    return vec2(s1+asym*s2,6.283185307*(c1+2.*asym*c2));
-}
-
 // Smooth analytic MTF low-pass attenuation for an octave of wavelength lambda.
 // Eliminates popping and Mach-speed shimmering while preserving crisp detail.
 float desertBand(float wavelength,float fp){
@@ -86,201 +70,121 @@ float desertBand(float wavelength,float fp){
     return exp2(-4.6*r*r);
 }
 
-// Warped Voronoi polygon crack distance and gradient for dry clay playa pans.
-// Returns (edgeFactor in [0=crack,1=plate], plateSlope.x, plateSlope.y, cellRand).
-vec4 desertClayPlates(vec2 p){
-    vec2 pi=floor(p);
-    vec2 f=p-pi;
-    ivec2 base=ivec2(pi);
-    vec2 r1=vec2(0.),r2=vec2(0.);
-    float d1=9.,d2=9.,id=0.;
-    for(int y=-1;y<=1;++y){
-        for(int x=-1;x<=1;++x){
-            ivec2 o=ivec2(x,y);
-            vec2 h=desertHash2(base+o)*.38+.5;
-            vec2 r=vec2(o)+h-f;
-            float d=dot(r,r);
-            if(d<d1){
-                d2=d1;r2=r1;
-                d1=d;r1=r;
-                id=desertHash1(base+o);
-            }else if(d<d2){
-                d2=d;r2=r;
-            }
-        }
-    }
-    vec2 edgeDir=r2-r1;
-    float edgeLen=max(1.e-4,length(edgeDir));
-    edgeDir/=edgeLen;
-    float edgeDist=dot(.5*(r1+r2),edgeDir);
-    float crack=smoothstep(.025,.14,edgeDist);
-    // Subtle upturned desiccation curl near polygon rims.
-    float rimCurl=(1.-smoothstep(.06,.30,edgeDist))*crack;
-    vec2 plateSlope=edgeDir*(rimCurl*.32)-r1*.12;
-    return vec4(crack,plateSlope,id);
+// The imported 512 m residual DEM has a narrow east-west spectral
+// peak at 94–101 cycles per tile. Cancel it with a symmetric pair at
+// quarter wavelength, preserving the original spatial registration.
+vec2 duneSlopePair(vec2 uv,float lod) {
+    const vec2 dx=vec2(1.31/512.,0.);
+    vec2 a=textureLod(grassScan,vec3(uv-dx,2.),lod).ba;
+    vec2 b=textureLod(grassScan,vec3(uv+dx,2.),lod).ba;
+    return (a+b-256./255.)*(255./384.);
+}
+
+vec2 duneRelief(vec2 uv,float lod) {
+    vec3 a,b;
+    vec2 w=geologyBlend(vec3(uv,0.),2.1,a,b);
+    vec2 residual=duneSlopePair(uv+a.xy,lod)*w.x+duneSlopePair(uv+b.xy,lod)*w.y;
+    // Keep major ridge breaks in the local mapped terrain. Avoid
+    // transferring the sharpest foreign ridge edges as new crests.
+    return residual*inversesqrt(1.+815.*dot(residual,residual));
+}
+
+vec2 rippleSlope(vec2 uv,float lod) {
+    vec3 a,b;
+    vec2 w=geologyBlend(vec3(uv,0.),1.81,a,b);
+    vec2 x=textureLod(grassScan,vec3(uv+a.xy,2.),lod).rg-128./255.;
+    vec2 y=textureLod(grassScan,vec3(uv+b.xy,2.),lod).rg-128./255.;
+    return x*w.x+y*w.y;
+}
+
+// Gravity sorts sand into narrow chutes on unstable slopes. Project
+// longitudinal distance in elevation, with the orthogonal horizontal
+// axis dominant on each wall. Never rotate absolute XY by a local angle.
+vec3 slipFace(vec3 p,vec3 macro,vec2 warp,float lod) {
+    vec2 w=macro.xy*macro.xy;
+    w*=w;
+    w*=inversesqrt(max(1.e-6,dot(w,w)));
+    vec2 q=(p.xy+warp)*(1./89.);
+    float v=p.z*(1./257.);
+    vec4 x=textureLod(geologyLayers,vec2(v,q.y),lod+3.45)-.5;
+    vec4 y=textureLod(geologyLayers,vec2(v+.56,q.x),lod+3.45)-.5;
+    return vec3(y.g*w.y,x.g*w.x,dot(w,vec2(x.b,y.b)));
 }
 
 Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2 cell,out vec2 gain){
     vec2 rb=survey*(255./256.)*vec2(.625,.3125);
     float green=dot(rb,vec2(.3559264,.9201833))-.00649912;
     vec3 surface=max(vec3(.006),vec3(rb.x,green,rb.y));
-    float sand=1.-smoothstep(.20,.39,rb.y/max(.01,rb.x));
-    vec3 n=macro;
-    float extraVar=0.;
-    float sparkFade=0.;
+    float chroma=rb.y/max(.01,rb.x);
+    float sand=1.-smoothstep(.20,.39,chroma);
+    float stable=smoothstep(.845,.945,macro.z);
+    float slipMask=sand*(1.-stable);
+    float varnish=0.,sparkFade=0.,extraVar=0.;
     vec3 sparkDir=macro;
-    float varnish=0.;
-    float slipMask=0.;
-    if(footprint<160.){
-        vec2 xy=mod(p.xy,40960.)-20480.;
-        // Effective isotropic footprint on the tangent plane, conservative at grazing angles.
-        float nv=max(.08,dot(macro,V));
-        float fp=footprint*min(2.8,max(1.,.55/nv));
-        // Long-term SSW transport frame (anchored in ground, never rotates with gusts).
-        const vec2 down=vec2(.38268343,.92387953);
-        const vec2 across=vec2(-.92387953,.38268343);
-        // Incommensurate rotations prevent any two scales from sharing an axis.
-        const mat2 rotA=mat2(.80,.60,-.60,.80);
-        const mat2 rotB=mat2(.42261826,.90630779,-.90630779,.42261826);
-        const mat2 rotC=mat2(-.73135370,.68199836,-.68199836,-.73135370);
-        vec2 st=vec2(dot(xy,down),dot(xy,across));
-        vec2 slope=vec2(0.);
-        float stable=smoothstep(.83,.95,macro.z);
-        float windProj=dot(macro.xy,down);
-        float windward=smoothstep(-.12,.26,-windProj);
-        float leeward=smoothstep(.04,.32,windProj);
-        // Scale A: Broad aperiodic aeolian swells & apron undulations (380 m & 145 m).
-        float bA1=desertBand(380.,fp);
-        vec2 qA1=vec2(st.x/380.,st.y/820.);
-        vec3 nA1=desertNoiseD(qA1);
-        vec2 gA1=vec2(nA1.y/380.,nA1.z/820.);
-        slope+=(gA1.x*down+gA1.y*across)*(12.0*bA1*sand*stable);
-        extraVar+=(1.-bA1)*.008*sand;
-        float patchMask=1.;
-        float bA2=desertBand(145.,fp);
-        if(bA2>.01){
-            vec2 qA2=(rotA*(st+vec2(47.,-93.)))/145.;
-            vec3 nA2=desertNoiseD(qA2);
-            vec2 gA2=(transpose(rotA)*nA2.yz)/145.;
-            slope+=(gA2.x*down+gA2.y*across)*(5.5*bA2*sand*(.45+.55*stable));
-            // Subtle natural ferric-oxide vs paler quartz sorting along swells.
-            surface*=1.+(.042*nA1.x+.028*nA2.x)*bA2*sand;
-            patchMask=.38+.62*smoothstep(-.40,.45,nA2.x+.4*nA1.x);
-            extraVar+=(1.-bA2)*.010*sand;
-        }
+    vec3 n=macro;
+    if(footprint<48.) {
+        vec2 xy=p.xy-20480.;
+        float nv=max(.075,dot(macro,V));
+        float mpp=footprint*max(1.,.424264/nv);
+        float lod=log2(max(.001,mpp));
+        // A 512 m survey of metre-scale residual slopes. The same
+        // samples carry a second chart of impact ripples in RG.
+        vec2 field=duneRelief(xy*(1./512.),lod);
+        vec2 slope=field*sand*(1.-smoothstep(24.,48.,footprint));
+        // The encoded impact-ripple slope variance is 0.0168 at mip
+        // zero, 0.0051 at mip three, and 0.00024 at mip four.
+        extraVar=.0168*stable*sand*smoothstep(.014,.13,mpp);
 #ifndef MIRRORED
-        // Scale B: Warped secondary megaripples (32 m & 11.5 m) with organic bifurcations.
-        // Strictly translation-invariant phase (never multiply macro slope by world coords).
-        if(fp<42.){
-            float bB1=desertBand(32.,fp);
-            float bB2=desertBand(11.5,fp);
-            vec2 wCoords=rotB*(st*(1./86.)+vec2(3.1,-1.7));
-            vec3 warpB=desertNoiseD(wCoords);
-            vec2 warpGrad=(transpose(rotB)*warpB.yz)*(1./86.);
-            if(sand>.01){
-                float s1=st.x*(1./32.)+.75*warpB.x;
-                vec2 gs1=vec2(1./32.,0.)+.75*warpGrad;
-                vec2 w1=desertWave(s1,.18);
-                float amp1=.11*bB1*sand*stable*(.28+.72*windward)*patchMask;
-                vec2 d1=gs1*(w1.y*amp1);
-                slope+=d1.x*down+d1.y*across;
-                extraVar+=(1.-bB1)*.010*sand*windward;
-                if(bB2>.01){
-                    vec2 qB2=rotC*(st*(1./11.5)+vec2(-5.3,2.9));
-                    vec3 wB2n=desertNoiseD(qB2*.35);
-                    float s2=(st.x*.94+st.y*.34)*(1./11.5)+.68*wB2n.x;
-                    vec2 gs2=vec2(.94,.34)*(1./11.5)
-                            +(transpose(rotC)*wB2n.yz)*(.68*.35/11.5);
-                    vec2 w2=desertWave(s2,.20);
-                    float amp2=.052*bB2*sand*stable*(.22+.78*windward)*patchMask;
-                    vec2 d2=gs2*(w2.y*amp2);
-                    slope+=d2.x*down+d2.y*across;
-                    extraVar+=(1.-bB2)*.012*sand*windward;
+        if(mpp<7. && slipMask>0.) {
+            float u=slipMask*(1.-smoothstep(.6,7.,mpp));
+            vec3 chute=slipFace(vec3(xy,p.z),macro,field*9.,lod);
+            slope+=chute.xy*(.38*u);
+            surface*=1.+.22*chute.z*u;
+        }
+        if(mpp<3.6) {
+            // Fixed transport direction over many wind cycles. Local
+            // lee slopes carry fewer coherent bedforms.
+            const vec2 down=vec2(.38268343,.92387953);
+            const vec2 across=vec2(-.92387953,.38268343);
+            vec2 st=vec2(dot(xy,down),dot(xy,across));
+            float windward=smoothstep(-.18,.25,-dot(macro.xy,down));
+            float exposure=(.39+.61*windward)*stable*sand;
+            if(exposure>0.) {
+                // The offline bed evolves 14 cm impact ripples. Stretch
+                // the transport frame for weaker, larger wind ridges.
+                vec2 warped=st+field*8.;
+                vec2 large=rippleSlope(warped/131.,lod+1.967);
+                vec2 bed=.19*large*(1.-smoothstep(.72,3.6,mpp))*exposure;
+                if(mpp<1.6) {
+                    vec2 ridge=rippleSlope((warped+.69*large)/51.2,lod+3.09);
+                    bed+=.41*ridge*(1.-smoothstep(.38,1.6,mpp))*exposure;
+                    if(mpp<.21) {
+                        vec2 impact=rippleSlope((st+.083*ridge)/5.12,lod+6.32);
+                        bed+=impact*(1.-smoothstep(.045,.21,mpp))*stable*sand;
+                    }
                 }
-                // Scale C: Slip-face grain-flow avalanche lobes on steep leeward faces.
-                float steep=1.-smoothstep(.82,.96,macro.z);
-                slipMask=steep*leeward*sand;
-                if(slipMask>.01){
-                    float slopeLen=max(.01,length(macro.xy));
-                    vec2 fall=macro.xy/slopeLen;
-                    vec2 acrossFall=vec2(-fall.y,fall.x);
-                    vec2 uvSlip=vec2(dot(xy,acrossFall)/9.5,dot(xy,fall)/34.);
-                    vec3 sl=desertNoiseD(uvSlip+vec2(1.9,warpB.x*.6));
-                    float lobe=smoothstep(.08,.55,abs(sl.x));
-                    float signL=sl.x>=0.?1.:-1.;
-                    float bSlip=desertBand(10.,fp);
-                    vec2 gSlip=(acrossFall*(sl.y/9.5)+fall*(sl.z/34.))*(signL*.72*bSlip*slipMask);
-                    slope+=gSlip;
-                    // Freshly sheared avalanche lobes are slightly darker/warmer.
-                    surface*=1.-.068*(1.-lobe)*bSlip*slipMask;
-                }
+                vec2 drift=(bed.x*down+bed.y*across)*(255./192.);
+                slope+=drift;
+                sparkFade=stable*sand*(1.-smoothstep(.14,1.6,mpp));
+                vec3 facet=vec3(drift,0.);
+                sparkDir=normalize(macro+facet-macro*dot(macro,facet));
             }
-            // Scale D: Close-range wind ripples (2.8 m, 0.92 m, 0.28 m) at 20-150 m AGL.
-            if(fp<3.8 && sand>.01){
-                float bR1=desertBand(2.8,fp);
-                float bR2=desertBand(.92,fp);
-                float bR3=desertBand(.28,fp);
-                vec3 rWarp=desertNoiseD(rotA*(st*(1./11.5)+vec2(7.3,-4.1)));
-                vec2 rWarpG=(transpose(rotA)*rWarp.yz)*(1./11.5);
-                float ripplePatch=.42+.58*smoothstep(-.45,.50,rWarp.x+.35*warpB.x);
-                float rippleMask=sand*(.18+.82*stable)*(.30+.70*windward)*(1.-.68*slipMask)*ripplePatch;
-                // Primary metre-scale bifurcating ripples.
-                float sr1=(st.x*.985-st.y*.17)*(1./2.8)+.72*rWarp.x;
-                vec2 gsr1=vec2(.985,-.17)*(1./2.8)+.72*rWarpG;
-                vec2 wr1=desertWave(sr1,.22);
-                vec2 dr1=gsr1*(wr1.y*.044*bR1*rippleMask);
-                // Secondary decimetre ripples (offset crossing wind angle for Y-junctions).
-                vec2 dr2=vec2(0.);
-                if(bR2>.01){
-                    float sr2=(st.x*.94+st.y*.34)*(1./.92)+.55*rWarp.x;
-                    vec2 gsr2=vec2(.94,.34)*(1./.92)+.55*rWarpG;
-                    vec2 wr2=desertWave(sr2,.24);
-                    dr2=gsr2*(wr2.y*.015*bR2*rippleMask);
+            if(mpp<1.6 && sand<1.) {
+                float pan=smoothstep(.26,.46,chroma);
+                float amount=(1.-sand)*(1.-smoothstep(.38,1.6,mpp));
+                vec4 crust=grassField(xy*.25,lod+7.,3.);
+                float value=max(.18,1.+crust.b*(255./96.));
+                slope+=crust.rg*((255./128.)*amount/value);
+                surface*=mix(1.,value,amount);
+                // Between the sand and pale pans, resolve darker
+                // varnished clasts from the existing loose stone field.
+                if(pan<1.) {
+                    vec4 clast=textureLod(geologyBlocks,(xy+field)/23.,lod+5.48)-.5;
+                    float pavement=amount*(1.-pan);
+                    slope+=clast.rg*(1.15*pavement);
+                    surface*=1.+clast.b*pavement;
+                    varnish=smoothstep(-.14,.11,clast.a)*pavement;
                 }
-                // Fine impact ripples (visible below ~50 m AGL, smoothly vanished past Nyquist).
-                vec2 dr3=vec2(0.);
-                if(bR3>.01){
-                    float sr3=st.x*(1./.28)+.42*rWarp.x;
-                    vec2 gsr3=vec2(1./.28,0.)+.42*rWarpG;
-                    vec2 wr3=desertWave(sr3,.22);
-                    dr3=gsr3*(wr3.y*.005*bR3*rippleMask);
-                }
-                vec2 dRip=dr1+dr2+dr3;
-                slope+=dRip.x*down+dRip.y*across;
-                // Subtle sunlit crest brightening vs trough dust shading.
-                surface*=1.+.024*wr1.x*bR1*rippleMask;
-                extraVar+=(1.-bR1)*.010*rippleMask+(1.-bR2)*.014*rippleMask+(1.-bR3)*.012*rippleMask;
-                // World-anchored quartz grain orientation for shimmer-free micro-glints.
-                vec3 sparkN=desertNoiseD(rotB*(xy*1.9));
-                sparkFade=sand*(1.-smoothstep(.15,2.2,fp));
-                vec3 sg=vec3(transpose(rotB)*sparkN.yz*.26,0.);
-                sparkDir=normalize(macro+sg-macro*dot(macro,sg));
-            }
-            // Scale E: Dry clay playa pan desiccation cracks & varnished desert pavement scree.
-            if(sand<.99 && fp<8.5){
-                float expo=1.-sand;
-                float bPan=desertBand(3.6,fp);
-                float panFrac=smoothstep(.26,.46,rb.y/max(.01,rb.x));
-                vec3 panWarp=desertNoiseD(xy*(1./5.8));
-                vec2 panCoord=(xy+panWarp.yz*1.35)*(1./2.9);
-                vec4 plate=desertClayPlates(panCoord);
-                vec2 plateGrad=plate.yz*(bPan*panFrac*expo*.42);
-                // Cracks darken the pale clay crust noticeably.
-                surface*=mix(1.,mix(.62,.97+.08*plate.w,plate.x),bPan*panFrac*expo);
-                slope+=plateGrad;
-                // Scattered desert-pavement gravel / angular scree with manganese varnish.
-                float bScree=desertBand(1.3,fp);
-                float bPebble=desertBand(.36,fp);
-                vec3 sc1=desertNoiseD(rotA*(xy*(1./1.45)));
-                vec2 sc1g=(transpose(rotA)*sc1.yz)*(1./1.45);
-                vec3 sc2=desertNoiseD(rotC*(xy*(1./.42)));
-                vec2 sc2g=(transpose(rotC)*sc2.yz)*(1./.42);
-                float clast=smoothstep(.08,.52,sc1.x*.65+sc2.x*.35);
-                float screeMask=expo*(1.-.65*panFrac);
-                slope+=(sc1g*.55*bScree+sc2g*.22*bPebble)*screeMask;
-                surface*=mix(1.,.74+.36*(1.-clast),screeMask*(.65*bScree+.25*bPebble));
-                varnish=clast*screeMask;
-                extraVar+=(1.-bScree)*.015*screeMask;
             }
         }
 #endif
@@ -290,12 +194,7 @@ Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2 c
     float coastWet=runup(cell,p,macro,footprint,1.,0.,surface);
     float rough=mix(.56,.76,sand);
     gain=vec2(regionalDiffuse(n,V,rough),1.);
-    // Differentiated desert reflectivity:
-    // - Dry aeolian sand: warm dielectric F0=0.026, matte-rough base + delicate quartz sparkle.
-    //   Prevents plastic/silky horizon sheen at km scale under low grazing sun.
-    // - Fresh leeward slip-face sand: slightly smoother well-sorted sheen.
-    // - Varnished desert pavement / scree: higher F0=0.048, noticeably glossier coat.
-    // - Pale dry clay pan: matte diffuse, low F0=0.022, high roughness.
+    // Varnished clasts retain a sharper lobe than dry sand and clay.
     float clay=(1.-sand)*(1.-varnish);
     float F0=mix(mix(.022,.048,varnish),.026,sand);
     float baseAlpha=mix(mix(.82,.30,varnish),mix(.68,.58,slipMask),sand);

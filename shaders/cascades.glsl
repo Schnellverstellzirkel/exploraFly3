@@ -1,21 +1,24 @@
 // Sparse 3-D stream segments from the same 10 m terrain as the receiving
 // wall. The two 256² page tables, 6² local masks and quantized segments
 // share one 512² layer. Layout and hydrology in research/uplands.
-vec4 cascadeNode(ivec2 pos) {
-    vec4 raw=round(texelFetch(grassScan,ivec3(pos,2),0)*255.);
+vec4 cascadeNode(ivec2 pos,int layer) {
+    vec4 raw=round(texelFetch(grassScan,ivec3(pos,layer),0)*255.);
     float width=floor(raw.w*.125);
     return vec4(raw.xy-48.,raw.z+256.*(raw.w-width*8.),width*(1./6.));
 }
 
 void cascade(int region,vec3 p,vec3 macro,float footprint,float snow,
              inout vec3 color,inout vec3 n,inout float wet){
+    // Two pasture layers, optionally two dunes, then this field, then
+    // at most one canyon layer. This path always includes the field.
+    int layer=textureSize(grassScan,0).z>=5?4:2;
     ivec2 tile=min(ivec2(255),ivec2(p.xy*(1./160.)));
-    uint header=packUnorm4x8(texelFetch(grassScan,ivec3(tile.x+region*256,tile.y,2),0));
+    uint header=packUnorm4x8(texelFetch(grassScan,ivec3(tile.x+region*256,tile.y,layer),0));
     if(header==0u)return;
     vec3 local=vec3(p.xy-160.*vec2(tile),p.z);
     ivec2 cell=clamp(ivec2(local.xy*(6./160.)),ivec2(0),ivec2(5));
     int offset=44*(int(header>>16)-1)+cell.y*6+cell.x;
-    uint mask=packUnorm4x8(texelFetch(grassScan,ivec3(offset&511,256+(offset>>9),2),0));
+    uint mask=packUnorm4x8(texelFetch(grassScan,ivec3(offset&511,256+(offset>>9),layer),0));
     if(mask==0u)return;
     float best=400.,width=0.,hand=0.;
     // Elevation constrains the fit on a near-vertical wall. Give vertical
@@ -26,7 +29,7 @@ void cascade(int region,vec3 p,vec3 macro,float footprint,float snow,
         mask&=mask-1u;
         int i=262142-2*base;
         ivec2 addr=ivec2(i&511,i>>9);
-        vec4 a=cascadeNode(addr),b=cascadeNode(addr+ivec2(1,0));
+        vec4 a=cascadeNode(addr,layer),b=cascadeNode(addr+ivec2(1,0),layer);
         vec3 axis=(b.xyz-a.xyz)*metric;
         vec3 delta=(local-a.xyz)*metric;
         float t=clamp(dot(axis,delta)/max(.01,dot(axis,axis)),0.,1.);

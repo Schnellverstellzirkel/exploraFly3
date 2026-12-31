@@ -6,3 +6,6 @@ $(BUILD)/cascades: $(BUILD)/research/uplands/cascades.o $(BUILD)/engine/heights.
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 
 -include $(wildcard $(BUILD)/research/uplands/*.d)
+
+$(BUILD)/uplands-mapping: $(BUILD)/research/uplands/mapping.o $(BUILD)/engine/regional.o $(BUILD)/engine/survey.o $(BUILD)/engine/gpu.o
+	$(CXX) $(LDFLAGS) -Wl,--wrap=vkCreateImage $^ $(LDLIBS) -lzstd -o $@

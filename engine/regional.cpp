@@ -81,9 +81,9 @@ void loadGrass(const Gpu &gpu, Image &target, const Terrain *field, Survey *cove
     unsigned used=field?populated(*field):~0u;
     const bool dunes=used&(1u<<(unsigned(Region::dunes)-unsigned(Region::skye)));
     const bool wall=used&(1u<<(unsigned(Region::canyon)-unsigned(Region::skye)));
-    // The fjord shader reads a sparse drainage table from mip zero of
-    // layer two. Independent survey imports get an empty table. Keep the
-    // canyon wall last and avoid loading any unused regional surfaces.
+    // Dunes, when present, use the fixed pair of layers two and three.
+    // Fjords follow with a sparse drainage table in mip zero. Independent
+    // survey imports get an empty table. Keep the canyon wall last.
     bool fjords = !field;
     if (field) {
         for (int j = 0; j < field->height / gridSide; ++j) {
@@ -96,16 +96,16 @@ void loadGrass(const Gpu &gpu, Image &target, const Terrain *field, Survey *cove
     constexpr size_t layerBytes = 4 * ((4 * side * side - 1) / 3);
     std::vector<uint8_t> data(layerBytes * layers);
     readAsset("assets/grass.mat.zst", std::span(data).first(2 * layerBytes));
+    if (dunes) {
+        readAsset("assets/aeolian.mat.zst", std::span(data).subspan(2 * layerBytes, 2 * layerBytes));
+    }
     if (fjords && (!field || field->surveyPath.empty())) {
-        auto atlas = std::span(data).subspan(2 * layerBytes, 4 * side * side);
+        size_t offset = (dunes ? 4 : 2) * layerBytes;
+        auto atlas = std::span(data).subspan(offset, 4 * side * side);
         readAsset("assets/cascades.zst", atlas);
         if (cover) {
             clearStreams(*cover, atlas);
         }
-    }
-    if (dunes) {
-        readAsset("assets/aeolian.mat.zst",
-                  std::span(data).subspan((2 + unsigned(fjords)) * layerBytes, 2 * layerBytes));
     }
     if (wall) {
         readAsset("assets/wall.mat.zst", std::span(data).last(layerBytes));
