@@ -1,3 +1,4 @@
+#define FLY_SCENE 1
 #include "view.glsl"
 #include "grid.glsl"
 layout(std140,binding=0) uniform SceneBlock {

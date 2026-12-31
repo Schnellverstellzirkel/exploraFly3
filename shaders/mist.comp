@@ -45,20 +45,38 @@ float mistOcclusion(vec2 cell,float z,vec2 upper,out float groundH,out float she
     return offshoreAirLight(occlusion,cell,z,upper,0.);
 }
 
-float mistRegionHumidity(vec2 cell,vec2 upper){
-    if(any(lessThan(cell,vec2(1.5))) || any(greaterThan(cell,upper)))return 0.96;
-    int reg=regionAt(cell);
-    if(reg==SKYE)return 1.15;
-    if(reg==FJORD)return 1.08;
-    if(reg==OLDEN)return 1.00;
-    if(reg==TUNDRA)return 0.85;
-    if(reg==DUNES)return 0.58;
-    return 0.45; // CANYON
+// The camera volume covers ~20x20 display pixels per column. A cloud
+// shaft can be much narrower than a far slice. Average visibility over
+// two Gauss nodes projected along the beam, using the existing filtered
+// direct component (mip 1+ alpha) below the cloud base. Inside, retain
+// the two stored altitude moments (mip 0). No second atmosphere march.
+float mistCloud(vec2 lateral,float z,vec2 span){
+    if(weather.w<=0.||z>=weather.z+cloudDepth)return 1.;
+    float dz=z-weather.z;
+    vec2 uv=(weather.xy+lateral-dz*cloudSlope(sun.xyz))/cloudPeriod;
+    if(dz>0.){
+        vec3 profile=textureLod(cloudShade,uv,0.).rgb;
+        vec2 bounds=profile.yz/max(1.-profile.x,.001);
+        return mix(profile.x,1.,smoothstep(bounds.x,bounds.y+.002,dz/cloudDepth));
+    }
+    float width2=dot(span,span);
+    vec2 delta=(.288675135/cloudPeriod)*span;
+    float level=1.+.5*log2(max(1.,width2/(1200.*1200.)));
+    return .5*(textureLod(cloudShade,uv+delta,level).a+textureLod(cloudShade,uv-delta,level).a);
 }
 
-float mistHumidityPatch(vec2 worldKm,vec2 driftKm){
-    vec2 q=worldKm+driftKm;
-    return 0.65*skyNoise(q*0.24+vec2(4.3,-7.1))+0.35*skyNoise(q*0.58+vec2(-2.9,11.4));
+// Extra condensate requires a cold, shaded basin. Neither open sea
+// nor every flat, sunlit valley floor sustains a temperature inversion.
+// Use the filtered overhead diffuse loss as a proxy for local humidity.
+float basinMist(vec2 lateral,vec2 cell,float z,float ground,float shelter){
+    float pool=(1.-smoothstep(20.,245.,ground))*smoothstep(25.,210.,shelter);
+    if(pool<=0.||z>=340.)return 0.;
+    int reg=regionAt(cell);
+    float humidity=(reg==DUNES||reg==CANYON)?.18:(reg==TUNDRA?.66:1.);
+    float humid=weather.w>0.?1.-textureLod(cloudShade,(weather.xy+lateral)/cloudPeriod,3.).g:0.;
+    float depth=125.+180.*humid;
+    float cap=1.-smoothstep(.55*depth,depth,z);
+    return .021*humidity*pool*cap*exp(-max(0.,z-ground)/depth);
 }
 
 void main() {
@@ -68,16 +86,10 @@ void main() {
     vec3 ray=viewRay(lens,2.*(vec2(pixel)+.5)/vec2(size.xy)-1.);
     float cosTheta=clamp(dot(ray,sun.xyz),-1.,1.);
     vec2 phase=scatteringPhase(cosTheta);
-    // Humid marine/valley mist droplets have a stronger forward Mie lobe than dry
-    // background aerosols, casting natural photographic crepuscular shafts through
-    // cloud gaps and mountain notches without over-brightening near the solar disc.
-    float fwdShaft=smoothstep(0.32,0.92,cosTheta)*(1.-0.32*smoothstep(0.95,0.998,cosTheta));
-    float shaftAngle=max(0.,cosTheta-0.35)*(1./0.65);
-    float phaseMist=phase.y*(1.+1.05*fwdShaft)+0.045*shaftAngle*shaftAngle*(1.-0.45*smoothstep(0.94,0.998,cosTheta));
+    float phaseMist=dropletPhase(cosTheta);
     float r=radius+sun.w;
     vec2 occUpper=vec2(textureSize(occlusion,0))-2.5;
-    float cellToKm=grid.eye.w*0.001;
-    vec2 driftKm=breeze.xy*(options.x*0.00022);
+    vec2 projected=(ray.xy-ray.z*cloudSlope(sun.xyz))*1000.;
     vec3 radiance=vec3(0.),T=vec3(1.);
     imageStore(scatter,ivec3(pixel,0),vec4(0));
     imageStore(through,ivec3(pixel,0),vec4(1));
@@ -85,63 +97,34 @@ void main() {
     for(int i=1;i<size.z;i++){
         float f=float(i)/float(size.z-1);
         float end=volumeRange*.001*f*f;
-        float sliceStart=start;
         float d=.5*(end+start);
         float dt=end-start;
         start=end;
-        vec2 midLat=ray.xy*(d*1000.);
-        float hMid=clamp(sun.w+d*ray.z+dropAt(midLat)*.001,.0,airTop);
-        float sunCos=(r*sun.z+d*cosTheta)/(radius+hMid);
-        vec3 beam=sunlight(transmittance,hMid,sunCos);
-        vec3 bounce=indirect(multi,hMid,sunCos);
-        // Sub-sample low-to-mid troposphere slices (0..3.6 km) at 2x depth resolution
-        // so crepuscular shafts across cloud gaps and fjord ridges integrate smoothly.
-        int subSteps=(hMid<3.6 && dt>0.12)?2:1;
-        float subDt=dt/float(subSteps);
-        for(int s=0;s<subSteps;++s){
-            float ds=subSteps==1?d:(sliceStart+(float(s)+0.5)*subDt);
-            vec2 lateral=ray.xy*(ds*1000.);
-            float h=subSteps==1?hMid:clamp(sun.w+ds*ray.z+dropAt(lateral)*.001,.0,airTop);
-            float hM=h*1000.;
-            vec2 cell=gridPoint(grid,lateral);
-            float groundH=0.,shelter=0.;
-            float airVis=h<3.8?mistOcclusion(cell,hM,occUpper,groundH,shelter):1.;
-            float visible=cloudLight(lateral,hM)*airVis;
+        vec2 lateral=ray.xy*(d*1000.);
+        float h=clamp(sun.w+d*ray.z+dropAt(lateral)*.001,.0,airTop);
+        float sunCos=(r*sun.z+d*cosTheta)/(radius+h);
+        vec3 beam=sunlight(transmittance,h,sunCos);
+        vec3 bounce=indirect(multi,h,sunCos);
+        float z=h*1000.;
+        vec2 cell=gridPoint(grid,lateral);
+        float ground=0.,shelter=0.;
+        float visibility=z<4000.?mistOcclusion(cell,z,occUpper,ground,shelter):1.;
+        float cloud=mistCloud(lateral,z,dt*projected);
+        float visible=cloud*visibility;
 
-            vec3 betaR=rayleigh*exp(-h/8.);
-            float m=exp(-h/1.2);
-            float mist=0.;
-            float sheltered=0.;
-            if(h<3.6){
-                float regH=mistRegionHumidity(cell,occUpper);
-                float patchH=mistHumidityPatch(cell*cellToKm,driftKm);
-                // Thermal inversion cap traps humid mist in sheltered low valleys & fjord
-                // basins while keeping alpine air crisp and clear above ~450 m.
-                float invCap=exp(-h/0.17)*(1.-smoothstep(0.24,0.45,h));
-                float lowBasin=1.-smoothstep(35.,250.,groundH);
-                sheltered=smoothstep(18.,240.,shelter);
-                float aglHug=exp(-max(0.,hM-groundH)/160.);
-                float coastal=0.0080*exp(-h/0.33)*mix(0.75,1.12,patchH)*mix(0.60,1.0,regH);
-                float inversion=0.0250*regH*mix(0.50,1.55,patchH)*invCap
-                               *(0.30*lowBasin+0.70*max(lowBasin*0.58,sheltered))
-                               *mix(0.55,1.0,aglHug);
-                float subCloud=0.0044*weather.w*regH*exp(-h/0.90)*mix(0.75,1.25,patchH);
-                mist=coastal+inversion+subCloud;
-            }
-            float betaMieDry=mie*m;
-            float betaMist=mist*.95;
-            float betaM=betaMieDry+betaMist;
-            vec3 sigma=betaR+mieLoss*m+mist+ozone*max(0.,1.-abs(h-25.)/15.);
-            // Shaded valley/sub-cloud air receives slightly lower multi-scattered radiance,
-            // preserving natural photographic contrast along sunlit crepuscular shafts.
-            float bounceScale=mix(0.72,1.0,0.45*visible+0.55*(1.-sheltered));
-            vec3 source=beam*(phase.x*betaR+phase.y*betaMieDry+phaseMist*betaMist)*visible
-                       +bounce*bounceScale*(betaR+betaM);
-            vec3 tau=subDt*sigma;
-            vec3 tr=exp(-tau);
-            radiance+=T*source*pathWeight(tau,tr,sigma);
-            T*=tr;
-        }
+        vec3 betaR=rayleigh*exp(-h/8.);
+        float m=exp(-h/1.2);
+        float wet=marineExtinction*exp(-h/marineHeight)+basinMist(lateral,cell,z,ground,shelter);
+        float betaWet=marineAlbedo*wet;
+        vec3 sigma=betaR+mieLoss*m+wet+ozone*max(0.,1.-abs(h-25.)/15.);
+        // Only the first scattering sees the solar disc. Part of the
+        // diffuse sky remains in ridge and cloud shadows.
+        vec3 source=beam*(phase.x*betaR+phase.y*(mie*m)+phaseMist*betaWet)*visible
+                   +bounce*mix(.81,1.,visible)*(betaR+mie*m+betaWet);
+        vec3 tau=dt*sigma;
+        vec3 tr=exp(-tau);
+        radiance+=T*source*pathWeight(tau,tr,sigma);
+        T*=tr;
         imageStore(scatter,ivec3(pixel,i),vec4(radiance*solarColor,1));
         imageStore(through,ivec3(pixel,i),vec4(T,1));
     }

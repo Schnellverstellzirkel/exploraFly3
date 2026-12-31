@@ -9,24 +9,114 @@ const vec3 solarColor=vec3(1.,.982,.965);
 // distance. This naturally increases resolution near a low-altitude horizon.
 int skySeam(int rows) { return rows/3; }
 
-// Aperiodic integer-hashed C2 quintic value noise (zero trig, zero tile drift).
-float skyHash(ivec2 c) {
-    uint h=uint(c.x)*374761393u+uint(c.y)*668265263u;
-    h=(h^(h>>13u))*1274126177u;
-    return float((h^(h>>16u))&65535u)*(1./65535.);
+#ifdef FLY_SCENE
+#include "cloudweather.glsl"
+
+// Integrate the coastal exponential along the local parabolic Earth.
+// For an ascending half-chord, approximate the scaled erfc with its
+// horizontal value and slope, and the 1/x and 1/x³ asymptotes.
+float marineHalf(float h,float mu){
+    float x=mu*sqrt(radius/(2.*marineHeight));
+    const float a=2./sqrt(pi);
+    const float b=8./pi-2.;
+    float erfcx=(1.+x*(a+x*b))/(1.+x*(2.*a+x*(2.+x*(b*sqrt(pi)))));
+    return sqrt(.5*pi*marineHeight*radius)*exp(-h/marineHeight)*erfcx;
 }
 
-float skyNoise(vec2 p) {
-    vec2 fl=floor(p);
-    vec2 f=p-fl;
-    vec2 u=f*f*f*(f*(f*6.-15.)+10.);
-    ivec2 i=ivec2(fl);
-    float a=skyHash(i);
-    float b=skyHash(i+ivec2(1,0));
-    float c=skyHash(i+ivec2(0,1));
-    float d=skyHash(i+ivec2(1,1));
-    return mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
+float marineColumn(float h,float mu,float limbSin){
+    float ascending=marineHalf(h,abs(mu));
+    if(mu>=0.)return ascending;
+    if(mu<-limbSin){
+        float seaCos=sqrt(max(0.,(mu*mu-limbSin*limbSin)/(1.-limbSin*limbSin)));
+        return max(0.,marineHalf(0.,seaCos)-ascending);
+    }
+    float tangent=max(0.,h-(radius+h)*mu*mu/(1.+sqrt(max(0.,1.-mu*mu))));
+    return max(0.,2.*marineHalf(tangent,0.)-ascending);
 }
+
+// One 9.5 km ice layer. The advected position is the same in main,
+// reflected and surround views. Integrating a finite-depth fall streak
+// suppresses transverse frequencies that cross many cells at grazing
+// incidence. All A matrices have rows in cycles per 32.768 km tile.
+float iceColumn(vec3 ray,float h,out float slant){
+    slant=1.;
+    if(ray.z<=.015||h>=9.5||weather.w<=0.)return 0.;
+    float dz=9.5-h;
+    float x=(radius+h)*ray.z;
+    float c=dz*(2.*radius+9.5+h);
+    float root=sqrt(x*x+c);
+    float d=c/(x+root);
+    slant=d/dz;
+    float oblique=(radius+9.5)/root;
+    // The upper flow travels faster than the lower liquid deck. Reduce
+    // the extra drift before adding it to the small observer coordinate.
+    vec2 offset=weather.xy/cloudPeriod-fract(breeze.xy*(1.5*options.x/cloudPeriod));
+    vec2 p=offset+ray.xy*(1000.*d/cloudPeriod);
+    float front=weatherNoise(p,ivec4(3,1,-1,5));                // det 16
+    // Average the stochastic column toward the mean as the slant
+    // path traverses independent crystal trails. This avoids projecting
+    // a whole cloud bank as one narrow, parallel band at the horizon.
+    float variance=1./(1.+.081*(oblique*oblique-1.));
+    float humid=mix(.28,smoothstep(.35,.82,front),variance);
+    float shear=weatherNoise(p+vec2(.37,.23),ivec4(5,1,-7,5)); // det 32
+    p+=vec2(.035,.076)*(shear-.5)+vec2(.040,-.029)*(front-.5);
+    float trails=weatherNoise(p,ivec4(7,3,-17,11));           // det 128
+    p+=vec2(.004,.012)*(trails-.5);
+    float wisps=weatherNoise(p,ivec4(13,5,-27,29));          // det 512
+    float fibres=weatherNoise(p,ivec4(23,9,-59,155));        // det 4096
+    // A 240 m layer integrates over the projected width of the fibres.
+    // Approximate box filtering with a smooth variance falloff.
+    vec3 width=abs(vec3(dot(ray.xy,vec2(-17,11)),dot(ray.xy,vec2(-27,29)),
+                         dot(ray.xy,vec2(-59,155))))*(240.*oblique/cloudPeriod);
+    vec3 filt=inversesqrt(1.+3.*width*width);
+    float mass=.5+dot(filt*(vec3(trails,wisps,fibres)-.5),vec3(.39,.34,.27));
+    float dense=mix(.19,smoothstep(.40,.86,mass),variance);
+    float tau=(.009+.135*dense)*humid*oblique;
+    return tau*smoothstep(.015,.14,ray.z)*smoothstep(0.,.36,dz)*smoothstep(0.,.32,weather.w);
+}
+
+float observerHeight(float k){
+    float cosL=sqrt(max(1.e-6,1.-k*k));
+    return radius*(k*k)/(cosL*(1.+cosL));
+}
+
+vec3 weatherSky(vec3 sky,vec3 ray,vec3 towardSun,float k){
+    float h=observerHeight(k);
+    float phaseCos=clamp(dot(ray,towardSun),-1.,1.);
+    float slant;
+    float ice=iceColumn(ray,h,slant);
+    if(ice>0.){
+        // Thin cloud single scattering with a normalized double HG
+        // approximation and a diffuse lower hemisphere. Subtract the
+        // fraction of molecular skylight incident from above the ice.
+        const vec2 g=vec2(.76,-.28);
+        vec2 den=1.+g*g-2.*g*phaseCos;
+        vec2 phase=(.25/pi)*(1.-g*g)*inversesqrt(den)/den;
+        float mu=max(0.,towardSun.z);
+        vec3 highBeam=solarColor*exp(-(2.44*rayleigh+15.*ozone)/(mu+.035*exp(-10.*mu)))
+                    *smoothstep(-.054,.012,towardSun.z);
+        vec3 incident=highBeam*(mix(phase.x,phase.y,.11)+mu*(.09/pi))+.5*ambient.rgb;
+        float molecular=exp(-h/8.);
+        vec3 transmission=exp(-slant*(8.*(molecular-.30498)*rayleigh+
+                                    1.2*(exp(-h/1.2)-.000365)*mieLoss));
+        sky+=transmission*(1.-exp(-ice))*(incident-sky*(.30498/molecular));
+    }
+
+    // Replace part of the clear-sky return with light scattered into the
+    // beam by the same humidity as mist.comp. At a distant tangent the
+    // incoming path also includes an appreciable dry-air column.
+    float wet=marineExtinction*marineColumn(h,ray.z,k);
+    if(wet>.00001){
+        float range=max(0.,-(radius+h)*ray.z);
+        if(ray.z<-k)range=(radius+h)*k*k/(-ray.z+sqrt(max(0.,ray.z*ray.z-k*k)));
+        vec3 beam=direct.rgb;
+        vec3 source=beam*(dropletPhase(phaseCos)+max(0.,towardSun.z)*(.09/pi))+.5*ambient.rgb;
+        vec3 through=exp(-range*(rayleigh*exp(-h/16.)+mieLoss*exp(-h/2.4)));
+        sky=mix(sky,marineAlbedo*source,through*(1.-exp(-wet)));
+    }
+    return sky;
+}
+#endif
 
 vec3 skyColor(sampler2D lut,vec3 ray,vec3 sun,float limb) {
     ivec2 size=textureSize(lut,0);
@@ -47,107 +137,9 @@ vec3 skyColor(sampler2D lut,vec3 ray,vec3 sun,float limb) {
     }
     vec3 sky=textureLod(lut,vec2(x,y)/vec2(size),0.).rgb;
 
-    float elev=ray.z+k;
-    if(elev>-0.025){
-        float cosL=sqrt(max(1.e-6,1.-k*k));
-        float hObs=radius*(k*k)/(cosL*(1.+cosL));
-        float cosTheta=clamp(dot(ray,sun),-1.,1.);
-        float muPos=max(sun.z,0.);
-        float sunVis=smoothstep(-k-0.015,-k+0.025,sun.z);
-
-        // Humid marine boundary-layer horizon band (bridges mist.comp to far sky).
-        float horizonBand=exp(-max(0.,elev)*11.5)*smoothstep(-0.022,0.010,elev);
-        float marineAlt=exp(-hObs*0.42);
-        vec3 sunLow=vec3(0.);
-        bool needSunLow=(horizonBand*marineAlt>0.004) || (cosTheta>0.55 && sunVis>0.);
-        if(needSunLow){
-            float mLow=1./(muPos+0.035*exp(-10.*muPos));
-            sunLow=exp(-mLow*(8.*rayleigh+1.2*mieLoss+15.*ozone))*solarColor*sunVis;
-        }
-        if(horizonBand*marineAlt>0.004){
-            float sunFwd=clamp(.5+.5*cosTheta,0.,1.);
-            float sunFwd2=sunFwd*sunFwd;
-            float skyLum=dot(sky,vec3(.26,.59,.15));
-            vec3 marineCool=vec3(skyLum)*vec3(.96,.99,1.04);
-            vec3 marineWarm=sunLow*(0.045+0.095*sunFwd2*sunFwd2);
-            vec3 marineTarget=mix(marineCool,marineCool*0.72+marineWarm,0.52);
-            float bandAmt=0.22*horizonBand*marineAlt*(0.65+0.35*sunVis);
-            sky=mix(sky,max(sky,marineTarget),bandAmt);
-        }
-
-        // Smooth dual-lobe circumsolar Mie diffraction aureole.
-        if(cosTheta>0.55 && sunVis>0.){
-            float oneMinusC=max(0.,1.-cosTheta);
-            float d1=0.0196+1.72*oneMinusC;
-            float d2=0.002025+1.91*oneMinusC;
-            float lobe1=0.00028*inversesqrt(d1)/d1;
-            float lobe2=0.000018*inversesqrt(d2)/d2;
-            float edgeFade=smoothstep(0.55,0.78,cosTheta);
-            float lowSun=0.58+1.05*exp(-muPos*3.8);
-            float lowView=0.58+0.88*exp(-max(0.,elev)*5.5);
-            float altAir=exp(-hObs*0.25);
-            float aboveLimb=smoothstep(-0.02,0.018,elev);
-            float raw=(lobe1+lobe2)*edgeFade*lowSun*lowView*altAir*aboveLimb;
-            float aureole=raw/(1.+1.6*raw);
-            sky+=sunLow*aureole;
-        }
-
-        // Analytic high-altitude (~9.5 km curved-earth shell) wispy cirrus & cirrostratus veil.
-        if(ray.z>0.045 && hObs<9.2){
-            float dh=9.5-hObs;
-            float rx=(radius+hObs)*ray.z;
-            float span=dh*(2.*radius+9.5+hObs);
-            float tC=span/(rx+sqrt(rx*rx+span));
-            vec2 p=ray.xy*tC;
-            // Rotate into upper-tropospheric jet-stream shear frame.
-            vec2 uv=vec2(p.x*0.866+p.y*0.500,-p.x*0.500+p.y*0.866);
-            // Patchy synoptic cirrus fields (~45x20 km), leaving wide clear-blue sky windows.
-            float macro=skyNoise(uv*vec2(0.022,0.048)+vec2(2.1,-3.4));
-            if(macro>0.34){
-                // Curved jet-stream wind shear (mare's-tail hooks, zero straight lines).
-                float w1=skyNoise(uv*vec2(0.048,0.092)+vec2(-6.2,4.1));
-                vec2 warped=uv+vec2((w1-0.5)*8.5+(macro-0.5)*5.0,(macro-0.5)*6.5-(w1-0.5)*4.2);
-                // Crisp multi-scale obliquely-sheared fibrous ice-crystal filaments.
-                float n1=skyNoise(warped*vec2(0.065,0.295)+vec2(1.4,8.3));
-                float midFade=smoothstep(0.055,0.18,ray.z);
-                vec2 uv2=vec2(warped.x*0.951+warped.y*0.309,-warped.x*0.309+warped.y*0.951);
-                float n2=midFade>0.01
-                    ?skyNoise(uv2*vec2(0.140,0.610)+vec2(-7.3,4.9))
-                    :0.5;
-                float fineFade=smoothstep(0.11,0.30,ray.z);
-                vec2 uv3=vec2(warped.x*0.970-warped.y*0.242,warped.x*0.242+warped.y*0.970);
-                float n3=fineFade>0.01
-                    ?skyNoise(uv3*vec2(0.310,1.320)+vec2(12.1,-5.4))
-                    :0.5;
-                float fbm=0.46*n1+0.34*mix(0.5,n2,midFade)+0.20*mix(0.5,n3,fineFade);
-                // Feathery wispy breakup: crisp gossamer streaks over a very faint cirrostratus veil.
-                float env=smoothstep(0.34,0.82,macro);
-                float filament=smoothstep(0.47,0.82,fbm)*smoothstep(0.26,0.78,mix(0.55,n2,midFade));
-                float hair=smoothstep(0.40,0.84,mix(0.55,n3,fineFade));
-                float wisps=env*filament*(0.55+0.45*hair);
-                float veil=env*smoothstep(0.42,0.86,0.65*n1+0.35*mix(0.5,n2,midFade))*0.12;
-                float density=veil+wisps*0.86;
-                if(density>0.002){
-                    float slant=min(2.0,inversesqrt(ray.z*ray.z+0.06));
-                    float tau=0.122*density*slant;
-                    float alpha=(1.-exp(-tau))*smoothstep(0.055,0.20,ray.z);
-                    float mHigh=1./(muPos+0.055*exp(-8.*muPos));
-                    vec3 sunHigh=exp(-mHigh*(2.44*rayleigh+15.*ozone))*solarColor
-                                *smoothstep(-0.054,0.012,sun.z);
-                    float oneMinusC=max(0.,1.-cosTheta);
-                    float dIce=0.0576+1.52*oneMinusC; // g = 0.76 ice-crystal forward peak
-                    float fwdIce=0.03361*inversesqrt(dIce)/dIce;
-                    float icePhase=0.160+0.26*(fwdIce/(1.+0.35*fwdIce));
-                    vec3 cirrusLight=sunHigh*icePhase+sky*0.64;
-                    float colR=8.*(exp(-hObs*0.125)-0.30498);
-                    float colM=1.2*(exp(-hObs*(1./1.2))-0.00036);
-                    float viewSlant=tC/max(0.2,dh);
-                    vec3 trAir=exp(-viewSlant*(rayleigh*colR+mieLoss*colM));
-                    sky+=alpha*trAir*(cirrusLight-sky);
-                }
-            }
-        }
-    }
+#ifdef FLY_SCENE
+    sky=weatherSky(sky,ray,sun,k);
+#endif
     return sky;
 }
 
@@ -225,6 +217,12 @@ float solarImage(vec3 ray,vec3 sun,Lens camera,float halfPixel,float limb,float 
         float visible=(acos(t)-t*sqrt(1.-t*t))/pi;
         image/=max(visible,1.e-4);
     }
+#ifdef FLY_SCENE
+    if(image>0.){
+        float k=-sin(limb),h=observerHeight(k),slant;
+        image*=exp(-marineExtinction*marineColumn(h,ray.z,k)-iceColumn(ray,h,slant));
+    }
+#endif
     return mix(image,angularHalo(chord2),haloShare);
 }
 
