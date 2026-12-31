@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "stage_times.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -65,8 +66,13 @@ int main(int argc, char **argv) try {
         render(0, f);
         if (!i) {
             f.wait();
-            printf("setup %.2f ms · first frame GPU %.3f ms · first pass %.3f ms\n", setup,
-                   f.report.total, f.report.ms[0]);
+            if (f.report.count) {
+                printf("setup %.2f ms · first frame GPU %.3f ms · first pass %.3f ms\n", setup,
+                       f.report.total, f.report.ms[0]);
+            } else {
+                printf("setup %.2f ms · GPU timestamps %s\n", setup,
+                       trace ? "unavailable" : "disabled");
+            }
         }
     }
     queue.drain();
@@ -103,10 +109,11 @@ int main(int argc, char **argv) try {
            size.width, size.height, n, warm, n * 1000. / duration, duration / n);
     printf("       ms      mean      p50      p95      p99      max\n");
     summarize("CPU work", [&](int i) { return cpu[i]; });
-    if (trace && readings[0].count) {
+    if (trace && gpu.timerBits) {
+        auto stages = benchmark::stageNames(readings);
         summarize("GPU", [&](int i) { return readings[i].total; });
-        for (unsigned j = 0; j < readings[0].count; j++) {
-            summarize(readings[0].names[j], [&](int i) { return readings[i].ms[j]; });
+        for (auto name : stages) {
+            summarize(name.data(), [&](int i) { return benchmark::stageMs(readings[i], name); });
         }
     }
 } catch (const std::exception &e) {

@@ -292,7 +292,10 @@ are differences of queue timestamps masked to valid bits. Pass timings
 include overlap and ordering effects. `build/cost 1920 2600 400 1` replays
 a moving camera without presentation, PNG readback or simulation. The last
 flag enables timestamps. CPU work excludes fence waits. Wall time includes
-the final drain. Run with `taskset -c 14,15` on this machine.
+the final drain. Each GPU row uses one sample per measured frame. The
+benchmark groups marks by label, sums repeated passes such as `forest`
+within each frame and counts skipped passes as zero. A missing frame
+report invalidates a timed run. Run with `taskset -c 14,15` on this machine.
 
 Historical checkpoint before detailed materials, 1920×1080 with a fixed sun,
 K=168 on RTX 4060 Laptop. GPU median 0.238 ms, p99 1.476 ms. The initial

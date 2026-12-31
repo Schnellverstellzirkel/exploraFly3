@@ -1,5 +1,6 @@
 #include "telemetry.hpp"
 #include "frames.hpp"
+#include "stage_times.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -161,11 +162,44 @@ void checkReports() {
     }
     check(perf.stages().size() == 32 && perf.droppedMarks() == 1, "fixed label capacity");
 }
+
+void checkStageTimes() {
+    char forest[] = "forest";
+    std::array frames{
+        Times{3, {"mist", "waves", "forest", "stale"}, {1., 2., 3., 99.}, 6.},
+        Times{5, {"grove", "mist", forest, "waves", "forest"}, {4., 5., 6., 7., 8.}, 30.},
+        Times{2, {"waves", "mist", "forest"}, {9., 10., 99.}, 19.},
+    };
+    auto names = benchmark::stageNames(frames);
+    check(names == std::vector<std::string_view>{"mist", "waves", "forest", "grove"},
+          "all stage names in encounter order");
+    check(benchmark::stageMs(frames[0], "grove") == 0. &&
+              benchmark::stageMs(frames[1], "forest") == 14. &&
+              benchmark::stageMs(frames[1], "waves") == 7. &&
+              benchmark::stageMs(frames[2], "forest") == 0.,
+          "per-frame sums despite skipped, repeated and shifted marks");
+    auto rejected = [&] {
+        try {
+            benchmark::stageNames(frames);
+            return false;
+        } catch (const std::runtime_error &) {
+            return true;
+        }
+    };
+    frames[1].count = 0;
+    check(rejected(), "missing timing report");
+    frames[1].count = maxMarks + 1;
+    check(rejected(), "invalid timing report length");
+    frames[1].count = 1;
+    frames[1].names[0] = nullptr;
+    check(rejected(), "missing timing label");
+}
 } // namespace
 
 int main() {
     checkWall();
     checkReports();
+    checkStageTimes();
     std::printf("Telemetry OK, %zu bytes, window %u, graph %u\n", sizeof(Telemetry),
                 Telemetry::window, Telemetry::graph);
 }
