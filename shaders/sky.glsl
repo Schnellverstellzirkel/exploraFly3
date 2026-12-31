@@ -8,6 +8,26 @@ const vec3 solarColor=vec3(1.,.982,.965);
 // indexed by the distance to the first intersection relative to the tangent
 // distance. This naturally increases resolution near a low-altitude horizon.
 int skySeam(int rows) { return rows/3; }
+
+// Aperiodic integer-hashed C2 quintic value noise (zero trig, zero tile drift).
+float skyHash(ivec2 c) {
+    uint h=uint(c.x)*374761393u+uint(c.y)*668265263u;
+    h=(h^(h>>13u))*1274126177u;
+    return float((h^(h>>16u))&65535u)*(1./65535.);
+}
+
+float skyNoise(vec2 p) {
+    vec2 fl=floor(p);
+    vec2 f=p-fl;
+    vec2 u=f*f*f*(f*(f*6.-15.)+10.);
+    ivec2 i=ivec2(fl);
+    float a=skyHash(i);
+    float b=skyHash(i+ivec2(1,0));
+    float c=skyHash(i+ivec2(0,1));
+    float d=skyHash(i+ivec2(1,1));
+    return mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
+}
+
 vec3 skyColor(sampler2D lut,vec3 ray,vec3 sun,float limb) {
     ivec2 size=textureSize(lut,0);
     int seam=skySeam(size.y);
@@ -25,7 +45,110 @@ vec3 skyColor(sampler2D lut,vec3 ray,vec3 sun,float limb) {
         float f=(asin(clamp(ray.z,-1.,1.))-limb)/(.5*pi-limb);
         y=float(seam)+.5+sqrt(max(0.,f))*float(size.y-seam-1);
     }
-    return textureLod(lut,vec2(x,y)/vec2(size),0.).rgb;
+    vec3 sky=textureLod(lut,vec2(x,y)/vec2(size),0.).rgb;
+
+    float elev=ray.z+k;
+    if(elev>-0.025){
+        float cosL=sqrt(max(1.e-6,1.-k*k));
+        float hObs=radius*(k*k)/(cosL*(1.+cosL));
+        float cosTheta=clamp(dot(ray,sun),-1.,1.);
+        float muPos=max(sun.z,0.);
+        float sunVis=smoothstep(-k-0.015,-k+0.025,sun.z);
+
+        // Humid marine boundary-layer horizon band (bridges mist.comp to far sky).
+        float horizonBand=exp(-max(0.,elev)*11.5)*smoothstep(-0.022,0.010,elev);
+        float marineAlt=exp(-hObs*0.42);
+        vec3 sunLow=vec3(0.);
+        bool needSunLow=(horizonBand*marineAlt>0.004) || (cosTheta>0.55 && sunVis>0.);
+        if(needSunLow){
+            float mLow=1./(muPos+0.035*exp(-10.*muPos));
+            sunLow=exp(-mLow*(8.*rayleigh+1.2*mieLoss+15.*ozone))*solarColor*sunVis;
+        }
+        if(horizonBand*marineAlt>0.004){
+            float sunFwd=clamp(.5+.5*cosTheta,0.,1.);
+            float sunFwd2=sunFwd*sunFwd;
+            float skyLum=dot(sky,vec3(.26,.59,.15));
+            vec3 marineCool=vec3(skyLum)*vec3(.96,.99,1.04);
+            vec3 marineWarm=sunLow*(0.045+0.095*sunFwd2*sunFwd2);
+            vec3 marineTarget=mix(marineCool,marineCool*0.72+marineWarm,0.52);
+            float bandAmt=0.22*horizonBand*marineAlt*(0.65+0.35*sunVis);
+            sky=mix(sky,max(sky,marineTarget),bandAmt);
+        }
+
+        // Smooth dual-lobe circumsolar Mie diffraction aureole.
+        if(cosTheta>0.55 && sunVis>0.){
+            float oneMinusC=max(0.,1.-cosTheta);
+            float d1=0.0196+1.72*oneMinusC;
+            float d2=0.002025+1.91*oneMinusC;
+            float lobe1=0.00028*inversesqrt(d1)/d1;
+            float lobe2=0.000018*inversesqrt(d2)/d2;
+            float edgeFade=smoothstep(0.55,0.78,cosTheta);
+            float lowSun=0.58+1.05*exp(-muPos*3.8);
+            float lowView=0.58+0.88*exp(-max(0.,elev)*5.5);
+            float altAir=exp(-hObs*0.25);
+            float aboveLimb=smoothstep(-0.02,0.018,elev);
+            float raw=(lobe1+lobe2)*edgeFade*lowSun*lowView*altAir*aboveLimb;
+            float aureole=raw/(1.+1.6*raw);
+            sky+=sunLow*aureole;
+        }
+
+        // Analytic high-altitude (~9.5 km curved-earth shell) wispy cirrus & cirrostratus veil.
+        if(ray.z>0.045 && hObs<9.2){
+            float dh=9.5-hObs;
+            float rx=(radius+hObs)*ray.z;
+            float span=dh*(2.*radius+9.5+hObs);
+            float tC=span/(rx+sqrt(rx*rx+span));
+            vec2 p=ray.xy*tC;
+            // Rotate into upper-tropospheric jet-stream shear frame.
+            vec2 uv=vec2(p.x*0.866+p.y*0.500,-p.x*0.500+p.y*0.866);
+            // Patchy synoptic cirrus fields (~45x20 km), leaving wide clear-blue sky windows.
+            float macro=skyNoise(uv*vec2(0.022,0.048)+vec2(2.1,-3.4));
+            if(macro>0.34){
+                // Curved jet-stream wind shear (mare's-tail hooks, zero straight lines).
+                float w1=skyNoise(uv*vec2(0.048,0.092)+vec2(-6.2,4.1));
+                vec2 warped=uv+vec2((w1-0.5)*8.5+(macro-0.5)*5.0,(macro-0.5)*6.5-(w1-0.5)*4.2);
+                // Crisp multi-scale obliquely-sheared fibrous ice-crystal filaments.
+                float n1=skyNoise(warped*vec2(0.065,0.295)+vec2(1.4,8.3));
+                float midFade=smoothstep(0.055,0.18,ray.z);
+                vec2 uv2=vec2(warped.x*0.951+warped.y*0.309,-warped.x*0.309+warped.y*0.951);
+                float n2=midFade>0.01
+                    ?skyNoise(uv2*vec2(0.140,0.610)+vec2(-7.3,4.9))
+                    :0.5;
+                float fineFade=smoothstep(0.11,0.30,ray.z);
+                vec2 uv3=vec2(warped.x*0.970-warped.y*0.242,warped.x*0.242+warped.y*0.970);
+                float n3=fineFade>0.01
+                    ?skyNoise(uv3*vec2(0.310,1.320)+vec2(12.1,-5.4))
+                    :0.5;
+                float fbm=0.46*n1+0.34*mix(0.5,n2,midFade)+0.20*mix(0.5,n3,fineFade);
+                // Feathery wispy breakup: crisp gossamer streaks over a very faint cirrostratus veil.
+                float env=smoothstep(0.34,0.82,macro);
+                float filament=smoothstep(0.47,0.82,fbm)*smoothstep(0.26,0.78,mix(0.55,n2,midFade));
+                float hair=smoothstep(0.40,0.84,mix(0.55,n3,fineFade));
+                float wisps=env*filament*(0.55+0.45*hair);
+                float veil=env*smoothstep(0.42,0.86,0.65*n1+0.35*mix(0.5,n2,midFade))*0.12;
+                float density=veil+wisps*0.86;
+                if(density>0.002){
+                    float slant=min(2.0,inversesqrt(ray.z*ray.z+0.06));
+                    float tau=0.122*density*slant;
+                    float alpha=(1.-exp(-tau))*smoothstep(0.055,0.20,ray.z);
+                    float mHigh=1./(muPos+0.055*exp(-8.*muPos));
+                    vec3 sunHigh=exp(-mHigh*(2.44*rayleigh+15.*ozone))*solarColor
+                                *smoothstep(-0.054,0.012,sun.z);
+                    float oneMinusC=max(0.,1.-cosTheta);
+                    float dIce=0.0576+1.52*oneMinusC; // g = 0.76 ice-crystal forward peak
+                    float fwdIce=0.03361*inversesqrt(dIce)/dIce;
+                    float icePhase=0.160+0.26*(fwdIce/(1.+0.35*fwdIce));
+                    vec3 cirrusLight=sunHigh*icePhase+sky*0.64;
+                    float colR=8.*(exp(-hObs*0.125)-0.30498);
+                    float colM=1.2*(exp(-hObs*(1./1.2))-0.00036);
+                    float viewSlant=tC/max(0.2,dh);
+                    vec3 trAir=exp(-viewSlant*(rayleigh*colR+mieLoss*colM));
+                    sky+=alpha*trAir*(cirrusLight-sky);
+                }
+            }
+        }
+    }
+    return sky;
 }
 
 // Expects Lens (view.glsl) and pi (sky.glsl). Unit normal irradiance.
