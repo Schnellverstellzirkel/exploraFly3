@@ -6,10 +6,11 @@
 using namespace fly;
 
 int main(int argc, char **argv) try {
-    bool crossing = argc == 5 && std::string_view(argv[4]) == "crossing";
-    bool zoom = argc == 5 && std::string_view(argv[4]) == "zoom";
+    std::string_view mode = argc == 5 ? argv[4] : "";
+    bool crossing = mode == "crossing";
+    bool zoom = mode == "zoom" || mode == "spruce" || mode == "pine";
     if (argc != 4 && !crossing && !zoom) {
-        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ [crossing|zoom]");
+        throw std::runtime_error("forest-orbit FILE.rgba WIDTH HZ [crossing|zoom|spruce|pine]");
     }
     auto width = uint32_t(std::atoi(argv[2]));
     int hz = std::atoi(argv[3]);
@@ -77,8 +78,17 @@ int main(int argc, char **argv) try {
             // sixfold change in magnification, including the return.
             double m = std::pow(6., ease(.25, 3.25) - ease(3.75, 6.75));
             auto view = orientation(rad(110.), rad(-4.));
-            scene.camera = {Point{5397.719, 2890.031, 184.3} - view.forward * 6.5, view,
-                            2. * std::atan(std::tan(rad(28.)) / m)};
+            Point eye = Point{5397.719, 2890.031, 184.3} - view.forward * 6.5;
+            if (mode == "spruce") {
+                eye = Point{5401.844, 2892.469, 194.3} -
+                      orientation(rad(83.), rad(-18.)).forward * 3.65;
+                view = orientation(rad(90.), rad(-22.));
+            } else if (mode == "pine") {
+                eye = Point{5395.906, 2888.156, 186.7} -
+                      orientation(rad(42.), rad(-16.)).forward * 3.6;
+                view = orientation(rad(52.), rad(-19.));
+            }
+            scene.camera = {eye, view, 2. * std::atan(std::tan(rad(28.)) / m)};
         }
         scene.time = t;
         auto cmd = slot.begin();

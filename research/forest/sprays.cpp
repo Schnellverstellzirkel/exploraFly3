@@ -2,7 +2,57 @@
 #include <cstdio>
 #include <span>
 using namespace fly;
+using namespace fly::branches;
 using namespace fly::branches::detail;
+
+// Each insertion makes one spruce needle or a pair with a shared base
+// in pine. Exercise both packed representations of the very same twigs.
+bool checkStrands(TuftMap &maps, Species species, int variant) {
+    Spray sprig, reduced;
+    sprig.grow(species, variant);
+    maps.reduce(sprig, species, reduced);
+    for (auto *shape : {&sprig, &reduced}) {
+        if (shape->vertices.size() > 65535 || shape->indices.empty()) {
+            return false;
+        }
+        for (auto &v : shape->vertices) {
+            if (!(std::abs(v.p.x) <= 150. && std::abs(v.p.y) <= 400. / .97 &&
+                  std::abs(v.p.z) <= 120. && std::abs(v.side) <= 1. && std::abs(v.along) <= 1. &&
+                  std::abs(v.light) * .59 <= 1. && std::abs(length(v.normal) - 1.) < 1.e-9 &&
+                  std::abs(v.lift) <= (species == pine ? 96. : 24.))) {
+                return false;
+            }
+        }
+    }
+    unsigned count = 0, step = species == pine ? 6 : 4;
+    double sum = 0.;
+    for (auto twig : sprig.twigs) {
+        if ((twig.end - twig.first) % (step * (species == pine ? 2 : 1))) {
+            return false;
+        }
+        for (size_t j = twig.first; j < twig.end; j += step) {
+            auto &a = sprig.vertices[j], &b = sprig.vertices[j + step - 2];
+            if (species == pine && count % 2 && norm2(a.p - sprig.vertices[j - step].p) != 0.) {
+                return false;
+            }
+            if (!(a.along == 0. && a.side < b.side && b.side < 0. &&
+                  std::abs(length(b.p - a.p) - 80. * b.along) < 1.e-9)) {
+                return false;
+            }
+            sum += length(b.p - a.p);
+            ++count;
+        }
+    }
+    if (!count) {
+        return false;
+    }
+    auto model = species == pine ? pineNeedles : spruceNeedles;
+    printf("%s %d, %u strands, mean %.3f mm, %zu and %zu triangles\n",
+           species == pine ? "pine" : "spruce", variant, count, sum / count,
+           sprig.indices.size() / 3, reduced.indices.size() / 3);
+    return std::abs(sum / (count * model.length) - 1.) < .1 &&
+           reduced.indices.size() <= 512 * 3 && sprig.indices.size() > reduced.indices.size();
+}
 
 int main() {
     auto trees = fly::branches::build();
@@ -31,7 +81,11 @@ int main() {
         return 1;
     }
 
+    TuftMap maps;
     for (int k = 0; k < 2; k++) {
+        if (!checkStrands(maps, spruce, k) || !checkStrands(maps, pine, k)) {
+            return 1;
+        }
         Spray s;
         s.birchShoot(k);
         V3 lo{}, hi{};
