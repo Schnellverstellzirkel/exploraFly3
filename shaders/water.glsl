@@ -17,103 +17,115 @@ float fresnelWater(float cosine) {
 
 #include "waterglint.glsl"
 
-vec3 projectMirror(vec3 reflected){
-    vec4 r=project(mirrorLens,reflected);
-    if(r.w<=1.e-3)return vec3(0.,0.,-1.);
-    return vec3(.5+.5*r.xy/r.w,r.w);
+// Split the slope tensor along the plane of incidence and across it. Tilt
+// in the former direction changes reflection elevation by twice that angle.
+// The latter changes azimuth by twice the tilt times the view cosine.
+vec2 projectedSlopes(vec3 ray,Ripples waves) {
+    vec2 v=ray.xy;
+    float d=dot(v,breeze.xy);
+    float t=(d*d+5.e-9)/(dot(v,v)*dot(breeze.xy,breeze.xy)+1.e-8);
+    float a=mix(1.-waves.alongShare,waves.alongShare,clamp(t,0.,1.));
+    return waves.unresolved*vec2(a,1.-a);
 }
 
-float mirrorBorder(vec3 u){
-    if(u.z<=0.)return 0.;
-    vec2 edge=min(u.xy,1.-u.xy);
-    return smoothstep(0.,.02,min(edge.x,edge.y));
+// Visible-area average over Gaussian slopes. Transverse slopes change
+// the incidence cosine through the length of the normal. Recover exact
+// Fresnel at zero variance. See research/lakewater/roughness.py.
+float facetFresnel(float c,vec2 variance) {
+    vec2 v=min(variance,vec2(.0625));
+    float s=sqrt(v.x);
+    float k=1.30+c/max(.00001,c+.536*s)+11.44*s;
+    float mean=sqrt(c*c+v.x*k)-4.54*v.x;
+    return fresnelWater(mean*(1.+.5*(v.x-v.y)));
 }
 
-// Guard each tap against leaving the mirror frustum or pulling a closer
-// piece of shore/cliff in front of the water crossing.
-vec4 sampleMirrorTap(vec2 uv,float lod,float dist){
+// A clipped sample can only give its original weight back to the central
+// ray. The minimum hit distance in each mip guards against foreground
+// terrain leaking in front of the water crossing.
+vec3 mirrorLight(vec2 uv,float lod,float dist,vec3 fallback) {
     vec2 edge=min(uv,1.-uv);
     float inside=smoothstep(0.,.015,min(edge.x,edge.y));
-    if(inside<=0.)return vec4(0.);
     vec4 s=textureLod(mirror,uv,lod);
     float behind=smoothstep(.92*dist,1.02*dist,s.a);
-    return vec4(s.rgb,1.)*(inside*behind);
+    return mix(fallback,s.rgb,inside*behind);
 }
 
-vec3 sampleReflection(vec3 p,vec3 ray,vec3 reflected,float sigma2,float alongShare,float mpp,vec3 skyFallback,inout float virtualDepth){
-    float dist=length(p);
-    vec3 flatReflection=vec3(ray.xy,-ray.z);
-    vec4 rc=project(mirrorLens,flatReflection);
-    if(rc.w<=1.e-3)return skyFallback;
+vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,vec3 skyFallback,
+                      inout float virtualDepth) {
+    float dist=virtualDepth;
+    vec3 flatRay=vec3(ray.xy,-ray.z);
+    vec4 rc=project(mirrorLens,flatRay);
+    if(rc.w<=.001)return skyFallback;
     float invW=1./rc.w;
-    vec3 centre=vec3(.5+.5*rc.xy*invW,rc.w);
-    float centreValid=mirrorBorder(centre);
-    if(centreValid<=0.)return skyFallback;
-    // The mirror holds radiance and the distance to the reflected object.
-    // Avoid pulling a nearby piece of shore into a distant patch of water.
-    vec4 object=textureLod(mirror,centre.xy,0.);
-    virtualDepth=mix(dist,max(dist,object.a),centreValid);
-    float leeway=clamp(1.-dist/max(1.,object.a),0.,1.);
-    vec3 uv=projectMirror(reflected);
-    float uvValid=mirrorBorder(uv);
-    // A distant pixel covers many different facets. Keep its reflection
-    // centred on the plane as the footprint grows. The wave normal still
-    // drives glints, Fresnel and the near-field reflection.
-    vec2 mirrorDims=vec2(textureSize(mirror,0));
-    vec2 delta=(uv.xy-centre.xy)*(leeway*uvValid);
-    vec2 texels=delta*mirrorDims;
-    float distant=smoothstep(.25,3.,mpp);
-    float limit=1.5;
-    float attenuation=inversesqrt(1.+distant*distant*dot(texels,texels)/(limit*limit));
-    vec2 baseUv=centre.xy+delta*attenuation;
+    vec2 centre=.5+.5*rc.xy*invW;
+    vec2 edge=min(centre,1.-centre);
+    float valid=smoothstep(0.,.02,min(edge.x,edge.y));
+    if(valid<=0.)return skyFallback;
 
-    // Unresolved water roughness is strongly anisotropic at grazing fjord angles:
-    // azimuthal spread scales with cos(theta_i) = -ray.z while elevation spread
-    // stays full strength. Keep horizontal mountain silhouettes crisp while
-    // retaining physically grounded vertical shimmer.
-    float c=clamp(-ray.z,.01,1.);
-    float hlen=length(ray.xy);
-    vec2 fxy=hlen>1.e-4?ray.xy/hlen:vec2(1.,0.);
-    vec2 rxy=vec2(-fxy.y,fxy.x);
-    vec3 tv=vec3(-c*fxy,hlen);
-    vec3 th=vec3(rxy,0.);
-    vec2 windDir=dot(breeze.xy,breeze.xy)>0.?normalize(breeze.xy):vec2(1.,0.);
-    float dv=dot(fxy,windDir),dh=dot(rxy,windDir);
-    float along=clamp(alongShare,.5,.93);
-    float sigmaV=sqrt(max(0.,sigma2*mix(1.-along,along,dv*dv)));
-    float sigmaH=sqrt(max(0.,sigma2*mix(1.-along,along,dh*dh)));
-    // Project the elevation and azimuth tangents through mirrorLens so roll,
-    // pitch, zoom and aspect stay exact.
-    vec4 rv=project(mirrorLens,tv);
-    vec4 rh=project(mirrorLens,th);
-    vec2 duvV=.5*(rv.xy-rc.xy*(rv.w*invW))*invW;
-    vec2 duvH=.5*(rh.xy-rc.xy*(rh.w*invW))*invW;
-    vec2 stepV=duvV*(.65*leeway*sigmaV);
-    vec2 stepH=duvH*(.65*leeway*c*sigmaH);
-    float pxV=length(stepV*mirrorDims);
-    float pxH=length(stepH*mirrorDims);
+    vec4 object=textureLod(mirror,centre,.35);
+    virtualDepth=mix(dist,max(dist,object.a),valid);
+    float freePath=clamp(1.-dist/max(1.,object.a),0.,1.);
+    // Use the mirror projection's Jacobian so roll, zoom and aspect affect
+    // both resolved and unresolved waves in exactly the same coordinates.
+    float c=clamp(-ray.z,.0,1.);
+    float h=length(ray.xy);
+    vec2 forward=h>1.e-4?ray.xy/h:vec2(1.,0.);
+    vec3 v=vec3(-c*forward,h);
+    vec3 u=vec3(-forward.y,forward.x,0.);
+    vec4 rv=project(mirrorLens,v);
+    vec4 ru=project(mirrorLens,u);
+    vec2 dv=(rv.xy-rc.xy*(rv.w*invW))*(.5*invW*freePath);
+    vec2 du=(ru.xy-rc.xy*(ru.w*invW))*(.5*invW*freePath);
+    vec2 size=vec2(textureSize(mirror,0));
+    vec2 sigma=sqrt(variance);
+    vec2 stepV=dv*(2.*sigma.x);
+    vec2 stepH=du*(2.*c*sigma.y);
+    float pxV=length(stepV*size);
+    float pxH=length(stepH*size);
+    // If projected angular spread exceeds the footprint of the samples
+    // below, zoom can throw a crest across a whole mountain silhouette.
+    // Progressively limit the offset in that case, allowing a wider
+    // excursion along the direction with extra taps.
+    float tilt=dot(v,reflected)*inversesqrt(1.+pxV*pxV/(72.*72.));
+    float turn=dot(u,reflected)*inversesqrt(1.+pxH*pxH/(36.*36.));
+    vec2 delta=dv*tilt+du*turn;
+    // Bound excursions outside a zoomed mirror continuously, without
+    // snapping individual off-screen normals back to the flat ray.
+    vec2 bound=max(edge,vec2(.06));
+    vec2 ratio=delta/bound;
+    float scale=inversesqrt(1.+dot(ratio,ratio));
+    vec2 base=centre+delta*scale;
+    // Looking along the surface exposes the slopes facing the eye. A
+    // negative reflected elevation cannot see sky below the horizon.
+    // Approximate the shift toward these visible slopes and shorten the
+    // kernel at the horizon, allowing for the mip under each outer tap.
+    float more=smoothstep(3.,7.,pxV);
+    float spacing=smoothstep(.5,1.5,pxV)*inversesqrt(.5+.5*more+pxV*pxV/100.);
+    float rise=c/max(h,.001)+tilt*scale;
+    float width=2.*sigma.x*spacing;
+    float meanRise=sqrt(rise*rise+2.25*width*width);
+    base+=max(0.,meanRise-rise)*dv;
+    width=min(width,meanRise/(1.65+more));
 
-    // Choose mip level from the narrow (horizontal) axis plus a gentle floor so
-    // rough open ocean stays ghost-free without smearing fjord ridges to mip 3.
-    float lodH=.5*log2(1.+.25*pxH*pxH);
-    float lodV=min(2.5,max(lodH,log2(max(1.,pxV*.16))));
-    // Integrate over neighbouring mirror samples even in still water.
-    // The projected ridge may move by a fraction of a texel per frame.
-    lodV=max(lodV,.64+.48*smoothstep(1800.,5200.,object.a));
-    vec3 reflectedColor;
-    float weight=smoothstep(1.25,3.,pxV)*(1.-smoothstep(14.,20.,pxV))
-                *(1.-smoothstep(1.5,2.,lodH));
-    vec4 acc=sampleMirrorTap(baseUv,lodV,dist);
-    if(weight>0.){
-        vec2 span=stepV*(.85*weight);
-        acc=.5*acc+.25*(sampleMirrorTap(baseUv-span,lodV,dist)
-                       +sampleMirrorTap(baseUv+span,lodV,dist));
+    // The texture has four levels. A trilinear footprint at the minor
+    // radius plus a binomial quadrature along elevation keeps the samples
+    // overlapping, including past the coarsest level. Continuously extend
+    // the three-point rule to five points without losing the central ray.
+    float lod=clamp(.5*log2(1.+max(3.*pxH*pxH,.68*pxV*pxV)),.56,3.);
+    vec3 middle=mirrorLight(base,lod,dist,object.rgb);
+    vec3 light=middle;
+    if(pxV>.5) {
+        vec2 stepUV=dv*width;
+        vec3 pair=mirrorLight(base-stepUV,lod,dist,middle)
+                 +mirrorLight(base+stepUV,lod,dist,middle);
+        light=.5*middle+.25*pair;
+        if(more>0.) {
+            vec3 outer=mirrorLight(base-2.*stepUV,lod,dist,middle)
+                      +mirrorLight(base+2.*stepUV,lod,dist,middle);
+            light+=(.0625*more)*(outer-2.*middle);
+        }
     }
-    // A clipped tap gives its weight back to the undistorted ray.
-    // Normalizing by the surviving fraction amplifies a vanishing sliver
-    // of foreground into a full-strength reflection at the shoreline.
-    reflectedColor=acc.rgb+(1.-acc.a)*object.rgb;
-    return mix(skyFallback,reflectedColor,centreValid);
+    return mix(skyFallback,light,valid);
 }
 
 // Band-limited cellular lacy sea-foam web in [0, 1] using fetch.glsl's waveNoise
@@ -284,7 +296,11 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     // Collapse wave-band gains immediately so gain dies before ripples/glint/column.
     float seaGain=.35*gain.x+.50*gain.y+.35*gain.z;
     float langGain=.5*(gain.y+gain.z);
-    Ripples ripple=ripples(p.xy,mpp,gain);
+    // Resolve wave geometry against the projected pixel area. Keep the
+    // original cross-ray footprint for the glint kernel and bed filtering.
+    float waveFootprint=footprint*inversesqrt(max(.025,-ray.z));
+    Ripples ripple=ripples(p.xy,waveFootprint,gain);
+    ripple.mpp=mpp;
     vec3 n=normalize(vec3(-ripple.slope,1.));
     float sigma2=ripple.unresolved;
     float nv=clamp(dot(n,-ray),0.,1.);
@@ -297,8 +313,13 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     vec3 skyFallback=skyAt(reflected);
     float share=options.w*(1.-smoothstep(.75,4.+footprint,abs(level-options.z)));
     float virtualDepth=length(p);
-    vec3 skyReturn=share>0.?mix(skyFallback,sampleReflection(p,ray,reflected,sigma2,ripple.alongShare,mpp,skyFallback,virtualDepth),share):skyFallback;
-    float f=fresnelWater(sqrt(nv*nv+sigma2*.85));
+    vec2 spread=projectedSlopes(ray,ripple);
+    vec3 skyReturn=skyFallback;
+    if(share>0.) {
+        vec3 image=sampleReflection(ray,reflected,spread,skyFallback,virtualDepth);
+        skyReturn=mix(skyFallback,image,share);
+    }
+    float f=facetFresnel(nv,spread);
     float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
     vec3 skyFlux=cloudAmbient(p.xy,level)*mix(.12,1.,viewSky);
     vec3 directIn=beam*max(0.,sun.z)*(1.-fresnelWater(sun.z))/pi;
@@ -332,10 +353,11 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     }
 
     // The reflected scene moves with its virtual image behind the plane.
-    // Reproject at that distance when it dominates. Retain the surface
-    // motion for opaque water, foam, and close wave detail.
+    // Retain surface motion for opaque water, foam, and near wave detail.
+    // Halve the reflected image weight at 0.045 rad RMS longitudinal slope.
+    float history=share*smoothstep(.04,.22,f)*smoothstep(40.,95.,length(p))*(1.-foam);
     historyDistance=1./mix(1./max(.001,length(p)),1./max(.001,virtualDepth),
-                           share*smoothstep(.04,.22,f)*smoothstep(40.,95.,length(p))*(1.-foam));
+                           history/(1.+500.*spread.x));
     vec3 surface=mix(body,skyReturn,f)+beam*specular;
     if(foam>0.) {
         // Physically shaded aerated sea foam: sunlit white-cream in direct beam
