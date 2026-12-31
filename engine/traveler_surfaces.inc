@@ -57,25 +57,46 @@ void Mesh::wings() {
 void Mesh::starboard() {
     const auto body = datum();
     auto mirror = [&](V3 p) { return p + body.right * (2. * (.26 - dot(p, body.right))); };
-    std::array<V3, 14> seal{}, flange{}, trim{}, side{};
-    for (size_t i = 0; i + 1 < seal.size(); ++i) {
-        seal[i] = mirror(survey::seal[i]);
-        flange[i] = mirror(survey::flange[i]);
-        trim[i] = mirror(survey::trim[i]);
-        side[i] = mirror(survey::side[i]);
+    std::array<V3, 15> seal{}, flange{}, trim{}, side{};
+    seal[0] = body.world({.766, .456, -.407});
+    flange[0] = body.world({.755, .439, -.407});
+    trim[0] = body.world({.755, .335, -.407});
+    side[0] = body.world({.781, .325, -.407});
+    for (size_t i = 1; i + 1 < seal.size(); ++i) {
+        seal[i] = mirror(survey::seal[i - 1]);
+        flange[i] = mirror(survey::flange[i - 1]);
+        trim[i] = mirror(survey::trim[i - 1]);
+        side[i] = mirror(survey::side[i - 1]);
     }
     seal.back() = std::end(survey::seal)[-1];
     flange.back() = std::end(survey::flange)[-1];
     trim.back() = std::end(survey::trim)[-1];
     side.back() = trim.back() + body.right * .026;
     arch(seal, flange);
-    loft(Trim, flange, trim, 5, .012);
+    loft(CanopyPost, flange, trim, 5, .012);
     loft(Reveal, side, trim, 5, .001);
-    V3 foot = body.world({.790, .424, -.386});
-    V3 top[]{seal[0], flange[0], trim[0], side[0]};
-    V3 base[]{foot + body.forward * .09, foot + body.forward * .08 - body.right * .027,
-              foot - body.forward * .049 - body.right * .027, foot - body.forward * .057};
-    for (int i = 0; i < 3; ++i) {
-        loft(i == 1 ? Trim : Rubber, Profile(top + i, 2), Profile(base + i, 2), 1);
+}
+
+void Mesh::roof() {
+    // Smooth cap between the two rails of the sliding canopy. The
+    // forward edge laps over the fitted header, hiding the joint above it.
+    auto body = datum();
+    auto ceiling = [&](double u, double v) {
+        double r = u * 2. - 1., q = r * r;
+        double z = .274 - .146 * q * q + .013 * v;
+        return body.world({.26 + .524 * r, .504 - .114 * q - 1.218 * v, z});
+    };
+    parametric(RoofPad, 40, 4, ceiling);
+    for (double hand : {-1., 1.}) {
+        auto edge = [&](double u) { return hand < 0 ? u : 1. - u; };
+        parametric(CanopyPost, 6, 3,
+                   [&](double u, double v) { return ceiling(edge(u * .087), v) - .008 * body.up; });
+        parametric(CanopyPost, 1, 3, [&](double u, double v) {
+            return ceiling(edge(.087), v) - .008 * body.up * u;
+        });
+        parametric(Rubber, 1, 4, [&](double u, double v) {
+            auto a = ceiling(edge(0), v) - .008 * body.up;
+            return a + u * (.014 * hand * body.right + .013 * body.up);
+        });
     }
 }

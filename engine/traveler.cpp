@@ -252,6 +252,7 @@ struct Mesh : Geometry {
     void panel(Profile lip);
     void wings();
     void starboard();
+    void roof();
 
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
@@ -288,6 +289,24 @@ struct Mesh : Geometry {
         panel(lip);
     }
 
+    // A folded edge catches light over a fraction of a millimetre. Use
+    // its actual support, so both thickness and reflected light move.
+    void bead(V3 a, V3 b, double radius, double finish) {
+        V3 axis = unit(b - a), s = unit(cross(axis, north), east), t = cross(axis, s);
+        constexpr size_t sides = 10;
+        size_t first = startOfBlock(2 * sides);
+        for (size_t i = 0; i < sides; ++i) {
+            double q = 2 * pi * i / sides;
+            V3 n = s * std::cos(q) + t * std::sin(q);
+            for (V3 centre : {a, b}) {
+                vertices.push_back({pack(centre + radius * n, RolledEdge), pack(n),
+                                    {float(finish), 0.f}});
+            }
+            size_t j = first + i * 2, k = first + (i + 1) % sides * 2;
+            face(j, k, k + 1, j + 1);
+        }
+    }
+
     // Front surface of the vertical compass. The card sits just below
     // the centreline of its housing and turns about the local face normal.
     void compass() {
@@ -313,6 +332,15 @@ struct Mesh : Geometry {
         parametric(CompassSide, 1, 1, [&](double u, double v) {
             return at(0., .128 + .856 * v) + .002 * align + back * u * .97;
         });
+        bead(tl, bl, .00072, 1.);
+        bead(tr, br, .00052, .6);
+        bead(tl + back, tl, .00054, .85);
+        V3 rearA = at(0., .14) + back, rearB = at(0., 1.) + back;
+        bead(rearA, rearB, .00069, .31);
+        bead(rearB, bl, .00076, .13);
+        bead(rearA, at(0., .14), .00056, .23);
+        button(rearA + .048 * (rearB - rearA), .00090);
+        button(rearB - .11 * (rearB - rearA), .00085);
         auto centre = station(1787, 199, .667);
         auto right = unit(tr - tl) * .0331;
         auto up = unit(tl - bl) * .0351;
@@ -332,11 +360,25 @@ struct Mesh : Geometry {
         static constexpr V3 clamp[]{station(1882, -48, .622), station(1862, 41, .63),
                                     station(1856, 66, .64), station(1839, 79, .65)};
         loft(CompassCase, socket, clamp);
+        // Rolled upper clamp, retaining wire and the shoulder of its shoe.
+        auto bolt = station(1708, 41, .589);
+        auto tab = station(1694, 48, .614);
+        bead(tab, bolt, .00110, 1.);
+        bead(bolt, station(1723, 43, .604), .00112, .70);
+        bead(tab, station(1714, 53, .641), .00110, .25);
+        auto rightFoot = station(1891, 42, .617);
+        bead(rightFoot, station(1878, 73, .660), .00066, .045);
+        bead(station(1856, 45, .62), rightFoot, .00085, .42);
         static constexpr V3 foot[]{station(1705, 315, .715), station(1735, 322, .701),
                                    station(1808, 320, .675), station(1871, 306, .664)};
         static constexpr V3 lip[]{station(1711, 350, .722), station(1734, 354, .708),
                                   station(1805, 335, .681), station(1873, 311, .662)};
         loft(CompassBase, foot, lip, 4, .008);
+        parametric(CompassBase, 1, 6, [&](double u, double v) {
+            return foot[0] + (lip[0] - foot[0]) * v - north * (4. * v * (1. - v) * .008 * u);
+        });
+        bead(foot[0], lip[0], .00073, .23);
+        bead(lip[0], lip[1], .00052, .19);
         button(station(1839, 316, .646), .0018);
     }
 
@@ -512,6 +554,8 @@ Geometry interior() {
     m.receiver();
     m.batch();
     m.starboard();
+    m.batch();
+    m.roof();
     m.batch();
     m.wings();
     return m;

@@ -37,7 +37,11 @@ bool covered(const traveler::Geometry &m, V3 eye, V3 ray) {
     for (size_t i = 0; i < m.indices.size(); i += 3) {
         V3 a = point(i), b = point(i + 1), c = point(i + 2);
         V3 n = cross(b - a, c - a);
-        double t = dot(n, a - eye) / dot(n, ray);
+        double d = dot(n, ray);
+        if (std::abs(d) < 1.e-12) {
+            continue;
+        }
+        double t = dot(n, a - eye) / d;
         if (!(t > 0. && t < 2.)) {
             continue;
         }
@@ -65,8 +69,8 @@ int main() try {
     unsigned probes = 0, holes = 0;
     for (V3 eye : {V3{}, V3{.095, .08, -.105}, V3{-.09, .12, -.071}}) {
         for (int j = 0; j < 17; ++j) {
-            for (int i = 0; i < 31; ++i) {
-                V3 target = basis.world({-.189 + i * .030, .77, -.510 - j * .035});
+            for (int i = 0; i < 43; ++i) {
+                V3 target = basis.world({-.308 + i * .027, .77, -.510 - j * .035});
                 probes++;
                 if (!covered(m, eye, target - eye)) {
                     holes++;

@@ -112,6 +112,14 @@ struct Deck {
         }
         m.loft(Rubber, chin, edge);
         m.loft(Powder, edge, base);
+        // Return each end of the rack to the sill. The right end is
+        // especially deep where the lip turns towards the passenger.
+        for (size_t i : {size_t(0), lip.size() - 1}) {
+            V3 p = basis.local(chin[i] - origin) * 1000.;
+            V3 n = i == 0 ? east : -east;
+            m.quad(vertex(Powder, p, n), vertex(Powder, {p.x, p.y}, n),
+                   vertex(Powder, {p.x, 352}, n), vertex(Powder, {p.x, 352, p.z}, n));
+        }
     }
 
     void gauge(int part, double x, double y, double r = 43.) {
@@ -394,30 +402,33 @@ void Deck::surround() {
     m.batch();
     for (double x : {-286., 802.}) {
         double side = x < 0 ? 1 : -1;
-        box(Trim, {x, 430, -170}, 52, 741, 1350, 8);
-        box(Bakelite, {x, 72, -168}, 59, 39, 1330, 8);
+        // End the sliding channel under the cowl shoulder. The higher
+        // side moulding rises aft together with the outside guide.
+        box(Footwell, {x + side * 4, 516, -245}, 52, 565, 343, 4);
+        box(Trim, {x, 515, -28}, 52, 741, 1208, 8);
+        box(Bakelite, {x, 151, 129}, 59, 39, 1033, 8);
         box(Powder, {x + side * 29, 396, 254}, 6, 228, 712, 2);
         // Rolled window rebate, exposed guide, moulded arm rest and trim.
-        box(Brushed, {x + side * 18, 54, -160}, 16, 9, 1308, 3);
-        box(Rubber, {x + side * 4, 53, -161}, 13, 16, 1308, 4);
-        box(Bakelite, {x + side * 31, 126, -160}, 10, 52, 1266, 3);
-        box(Brushed, {x + side * 37, 146, -160}, 3, 3, 1264, .8);
+        box(Brushed, {x + side * 18, 133, 142}, 16, 9, 1006, 3);
+        box(Rubber, {x + side * 4, 132, 141}, 13, 16, 1006, 4);
+        box(Bakelite, {x + side * 31, 205, 132}, 10, 52, 974, 3);
+        box(Brushed, {x + side * 37, 225, 133}, 3, 3, 971, .8);
         m.stock(Cushion, {place({x + side * 61, 366, 616}), {basis.right, -down, out},
                           {.035, .031, .251}, .019});
-        for (double z : {91., 366., 651., 946.}) {
-            m.button(place({x + side * 37, 124, z}), .0041, side * body.right);
+        for (double z : {172., 411., 685., 946.}) {
+            m.button(place({x + side * 37, 203, z}), .0041, side * body.right);
         }
     }
     m.batch();
     // Carry the existing port bow down to its base on the sill.
     V3 outer[]{survey::seal[0], survey::flange[0], survey::trim[0], survey::side[0]};
-    V3 foot[]{place({-295, 74, 301}), place({-266, 74, 312}), place({-259, 74, 452}),
-              place({-300, 74, 459})};
-    for (int i = 0; i < 4; i++) {
-        int j = (i + 1) % 4;
+    V3 foot[]{body.world({-.259, .456, -.407}), body.world({-.253, .439, -.407}),
+              body.world({-.253, .335, -.407}), body.world({-.281, .325, -.407})};
+    for (int i = 0; i < 3; i++) {
+        int j = i + 1;
         V3 n = unit(cross(outer[j] - outer[i], foot[i] - outer[i]));
         n = dot(n, outer[i]) > 0 ? -n : n;
-        int part = i == 1 ? Trim : Rubber;
+        int part = i == 1 ? CanopyPost : Rubber;
         m.quad({pack(outer[i], part), pack(n)}, {pack(outer[j], part), pack(n)},
                {pack(foot[j], part), pack(n)}, {pack(foot[i], part), pack(n)});
     }

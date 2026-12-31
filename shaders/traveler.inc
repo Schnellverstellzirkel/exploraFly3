@@ -30,3 +30,6 @@ const int Indicator=28;
 #include "traveler_panel.inc"
 const int WingSkin=54;
 const int WingTipLight=55;
+const int CanopyPost=56;
+const int RoofPad=57;
+const int RolledEdge=58;

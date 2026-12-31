@@ -204,6 +204,21 @@ float cabinGGX(vec3 n,vec3 v,vec3 l,float rough){
 #include "traveler_wing.glsl"
 
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
+    if(part==CanopyPost||part==RoofPad){
+        TrimGrain trim=moldedTrimGrain(local,n);
+        float seam=1.-.26*exp2(-min(tex.x,1.-tex.x)*53.);
+        vec3 vinyl=part==CanopyPost?vec3(.17,.18,.18):vec3(.113,.101,.08);
+        return vinyl*trim.toneMult*seam*(.72+.28*max(0.,dot(n,light)));
+    }
+    if(part==RolledEdge){
+        float direct=max(0.,dot(n,light));
+        float window=smoothstep(-.30,.55,reflect(-v,n).y);
+        float sky=smoothstep(-.20,.31,reflect(-v,n).z);
+        float fres=pow(max(0.,1.-abs(dot(n,v))),3.);
+        vec3 radiance=vec3(.86,.95,1.08)*(.08+.68*window+.59*sky+1.12*fres);
+        radiance+=vec3(2.4,2.1,1.9)*direct;
+        return radiance*tex.x;
+    }
     if(part==WingSkin||part==WingTipLight)return wingFinish(n,v,light);
     if(part>=Powder)return deckFinish(n,v,light);
     float facing=abs(dot(v,n));
@@ -243,10 +258,10 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 body=vec3(.0024,.0052,.0084)*an.toneMult*(.72+.58*topGrad);
         // Subtle satin sky wrap on the upper/side housing & bright left chamfered edge.
         body+=vec3(.013,.021,.028)*(fres*.60+skySheen)*an.cornerWrap;
-        body+=vec3(.195,.220,.235)*pow(leftChamfer,1.55)*(.72+.28*an.cornerWrap);
-        body+=vec3(.058,.074,.068)*pow(rightChamfer,1.8);
+        body+=vec3(.029,.033,.039)*pow(leftChamfer,2.)*(.72+.28*an.cornerWrap);
+        body+=vec3(.017,.023,.029)*pow(rightChamfer,1.8);
         body+=vec3(.022,.028,.032)*topMount*(.5+.5*an.cornerWrap);
-        body+=vec3(.024,.034,.042)*lowerBevel*(1.-tex.x*.35);
+        body+=vec3(.014,.019,.024)*lowerBevel*(1.-tex.x*.35);
         return body;
     }
     if(part==CompassBase || part==CompassShade){
@@ -270,10 +285,10 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float bottomLip=smoothstep(.88,1.,tex.y);
         float topShade=smoothstep(0.,.12,tex.y);
         float verticalGrad=mix(1.06,.76,tex.y)*mix(1.04,.84,tex.x);
-        vec3 sideCol=mix(vec3(.46,.54,.49),vec3(.24,.30,.29),seamLine*.72)*verticalGrad*an.toneMult;
+        vec3 sideCol=mix(vec3(.51,.58,.52),vec3(.16,.18,.18),seamLine*.72)*verticalGrad*an.toneMult;
         // Soft sunlit anodized sheen & front chamfer edge catchlight.
         float sheen=cabinGGX(np,v,skyBounce,.34)*.055;
-        sideCol+=vec3(.09,.11,.10)*(sheen+frontChamfer*.38*an.cornerWrap);
+        sideCol+=vec3(.052,.073,.065)*(sheen+frontChamfer*.38*an.cornerWrap);
         sideCol*=mix(1.,.38,bottomLip)*(0.86+0.14*topShade);
         return sideCol;
     }

@@ -12,12 +12,13 @@
 int main(int argc, char **argv) {
     using namespace fly;
     if (argc < 4) {
-        std::fprintf(stderr, "usage: deck output-dir width glasses [sequence]\n");
+        std::fprintf(stderr, "usage: deck output-dir width glasses [1=motion 2=panel]\n");
         return 2;
     }
     const auto width = unsigned(std::atoi(argv[2]));
     const bool glasses = std::atoi(argv[3]);
-    const bool sequence = argc > 4 && std::atoi(argv[4]);
+    const int mode = argc > 4 ? std::atoi(argv[4]) : 0;
+    const bool sequence = mode == 1;
     VkExtent2D extent{width, width * 9 / 16};
     Gpu gpu;
     gpu.open();
@@ -83,6 +84,9 @@ int main(int argc, char **argv) {
     };
     if (sequence) {
         run("turn", 114, 226);
+    } else if (mode == 2) {
+        run("pilot", -35, 185);
+        run("radios", 150, 191);
     } else {
         run("forward", 0, 0);
         run("panel", 105, 167);
