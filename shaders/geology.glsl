@@ -57,8 +57,9 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
 }
 
 #include "geology_specular.glsl"
-#if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
+#ifndef GEOLOGY_INPUT
 #include "grass.glsl"
+#include "cascades.glsl"
 #endif
 
 #ifndef MIRRORED
@@ -147,7 +148,7 @@ float geoBand(float wavelength,float fp) {
     return exp2(-4.6*r*r);
 }
 
-Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey) {
+Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,vec2 cell) {
     const mat3 R=geologyFrame;
     vec3 q=p*R;
     vec3 N=macro*R;
@@ -267,7 +268,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     vec3 n=normalize(macro+dnormal);
     // Fractional vegetation from July NDVI. Near the camera, crevices
     // have the first opportunity to shelter soil and small alpine plants.
-    float F=geologyGreen(survey.r);
+    float F=geologyGreen(survey.r)*smoothstep(-.06,.40,macro.z);
     float occupant=geologyOccupant(deposit,dnormal.z,shape.a);
     float softness=mix(.08,.44,smoothstep(.15,4.,footprint));
     float cover=smoothstep(-softness,softness,F-occupant);
@@ -301,7 +302,9 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
 #endif
     float ao=mix(.91746,1.14804,smoothstep(.13,.79,shape.a));
     color*=ao;
-    color*=1.+.78*(n.z-macro.z)/(1.+macro.z);
+    // A downward-facing shelf receives ground bounce through its lower
+    // hemisphere. Use projected area with finite indirect fill on both sides.
+    color*=(1.+.78*n.z)/(1.+.78*abs(macro.z));
     float snow=0.,wet=0.,iceMask=0.;
     if(survey.g>0.) {
         // Estimate seasonal survival 23 days after the 8 June survey.
@@ -311,7 +314,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
         float edge=geologyMargin(fraction,deposit,dnormal.z,macro,shape.a);
         float width=min(.37,.036+.034*footprint);
         snow=smoothstep(-width,width,edge);
-        snow=mix(snow,fraction,smoothstep(3.,16.,footprint));
+        snow=mix(snow,fraction,smoothstep(3.,16.,footprint))*smoothstep(-.05,.26,macro.z);
         float rim=(1.-smoothstep(.0,min(.47,.16+width),abs(edge)))*0.63;
         color*=1.-.49*rim;
         n=normalize(mix(n,macro,snow*.65));
@@ -433,7 +436,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
 
         color=mix(color,grain,snow);
         iceMask=blueIce*snow;
-        wet=max(blueIce,rim*(1.-snow));
+        wet=max(iceMask,rim*(1.-snow));
     }
     // Concave seepage gullies darken bare rock subtly and lift its sheen.
     float concaveGully=1.-smoothstep(.26,.44,shape.a);
@@ -442,81 +445,10 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     color*=1.-.18*damp;
     wet=max(wet,damp*.72);
 
-    // #48 Norwegian fjord glacial meltwater waterfalls & dark vertical wet cliff seepage.
-    // Driven by incised concave drainage gullies on steep fjord rock walls (45..1150 m).
-    float cliffWall=1.-smoothstep(.46,.72,macro.z);
-    float fallElev=smoothstep(38.,75.,p.z)*(1.-smoothstep(1040.,1160.,p.z));
-    float chuteZone=concaveGully*cliffWall*fallElev*(1.-.82*coverage)*(1.-snow);
-    if(chuteZone>.005) {
-#ifdef MIRRORED
-        float seepMask=clamp(chuteZone*(.55+.45*facies.relief),0.,1.);
-        color*=mix(vec3(1.),vec3(.40,.42,.46),seepMask*.85);
-        wet=max(wet,seepMask*.92);
-#else
-        vec2 wallXY=p.xy+deform.xy*12.;
-        // Strictly vertical drainage stream-line locator (~68 m spacing, ~520 m vertical coherence):
-        // zero-crossings locate long straight vertical cascades & seepage chutes
-        // without curving sideways into dashes or smearing white across cliff walls.
-        float streamA=geoVal(vec2(dot(wallXY,vec2(.84,.54))*(1./68.),p.z*(1./520.)));
-        float streamB=geoVal(vec2(dot(wallXY,vec2(-.54,.84))*(1./68.)+3.7,p.z*(1./520.)));
-        float streamLine=.72*streamA+.72*streamB;
-        float absStream=abs(streamLine);
-        // Dark vertical wet cliff seepage chutes (broad ~14-24 m dark wet gneiss bands).
-        float bSeep=geoBand(5.0,footprint);
-        float chuteTrack=1.-smoothstep(.04,.30,absStream);
-        float sFine=geoVal(vec2(dot(wallXY,vec2(.62,-.78))*(1./12.),p.z*(1./95.)));
-        float seepFingers=smoothstep(-.25,.35,sFine*bSeep+.15*(1.-bSeep));
-        float seepMask=clamp(chuteZone*(.35+.65*chuteTrack)*(.55+.45*seepFingers),0.,1.);
-        // Physically darken saturated wet gneiss & raise glossy wet sheen.
-        color*=mix(vec3(1.),vec3(.36,.39,.43),seepMask*.90);
-        wet=max(wet,seepMask*.95);
-
-        // Slender silver-white glacial waterfall ribbons ONLY inside deep incised
-        // concave drainage gullies (shape.a < 0.39) along narrow ~2-5 m vertical threads.
-        float coreGully=1.-smoothstep(.16,.39,shape.a);
-        float coreSteep=1.-smoothstep(.36,.64,macro.z);
-        float activeChute=smoothstep(.02,.38,streamA-streamB*.55+deform.z*.45);
-        // Crisp hair-thin vertical thread (~2.5-5 m wide, smoothly band-limited at distance).
-        float threadWidth=mix(.026,.046,smoothstep(1.,6.,footprint));
-        float slenderThread=(1.-smoothstep(.006,threadWidth,absStream))
-                           *geoBand(1.5,footprint*.35);
-        float ribbonBase=coreGully*coreSteep*fallElev*(1.-.90*coverage)*(1.-snow)
-                        *activeChute*slenderThread;
-        if(ribbonBase>.015) {
-            // Frame the white cascade thread inside a tight dark wet splash apron.
-            wet=max(wet,clamp(ribbonBase*2.5,0.,1.));
-            float froth=1.;
-            vec3 fallNormal=vec3(0.);
-#if !defined(GEOLOGY_INPUT)
-            // Band-limited downward-flowing aerated cascade billows (p.z + options.x * speed).
-            float bFlow1=geoBand(2.2,footprint);
-            if(bFlow1>.01) {
-                float flowT=options.x;
-                vec3 fl1=geoNoiseD(vec2(dot(wallXY,vec2(.84,.54))*(1./2.6),
-                                        (p.z+flowT*12.5)*(1./6.2)));
-                float bFlow2=geoBand(.90,footprint);
-                float fl2v=0.;
-                vec2 fl2g=vec2(0.);
-                if(bFlow2>.01) {
-                    vec3 fl2=geoNoiseD(vec2(dot(wallXY,vec2(-.54,.84))*(1./1.1),
-                                            (p.z+flowT*17.5)*(1./2.6)+7.3));
-                    fl2v=fl2.x;
-                    fl2g=fl2.yz;
-                }
-                froth=clamp(1.+.34*fl1.x*bFlow1+.22*fl2v*bFlow2,.48,1.45);
-                vec2 sprayXY=(vec2(.84,.54)*fl1.y*(1./2.6)*bFlow1
-                             +vec2(-.54,.84)*fl2g.x*(1./1.1)*bFlow2)*.38;
-                fallNormal=vec3(sprayXY,(fl1.z*(1./6.2)*bFlow1+fl2g.y*(1./2.6)*bFlow2)*.42);
-            }
+#ifndef GEOLOGY_INPUT
+    if(p.z<1670. && macro.z<1. && footprint<18. && snow<1.)
+        cascade(regionAt(cell),p,macro,footprint,snow,color,n,wet);
 #endif
-            float cascade=clamp(smoothstep(.02,.32,ribbonBase)*froth,0.,1.);
-            vec3 foamColor=mix(vec3(.60,.68,.74),vec3(.82,.86,.90),cascade);
-            color=mix(color,foamColor,cascade*.88);
-            n=normalize(n+(fallNormal-macro*dot(macro,fallNormal))*cascade);
-            wet=max(wet,cascade*.88);
-        }
-#endif
-    }
 
     // #47 Intertidal wet-rock coastal splash zone (0..~2.5 m above sea level).
     // Strictly gated near sea level so elevated inland lakes & valleys are unaffected.
@@ -544,7 +476,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey)
     }
 
     color=clamp(color,vec3(.008),vec3(.96));
-    vec3 glitter=normalize(n+spark*.69);
+    vec3 glitter=normalize(n+(spark-n*dot(n,spark))*.69);
     float plant=coverage*(1.-snow);
     float rockVar=(facies.relief-.5)*.10;
     float dryAlpha=clamp(mix(.47,.59,1.-rockiness)+rockVar,.36,.68);

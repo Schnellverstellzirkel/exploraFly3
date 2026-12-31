@@ -39,7 +39,7 @@ void main() {
     vec3 p=anchor.xyz+(t*(pixel.x/cosine)+b*pixel.y)*optics.y;
     if(k==22u)p+=period.xyz;
     Geology g=geology(p,n,vec4(.5,.5,.75,slope.w),v,
-                      footprint*inversesqrt(max(.18,cosine)),survey);
+                      footprint*inversesqrt(max(.18,cosine)),survey,p.xy*.1);
     float y=dot(g.albedo,vec3(.2126,.7152,.0722));
     float l=y*(.3+.7*max(0.,dot(g.normal,sun.xyz)))+2.19911486*g.specular;
     bool valid=all(greaterThanEqual(g.albedo,vec3(0.))) && all(lessThanEqual(g.albedo,vec3(1.)))

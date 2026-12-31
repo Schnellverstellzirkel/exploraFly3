@@ -163,7 +163,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float alpine=smoothstep(490.,960.,h);
         float sward=max((1.-alpine)*growth*smoothstep(.48,.88,macro.z),grassSoil(h,macro.z,survey));
         if(survey.g==0. && sward>=1.)g=Geology(vec3(0.),macro,0.,0.,0.);
-        else g=geology(p,macro,shape,view,footprint,survey);
+        else g=geology(p,macro,shape,view,footprint,survey,cell);
         float openLand=1.-g.snow;
 #ifndef MIRRORED
         float exposed=openLand*(1.-g.tundra)*(1.-sward)*(1.-survey.b);

@@ -43,19 +43,37 @@ void loadGrass(const Gpu &gpu, Image &target,const Terrain *field) {
     unsigned used=field?populated(*field):~0u;
     const bool dunes=used&(1u<<(unsigned(Region::dunes)-unsigned(Region::skye)));
     const bool wall=used&(1u<<(unsigned(Region::canyon)-unsigned(Region::skye)));
-    // Keep the cliff in the last layer, with or without the two dune scans.
-    unsigned layers=2+2*unsigned(dunes)+unsigned(wall);
+    // The fjord shader reads a sparse drainage table from mip zero of
+    // layer two. Independent survey imports get an empty table. Keep the
+    // canyon wall last and avoid loading any unused regional surfaces.
+    bool fjords = !field;
+    if (field) {
+        for (int j = 0; j < field->height / gridSide; ++j) {
+            for (int i = 0; i < field->width / gridSide; ++i) {
+                fjords |= field->regions.at(i, j) <= Region::olden;
+            }
+        }
+    }
+    unsigned layers = 2 + unsigned(fjords) + 2 * unsigned(dunes) + unsigned(wall);
     constexpr size_t layerBytes = 4 * ((4 * side * side - 1) / 3);
-    std::vector<uint8_t> data(layerBytes*layers);
-    readAsset("assets/grass.mat.zst",std::span(data).first(2*layerBytes));
-    if(dunes)readAsset("assets/aeolian.mat.zst",std::span(data).subspan(2*layerBytes,2*layerBytes));
-    if(wall)readAsset("assets/wall.mat.zst",std::span(data).last(layerBytes));
+    std::vector<uint8_t> data(layerBytes * layers);
+    readAsset("assets/grass.mat.zst", std::span(data).first(2 * layerBytes));
+    if (fjords && (!field || field->surveyPath.empty())) {
+        readAsset("assets/cascades.zst", std::span(data).subspan(2 * layerBytes, 4 * side * side));
+    }
+    if (dunes) {
+        readAsset("assets/aeolian.mat.zst",
+                  std::span(data).subspan((2 + unsigned(fjords)) * layerBytes, 2 * layerBytes));
+    }
+    if (wall) {
+        readAsset("assets/wall.mat.zst", std::span(data).last(layerBytes));
+    }
     target.create(gpu,{side,side},VK_FORMAT_R8G8B8A8_UNORM,
                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,levels,1,layers);
     Buffer stage;
     stage.create(gpu,data.size(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
     std::memcpy(stage.ptr,data.data(),data.size());
-    std::array<VkBufferImageCopy,levels*5> copies{};
+    std::array<VkBufferImageCopy,levels*6> copies{};
     VkDeviceSize offset=0;
     for(uint32_t layer=0;layer<layers;++layer) {
         for(uint32_t mip=0;mip<levels;++mip){

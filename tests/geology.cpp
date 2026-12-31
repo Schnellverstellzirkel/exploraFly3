@@ -79,11 +79,21 @@ int main() try {
         Scene{"scree", {0, .55f, .84f, .34f}, {.10f, 0, 0, .58f}, {59, 0, 0, 0}},
         Scene{"moss", {-.45f, -.2f, .85f, .52f}, {.61f, 0, 0, .42f}, strike},
         Scene{"patch", {.44f, .56f, .71f, .43f}, {.12f, .58f, 0, .71f}, strike},
-        Scene{"ice", {.59f, .69f, .41f, .3f}, {.0f, 1, 0, 1}, strike}};
+        Scene{"ice", {.59f, .69f, .41f, .3f}, {.0f, 1, 0, 1}, strike},
+        Scene{"plumb", {.8f, -.6f, 0, .3f}, {.08f, 0, 0, .58f}, strike},
+        Scene{"ledge", {.8f, -.6f, -.39f, .3f}, {.12f, .92f, 0, .76f}, strike},
+        Scene{"soffit", {.001f, -.002f, -1, .5f}, {.89f, 0, 0, .37f}, strike},
+        Scene{"down", {0, 0, -1, .5f}, {0, 1, 0, .96f}, strike}};
     int groups = 0;
     double bias = 0, err = 0, temporal = 0, energy = 0, peak = 0;
     printf("class   cos  pitch  mean    bias    rms    motion   corr   snow    spec   peak  "
            "rms-deg\n");
+    auto checkIntegration = [&] {
+        if (!(std::abs(bias / groups) < .01 && std::sqrt(err / groups) < .06 &&
+              std::sqrt(temporal / groups) < .03)) {
+            throw std::runtime_error("Surface integration diverged");
+        }
+    };
     for (auto c : cases) {
         for (float cosine : {.12f, .25f, .5f, .95f}) {
             for (auto pitch : samples) {
@@ -128,6 +138,9 @@ int main() try {
                     spec += a.specular;
                     high = std::max(high, double(a.specular));
                 }
+                if (c.slope[2] < 0.f && snow > 0.) {
+                    throw std::runtime_error("Downward surface retained surveyed snow");
+                }
                 double angle = std::sqrt(angle2 / count) * 57.29577951308232;
                 // Individual planes need room to differ from the regional
                 // average. Detect a lost band or duplicate slope energy.
@@ -154,14 +167,17 @@ int main() try {
                     angle);
             }
         }
+        // Preserve the original thresholds on the six surveyed planes.
+        if (std::string_view(c.name) == "ice") {
+            checkIntegration();
+            printf("%d surveyed cases · bias %+.5f · RMS %.5f · motion %.5f\n", groups,
+                   bias / groups, std::sqrt(err / groups), std::sqrt(temporal / groups));
+        }
     }
     printf("%d cases · bias %+.5f · RMS %.5f · motion %.5f · specular %.6f peak %.4f\n", groups,
            bias / groups, std::sqrt(err / groups), std::sqrt(temporal / groups), energy / groups,
            peak);
-    if (!(std::abs(bias / groups) < .01 && std::sqrt(err / groups) < .06 &&
-          std::sqrt(temporal / groups) < .03)) {
-        throw std::runtime_error("Surface integration diverged");
-    }
+    checkIntegration();
 } catch (const std::exception &e) {
 
     fprintf(stderr, "%s\n", e.what());
