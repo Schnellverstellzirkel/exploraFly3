@@ -413,6 +413,30 @@ bool returns() {
            reset[0] == -1 && reset[1] == -1;
 }
 
+bool rail() {
+    // At fixed dynamic pressure, a changing load can release a stuck
+    // joint. Holding it must leave only pressure-driven panel motion.
+    Sound mix;
+    SoundState s{.speed = 125, .load = 1, .cockpit = 1};
+    Samples x(2 * rate / 5);
+    auto fifth = [&]() {
+        mix.render(s, x.data(), rate / 5);
+        return Stats(x);
+    };
+    for (int i = 0; i < 5; ++i) {
+        fifth();
+    }
+    s.load = 5.f;
+    auto onset = fifth();
+    for (int i = 0; i < 5; ++i) {
+        fifth();
+    }
+    auto steady = fifth();
+    std::printf("Canopy · upper band on pulling to 5 g vs holding %+.1f dB\n",
+                onset.high - steady.high);
+    return onset.high > steady.high + 3 && onset.peak < .3;
+}
+
 bool cut() {
     using namespace acoustics;
     // 1 kHz pressure wave, 504 samples (10.5 cycles) of sudden path
@@ -504,5 +528,8 @@ int main() {
     }
     if (!terrain() || !returns()) {
         return 12;
+    }
+    if (!rail()) {
+        return 13;
     }
 }

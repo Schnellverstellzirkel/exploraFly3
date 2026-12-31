@@ -99,12 +99,12 @@ struct Rotors {
     Noise impulses{0x3f4545db12ULL};
     PhaseOffset frontPath, rearPath, wakeLag;
     float a{}, b{}, interaction{}, slow{}, rough{};
-    float wash{}, tips{};
+    float wash{}, tips{}, inflow{}, loadingNoise{};
     Band turbulence, vortex;
     Noise loading{0x71d93f1ULL};
     Noise edges{0xb43afa19ULL};
 
-    void update(const SoundState &s, bool cold) {
+    void update(const SoundState &s, float gustChange, bool cold) {
         constexpr float gap = float(wyvern::frontRotor - wyvern::rearRotor);
         constexpr float offset = float(4 * wyvern::rearOffset / (2 * pi));
         if (cold) {
@@ -118,13 +118,18 @@ struct Rotors {
         float parallel = square(axis);
         float tangent = float(2 * pi * .8 * wyvern::propRadius) * shaft / s.soundSpeed;
         float disc = radiation(square(tangent) * (1 - parallel));
-        float flow = std::max(28.f, s.speed + s.induced);
+        // The wake travels along the shaft. Estimate axial velocity from
+        // the incidence and slip even when the aircraft has a large yaw.
+        float flow = std::max(28.f, s.speed * std::cos(s.alpha) * std::cos(s.slip) + s.induced);
+        float lateral = s.speed * std::sqrt(square(s.alpha) + square(s.slip));
+        float disturbance = limit((lateral + 4.f * gustChange) / flow * 3.f);
+        approach(inflow, disturbance, .085f);
         float path = axis * bpf * (.5f * gap) / s.soundSpeed - 4 * s.azimuth;
         float travel = bpf * gap / flow;
         Pair noise = loading.next();
         float drift = limit(approach(slow, noise.l * 73, .29f), -1, 1);
         float eddy = limit(approach(rough, noise.r * 18, .016f), -1, 1);
-        float jitter = .012f * drift + .004f * eddy;
+        float jitter = .012f * drift + (.004f + .012f * inflow) * eddy;
         frontPath.target(path + jitter, cold);
         rearPath.target(offset + path - jitter, cold);
         // F(t - gap/U) - R(t) is a sum tone at eight times shaft speed.
@@ -148,16 +153,18 @@ struct Rotors {
         // change their relative strengths and pressure at each encounter.
         float level = power * (1.f - .11f * s.cockpit);
         float strength = .46f + .22f * drive;
-        a = .032f * single * (1 + .19f * drift) * strength;
+        a = .027f * single * (1 + .19f * drift) * strength;
         b = .017f * single * (1 - .12f * drift + .14f * eddy) * strength;
-        hub = .026f * level * strength * (1.f - .18f * drift);
-        interaction = .053f * level * (1.f + .18f * s.cockpit) * strength *
-                      (.42f + .58f * parallel) * (1.f + .17f * eddy);
+        hub = .025f * level * strength * (1.f - .18f * drift);
+        // A turbulent, oblique wake spreads the energy of the two-row
+        // encounter over each passage. The shaft rates stay locked.
+        interaction = .046f * level * strength * (.42f + .58f * parallel) *
+                      (1.f - .22f * inflow) * (1.f + .14f * drift + .14f * eddy);
         float accent = level * (.6f + .4f * parallel);
         third = accent * (.005f + .027f * drive * drive) * (1.f + .23f * drift);
         fourth = accent * (.002f + .012f * drive * drive) * (1.f - .21f * drift);
         // Individual pressure packets in the blade wake.
-        float intensity = level * (.024f + .060f * drive);
+        float intensity = level * (.025f + .070f * drive) * (1.f + .38f * inflow);
         packet = intensity * (1.f + .22f * drift + .12f * eddy);
         pressure = (.327f + .145f * drive) * power;
         fastWake.tune(325.f + 245.f * drive + .7f * s.speed, .65f);
@@ -204,7 +211,10 @@ struct Rotors {
         // blade passage even on acceleration and during throttle transients.
         float rumble = wash * turbulence.sample(e.l) * (1 + .065f * f + .075f * r);
         float sweep = tips * vortex.sample(e.r) * (1 + .18f * both + .10f * f);
-        return tone + rumble + sweep + thump + shudder;
+        // Keep the high-frequency edge source distinct. Broad loading
+        // pulses have a finite rise time, unlike their white excitation.
+        loadingNoise += .21f * (rumble + thump + shudder - loadingNoise);
+        return tone + sweep + loadingNoise;
     }
 };
 
@@ -228,7 +238,7 @@ struct Machinery {
         float load = .50f + .50f * s.power;
         float intakeGain = 1.f + .33f * s.axial;
         casing = .012f * motion * load * (1.f - .60f * s.cockpit);
-        gearbox = .016f * motion * load * (1.f - .19f * s.cockpit);
+        gearbox = .0124f * motion * load * (1.f - .19f * s.cockpit);
         // The compressor has groups of 36 and 70 blades on the earlier
         // Python. Keep the high orders tucked into a wider intake band.
         float runup = 4 * rate * (1 - std::min(rate, 1.f));
@@ -347,7 +357,7 @@ struct Airflow {
         low = .205f * (1.43f * q / ((.1f + pressure) * (1 + .3f * pressure))) * swell *
               (1 + .38f * gust + .47f * movement + .28f * surge);
         mid = (.064f + .052f * movement) * rush;
-        high = (.0046f + .017f * movement) * rush * (1 + .24f * angle);
+        high = (.0028f + .012f * movement) * rush * (1 + .24f * angle);
         float speed = pressure * q;
         float flap = speed / (1 + speed) * s.brake;
         edge = (.15f * flap + rush * (.25f * std::abs(roll) + .017f * load));
@@ -383,7 +393,7 @@ struct Ear {
         drive += .225f * (engine - drive);
         air += .120f * (wind - air);
         shake += .053f * (structure - shake);
-        float exterior = .28f * engine + .72f * drive + .12f * wind + .88f * air + shake;
+        float exterior = .28f * engine + .72f * drive + .055f * wind + .945f * air + shake;
         cabin += .112f * (drive - cabin);
         muffled += .059f * (air - muffled);
         // Low-order pressure survives transmission through the airframe.
@@ -437,70 +447,58 @@ struct Buffet {
     }
 };
 
-// High-G load and pre-stall buffet excite aluminum fuselage panel buzz
-// and Perspex canopy rail flex creaks in cockpit view.
+// Aero pressure excites the loaded panels. A slipping joint in the
+// canopy rail makes short creaks on changing load. Once it sticks again,
+// even a long steady pull cannot sustain that sound.
 struct StructuralRattle {
-    Band panelL, panelR, creak;
-    Noise exciter{0x4a7f21e8c3ULL};
-    uint64_t flutterPhase{}, flutterDelta{};
-    float loadSlow{}, panelGain{}, targetPanel{}, creakGain{}, targetCreak{};
+    Band panelL, panelR, rail;
+    Noise joints{0x4a7f21e8c3ULL};
+    float seatedLoad{}, threshold{.12f}, strain{}, gain{}, release{}, burst{};
 
     template <class Wing> void update(const SoundState &s, bool cold) {
-        if (cold) {
-            loadSlow = s.load;
-        }
-        float loadDelta = std::abs(s.load - approach(loadSlow, s.load, .18f));
-        float qGate = float(ramp(22., 65., double(s.speed)));
-        float gStress = float(ramp(2.0, 5.2, std::abs(double(s.load))));
         float effective = s.alpha - float(Wing::zero);
         float onset = float(effective >= 0 ? Wing::onset : Wing::inverted);
-        float margin = std::abs(effective) / onset;
-        float stallStress = .45f * float(ramp(.72, 1.02, double(margin))) + .55f * s.separation;
-        float stress = s.cockpit * qGate * limit(gStress + .85f * stallStress);
-        if (stress <= 0.f) {
-            targetPanel = targetCreak = 0.f;
-            if (cold) {
-                panelGain = creakGain = 0.f;
-            }
-            return;
+        float warning = float(ramp(.72, 1.02, std::abs(effective) / onset));
+        float pull = float(ramp(1.7, 4.7, std::abs(s.load)));
+        float stress = limit(pull + .37f * warning + .48f * s.separation);
+        strain = s.cockpit * float(ramp(22., 65., s.speed)) * stress;
+        if (cold || strain == 0) {
+            seatedLoad = s.load;
         }
-        float flutterHz = 16.f + 9.f * stress;
-        flutterDelta = uint64_t(flutterHz * (0x1p64 / Sound::rate));
-        panelL.tune(365.f + 55.f * stress, .28f);
-        panelR.tune(418.f + 62.f * stress, .28f);
-        creak.tune(940.f + 290.f * limit(loadDelta * 1.4f + .4f * stress), .20f);
-        targetPanel = .34f * stress;
-        targetCreak = .18f * stress * (.35f + .65f * limit(loadDelta * 1.1f + .40f * gStress));
-        if (cold) {
-            panelGain = targetPanel;
-            creakGain = targetCreak;
+        if (strain > 0) {
+            panelL.tune(353.f + 19.f * strain, .33f);
+            panelR.tune(407.f + 23.f * strain, .31f);
         }
+        float travel = std::abs(s.load - seatedLoad);
+        if (travel > threshold) {
+            Pair slip = joints.next();
+            threshold = .14f + .055f * slip.l;
+            seatedLoad = s.load;
+            rail.tune(807.f + 110.f * slip.r + 140.f * strain, .18f);
+            release = .072f * strain * (.8f + .2f * slip.r);
+        }
+        release *= .9954f; // 36 ms at the control rate
     }
 
     struct Out {
         Pair structure{};
-        Pair cabinAir{};
+        float creak{};
     };
 
-    Out sample() {
-        panelGain += .0015f * (targetPanel - panelGain);
-        creakGain += .0015f * (targetCreak - creakGain);
-        flutterPhase += flutterDelta;
-        if (panelGain < 1.e-6f && creakGain < 1.e-6f) {
-            return {};
+    Out sample(Pair pressure) {
+        gain += .0015f * (strain - gain);
+        burst += .007f * (release - burst);
+        Out out;
+        if (gain > 1.e-6f) {
+            out.structure = {.56f * gain * panelL.sample(pressure.l),
+                             .56f * gain * panelR.sample(pressure.r)};
         }
-        Pair n = exciter.next();
-        float mod = .55f + .45f * sine(uint32_t(flutterPhase >> 32));
-        float hitL = std::max(0.f, std::abs(n.l) - .35f) * std::copysign(1.f, n.l);
-        float hitR = std::max(0.f, std::abs(n.r) - .35f) * std::copysign(1.f, n.r);
-        float pL = panelGain * mod * panelL.sample(hitL);
-        float pR = panelGain * mod * panelR.sample(hitR);
-        float snap = std::max(0.f, std::abs(n.l * n.r) - .28f) * std::copysign(1.f, n.l);
-        float c = creakGain * creak.sample(snap);
-        return {{pL, pR}, {c * .90f, c * 1.10f}};
+        if (burst > 1.e-6f) {
+            out.creak = burst * rail.sample(joints.next().r);
+        }
+        return out;
     }
 };
-
 } // namespace
 
 struct Sound::Mix {
@@ -604,7 +602,7 @@ struct Sound::Mix {
             piston.update(current, cold);
             gear.update(s, current, cold || seek);
         } else {
-            rotors.update(current, cold);
+            rotors.update(current, gustChange, cold);
             mechanics.update(current);
             exhaust.update(current, cold);
         }
@@ -636,16 +634,16 @@ struct Sound::Mix {
                 r = starboard.sample(jet.r);
             }
             Pair echo = reflections.sample(radiated);
-            auto stress = rattle.sample();
+            auto stress = rattle.sample({stereo.l + shake.l, stereo.r + shake.r});
             shake.l += stress.structure.l;
             shake.r += stress.structure.r;
             auto source = canopy.sample({engine.l + l.l + r.l + echo.l,
                                          engine.r + l.r + r.r + echo.r}, current.cockpit);
             Pair heard{
                 leftEar.sample(source.l, stereo.l, shake.l, current.cockpit) +
-                    current.cockpit * stress.cabinAir.l,
+                    current.cockpit * stress.creak,
                 rightEar.sample(source.r, stereo.r, shake.r, current.cockpit) +
-                    current.cockpit * stress.cabinAir.r};
+                    current.cockpit * stress.creak};
             heard = mic.process(heard);
             volume += std::clamp(current.volume - volume, -1.f / 512, 1.f / 1024);
             out[i * 2] = volume * protect(heard.l);
