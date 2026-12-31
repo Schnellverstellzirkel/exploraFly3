@@ -130,10 +130,11 @@ float card(vec2 p){
 float noHoldStencil(vec2 uv){
     // Positioned cleanly beneath the eyebrow lip left of the ADS-B receiver, fully inside 1080p.
     vec2 p=(uv-vec2(.546,.046))/vec2(.050,.0245);
-    if(abs(p.x)>1.22||abs(p.y)>1.35)return 0.;
+
     // Flip y so +y points upward on the instrument panel.
     p.y=-p.y;
     float fw=max(.025,length(fwidth(p)));
+    if(abs(p.x)>1.22||abs(p.y)>1.35)return 0.;
     float hw=.145;
     float d=10.;
     // 7 letter slots across x in [-1.05, 1.05]: N O (space) H O L D
@@ -199,7 +200,10 @@ float cabinGGX(vec3 n,vec3 v,vec3 l,float rough){
     return a2/(3.14159265*max(1e-5,d*d));
 }
 
+#include "traveler_panel.glsl"
+
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
+    if(part>=Powder)return deckFinish(n,v,light);
     float facing=abs(dot(v,n));
     float fres=pow(1.-clamp(facing,0.,1.),4.);
     float high=smoothstep(-.13,.14,local.z);
@@ -445,6 +449,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         col+=vec3(.009,.014,.024)*underLip*tg.grime;
         // Gate the "NO HOLD" placard strictly to the main instrument panel (not receiver cushion).
         if(part==Panel){
+            vec2 plate=abs((tex-vec2(.546,.046))/vec2(.054,.034));
+            col*=.55+.45*smoothstep(.96,1.,max(plate.x,plate.y));
             float ink=noHoldStencil(tex);
             if(ink>.001){
                 float wear=.86+.14*tg.toneMult;

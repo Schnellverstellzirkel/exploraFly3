@@ -1,9 +1,11 @@
 #include "traveler.hpp"
+#include "traveler_body.hpp"
 #include "fillet.hpp"
 #include "read_pack.hpp"
 #include <array>
 #include <cstring>
 #include <span>
+#include <string_view>
 
 namespace fly::traveler {
 namespace {
@@ -44,8 +46,8 @@ V3 spline(Profile line, double t) {
 // emitting, without comparing or welding vertices with different shading.
 struct Mesh : Geometry {
     Mesh() {
-        vertices.reserve(13312);
-        indices.reserve(49152);
+        vertices.reserve(49152);
+        indices.reserve(196608);
     }
 
     size_t startOfBlock(size_t count) {
@@ -213,6 +215,8 @@ struct Mesh : Geometry {
         stock(Lever, {{.231, .503, .192}, lever, {.010, .012, .003}, .0018});
     }
 
+    void panel(Profile lip);
+
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
         using survey::crest;
@@ -225,23 +229,26 @@ struct Mesh : Geometry {
 
         using survey::deck;
         using survey::seam;
-        static constexpr V3 eyebrow[]{
-            deck(214, 1655, .372),  deck(457, 1513, .384),  deck(735, 1338, .421),
-            deck(945, 1209, .448),  deck(1143, 1118, .475), deck(1315, 1064, .496),
+        // The survey resolves the crest in front of the radios. The
+        // unseen left shoulder also has to clear the top row of bezels.
+        auto body = datum();
+        V3 eyebrow[]{
+            body.world({-.273, .705, -.426}), body.world({-.208, .740, -.342}),
+            body.world({-.125, .757, -.312}), body.world({-.018, .771, -.296}),
+            body.world({ .104, .787, -.292}), deck(1315, 1064, .496),
             deck(1428, 1040, .503), deck(1576, 1029, .514), deck(1707, 1010, .518),
             deck(1844, 990, .516),  deck(1954, 976, .514),  deck(2080, 975, .511),
             deck(2224, 991, .501),  deck(2457, 1011, .487), deck(2680, 1053, .44),
             deck(2968, 1274, .361)};
-        std::array<V3, std::size(seam)> gasket{}, lip{}, front{};
+        std::array<V3, std::size(seam)> gasket{}, lip{};
         for (size_t i = 0; i < gasket.size(); ++i) {
             gasket[i] = seam[i] - .004 * zenith;
             lip[i] = eyebrow[i] - .005 * zenith - .002 * north;
-            front[i] = lip[i] - .23 * zenith - .028 * north;
         }
         loft(CowlGasket, seam, gasket);
         loft(Felt, gasket, eyebrow, 6, .004);
         loft(PanelLip, eyebrow, lip);
-        loft(Panel, lip, front);
+        panel(lip);
     }
 
     // Front surface of the vertical compass. The card sits just below
@@ -452,6 +459,8 @@ struct Mesh : Geometry {
         cable(ground, .00049);
     }
 };
+
+#include "traveler_panel.inc"
 } // namespace
 
 Geometry interior() {

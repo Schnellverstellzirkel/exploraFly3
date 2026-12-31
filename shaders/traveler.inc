@@ -27,3 +27,4 @@ const int Backing=25;
 const int Catch=26;
 const int Lever=27;
 const int Indicator=28;
+#include "traveler_panel.inc"
