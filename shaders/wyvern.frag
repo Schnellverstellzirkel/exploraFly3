@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "metal.glsl"
+#include "airframe_radiance.glsl"
 #include "rearview.glsl"
 #include "livery.glsl"
 #include "skin.glsl"
@@ -28,11 +29,45 @@ float aircraftSunFast(vec3 p,vec3 n,vec2 coordinate,float size,float area){
     return mix(local,aircraftSunAt(aircraftMap,p,n,area,1.),outer);
 }
 
+// The rings in exterior.cpp run from the fairing to the lip, around
+// the roll and down the liner. Use the cut ellipse for a continuous
+// chart across the azimuth seam, including both sides of the aircraft.
+void pythonOutlet(vec3 p,vec3 pixel,out vec3 base,out float rough,out float metal,out float open){
+    vec2 ring=vec2((p.y+1.047)/.329,0.);
+    ring.y=(p.z+.125-.025*ring.x)/.188;
+    float t=details.y;
+    open=1.;
+    if(details.w>1.5){
+        // The hull is closed behind the duct. The central cap stands in
+        // for its continuation, beyond the reach of a direct solar ray.
+        // Fade to the weak return from a carbon-coated bore at that join.
+        open=smoothstep(.724,.932,length(ring));
+        base=vec3(.014,.012,.011);
+        rough=.74;
+        metal=0.;
+        return;
+    }
+    float roll=step(.5,details.w);
+    float scale=grimeWave(p,pixel,vec3(19.,33.,-24.))*.65
+               +grimeWave(p,pixel,vec3(-45.,78.,56.))*.35;
+    float heat=clamp(.19+.55*mix(t,1.,roll)-.13*ring.x+.11*scale,0.,1.);
+    // The thin oxide takes on a straw, then a blue-grey cast. A polished
+    // bead catches light at the rim between the two more matte surfaces.
+    vec3 oxide=mix(vec3(.242,.192,.141),vec3(.128,.134,.152),smoothstep(.19,.85,heat));
+    float bead=roll*4.*t*(1.-t);
+    float deposit=roll*smoothstep(.40,1.,t);
+    base=mix(oxide+vec3(.118,.107,.088)*bead,vec3(.024,.020,.018),deposit);
+    metal=mix(.82,.08,deposit);
+    rough=mix(.41+.045*scale-.094*bead,.64,deposit);
+}
+
 void main(){
     bool rearPass=craft.engine.w>1.5;
     mat3 axes=bodyAxes();
     vec3 from=rearPass?craft.origin.xyz+axes*rear.centre.xyz:vec3(0.);
     vec3 rawN=normalize(normal);
+    vec3 nx=dFdx(rawN),ny=dFdy(rawN);
+    float curvature=(dot(nx,nx)+dot(ny,ny))*(1./12.);
     vec3 geomN=rawN*(gl_FrontFacing?1.:-1.);
     vec3 n=rawN,v=normalize(from-relative);
     bool rearGlass=material==STEEL&&details.w<-.5&&!rearPass&&rear.centre.w>.5;
@@ -46,7 +81,7 @@ void main(){
         n=axes*normalize(h-s*direction);
     }
     vec3 p=localPos;
-    float rough=.35,metal=0.;
+    float rough=.484,metal=0.,ductOpen=1.;
     vec3 localN=transpose(axes)*n;
     vec3 base=localN.z>0.?deck:pale;
     vec3 pixel=fwidth(localPos);
@@ -78,43 +113,7 @@ void main(){
         rough=finish>=8?.71:finish==3?.47:finish==4?.29:finish==5?.32:.355;
     }
     else if(material==BEACON)emitted=airframeLights(details.w,transpose(axes)*v,pixel,base,rough);
-    else if(material==EXHAUST){
-        // Rolled burnished lip -> iridescent straw-bronze-violet-blue thermal-oxide
-        // tempering on the hot turboprop shroud -> dark carbonized inner bore.
-        float s=details.w;
-        float t=details.y;
-        float aftHeat=.5-.5*cos(details.x*6.2831853);
-        float mottle=weatherNoise2(vec2(details.x*7.5,t*4.8)+vec2(sign(p.x)*2.3,1.1));
-        float fineMottle=weatherNoise2(vec2(details.x*22.,t*14.)-vec2(3.7,-1.9));
-        float vShift=.08*(1.-clamp(dot(n,v),0.,1.));
-        if(s<.5){
-            float temp=clamp(.12+.72*t+.16*aftHeat+.11*mottle+.04*fineMottle+vShift,0.,1.);
-            vec3 steelBase=vec3(.18,.155,.135);
-            vec3 straw=vec3(.36,.265,.135);
-            vec3 bronze=vec3(.28,.135,.075);
-            vec3 violet=vec3(.17,.085,.22);
-            vec3 heatBlue=vec3(.095,.165,.30);
-            vec3 quenchGrey=vec3(.125,.145,.165);
-            vec3 patina=mix(steelBase,straw,smoothstep(.10,.30,temp));
-            patina=mix(patina,bronze,smoothstep(.28,.48,temp));
-            patina=mix(patina,violet,smoothstep(.46,.64,temp));
-            patina=mix(patina,heatBlue,smoothstep(.60,.79,temp));
-            patina=mix(patina,quenchGrey,smoothstep(.78,.96,temp));
-            float lipSoot=smoothstep(.68,.98,t)*(.35+.65*aftHeat)*clamp(.55+.45*mottle,0.,1.);
-            base=mix(patina,vec3(.026,.022,.020),lipSoot*.48);
-            metal=mix(.84,.28,lipSoot*.55);
-            rough=clamp(.34-.11*t+.06*mottle+.24*lipSoot,.18,.68);
-        }else if(s<1.5){
-            float temp=clamp(.38+.45*t+.14*aftHeat+.08*mottle+vShift,0.,1.);
-            vec3 lipCol=mix(vec3(.34,.26,.17),vec3(.13,.16,.26),smoothstep(.45,.82,temp));
-            float boreSoot=smoothstep(.55,.96,t);
-            base=mix(lipCol,vec3(.022,.019,.018),boreSoot*.78);
-            metal=mix(.88,.22,boreSoot*.82);
-            rough=mix(.25,.60,boreSoot)+.03*fineMottle;
-        }else{
-            base=vec3(.014,.011,.010);rough=.66;
-        }
-    }
+    else if(material==EXHAUST)pythonOutlet(p,pixel,base,rough,metal,ductOpen);
     else if(material==FRAME_RESIN){
         base=vec3(.006,.0068,.0086);
         rough=.195;
@@ -138,7 +137,7 @@ void main(){
         // Wing-root boarding walkway sees heavy Fleet Air Arm deck-crew boot scuffing.
         float walkway=0.;
         if(material==WING&&localN.z>.45){
-            walkway=smoothstep(2.35,1.05,abs(p.x))*smoothstep(-1.65,-.85,p.y)*smoothstep(.65,-.05,p.y);
+            walkway=(1.-smoothstep(1.05,2.35,abs(p.x)))*smoothstep(-1.65,-.85,p.y)*(1.-smoothstep(-.05,.65,p.y));
             wearLevel=max(wearLevel,.92*walkway);
         }
         // Compute erosion mask up front so painted surfaces without edge chipping
@@ -150,13 +149,16 @@ void main(){
         if(walkway>.05)erode=max(erode,walkway*.85);
         if(material==RAIL)erode=max(erode,.20*smoothstep(.55,.96,abs(localN.x)+abs(localN.z)*.35));
         EnamelWeather ew=agedEnamel(p,localN,wearLevel,erode>.01);
-        n=normalize(n+axes*ew.normalPerturb);
+        // The prepared gradient map already carries orange peel. Keep
+        // the broader distortion from handling without a second layer
+        // of full-strength diagonal waves crossing all the paintwork.
+        n=normalize(n+axes*(.27*ew.normalPerturb));
         base*=ew.albedoMult;
         // Carrier-salt UV chalking on sun-baked upper enamel without washing out dark codes.
         float luma=dot(base,vec3(.2126,.7152,.0722));
         float chalkMask=ew.chalk*smoothstep(.02,.18,luma);
         base=mix(base,mix(base,vec3(.23,.245,.25),.34),chalkMask*.34);
-        rough=clamp(rough+ew.roughDelta,.15,.88);
+        rough=clamp(rough+.82*ew.roughDelta,.26,.88);
         // Centimeter/millimeter paint chipping & bare-alloy micro-glints on leading edges,
         // boarding walkways, and subtle cockpit rail edge wear.
         if(erode>.01){
@@ -175,40 +177,22 @@ void main(){
         base*=an.toneMult;
         rough=clamp(rough+an.roughDelta,.12,.72);
     }
+    // skin() also evaluates the two projected exhaust plumes and the
+    // wall deposit in airWear. This is the only coat of soot on the hull.
     if(material<=FINLET)skin(base,rough,metal,n,ao,p,localN,pixel);
-    // Airflow-swept turboprop carbon exhaust soot trailing aft along fuselage flanks
-    // behind the twin side Python exhaust ports.
-    if((material==BODY||material==HOOD)&&p.y<-1.08&&p.y>-5.6){
-        float s=max(0.,-p.y-1.12);
-        float zAxis=-.102-.022*s;
-        float dz=p.z-zAxis;
-        float sigmaZ=.170+.098*s;
-        if(abs(dz)<sigmaZ*2.8&&abs(localN.x)>.16){
-            float flank=smoothstep(.16,.58,abs(localN.x));
-            float start=smoothstep(.04,.34,s);
-            float aftDecay=exp(-.36*s)*smoothstep(4.5,2.4,s);
-            float env=exp(-.5*(dz*dz)/(sigmaZ*sigmaZ));
-            float fpS=max(1e-4,length(pixel.yz));
-            float f1=weatherFilter(fpS*4.5);
-            float f2=weatherFilter(fpS*14.);
-            vec2 flowP=vec2(s*.85+sign(p.x)*3.7,dz/max(.14,sigmaZ));
-            float n1=f1>.02?weatherNoise2(vec2(flowP.x*1.3,flowP.y*2.3))*f1:0.;
-            float n2=f2>.02?weatherNoise2(vec2(flowP.x*3.6+n1*.9,flowP.y*6.0+n1*.45-1.7))*f2:0.;
-            float streak=clamp(.85+.22*n1+.15*n2,.36,1.25);
-            float hoodBias=material==HOOD?smoothstep(.06,.38,s)*.86:1.;
-            float soot=clamp(start*aftDecay*env*flank*streak*hoodBias*.88,0.,.86);
-            float core=smoothstep(.08,.64,soot);
-            float fringe=soot*(1.-core);
-            base=mix(base,base*vec3(.50,.41,.32)+vec3(.028,.020,.013),fringe*.82);
-            base=mix(base,vec3(.014,.012,.011),core*.92);
-            rough=mix(rough,.82,soot*.88);
-            metal*=1.-core*.78;
-        }
+    if(!rearGlass){
+        // Integrate unresolved curvature of the smooth mesh before
+        // applying the BRDF. Avoid differentiating a filtered bump map.
+        float a=rough*rough;
+        rough=sqrt(sqrt(min(1.,a*a+min(curvature,.16))));
     }
     float fresnel=material==HAIR?.014:material==COMPLEXION?.019:material==CORNEA?.024:.042;
     vec3 f0=mix(vec3(fresnel),base,metal);
     float nv=max(.001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
-    vec3 diffuse=base*((1.-metal)*.96);
+    // Loss at the dielectric surface limits diffuse energy escaping at
+    // grazing incidence. The convex rear mirror is a separate optical path.
+    vec3 reflectedFraction=rearGlass?f0:airframeDFG(f0,nv,rough);
+    vec3 diffuse=base*(1.-metal)*(paintedSkin?1.-reflectedFraction:vec3(.96));
     float skyEnergy=aircraftSky(n.z,details.z,skyShift);
     // Evaluate projected shadow-map differential in uniform control flow before
     // any fragment-dependent return or solar terminator early-out.
@@ -226,13 +210,13 @@ void main(){
     float cloudZ=grid.eye.z+(inCockpit?craft.origin.z:relative.z);
     float clearSky;
     vec3 horizontal=cloudAmbient(cloudXY,cloudZ,clearSky);
-    vec3 skyIrradiance=mix(vec3(.057,.062,.047)*max(.0,sun.z)/pi,
-                           meanSky(n,horizontal,clearSky),skyEnergy);
+    vec3 ground=skyEnergy<.998?lowerHemisphere(rawN):vec3(0.);
+    vec3 skyIrradiance=mix(ground,meanSky(n,horizontal,clearSky),skyEnergy);
     vec3 beam=vec3(0.);
     // Exact terminator & shadow short-circuit: skip cloudLight, airLight,
     // multi-gather cockpitMap/aircraftMap PCF, and GGX specular on back-lit or shadowed faces.
     if(nl>0.&&dot(geomN,sun.xyz)>0.){
-        float vis=cloudLight(cloudXY,cloudZ);
+        float vis=ductOpen*cloudLight(cloudXY,cloudZ);
         if(vis>0.){
             vec2 airXY=(inCockpit&&!rearPass)?craft.origin.xy:relative.xy;
             float airZ=grid.eye.z+((inCockpit&&!rearPass)?craft.origin.z:relative.z);
@@ -255,7 +239,7 @@ void main(){
         image=mirrorLight(reflected,image);
         ao=1.;
     }
-    vec3 sheen=image*mix(f0,vec3(1.-rough),pow5(1.-nv));
+    vec3 sheen=image*reflectedFraction;
     vec3 aeroFx=vec3(0.);
     // Humid subsonic high-G wingtip, flap-edge & upper-wing suction condensation wisps
     // during brisk banked turns in damp low-altitude air (< 3200 m, > 2.1 G, > 130 kt).

@@ -240,12 +240,16 @@ void skin(inout vec3 base,inout float rough,inout float metal,inout vec3 n,inout
     float wa=clamp(length(vec2(dFdx(j.run),dFdy(j.run))),.00005,max(.00006,bound));
     float d=abs(j.d);
     panelFinish(base,rough,p,panel,wd);
-    float gap=band(d,j.width,wd);
-    float overlap=band(d-j.width*.61,.0027,wd);
-    float width=j.width;
+    // The full joint includes both enamel shoulders. Only the centre
+    // opens into a dark recess. Fold breaks and hinge slots stay open.
+    float jointWidth=j.width;
+    float moving=max(access?.42:0.,smoothstep(.0065,.011,jointWidth));
+    float width=jointWidth*mix(.45,1.,moving);
+    float gap=band(d,width,wd);
+    float overlap=band(d-.61*jointWidth,.0027,wd);
     // Flush fasteners. Integrate both area and the ring as they recede.
-    float radius=access?.00555:clamp(.047*j.pitch+.16*width,.0029,.0052);
-    vec2 q=vec2(d-(.010+width*.93),(fract(j.run/j.pitch+.5)-.5)*j.pitch);
+    float radius=access?.00555:clamp(.047*j.pitch+.16*jointWidth,.0029,.0052);
+    vec2 q=vec2(d-(.010+jointWidth*.93),(fract(j.run/j.pitch+.5)-.5)*j.pitch);
     vec2 footprint=vec2(wd,wa);
     // The fuselage chart uses normalized elliptical station height.
     // Move along a constant-y section to convert that coordinate back
@@ -271,14 +275,25 @@ void skin(inout vec3 base,inout float rough,inout float metal,inout vec3 n,inout
     rim=mix(rim,.36*head,fade);
     airWear(base,rough,p,localN,pixel,j,q,radius,footprint);
     // Cavities, polished lips and local dust use the same physical seams.
-    base*=1.-.69*gap;
-    base*=1.-.16*head-.33*rim;
-    base+=vec3(.012,.012,.011)*overlap;
+    base*=1.-mix(.42,.69,moving)*gap;
+    base*=1.-.13*head-.28*rim;
+    base+=vec3(.007,.007,.006)*overlap;
     lipWear(base,rough,metal,p,pixel,d-.5*j.width,wd,access);
     rough=clamp(rough+.16*gap+.085*rim-.07*head,.18,.84);
-    ao*=1.-.53*gap-.13*rim;
-    float bevel=slopeAt(j.d,.003+width*.46,.00145+width*.27,wd);
-    float ripple=slopeAt(j.d,.038,.00081,wd);
+    ao*=1.-mix(.19,.53,moving)*gap-.13*rim;
+    float sigma=.002+.46*width,depth=.00042+.15*width;
+    float bevel=slopeAt(j.d,sigma,depth,wd);
+    // E[slope^2] under the same Gaussian pixel as slopeAt. The resolved
+    // mean bevel bends the reflection. The residual widens its GGX lobe
+    // when the two shoulders of a narrow joint share a pixel.
+    if(d<3.*sigma+wd){
+        float inv=1./(sigma*sigma+wd*wd*(1./6.));
+        float q2=d*d*inv,u=sigma*sigma*inv;
+        float m2=depth*depth/(sigma*sigma)*sqrt(u)*(.5*(1.-u)+u*q2)*exp(-q2);
+        float a=rough*rough;
+        rough=sqrt(sqrt(min(1.,a*a+max(0.,m2-bevel*bevel))));
+    }
+    float ripple=slopeAt(j.d,.038,.00056,wd);
     float pin=-slopeAt(r,radius*.58,.00068,wr)*(1.-fade);
     vec2 radial=vec2(dFdx(r),dFdy(r));
     vec2 dh=across*(bevel+ripple)+radial*pin*step(length(radial),bound);
