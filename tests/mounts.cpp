@@ -38,7 +38,10 @@ bool check(const Model &m, const char *name, V3 point, V3 dir, double near, bool
            double clear) {
     double closest = 100, along = 100;
     for (unsigned i = 0; i < m.indices.size(); i += 3) {
-        if (inside && i >= m.hull && i < m.pilot) {
+        // Match Aircraft::opaque and drawTranslucent. The pilot and
+        // the final spectacle lens packet are exterior-only. All cabin
+        // glazing, gunsights and framing remain part of the near test.
+        if (inside && ((i >= m.hull && i < m.pilot) || i >= m.transparent)) {
             continue;
         }
         const auto &v = m.vertices[m.indices[i]];
