@@ -150,7 +150,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
 #endif
     float fracture=0.;
 #ifdef JOINT_DEPTH
-    if(region<=OLDEN)fracture=jointFacet(hit,cell,h,host);
+    if(region<=OLDEN)fracture=jointFacet(hit,point,cell,h,host);
 #endif
     vec3 macro=host.xyz;
     vec3 view=-normalize(point);

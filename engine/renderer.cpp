@@ -144,7 +144,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       slot(22, texture(basins.coast, gpu.linear)),
                       slot(24, texture(basins.optics, gpu.linear)),
                       slot(28, storage(villages.cover)),
-                      slot(30, storage(relief.grades))},
+                      slot(30, storage(relief.grades)),
+                      slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat))},
                      rear ? sizeof(RearFrame) : 0);
     };
     illumination(reflection, "mirror.comp", texture(mirrorZ, gpu.nearest), mirror, mirrorMips);
@@ -253,6 +254,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         slot(28, storage(villages.cover)),
         slot(29, texture(erosionCache.atlas, gpu.repeat)),
         slot(30, storage(relief.grades)),
+        slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat)),
         slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
         forest.substrate.fieldBinding(gpu, rock),
         forest.substrate.grainBinding(gpu, rock),

@@ -48,4 +48,26 @@ Charts::Charts() {
         }
     }
 }
+// Pack both signed shear charts in one repeatable, linearly sampled image.
+// Rows -1 and N are periodic gutters. R preserves exact height codes, GB
+// are the centred derivatives, A records curvature on each joint system.
+std::vector<std::array<int16_t, 4>> Charts::atlas() const {
+    constexpr int height = 2 * (side + 2);
+    std::vector<std::array<int16_t, 4>> a(side * height);
+    for (int k = 0; k < 2; ++k) {
+        auto z = [&](int i, int j) {
+            Codes p = values[(j & (side - 1)) * side + (i & (side - 1))];
+            return int(k ? p.north : p.east);
+        };
+        for (int j = -1; j <= side; ++j) {
+            for (int i = 0; i < side; ++i) {
+                int l = z(i - 1, j), r = z(i + 1, j), b = z(i, j - 1), t = z(i, j + 1), c = z(i, j);
+                a[(j + 1 + k * (side + 2)) * side + i] = {int16_t(c), int16_t((r - l) / 2),
+                                                          int16_t((t - b) / 2),
+                                                          int16_t((l + r + b + t - 4 * c) / 8)};
+            }
+        }
+    }
+    return a;
+}
 } // namespace fly::joint

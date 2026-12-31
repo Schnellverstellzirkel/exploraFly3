@@ -2,6 +2,7 @@
 #include "space.hpp"
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace fly::joint {
 // Sample the two local fracture families in a pair of oblique charts.
@@ -20,6 +21,7 @@ struct Charts {
 
     std::array<Codes, side * side> values;
     Charts();
+    std::vector<std::array<int16_t, 4>> atlas() const;
 
     double sample(double x, double y, int k) const {
         int i = int(std::floor(x)), j = int(std::floor(y));

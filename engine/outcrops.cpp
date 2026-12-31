@@ -42,8 +42,9 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
     strengths.create(gpu, strengthStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                      true);
     static const joint::Charts f;
-    charts.upload(gpu, {joint::side, joint::side}, VK_FORMAT_R16G16_SNORM, f.values.data(),
-                  sizeof(f.values));
+    auto slopes = f.atlas();
+    charts.upload(gpu, {joint::side, 2 * (joint::side + 2)}, VK_FORMAT_R16G16B16A16_SNORM,
+                  slopes.data(), slopes.size() * sizeof(slopes[0]));
     std::vector<uint16_t> table;
     for (int k = 0; k < bins; ++k) {
         int n = 1 << k, step = 32 / n;
