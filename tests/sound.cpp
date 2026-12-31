@@ -1,5 +1,6 @@
 #include "sound.hpp"
 #include "spatial_sound.hpp"
+#include "wearable_sound.hpp"
 #include "flight.hpp"
 #include "camera.hpp"
 #include <algorithm>
@@ -266,6 +267,95 @@ bool outlets() {
            side.starboard.pan > .3f && lean.port.range > lean.starboard.range;
 }
 
+bool arrayCapture() {
+    using namespace acoustics;
+    // Both ears must still receive the same wavefront at the physical
+    // time. Test lateral level contrast through the actual moving filter.
+    auto lateral = [](bool glasses, double hz) {
+        Arrival ray;
+        auto taps = image({1, 1}, 1, 340, 1, glasses);
+        ray.aim(taps, true);
+        Samples x(rate);
+        for (int i = 0; i < rate; ++i) {
+            Pair y = ray.sample(float(std::sin(i * 2 * pi * hz / rate)));
+            if (i >= rate / 2) {
+                x[2 * i - rate] = y.l;
+                x[2 * i - rate + 1] = y.r;
+            }
+        }
+        return Stats(x).balance;
+    };
+    auto ears = image({1, 1}, 1, 340, 1);
+    auto mics = image({1, 1}, 1, 340, 1, true);
+    double dry = lateral(false, 4000), recorded = lateral(true, 4000);
+    double low = lateral(true, 500);
+    std::printf("Lateral 1 m · 4 kHz ears %.2f / array %.2f dB · array 500 Hz %.2f dB\n",
+                dry, recorded, low);
+    return ears.left.delay == mics.left.delay && ears.right.delay == mics.right.delay &&
+           dry > 9 && dry < 13 && recorded > 7 && recorded < dry - 1.5 && low > 1 && low < 3.5;
+}
+
+bool captureSwitch() {
+    SoundState s{.rpm = 1200, .power = .5f, .speed = 125, .cockpit = 1};
+    Sound untouched, switched;
+    Samples a(rate), b(rate);
+    double difference = 0, edge = 0, previous = 0;
+    for (int i = 0; i < 5; ++i) {
+        s.glasses = false;
+        untouched.render(s, a.data(), rate / 2);
+        s.glasses = i == 1 || i == 2;
+        switched.render(s, b.data(), rate / 2);
+        if (i == 0 && a != b) {
+            return false;
+        }
+        if (i == 2) {
+            for (size_t j = 0; j < a.size(); ++j) {
+                difference += square(a[j] - b[j]);
+            }
+        }
+        if (i == 1 || i == 3) {
+            edge = std::max(edge, std::abs(b.front() - previous));
+        }
+        previous = b[b.size() - 2];
+    }
+    // The F4 path and fade have gone away. No change of generator phase
+    // or of cabin excitation is permitted to survive the switch.
+    double residual = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        residual = std::max(residual, std::abs(double(b[i]) - a[i]));
+    }
+    std::printf("F4 · capture difference %.1f dBFS · restored dry peak %.4g\n",
+                db(difference / a.size()), residual);
+    return db(difference / a.size()) > -54 && residual < .00001 && edge < .01 &&
+           Stats(clip({.glasses = true})).peak == 0;
+}
+
+bool electronics() {
+    auto measure = [](float level, int hz) {
+        acoustics::WearableMic mic;
+        double energy = 0;
+        for (int i = 0; i < 2 * rate; ++i) {
+            if (i % acoustics::quantum == 0) {
+                mic.update(true, i == 0);
+            }
+            float x = level * float(std::sin(i * 2 * pi * hz / rate));
+            auto y = mic.process({x, .5f * x});
+            if (y.r != .5f * y.l) {
+                return -1000.;
+            }
+            if (i >= rate) {
+                energy += square(y.l);
+            }
+        }
+        return db(energy / rate);
+    };
+    double reference = measure(.012f, 160);
+    double drive = measure(.12f, 160) - reference;
+    double vent = measure(.012f, 40) - reference;
+    std::printf("Array · +20 dB drive gives %+.2f dB · 40 vs 160 Hz %+.2f dB\n", drive, vent);
+    return drive > 12 && drive < 18 && vent > -8 && vent < -4;
+}
+
 bool cut() {
     using namespace acoustics;
     // 1 kHz pressure wave, 504 samples (10.5 cycles) of sudden path
@@ -302,6 +392,7 @@ bool continuity() {
         s.port.pan = std::sin(i * .15f);
         s.windUp = std::sin(i * .05f);
         s.volume = (i >= 30 && i < 60) ? 0.f : 1.f;
+        s.glasses = (i / 25) & 1;
         whole.render(s, a.data(), 800);
         int start = 0;
         while (start < 800) {
@@ -347,5 +438,8 @@ int main() {
     }
     if (!head() || !outlets() || !cut()) {
         return 8;
+    }
+    if (!arrayCapture() || !captureSwitch() || !electronics()) {
+        return 11;
     }
 }

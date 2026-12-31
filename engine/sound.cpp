@@ -2,6 +2,7 @@
 #include "acoustic_dsp.hpp"
 #include "piston_sound.hpp"
 #include "rolling_gear.hpp"
+#include "wearable_sound.hpp"
 #include "traveler_wing.hpp"
 #include <type_traits>
 #if defined(__x86_64__) && defined(__SSE2__)
@@ -634,60 +635,6 @@ struct StructuralRattle {
     }
 };
 
-// Cockpit/wearable MEMS microphone air-bleed low-frequency warmth and
-// transparent stereo-linked C^1 soft-knee AGC + zero-clipping safety limiter.
-struct WearableMic {
-    Band bleedL, bleedR;
-    Noise portNoise{0x6c8e91f31dULL};
-    float bleedGain{}, targetBleed{};
-    float env{};
-
-    void update(const SoundState &s, float gustChange, bool cold) {
-        if (s.cockpit <= 0.f || s.speed <= 15.f) {
-            targetBleed = 0.f;
-            if (cold) {
-                bleedGain = 0.f;
-            }
-            return;
-        }
-        float q = s.density * square(s.speed) * (1.f / (1.225f * 125.f * 125.f));
-        float aero = q / (.55f + q);
-        float lateral = limit(std::abs(s.slip) * 4.f + gustChange * .55f);
-        bleedL.tune(44.f + 22.f * aero + 12.f * lateral, .88f);
-        bleedR.tune(49.f + 24.f * aero + 12.f * lateral, .88f);
-        targetBleed = .0085f * s.cockpit * aero * (1.f + .85f * lateral);
-        if (cold) {
-            bleedGain = targetBleed;
-        }
-    }
-
-    Pair process(Pair x, float inside) {
-        bleedGain += .0012f * (targetBleed - bleedGain);
-        if (bleedGain > 1.e-6f) {
-            Pair n = portNoise.next();
-            x.l += bleedGain * bleedL.sample(n.l);
-            x.r += bleedGain * bleedR.sample(n.r);
-        }
-        float mag = std::max(std::abs(x.l), std::abs(x.r));
-        float coeff = mag > env ? .0052f : .000189f;
-        env += coeff * (mag - env);
-        if (env < 1.e-18f) {
-            env = 0.f;
-        }
-        float kneeStart = .36f - .12f * inside;
-        float excess = std::max(0.f, env - kneeStart);
-        float agc = 1.f / (1.f + excess * (1.15f + .65f * inside) * (excess / (excess + .14f)));
-        auto softClip = [](float v) {
-            float a = std::abs(v);
-            if (a <= .82f) {
-                return v;
-            }
-            float e = a - .82f;
-            return std::copysign(.82f + .16f * (e / (.16f + e)), v);
-        };
-        return {softClip(x.l * agc), softClip(x.r * agc)};
-    }
-};
 } // namespace
 
 struct Sound::Mix {
@@ -751,7 +698,7 @@ struct Sound::Mix {
         float nearest = std::min({hub.range, l.range, r.range});
         auto path = [&](SoundSource position, float attenuation, float level) {
             float gain = scatter * level / std::sqrt(1.f + square(position.range / attenuation));
-            return acoustics::image(position, nearest, current.soundSpeed, gain);
+            return acoustics::image(position, nearest, current.soundSpeed, gain, s.glasses);
         };
         nose.aim(path(hub, 32.f, 1.f), cold);
         port.aim(path(l, 24.f, .5f), cold);
@@ -781,14 +728,13 @@ struct Sound::Mix {
             canyon = CanyonReflection{};
             ground = GroundEffect{};
             rattle = StructuralRattle{};
-            mic = WearableMic{};
         }
         wind.update<Wing>(current, gustChange, cold);
         buffet.update<Wing>(current);
         canyon.update(current, cold || seek);
         ground.update(current, direct, cold || seek);
         rattle.update<Wing>(current, cold || seek);
-        mic.update(current, gustChange, cold || seek);
+        mic.update(s.glasses, cold || seek);
         if constexpr (direct) {
             float groundSpeed = limit(s.groundSpeed, 0, 115);
             if (seek) {
@@ -840,10 +786,10 @@ struct Sound::Mix {
                     current.cockpit * stress.cabinAir.l,
                 rightEar.sample(source.r + slap.r, stereo.r, shake.r, current.cockpit) +
                     current.cockpit * stress.cabinAir.r};
-            heard = mic.process(heard, current.cockpit);
+            heard = mic.process(heard);
             volume += std::clamp(current.volume - volume, -1.f / 512, 1.f / 1024);
-            out[i * 2] = volume * heard.l;
-            out[i * 2 + 1] = volume * heard.r;
+            out[i * 2] = volume * protect(heard.l);
+            out[i * 2 + 1] = volume * protect(heard.r);
         }
     }
 

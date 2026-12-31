@@ -39,7 +39,7 @@ struct Head {
 // Finite-distance Woodworth geometry. Each visible ear sees a straight
 // segment. After tangency, extend the ray along the surface of the head.
 // Distances here are source-to-head-centre plus a signed correction.
-inline Head image(SoundSource s, float nearest, float speed, float strength) {
+inline Head image(SoundSource s, float nearest, float speed, float strength, bool glasses = false) {
     float q = headRadius / s.range;
     float tangent = std::asin(q);
     float lateral = std::asin(s.pan);
@@ -57,8 +57,12 @@ inline Head image(SoundSource s, float nearest, float speed, float strength) {
         float delay = (offset + headRadius * correction) * (Sound::rate / speed);
         // Keep the low orders audible around both sides of the head.
         // Attenuate high frequencies most strongly at the contralateral ear.
-        float gain = strength * (1.f + (.062f + q) * toward);
-        float high = strength * (toward < 0.f ? .76f : .22f) * toward;
+        // A glasses array retains the time cue with a smaller level
+        // difference than in-ear microphones. Apply this to each source
+        // before summing so two opposing arrivals keep their own timing.
+        float sideGain = strength * toward * (glasses ? .735f : 1.f);
+        float gain = strength + (.062f + q) * sideGain;
+        float high = (toward < 0.f ? .76f : .22f) * sideGain;
         return Tap{std::clamp(delay, 0.f, 2046.f), gain, high};
     };
     return {ear(-1.f), ear(1.f)};
@@ -88,7 +92,9 @@ class Arrival {
             upper += weight * ((before - filtered) * previous.high - upper);
             x += weight * (before - x);
         }
-        filtered += .128f * (x - filtered);
+        // Head-shadow transition near 2.1 kHz. See the 1 m sweeps in
+        // research/sound/capture.md for the two lateral responses.
+        filtered += .245f * (x - filtered);
         if (std::abs(filtered) < 1.e-18f) {
             filtered = 0;
         }
