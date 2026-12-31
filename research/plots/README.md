@@ -1,6 +1,15 @@
 # Reconstructing the Olden meadows
 
-The agricultural layer represents the part of the Oldedalen island where
+The detailed lidar survey described here takes priority. A second layer
+in `assets/olden.plots.meadow.zst` extends the valley past the surveyed
+window using the same summer observations and agricultural map. It adapts
+N50 Kartdata © Kartverket ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+accessed 2026-12-31. Contains modified Copernicus Sentinel data 2018.
+The additional processing estimates managed areas, regrowth and mowing
+along the valley. See the [reconstruction notes](../lowland/README.md)
+in the source tree. Credits and terms below apply to both layers.
+
+The lidar layer represents the part of the Oldedalen island where
 a mapped field, a low surface in the airborne survey and usable spectral
 observations overlap. It supplies **linear diffuse reflectance and area
 coverage** to the same grass model used elsewhere. Vegetation detail,

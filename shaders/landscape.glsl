@@ -179,15 +179,24 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         cover=survey.b;
         stand=openLand*(1.-pow(max(0.,1.-cover),min(2.4,1./cosine)));
         vec4 farm=(region==OLDEN&&footprint<48.)?farmReflectance(region,p.xy,footprint,cosine):vec4(0.);
+        bool arable=h<680. && macro.z>.78 && openLand>.01 && cover<.55;
+        float usable=0.;
+        if(arable && footprint<36. && farm.a<.999){
+            usable=(1.-smoothstep(.07,.55,cover))*openLand*
+                   smoothstep(.78,.97,macro.z)*(1.-smoothstep(520.,680.,h));
+            if(region==OLDEN){
+                vec4 mapped=mappedMeadow(p.xy,footprint,cosine,view);
+                farm+=mapped*((1.-farm.a)*usable*smoothstep(.10,.82,h));
+            }
+        }
+        // Keep access to the apron at close range. Larger footprints
+        // need the holding list only where measured coverage is missing.
         vec2 local=vec2(0.);
         uint address=0u;
-        if(footprint<5.5 || (footprint<19. && h<680. && macro.z>.77 && openLand>.01)){
+        if(footprint<5.5 || (footprint<19. && usable>0. && farm.a<.999)){
             address=villageAddress(region,p.xy,local);
-            if((address>>31u)!=0u && farm.a<.999 && cover<.55){
-                float open=(1.-smoothstep(.07,.55,cover))*openLand*
-                           smoothstep(.78,.97,macro.z)*(1.-smoothstep(520.,680.,h));
-                farm+=fieldResponse(address,local,footprint,growth)*(1.-farm.a)*open;
-            }
+            if((address>>31u)!=0u && usable>0. && farm.a<.999)
+                farm+=fieldResponse(address,local,footprint,growth)*((1.-farm.a)*usable);
         }
         float meadow=sward*openLand;
         if(meadow>0.||farm.w>0.){

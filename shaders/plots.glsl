@@ -27,7 +27,7 @@ vec4 sampleFarm(int region,vec2 xy,float footprint,float pitchSquared) {
     // The survey consists of two disjoint rectangles along the easting
     // axis. The larger one is packed at the left of the texture.
     const vec2 westAt=west+vec2(plotWestOffset*plotPitch,0.);
-    const vec2 invSize=1./(vec2(plotWidth,plotHeight)*plotPitch);
+    vec2 invSize=1./(vec2(textureSize(plotsAtlas,0))*plotPitch);
     vec2 uv=(p+(sw?westAt:east))*invSize;
     float lod=.5*log2(clamp(pitchSquared*(1./(plotPitch*plotPitch)),1.,64.));
     vec4 s=textureLod(plotsAtlas,uv,lod);
