@@ -124,4 +124,39 @@ bool Exposure::build(const Terrain &field, const Survey *cover, const ContactLak
     }
     return any;
 }
+// The depth resolve never has to guess which normal to use from the
+// altitude or slope. Each occupied 160 m block stores its 8x8 quads, one
+// little-endian word per bilinear interpolation. An empty 40 km tile
+// takes no storage. The same bytes drive the terrain evaluator.
+void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offsets) const {
+    constexpr int b = 8, pages = side / b;
+    for (size_t j = 0; j < grid.size(); ++j) {
+        const auto &g = grid[j];
+        if (g.empty()) {
+            continue;
+        }
+        auto start = uint32_t(dst.size());
+        offsets[j] = start;
+        dst.resize(start + pages * pages);
+        for (int y = 0; y < side; y += b) {
+            for (int x = 0; x < side; x += b) {
+                uint32_t bits = 0, buf[b * b];
+                for (int i = 0; i < b; ++i) {
+                    auto row = g.data() + x + (y + i) * stride;
+                    for (int h = 0; h < b; ++h) {
+                        auto p = row + h;
+                        uint32_t q = uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
+                                     (uint32_t(p[stride]) << 16) | (uint32_t(p[stride + 1]) << 24);
+                        bits |= q;
+                        buf[i * b + h] = q;
+                    }
+                }
+                if (bits != 0) {
+                    dst[start + (y / b) * pages + x / b] = uint32_t(dst.size());
+                    dst.insert(dst.end(), buf, buf + b * b);
+                }
+            }
+        }
+    }
+}
 } // namespace fly::joint

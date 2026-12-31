@@ -321,6 +321,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     }
     data.tilt = sky.irradiance.tilt(source);
     data.regions = field.regions;
+    data.jointPages = relief.outcrop.directory;
     data.weather = state.weather.phase(state.camera.eye, state.time);
     state.weather.lighting(sky, state.light.sun, data.cloudBeam, data.cloudDiffuse);
     V3 wind = state.wind.direction * state.wind.speed;

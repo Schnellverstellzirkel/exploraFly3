@@ -47,6 +47,7 @@ struct Exposure {
         return {{get(0), get(1), get(2)}};
     }
 
+    void pack(std::vector<uint32_t> &, std::array<uint32_t, 16> &) const;
     bool build(const Terrain &, const Survey *, const ContactLakes *);
 };
 } // namespace joint

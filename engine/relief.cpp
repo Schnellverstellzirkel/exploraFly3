@@ -22,6 +22,15 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask,
     heights.upload(gpu, {uint32_t(field.width), uint32_t(field.height)}, VK_FORMAT_R16_UNORM,
                    field.values.data(), field.values.size() * sizeof(uint16_t));
     auto data = field.grades.payload();
+    if (lakeMask) {
+        outcrop.setup(gpu, field, cover, lakes);
+    }
+    std::vector<uint32_t> substrate;
+    if (outcrop.exposure) {
+        substrate.assign(data.begin(), data.end());
+        outcrop.exposure->pack(substrate, outcrop.directory);
+        data = substrate;
+    }
     grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.data(), data.size_bytes());
     instances.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     uint16_t order[indexCount];
@@ -44,8 +53,8 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask,
                        texture(hasWater ? *lakeMask : heights, gpu.linear), storage(grades)},
                       sizeof(Params));
     if (hasWater) {
-        outcrop.create(gpu, field, cover, lakes, texture(heights, gpu.linear),
-                       storage(instances, stride), texture(*lakeMask, gpu.linear), storage(grades));
+        outcrop.create(gpu, texture(heights, gpu.linear), storage(instances, stride),
+                       texture(*lakeMask, gpu.linear), storage(grades));
     }
 }
 

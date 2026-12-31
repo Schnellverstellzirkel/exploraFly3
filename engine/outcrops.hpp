@@ -17,8 +17,9 @@ struct Outcrops {
     Pass cut, finish, dice;
     std::array<Command, bins + 1> commands{};
     float pitch{};
-    void create(const Gpu &, const Terrain &, const Survey *, const ContactLakes *, Binding,
-                Binding, Binding, Binding);
+    std::array<uint32_t, 16> directory{};
+    void setup(const Gpu &, const Terrain &, const Survey *, const ContactLakes *);
+    void create(const Gpu &, Binding, Binding, Binding, Binding);
     void prepare(VkCommandBuffer, uint32_t, const void *, uint32_t count, uint32_t offset,
                  uint32_t indexCount);
     void draw(VkCommandBuffer, uint32_t, const void *) const;

@@ -16,9 +16,8 @@ constexpr auto transfer = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 constexpr auto indirect = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
 } // namespace
 
-void Outcrops::create(const Gpu &gpu, const Terrain &field, const Survey *cover,
-                      const ContactLakes *lakes, Binding heights, Binding patches, Binding lake,
-                      Binding grades) {
+void Outcrops::setup(const Gpu &gpu, const Terrain &field, const Survey *cover,
+                     const ContactLakes *lakes) {
     const char *request = std::getenv("EF3_OUTCROP");
     if (!gpu.multiIndirect || !request) {
         return;
@@ -32,6 +31,13 @@ void Outcrops::create(const Gpu &gpu, const Terrain &field, const Survey *cover,
         return;
     }
     exposure = std::move(map);
+}
+
+void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding lake,
+                      Binding grades) {
+    if (!exposure) {
+        return;
+    }
     constexpr VkDeviceSize strengthStride = 3u * maxPatches * sizeof(joint::Window);
     strengths.create(gpu, strengthStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                      true);
