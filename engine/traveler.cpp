@@ -1,5 +1,6 @@
 #include "traveler.hpp"
 #include "traveler_body.hpp"
+#include "traveler_wing.hpp"
 #include "fillet.hpp"
 #include "read_pack.hpp"
 #include <array>
@@ -71,6 +72,10 @@ struct Mesh : Geometry {
                                                  std::abs(shaft.z)};
             } else if (v.point.w >= Powder && v.normal.w == 2) {
                 radius = {.064, .064, .064};
+            } else if (v.point.w == WingSkin && v.normal.w > 0) {
+                // Chord length of the widest swept arc, 30 degrees.
+                double r = .518 * std::hypot(v.coordinates.z, v.coordinates.w);
+                radius = {r, r, r};
             }
             V3 a = p - radius, b = p + radius;
             lo = {std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)};
@@ -245,6 +250,8 @@ struct Mesh : Geometry {
     }
 
     void panel(Profile lip);
+    void wings();
+    void starboard();
 
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
@@ -491,6 +498,7 @@ struct Mesh : Geometry {
 };
 
 #include "traveler_panel.inc"
+#include "traveler_surfaces.inc"
 } // namespace
 
 Geometry interior() {
@@ -503,6 +511,9 @@ Geometry interior() {
     m.latch();
     m.receiver();
     m.batch();
+    m.starboard();
+    m.batch();
+    m.wings();
     return m;
 }
 } // namespace fly::traveler

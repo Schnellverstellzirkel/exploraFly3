@@ -18,6 +18,14 @@ V3 actuate(const traveler::Vertex &v, F4 aim) {
     if (v.normal.w == 2) {
         return p - .064 * aim.z * shaft;
     }
+    if (v.point.w == WingSkin) {
+        double side = std::copysign(1., v.coordinates.x), command = side * aim.x;
+        V3 arm = d.world({0., v.coordinates.z, v.coordinates.w});
+        V3 hinge = unit(d.right + side * std::tan(rad(5.)) * d.up);
+        double a = v.normal.w == 3 ? rad(30.) * aim.w : rad(command > 0 ? -15. : -7.5) * command;
+        return p + (std::cos(a) - 1.) * arm + std::sin(a) * cross(hinge, arm) +
+               hinge * dot(hinge, arm) * (1. - std::cos(a));
+    }
     V3 pivot = v.coordinates.xyz(), arm = p - pivot;
     double a = -aim.x * 1.28;
     return pivot + arm * std::cos(a) + cross(shaft, arm) * std::sin(a) +
@@ -77,7 +85,7 @@ int main() try {
         }
         for (unsigned i = b.first; i < b.first + b.count; ++i) {
             auto &v = m.vertices.at(m.indices[i]);
-            for (F4 aim : {F4{}, F4{-1, 1, 0}, F4{1, 1, 1}, F4{-1, -1, 0}, F4{1, -1, 1}}) {
+            for (F4 aim : {F4{}, F4{-1, 1, 0}, F4{1, 1, 1, 1}, F4{-1, -1, 0}, F4{1, -1, 1, 1}}) {
                 V3 p = actuate(v, aim) - b.centre;
                 if (!(std::abs(p.x) < b.half.x + .00001 && std::abs(p.y) < b.half.y + .00001 &&
                       std::abs(p.z) < b.half.z + .00001)) {
@@ -106,7 +114,7 @@ int main() try {
                 c.verticalFov = 2 * std::atan(std::tan(c.verticalFov * .5) / (i % 2 ? .55 : 6.));
                 c.offsetX = .004 * std::cos(i * .23);
                 c.offsetY = .004 * std::sin(i * .35);
-                v.aim = {float(std::cos(i)), float(std::sin(i)), float(i % 2)};
+                v.aim = {float(std::cos(i)), float(std::sin(i)), float(i % 2), float((i / 2) % 2)};
             }
             double aspect = stress && i % 3 == 0 ? 1. : 16. / 9.;
             auto lens = c.lens(aspect);

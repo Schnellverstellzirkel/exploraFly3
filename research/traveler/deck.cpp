@@ -89,6 +89,9 @@ int main(int argc, char **argv) {
         run("stack", 240, 218);
         run("column", 61, 336);
         run("port", -440, 285);
+        run("wing", -500, 94);
+        run("starboard", 500, 60);
+        run("ceiling", 160, -308);
         run("right", 423, 230);
         run("instruments", 94, 210, 2.);
     }

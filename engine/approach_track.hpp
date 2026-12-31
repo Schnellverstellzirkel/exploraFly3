@@ -10,7 +10,7 @@ struct ApproachView {
     double compensation{};
     double phase{}, sweepX{}, sweepY{}, radiansPerSecond{};
     V3 velocity{}, rates{};
-    F4 aim{}; // yoke right and aft [-1, 1], throttle [0, 1], reserved
+    F4 aim{}; // yoke right and aft [-1, 1], throttle and flaps [0, 1]
 
     traveler::Body body() const { return traveler::Body::fromCabin(cabin.centre, cabin.axes); }
 };

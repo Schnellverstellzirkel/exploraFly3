@@ -28,3 +28,5 @@ const int Catch=26;
 const int Lever=27;
 const int Indicator=28;
 #include "traveler_panel.inc"
+const int WingSkin=54;
+const int WingTipLight=55;

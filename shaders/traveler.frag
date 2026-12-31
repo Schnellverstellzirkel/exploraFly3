@@ -201,8 +201,10 @@ float cabinGGX(vec3 n,vec3 v,vec3 l,float rough){
 }
 
 #include "traveler_panel.glsl"
+#include "traveler_wing.glsl"
 
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
+    if(part==WingSkin||part==WingTipLight)return wingFinish(n,v,light);
     if(part>=Powder)return deckFinish(n,v,light);
     float facing=abs(dot(v,n));
     float fres=pow(1.-clamp(facing,0.,1.),4.);
@@ -547,5 +549,5 @@ void main(){
     vec3 color=finishPart(n,v,l);
     // Exterior skin is resolved through the same optical path as the
     // runway. Coverage values in [0,1] belong to the world.
-    hdr=part==Cowling?vec4(color,skinCoverage):vec4(sceneScale*color,-1./gl_FragCoord.w);
+    hdr=(part==Cowling||part==WingSkin||part==WingTipLight)?vec4(color,skinCoverage):vec4(sceneScale*color,-1./gl_FragCoord.w);
 }

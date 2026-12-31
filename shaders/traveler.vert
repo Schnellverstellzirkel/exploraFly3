@@ -37,15 +37,24 @@ void main(){
     if(part>=Powder && v.normal.w>0.){
         mat3 body=airframe();
         vec3 shaft=normalize(-body[1]+.115*body[2]);
-        if(v.normal.w==1.){
-            vec3 d=local-v.coordinates.xyz;
-            float a=-aim.x*1.28,c=cos(a),s=sin(a);
-            // Rotate in the tilted instrument plane, then slide the shaft.
-            local=v.coordinates.xyz+d*c+cross(shaft,d)*s+
-                  shaft*(dot(shaft,d)*(1.-c)+.074*aim.y);
-            normal=normal*c+cross(shaft,normal)*s+shaft*dot(shaft,normal)*(1.-c);
-        }else{
+        if(v.normal.w==2.){
             local-=shaft*(.064*aim.z);
+        }else{
+            vec3 d=local-v.coordinates.xyz;
+            float a=-aim.x*1.28;
+            float stroke=.074*aim.y;
+            if(part==WingSkin){
+                float side=sign(tex.x),command=side*aim.x;
+                d=body*vec3(0.,v.coordinates.zw);
+                shaft=normalize(body[0]+body[2]*(side*.08748866));
+                a=v.normal.w==3.?radians(30.)*aim.w:
+                   radians(command>0.?-15.:-7.5)*command;
+                stroke=0.;
+            }
+            float c=cos(a),s=sin(a);
+            // Rotate about the hinge axis. Only the yokes slide.
+            local+=(c-1.)*d+cross(shaft,d)*s+shaft*(dot(shaft,d)*(1.-c)+stroke);
+            normal=normal*c+cross(shaft,normal)*s+shaft*dot(shaft,normal)*(1.-c);
         }
     }
     gl_Position=project(lens,cabinAxes()*(local-pilot()));
