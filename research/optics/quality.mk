@@ -14,3 +14,7 @@ $(BUILD)/optics-photometry: $(BUILD)/research/optics/photometry.o $(RENDER) $(FL
 $(BUILD)/sight: $(BUILD)/research/optics/sight.o $(RENDER) $(FLIGHT) | $(SHADERS) $(BUILD)/shaders/radiance.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/optics/sight.d
+
+$(BUILD)/delivery-check: $(BUILD)/research/optics/delivery_check.o $(addprefix $(BUILD)/engine/,camera_pipeline.o optics.o frames.o) $(GPU) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/optics/delivery_check.d

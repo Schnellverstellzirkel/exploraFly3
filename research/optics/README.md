@@ -1185,5 +1185,6 @@ ahead of the sensor response increased that to 25.5 of 255 at t=8.7 s,
 while a sky crop (x 450–1179, y 0–211) moved from 129 to 140. This is
 a tuning check on an in-game shot. The reference video in section 9
 motivates the presence of shadow detail and does not establish a universal
-exposure. A hash of position and capture time decorrelates the grain
-from the luma transform, including on large areas of clear sky.
+exposure. The [1080p signal study](delivery.md) measures the subsequent
+local gain, colour bandwidth and motion prediction against the delivered
+video. Noise variance now controls detail recovery.
