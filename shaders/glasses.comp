@@ -60,7 +60,7 @@ void main(){
     vec4 centerFetch=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0);
     float depth=centerFetch.w;
     vec2 v,row,radius;
-    recordingMotion(source,depth,vec2(sourceSize),vec2(dims)/vec2(sourceSize),v,row,radius);
+    recordingMotion(q,depth,vec2(sourceSize),vec2(dims),v,row,radius);
     if(dot(row,row)>1e-4) {
         q+=row*pitch;
         source=q*vec2(sourceSize);
