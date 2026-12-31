@@ -50,20 +50,21 @@ vec3 mirrorLight(vec2 uv,float lod,float dist,vec3 fallback) {
     return mix(fallback,s.rgb,inside*behind);
 }
 
-vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,vec3 skyFallback,
+vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,out float coverage,
                       inout float virtualDepth) {
+    coverage=0.;
     float dist=virtualDepth;
     vec3 flatRay=vec3(ray.xy,-ray.z);
     vec4 rc=project(mirrorLens,flatRay);
-    if(rc.w<=.001)return skyFallback;
+    if(rc.w<=.001)return vec3(0.);
     float invW=1./rc.w;
     vec2 centre=.5+.5*rc.xy*invW;
     vec2 edge=min(centre,1.-centre);
-    float valid=smoothstep(0.,.02,min(edge.x,edge.y));
-    if(valid<=0.)return skyFallback;
+    coverage=smoothstep(0.,.02,min(edge.x,edge.y));
+    if(coverage<=0.)return vec3(0.);
 
     vec4 object=textureLod(mirror,centre,.35);
-    virtualDepth=mix(dist,max(dist,object.a),valid);
+    virtualDepth=mix(dist,max(dist,object.a),coverage);
     float freePath=clamp(1.-dist/max(1.,object.a),0.,1.);
     // Use the mirror projection's Jacobian so roll, zoom and aspect affect
     // both resolved and unresolved waves in exactly the same coordinates.
@@ -125,7 +126,7 @@ vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,vec3 skyFallback,
             light+=(.0625*more)*(outer-2.*middle);
         }
     }
-    return mix(skyFallback,light,valid);
+    return light;
 }
 
 // Break up partially aerated water, filtering out narrow streaks at range.
@@ -273,17 +274,18 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     float halfPixel=.5*footprint*dot(lens.forward.xyz,ray)/max(.001,length(p));
     float specular=sunlight>0.?sunReflection(n,-ray,nv,ripple,reflected,halfPixel):0.;
     reflected.z=abs(reflected.z);
-    float terrainShadow=cloudLight(p.xy,level)*sunlight*planeShade(aircraftMap,p,n);
-    vec3 beam=direct.rgb*terrainShadow;
-    vec3 skyFallback=skyAt(reflected);
     float share=options.w*(1.-smoothstep(.75,4.+footprint,abs(level-options.z)));
     float virtualDepth=length(p);
     vec2 spread=projectedSlopes(ray,ripple);
-    vec3 skyReturn=skyFallback;
-    if(share>0.) {
-        vec3 image=sampleReflection(ray,reflected,spread,skyFallback,virtualDepth);
-        skyReturn=mix(skyFallback,image,share);
-    }
+    // Evaluate the fallback sky only for rays missing some of their
+    // reflected radiance. Most tiles see a single plane entirely
+    // inside the overscanned mirror.
+    float coverage=0.;
+    vec3 skyReturn=vec3(0.);
+    if(share>0.)skyReturn=sampleReflection(ray,reflected,spread,coverage,virtualDepth);
+    if(share*coverage<1.)skyReturn=mix(skyAt(reflected),skyReturn,share*coverage);
+    float terrainShadow=cloudLight(p.xy,level)*sunlight*planeShade(aircraftMap,p,n);
+    vec3 beam=direct.rgb*terrainShadow;
     float f=facetFresnel(nv,spread);
     float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
     vec3 skyFlux=cloudAmbient(p.xy,level)*mix(.12,1.,viewSky);
