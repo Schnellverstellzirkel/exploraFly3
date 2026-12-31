@@ -1,6 +1,7 @@
 #include "journey.hpp"
 #include "eyewear.hpp"
 #include "chase.hpp"
+#include "terrain_sound.hpp"
 #include <filesystem>
 #include <stdexcept>
 #include <cstdio>
@@ -505,6 +506,10 @@ void Journey::sample(double fraction) {
         listener.axes.right = a.axes.world(a.pilot.head * east);
     }
     auto observation = soundOf(shown, listener, a.cockpit, a.clearance, ground == 0.);
+    constexpr double hub = .5 * (wyvern::frontRotor + wyvern::rearRotor);
+    acoustics::ImageSource prop(a.centre + a.axes.forward * hub, listener.eye, listener.axes.right,
+                                shown.velocity - shown.wind, observation.soundSpeed);
+    prop.landscape(observation, [&](Point p) { return field.ground(p); });
     observation.segment = sound.segment;
     observation.glasses = scene.sensor.glasses;
     sound = observation;

@@ -1,6 +1,7 @@
 #pragma once
 #include "approach_track.hpp"
 #include "sound.hpp"
+#include "terrain_sound.hpp"
 #include "traveler_disk.hpp"
 #include "traveler_wing.hpp"
 #include "wing.hpp"
@@ -65,6 +66,11 @@ inline SoundState soundOf(const ApproachView &frame, double elevation, const aut
     s.port = emitter({0., ahead - .31, -.32});
     s.starboard = emitter({.19, ahead - .98, -.59});
     s.clearance = float(gap.centre);
+    // At the airfield the local support can be a raised road deck.
+    // Use the very same height that supports the wheels.
+    acoustics::ImageSource prop(body.at({0., ahead, 0.}), listener.eye, listener.axes.right,
+                                frame.velocity, s.soundSpeed);
+    s.echoes[0] = prop.reflection(body.centre - zenith * gap.centre, zenith, .82);
     s.groundSpeed = float(std::hypot(frame.velocity.x, frame.velocity.y));
     for (unsigned j = 0; j < tyres.size(); ++j) {
         s.compression[j] = float(std::clamp(-gap.wheels[j], 0., .09));

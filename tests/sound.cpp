@@ -1,5 +1,7 @@
 #include "sound.hpp"
 #include "spatial_sound.hpp"
+#include "reflected_sound.hpp"
+#include "terrain_sound.hpp"
 #include "wearable_sound.hpp"
 #include "flight.hpp"
 #include "camera.hpp"
@@ -356,6 +358,61 @@ bool electronics() {
     return drive > 12 && drive < 18 && vent > -8 && vent < -4;
 }
 
+bool terrain() {
+    // A flat sea and a 2.5:1 bank on just one side of the same track.
+    // Solve the reflected flight time independently by fixed point.
+    auto profile = [](bool bank, V3 ear, double velocity) {
+        acoustics::ImageSource prop({0, 0, 20}, {0, -5, 20}, ear, north * velocity, 340);
+        SoundState s;
+        prop.landscape(s, [=](Point p) { return bank ? std::max(0., 2.5 * (p.x - 24)) : 0.; });
+        return s.echoes;
+    };
+    auto sea = profile(false, east, 100);
+    auto cut = profile(true, east, 100);
+    auto aft = profile(true, -east, 100);
+    auto boost = profile(true, east, 1000);
+    double flight = 0;
+    for (int i = 0; i < 32; ++i) {
+        flight = std::hypot(5. - flight * 100., 40.) / 340.;
+    }
+    double error = std::abs(sea[0].seconds - (flight - 5. / 440.)) * rate;
+    std::printf("Terrain · moving image error %.5f sample · bank pan %+.3f · aft %+.3f\n",
+                error, cut[2].pan, aft[2].pan);
+    return error < .001 && sea[0].strength > .05f && !sea[1].strength && !sea[2].strength &&
+           !cut[1].strength && cut[2].strength > .02f && cut[2].pan > .8f &&
+           cut[2].pan == -aft[2].pan && cut[2].seconds == aft[2].seconds &&
+           !boost[0].strength && !boost[2].strength;
+}
+
+bool returns() {
+    // A single short pulse at the source. When turning to face the
+    // opposite side of the valley, it must reach the other ear first.
+    auto impulse = [](float pan, bool seek) {
+        acoustics::Reflections reflection;
+        SoundState s;
+        s.echoes[0] = {.1f, .5f, pan};
+        std::array<int, 2> first{-1, -1};
+        for (int i = -6000; i < 6000; ++i) {
+            if (i % acoustics::quantum == 0) {
+                reflection.aim(s, 0, 344, 0, i == -6000 || (seek && i == 800));
+            }
+            auto y = reflection.sample(i == 0 ? 1.f : 0.f);
+            if (first[0] == -1 && std::abs(y.l) > 1.e-6f) {
+                first[0] = i;
+            }
+            if (first[1] == -1 && std::abs(y.r) > 1.e-6f) {
+                first[1] = i;
+            }
+        }
+        return first;
+    };
+    auto right = impulse(1, false), left = impulse(-1, false), reset = impulse(1, true);
+    std::printf("Reflected pulse · right %d/%d · left %d/%d · after seek %d/%d\n", right[0],
+                right[1], left[0], left[1], reset[0], reset[1]);
+    return right[1] == 4800 && right[0] == 4824 && left[0] == right[1] && left[1] == right[0] &&
+           reset[0] == -1 && reset[1] == -1;
+}
+
 bool cut() {
     using namespace acoustics;
     // 1 kHz pressure wave, 504 samples (10.5 cycles) of sudden path
@@ -393,6 +450,9 @@ bool continuity() {
         s.windUp = std::sin(i * .05f);
         s.volume = (i >= 30 && i < 60) ? 0.f : 1.f;
         s.glasses = (i / 25) & 1;
+        s.echoes[0] = {.012f + .0007f * i, .29f, s.port.pan};
+        s.echoes[1] = {i < 44 ? .24f : .07f, .11f, -.86f};
+        s.segment = i / 77;
         whole.render(s, a.data(), 800);
         int start = 0;
         while (start < 800) {
@@ -441,5 +501,8 @@ int main() {
     }
     if (!arrayCapture() || !captureSwitch() || !electronics()) {
         return 11;
+    }
+    if (!terrain() || !returns()) {
+        return 12;
     }
 }

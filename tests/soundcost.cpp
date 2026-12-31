@@ -55,6 +55,10 @@ int main(int argc, char **argv) {
         s.range = 18 + 10 * a;
         s.clearance = 12 + 10 * b;
         s.water = (i / 360) & 1;
+        s.glasses = (i / 660) & 1;
+        s.echoes[0] = {.068f + .047f * b, .22f, a};
+        s.echoes[1] = {.42f + .07f * a, .065f, -.8f};
+        s.echoes[2] = {.17f - .04f * b, .13f, .8f};
         if (piston) {
             s.rpm = 2150 + 540 * a;
             s.speed = 48 + 20 * b;

@@ -13,6 +13,11 @@ struct SoundSource {
     float range{12}, pan{};
 };
 
+// Arrival relative to the direct wave. Zero strength denotes no path.
+struct Echo {
+    float seconds{}, strength{}, pan{};
+};
+
 // One coherent observation. SI units apart from rpm and the load factor in g.
 // Zero rpm and zero airspeed represent rest. The control signals are smoothed
 // except phase, which only seeds the running propeller when sound starts.
@@ -32,6 +37,7 @@ struct SoundState {
     uint32_t segment{}; // increments on a seek, wrap or respawn
     std::array<float, 3> compression{}; // main left, main right, nose, in metres
     bool glasses{}; // capture with the worn array, independent of camera mount
+    std::array<Echo, 3> echoes{}; // beneath the track, port bank, starboard bank
 };
 
 SoundState soundOf(const Airframe &aircraft, const Camera &listener, bool cockpit, double clearance,
