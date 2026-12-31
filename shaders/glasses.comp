@@ -90,6 +90,9 @@ void main(){
     float invExposure=1./exposure;
     float focusD=taps.y;
     float centerCoC=nearCoC(depth,taps.x,scaleY,focusD);
+    // Compact wide-angle wearable lenses exhibit sagittal/tangential MTF rolloff
+    // past ~0.65 field radius (d = dot(corner, corner) > 0.45).
+    float cornerSoft=taps.x>.5?smoothstep(.45,1.5,d):0.;
 
     // Precomputed multi-scale HDR lens PSF (in exposed linear units) and
     // tile-dilated maximum near-field CoC bound for zero-cost far-field fast path.
@@ -106,17 +109,20 @@ void main(){
     vec3 sharpLin=vec3(0.);
     if(centerCoC<=.08) {
         float speed2=dot(radius,radius);
-        float spread=mix(.69,.46,taps.x)*scaleY*(1.+.14*d);
+        float spread=mix(.69,.46,taps.x)*scaleY*(1.+.14*d)*(1.+.16*cornerSoft);
         if(taps.x>=.5) {
             float disc=opticalDisc(depth,focusD)*scaleY;
             spread=sqrt(spread*spread+.25*disc*disc);
         }
         float protection=1.-smoothstep(.06,.68,tileMaxCoC);
         spread*=mix(.22,1.,protection);
-        // Square root of spread² I + rrᵀ/3 for a box shutter over [-r,r].
+        // Square root of spread² I + rrᵀ/3 for a box shutter over [-r,r],
+        // plus subtle radial elongation modeling tangential MTF corner rolloff.
         vec2 stretch=radius/(3.*(sqrt(spread*spread+speed2/3.)+spread));
-        vec2 a0=(vec2(spread)+stretch*(radius.x+radius.y))*pitch;
-        vec2 a1=(vec2(spread,-spread)+stretch*(radius.x-radius.y))*pitch;
+        vec2 radAxis=corner*inversesqrt(max(1e-4,d));
+        float tangSpread=.22*cornerSoft*spread*protection;
+        vec2 a0=(vec2(spread)+stretch*(radius.x+radius.y)+radAxis*(tangSpread*(radAxis.x+radAxis.y)))*pitch;
+        vec2 a1=(vec2(spread,-spread)+stretch*(radius.x-radius.y)+radAxis*(tangSpread*(radAxis.x-radAxis.y)))*pitch;
         vec3 p0=max(vec3(0.),textureLod(history,q+a0,0.).rgb);
         vec3 m0=max(vec3(0.),textureLod(history,q-a0,0.).rgb);
         vec3 p1=max(vec3(0.),textureLod(history,q+a1,0.).rgb);
@@ -255,7 +261,23 @@ void main(){
     vec3 bloomT=psfTight*(excessT/(lumT+.35))*.24;
     vec3 bloomW=psfWide*(excessW/(lumW+.55))*.10;
 
-    vec3 light=(psfMix+bloomT+bloomW+purpleFringe)*invExposure;
+    // 3. Anti-symmetric internal lens-element ghost (single cached bilinear fetch of
+    //    glareWide reflected across optical axis at 1 - q). Multi-layer AR coating
+    //    suppresses green and shifts subtle residual tint (cyan -> magenta -> amber)
+    //    with incidence angle, firing only on direct sun or intense specular glints.
+    vec2 qGhost=clamp(1.-q,vec2(.01),vec2(.99));
+    vec3 ghostSrc=textureLod(glareWide,qGhost,0.).rgb;
+    float lumGhost=dot(ghostSrc,weights);
+    float ghostExcess=max(0.,lumGhost-1.75);
+    vec3 ghost=vec3(0.);
+    if(ghostExcess>0.) {
+        float ghostStrength=(ghostExcess/(ghostExcess+2.2))*(1.-smoothstep(.65,1.85,d));
+        vec3 arTint=mix(vec3(.52,.94,1.16),vec3(1.12,.60,1.06),smoothstep(.10,.65,d));
+        arTint=mix(arTint,vec3(1.18,.86,.56),smoothstep(.65,1.45,d));
+        ghost=(ghostSrc/max(lumGhost,1e-4))*arTint*ghostStrength*.036;
+    }
+
+    vec3 light=(psfMix+bloomT+bloomW+ghost+purpleFringe)*invExposure;
     // Subtle natural real-ISP corner vignetting (keeps fjord sky rich and vivid).
     light*=(1.-(.040+.020*taps.x)*d);
 
@@ -282,26 +304,49 @@ void main(){
     // isolated subpixels, grazing foliage or the pattern of the encoder.
     float broad=(base-lumT)/(.065+base+lumT);
     float coherence=smoothstep(.00045,.012,residual*broad);
-    float contrast=(residual>0.?.92:.16)*residual*(.17+.83*coherence);
+    float cornerMtf=1.-.68*cornerSoft;
+    float contrast=(residual>0.?.92:.16)*residual*(.17+.83*coherence)*cornerMtf;
     float headroom=residual>0.?1.-y:y;
     float confidence=1./(1.+.14*dot(radius,radius)+.13*centerCoC*centerCoC);
     float delta=contrast*confidence*headroom/(headroom+.047+abs(contrast));
     rgb+=delta;
     y+=delta;
 
-    // Subtle modern CMOS sensor micro-grain (no contrast distortion or heavy grey noise).
-    float frame=floor((-1.-sensor.w)*30.);
+    // Physical CMOS sensor noise model: sigma_lin(I) = sqrt(sigma_read^2 + k_shot * I)
+    // mapped analytically through the camera response & sRGB OETF derivative, plus
+    // ultra-subtle uncorrelated RGGB chroma noise gated strictly to deep shadows (y < 0.25).
+    float frame=floor(max(0.,(-1.-sensor.w)*30.));
     uvec2 site=uvec2(p);
-    uint seed=site.x*1597334677u+site.y*3812015801u+uint(frame)*747796405u;
-    seed=(seed^(seed>>16))*2246822519u;
-    float grain=(float(seed>>16)*(1./65536.)-.5)*(.0022+.006*max(0.,.35-y));
-    float luma=clamp(y+grain,0.,1.);
+    uint h0=site.x*1597334677u^site.y*3812015801u^uint(frame)*747796405u;
+    h0=(h0^(h0>>16))*2246822519u;
+    uint h1=(h0^2654435761u)*3266489917u;
+    h1^=h1>>15;
+    // Zero-mean unit-variance triangular draw (bounded [-2.45, 2.45], smooth Gaussian-like core).
+    float u0=float(h0&65535u)*(1./65536.);
+    float u1=float(h0>>16)*(1./65536.);
+    float nY=(u0+u1-1.)*2.44949;
+    float linI=clamp(level,0.,4.);
+    float sigmaLin=sqrt(0.00038*0.00038+2.2e-6*linI);
+    float xLin=linI*gain;
+    float fcr=xLin*(xLin+.0335);
+    float denomCr=fcr+(.0335+.18/.82);
+    float dCrDx=(2.*xLin+.0335)*(.0335+.18/.82)/(denomCr*denomCr);
+    float yLin=fcr/denomCr;
+    float dSrgb=yLin<.0031308?12.92:((max(y,0.)+.055)/(2.4*yLin));
+    float sigmaCode=min(sigmaLin*dCrDx*dSrgb*gain,.0045);
+    float luma=clamp(y+nY*sigmaCode,0.,1.);
 
     int i=int(gl_LocalInvocationIndex);
     int x=i&3, z=(i>>3)&3;
     int group=((i>>2)&1)+2*(i>>5);
     if(x==2&&z==2)flow[group]=.25*round(4.*v);
     vec2 ownChroma=vec2(rgb.b-y,rgb.r-y)*vec2(.5389,.635);
+    // Deep-shadow RGGB Bayer chroma read noise (zero in daylight y >= 0.25 and at pure black).
+    if(y<.25) {
+        float shadowMask=smoothstep(.25,.03,y)*min(1.,y*25.);
+        vec2 nC=(vec2(float(h1&65535u),float(h1>>16))*(1./65536.)-.5)*3.4641;
+        ownChroma+=nC*vec2(.0021,.0017)*shadowMask;
+    }
     chroma[i]=ownChroma;
     barrier();
     float prediction=0.;

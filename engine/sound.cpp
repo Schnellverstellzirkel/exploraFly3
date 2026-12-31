@@ -434,6 +434,260 @@ struct Buffet {
         return {level * (bass + shake), level * (bass + .76f * shake)};
     }
 };
+
+// Short-delay (14–65 ms) ~1.8 kHz low-pass filtered outdoor terrain & cliff
+// slapback reflection with asymmetric stereo valley-wall early-return taps
+// and mild cross-valley rock bounce feedback.
+struct CanyonReflection {
+    History<4096> ring;
+    float lpIn{}, lpL{}, lpR{};
+    float delayL{1200.f}, delayR{1560.f};
+    float targetL{1200.f}, targetR{1560.f};
+    float wet{}, targetWet{}, fb{}, targetFb{};
+
+    void update(const SoundState &s, bool cold) {
+        float canyonMask = float(ramp(280., 18., double(s.clearance)));
+        if (canyonMask <= 0.f) {
+            targetWet = 0.f;
+            targetFb = 0.f;
+            if (cold) {
+                wet = fb = 0.f;
+            }
+            return;
+        }
+        float h = std::clamp(s.clearance, 4.f, 260.f);
+        float baseMs = std::clamp(14.f + .21f * h, 14.f, 52.f);
+        float asym = limit(.34f * s.wingPan + .22f * std::tanh(s.roll * .5f), -.6f, .6f);
+        float msToSamples = Sound::rate * .001f;
+        targetL = std::clamp((baseMs * .88f + 4.0f * (1.f - asym)) * msToSamples, 672.f, 3120.f);
+        targetR = std::clamp((baseMs * 1.12f + 4.8f * (1.f + asym)) * msToSamples, 672.f, 3120.f);
+        float surface = 1.f + .26f * s.water;
+        float cabinAtten = 1.f - .42f * s.cockpit;
+        targetWet = .28f * canyonMask * surface * cabinAtten;
+        targetFb = .22f * canyonMask;
+        if (cold) {
+            delayL = targetL;
+            delayR = targetR;
+            wet = targetWet;
+            fb = targetFb;
+        }
+    }
+
+    Pair sample(float radiated) {
+        delayL += .0004f * (targetL - delayL);
+        delayR += .0004f * (targetR - delayR);
+        wet += .0008f * (targetWet - wet);
+        fb += .0008f * (targetFb - fb);
+        // Cascaded 1-pole LP at ~1.8 kHz (alpha = 1 - exp(-2*pi*1800/48000) = 0.210).
+        float drive = radiated + fb * .5f * (lpL + lpR);
+        lpIn += .210f * (drive - lpIn);
+        if (std::abs(lpIn) < 1.e-18f) {
+            lpIn = 0.f;
+        }
+        ring.push(lpIn);
+        if (wet < 1.e-6f && std::abs(lpL) < 1.e-12f && std::abs(lpR) < 1.e-12f) {
+            lpL = lpR = 0.f;
+            return {};
+        }
+        float rawL = ring.read(delayL);
+        float rawR = ring.read(delayR);
+        lpL += .210f * (rawL - lpL);
+        lpR += .210f * (rawR - lpR);
+        if (std::abs(lpL) < 1.e-18f) {
+            lpL = 0.f;
+        }
+        if (std::abs(lpR) < 1.e-18f) {
+            lpR = 0.f;
+        }
+        return {wet * lpL, wet * lpR};
+    }
+};
+
+// Below ~45 m AGL, rigid ground/water reflection reinforces sub-180 Hz bass
+// and propeller slipstream bounce excites a rhythmic blade-passage belly thump.
+struct GroundEffect {
+    uint64_t washTurns{}, washDelta{};
+    float lp1{}, lp2{};
+    float bassGain{}, targetBass{};
+    float thumpGain{}, targetThump{};
+    Band washBand;
+    Noise washNoise{0x91c3a54d2bULL};
+
+    void update(const SoundState &s, bool direct, bool cold) {
+        float ge = float(ramp(45., 2., double(s.clearance)));
+        if (ge <= 0.f) {
+            targetBass = 0.f;
+            targetThump = 0.f;
+            if (cold) {
+                bassGain = thumpGain = 0.f;
+            }
+            return;
+        }
+        float surface = 1.f + .26f * s.water;
+        float density = std::sqrt(s.density * (1.f / 1.225f));
+        float rpmNorm = direct ? (s.rpm * float(1. / traveler::ratedRpm)) : (s.rpm * (1.f / 1200.f));
+        float rpmScale = limit(rpmNorm, 0.f, 1.3f);
+        float blades = direct ? 2.f : 4.f;
+        double bpf = double(s.rpm) * double(blades) / 60.;
+        washDelta = uint64_t(bpf * (0x1p64 / Sound::rate));
+        if (cold) {
+            washTurns = uint64_t(phase(double(s.phase) * double(blades))) << 32;
+        }
+        float powerDrive = .35f + .65f * s.power;
+        targetBass = .24f * ge * surface;
+        targetThump = .052f * ge * surface * density * rpmScale * rpmScale * powerDrive;
+        washBand.tune(92.f + .28f * s.speed + 24.f * s.power, .78f);
+        if (cold) {
+            bassGain = targetBass;
+            thumpGain = targetThump;
+        }
+    }
+
+    struct Out {
+        float bass{}, thump{};
+    };
+
+    Out sample(float radiated) {
+        bassGain += .0012f * (targetBass - bassGain);
+        thumpGain += .0012f * (targetThump - thumpGain);
+        washTurns += washDelta;
+        if (bassGain < 1.e-6f && thumpGain < 1.e-6f && std::abs(lp2) < 1.e-12f) {
+            lp1 = lp2 = 0.f;
+            return {};
+        }
+        // Cascaded 1-pole LPs at ~165 Hz (alpha = 0.0214 -> 12 dB/oct < 180 Hz).
+        lp1 += .0214f * (radiated - lp1);
+        lp2 += .0214f * (lp1 - lp2);
+        if (std::abs(lp1) < 1.e-18f) {
+            lp1 = 0.f;
+        }
+        if (std::abs(lp2) < 1.e-18f) {
+            lp2 = 0.f;
+        }
+        float pulse = .64f + .36f * sine(uint32_t(washTurns >> 32));
+        float wash = washBand.sample(washNoise.next().l);
+        return {bassGain * lp2, thumpGain * wash * pulse};
+    }
+};
+
+// High-G load and pre-stall buffet excite aluminum fuselage panel buzz
+// and Perspex canopy rail flex creaks in cockpit view.
+struct StructuralRattle {
+    Band panelL, panelR, creak;
+    Noise exciter{0x4a7f21e8c3ULL};
+    uint64_t flutterPhase{}, flutterDelta{};
+    float loadSlow{}, panelGain{}, targetPanel{}, creakGain{}, targetCreak{};
+
+    template <class Wing> void update(const SoundState &s, bool cold) {
+        if (cold) {
+            loadSlow = s.load;
+        }
+        float loadDelta = std::abs(s.load - approach(loadSlow, s.load, .18f));
+        float qGate = float(ramp(22., 65., double(s.speed)));
+        float gStress = float(ramp(2.0, 5.2, std::abs(double(s.load))));
+        float effective = s.alpha - float(Wing::zero);
+        float onset = float(effective >= 0 ? Wing::onset : Wing::inverted);
+        float margin = std::abs(effective) / onset;
+        float stallStress = .45f * float(ramp(.72, 1.02, double(margin))) + .55f * s.separation;
+        float stress = s.cockpit * qGate * limit(gStress + .85f * stallStress);
+        if (stress <= 0.f) {
+            targetPanel = targetCreak = 0.f;
+            if (cold) {
+                panelGain = creakGain = 0.f;
+            }
+            return;
+        }
+        float flutterHz = 16.f + 9.f * stress;
+        flutterDelta = uint64_t(flutterHz * (0x1p64 / Sound::rate));
+        panelL.tune(365.f + 55.f * stress, .28f);
+        panelR.tune(418.f + 62.f * stress, .28f);
+        creak.tune(940.f + 290.f * limit(loadDelta * 1.4f + .4f * stress), .20f);
+        targetPanel = .34f * stress;
+        targetCreak = .18f * stress * (.35f + .65f * limit(loadDelta * 1.1f + .40f * gStress));
+        if (cold) {
+            panelGain = targetPanel;
+            creakGain = targetCreak;
+        }
+    }
+
+    struct Out {
+        Pair structure{};
+        Pair cabinAir{};
+    };
+
+    Out sample() {
+        panelGain += .0015f * (targetPanel - panelGain);
+        creakGain += .0015f * (targetCreak - creakGain);
+        flutterPhase += flutterDelta;
+        if (panelGain < 1.e-6f && creakGain < 1.e-6f) {
+            return {};
+        }
+        Pair n = exciter.next();
+        float mod = .55f + .45f * sine(uint32_t(flutterPhase >> 32));
+        float hitL = std::max(0.f, std::abs(n.l) - .35f) * std::copysign(1.f, n.l);
+        float hitR = std::max(0.f, std::abs(n.r) - .35f) * std::copysign(1.f, n.r);
+        float pL = panelGain * mod * panelL.sample(hitL);
+        float pR = panelGain * mod * panelR.sample(hitR);
+        float snap = std::max(0.f, std::abs(n.l * n.r) - .28f) * std::copysign(1.f, n.l);
+        float c = creakGain * creak.sample(snap);
+        return {{pL, pR}, {c * .90f, c * 1.10f}};
+    }
+};
+
+// Cockpit/wearable MEMS microphone air-bleed low-frequency warmth and
+// transparent stereo-linked C^1 soft-knee AGC + zero-clipping safety limiter.
+struct WearableMic {
+    Band bleedL, bleedR;
+    Noise portNoise{0x6c8e91f31dULL};
+    float bleedGain{}, targetBleed{};
+    float env{};
+
+    void update(const SoundState &s, float gustChange, bool cold) {
+        if (s.cockpit <= 0.f || s.speed <= 15.f) {
+            targetBleed = 0.f;
+            if (cold) {
+                bleedGain = 0.f;
+            }
+            return;
+        }
+        float q = s.density * square(s.speed) * (1.f / (1.225f * 125.f * 125.f));
+        float aero = q / (.55f + q);
+        float lateral = limit(std::abs(s.slip) * 4.f + gustChange * .55f);
+        bleedL.tune(44.f + 22.f * aero + 12.f * lateral, .88f);
+        bleedR.tune(49.f + 24.f * aero + 12.f * lateral, .88f);
+        targetBleed = .0085f * s.cockpit * aero * (1.f + .85f * lateral);
+        if (cold) {
+            bleedGain = targetBleed;
+        }
+    }
+
+    Pair process(Pair x, float inside) {
+        bleedGain += .0012f * (targetBleed - bleedGain);
+        if (bleedGain > 1.e-6f) {
+            Pair n = portNoise.next();
+            x.l += bleedGain * bleedL.sample(n.l);
+            x.r += bleedGain * bleedR.sample(n.r);
+        }
+        float mag = std::max(std::abs(x.l), std::abs(x.r));
+        float coeff = mag > env ? .0052f : .000189f;
+        env += coeff * (mag - env);
+        if (env < 1.e-18f) {
+            env = 0.f;
+        }
+        float kneeStart = .36f - .12f * inside;
+        float excess = std::max(0.f, env - kneeStart);
+        float agc = 1.f / (1.f + excess * (1.15f + .65f * inside) * (excess / (excess + .14f)));
+        auto softClip = [](float v) {
+            float a = std::abs(v);
+            if (a <= .82f) {
+                return v;
+            }
+            float e = a - .82f;
+            return std::copysign(.82f + .16f * (e / (.16f + e)), v);
+        };
+        return {softClip(x.l * agc), softClip(x.r * agc)};
+    }
+};
 } // namespace
 
 struct Sound::Mix {
@@ -445,6 +699,10 @@ struct Sound::Mix {
     Exhaust exhaust;
     PistonDrive piston;
     RollingGear gear;
+    CanyonReflection canyon;
+    GroundEffect ground;
+    StructuralRattle rattle;
+    WearableMic mic;
     Ear leftEar, rightEar;
     acoustics::Arrival nose, port, starboard;
     acoustics::Enclosure canopy;
@@ -516,11 +774,22 @@ struct Sound::Mix {
         float variance = windDelta(current.windEast, s.windEast) +
                          windDelta(current.windNorth, s.windNorth) +
                          windDelta(current.windUp, s.windUp);
-        wind.update<Wing>(current, std::sqrt(variance), cold);
+        float gustChange = std::sqrt(variance);
+        bool seek = !cold && s.segment != current.segment;
+        current.segment = s.segment;
+        if (seek) {
+            canyon = CanyonReflection{};
+            ground = GroundEffect{};
+            rattle = StructuralRattle{};
+            mic = WearableMic{};
+        }
+        wind.update<Wing>(current, gustChange, cold);
         buffet.update<Wing>(current);
+        canyon.update(current, cold || seek);
+        ground.update(current, direct, cold || seek);
+        rattle.update<Wing>(current, cold || seek);
+        mic.update(current, gustChange, cold || seek);
         if constexpr (direct) {
-            bool seek = s.segment != current.segment;
-            current.segment = s.segment;
             float groundSpeed = limit(s.groundSpeed, 0, 115);
             if (seek) {
                 current.groundSpeed = groundSpeed;
@@ -557,11 +826,24 @@ struct Sound::Mix {
                 l = port.sample(jet.l);
                 r = starboard.sample(jet.r);
             }
+            float radiated = .5f * (engine.l + engine.r + l.l + l.r + r.l + r.r);
+            Pair slap = canyon.sample(radiated);
+            auto ge = ground.sample(radiated);
+            auto stress = rattle.sample();
+            shake.l += ge.thump + stress.structure.l;
+            shake.r += ge.thump + stress.structure.r;
             auto source =
-                canopy.sample({engine.l + l.l + r.l, engine.r + l.r + r.r}, current.cockpit);
+                canopy.sample({engine.l + l.l + r.l + ge.bass, engine.r + l.r + r.r + ge.bass},
+                              current.cockpit);
+            Pair heard{
+                leftEar.sample(source.l + slap.l, stereo.l, shake.l, current.cockpit) +
+                    current.cockpit * stress.cabinAir.l,
+                rightEar.sample(source.r + slap.r, stereo.r, shake.r, current.cockpit) +
+                    current.cockpit * stress.cabinAir.r};
+            heard = mic.process(heard, current.cockpit);
             volume += std::clamp(current.volume - volume, -1.f / 512, 1.f / 1024);
-            out[i * 2] = volume * leftEar.sample(source.l, stereo.l, shake.l, current.cockpit);
-            out[i * 2 + 1] = volume * rightEar.sample(source.r, stereo.r, shake.r, current.cockpit);
+            out[i * 2] = volume * heard.l;
+            out[i * 2 + 1] = volume * heard.r;
         }
     }
 
