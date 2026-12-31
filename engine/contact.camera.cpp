@@ -1,5 +1,6 @@
 #include "contact.bounds.hpp"
 #include "contact.detail.hpp"
+#include "shoreflora_contact.hpp"
 
 namespace fly {
 namespace {
@@ -30,11 +31,13 @@ double cameraGroundLift(const Terrain &field, Point target, Point eye, double ma
     V3 a = target - field.origin, b = eye - field.origin;
     auto span = contact::Bounds::sweep(a, b, contact::cushion);
     auto region = contact::relief(field, span);
+    auto chart = shore::chartFor(surface);
+    double rockLift = chart ? shore::camera(*chart, a, b, margin) : 0.;
     if (std::min(target.z, eye.z) >= region.high + margin) {
-        return 0.;
+        return rockLift;
     }
     if (region.flat) {
-        return std::max(0., region.high + margin - eye.z);
+        return std::max(rockLift, region.high + margin - eye.z);
     }
 
     contact::VertexCache vertices(field, surface);
@@ -43,7 +46,7 @@ double cameraGroundLift(const Terrain &field, Point target, Point eye, double ma
     // the margin to the available clearance at the target. An underground
     // target has no unobstructed ray and uses the same limiting solution.
     double start = std::max(target.z, level(a) + contact::cushion);
-    double lift = std::max(0., level(b) - eye.z);
+    double lift = std::max(rockLift, level(b) - eye.z);
     V3 d = b - a;
     Edges x(a.x, d.x), y(a.y, d.y), diagonal(a.x - a.y, d.x - d.y);
     // Between adjacent crossings the height and uncorrected ray are

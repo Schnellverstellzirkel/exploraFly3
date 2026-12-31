@@ -3,6 +3,7 @@
 #include "contact.detail.hpp"
 #include "contact.cull.hpp"
 #include "contact.plane.hpp"
+#include "shoreflora_trace.hpp"
 
 namespace fly::contact {
 namespace {
@@ -190,7 +191,7 @@ struct Trace {
     // sweeps in time order, limiting work to a strip through the atlas.
     void path(double start, double end, V3 a, V3 b) {
         auto box = Bounds::sweep(a, b, Hull::radius + cushion);
-        if (box.low.z > altitude(UINT16_MAX)) {
+        if (box.low.z > altitude(UINT16_MAX) + 2 * shore::blockRadius) {
             return;
         }
         if (std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) > 2 * gridStep &&
@@ -206,6 +207,11 @@ struct Trace {
         auto region = relief(field, box);
         if (box.low.z <= region.high) {
             near(start, end, region);
+        }
+        auto chart = shore::chartFor(surface);
+        if (chart && start < hit.time) {
+            Body body(before, after, origin);
+            shoreSweep(*chart, box, body, body.segment(start, std::min(end, hit.time)), hit);
         }
     }
 };
@@ -236,13 +242,16 @@ double contactHeight(const Terrain &field, Point point, ContactSurface surface) 
     }
     int i = int(x), j = int(y);
     auto p = field.values.data() + j * field.width + i;
+    double z = 0.;
     if (x == i && y == j) {
-        return std::max(0., altitude(*p));
+        z = std::max(0., altitude(*p));
+    } else if (altitude(std::max({p[0], p[1], p[field.width], p[field.width + 1]})) > 0.) {
+        auto source = contact::read(field, i, j, surface);
+        z = std::max(0., source.ground(x - i, y - j, 1. / contact::cuts).height);
     }
-    if (altitude(std::max({p[0], p[1], p[field.width], p[field.width + 1]})) <= 0.) {
-        return 0.;
+    if (auto chart = shore::chartFor(surface)) {
+        z = std::max(z, shore::height(*chart, point - field.origin));
     }
-    auto source = contact::read(field, i, j, surface);
-    return std::max(0., source.ground(x - i, y - j, 1. / contact::cuts).height);
+    return z;
 }
 } // namespace fly

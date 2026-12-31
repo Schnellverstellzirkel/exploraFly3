@@ -13,3 +13,8 @@ $(BUILD)/shoreflora_pages: $(BUILD)/tests/shoreflora_pages.o $(BUILD)/engine/sho
 $(BUILD)/shoreflora: $(BUILD)/tests/shoreflora.o $(SHORE) $(BUILD)/engine/lanes.o $(BUILD)/engine/lakes.o $(GPU) $(GROUND) $(BUILD)/engine/patches.o $(BUILD)/engine/branches_atlas.o | $(SHORE_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
 $(BUILD)/shoreflora.ok: $(SHORE_SHADERS)
+
+.SECONDEXPANSION:
+check: $(BUILD)/shoreflora_chart.ok
+$(BUILD)/shoreflora_chart: $(BUILD)/tests/shoreflora_chart.o $(BUILD)/engine/shoreflora_chart.o $(SHORE_MESH) $(BUILD)/engine/villages_clearance.o $(BUILD)/engine/lanes.o $(BUILD)/engine/lakes.o $(BUILD)/engine/survey.o $(BUILD)/engine/gpu.o $(GROUND) $$(CONTACT) $(PLANE)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
