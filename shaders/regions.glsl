@@ -47,20 +47,6 @@ float desertHash1(ivec2 cell){
     return float((h^(h>>16u))&65535u)*(1./65535.);
 }
 
-// Fast aperiodic scalar value noise in [-1, 1] (~1/3 the ALU of desertNoiseD
-// when analytic gradients are not needed, e.g. biome masks & reflection passes).
-float desertVal(vec2 p){
-    vec2 pi=floor(p);
-    vec2 f=p-pi;
-    ivec2 i=ivec2(pi);
-    vec2 u=f*f*(3.-2.*f);
-    float a=desertHash1(i);
-    float b=desertHash1(i+ivec2(1,0));
-    float c=desertHash1(i+ivec2(0,1));
-    float d=desertHash1(i+ivec2(1,1));
-    return mix(mix(a,b,u.x),mix(c,d,u.x),u.y)*2.-1.;
-}
-
 // Returns (value, d/dx, d/dy) with quintic C2 interpolation (no grid creases).
 vec3 desertNoiseD(vec2 p){
     vec2 pi=floor(p);
@@ -350,7 +336,7 @@ Geology regionalCanyon(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
     vec3 surface=max(vec3(.006),vec3(rb.x,green,rb.y));
     vec2 xy=mod(p.xy,40960.)-20480.;
     vec3 n=macro;
-    float cliff=1.-smoothstep(.48,.91,macro.z);
+    float cliff=1.-smoothstep(.48,.91,abs(macro.z));
     if(footprint<48.) {
         Rock r=sampleRock(vec3(xy,p.z),macro,92.,footprint,false);
         float weight=1.-smoothstep(24.,48.,footprint);
@@ -366,7 +352,7 @@ Geology regionalCanyon(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
             float lod=log2(max(.01,6.4*footprint));
             vec2 w=macro.xy*macro.xy;
             w*=w;
-            w/=w.x+w.y;
+            w/=max(1.e-7,w.x+w.y);
             vec2 st=xy*(1./256.);
             vec3 west=regionalWall(vec2(st.y,bed*(1./80.)),layer,lod,5);
             vec3 north=regionalWall(vec2(st.x,bed*(1./80.)),layer,lod,9);
@@ -385,7 +371,7 @@ Geology regionalCanyon(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
             float top=1.-smoothstep(boundary-width,boundary+width,depth);
             float confidence=smoothstep(-16.,-4.,depth)*(1.-smoothstep(120.,160.,depth));
             vec3 prior=mix(iron,pale,top*bleach);
-            surface=mix(surface,prior,(1.-macro.z)*amount*confidence);
+            surface=mix(surface,prior,(1.-abs(macro.z))*amount*confidence);
             surface*=mix(1.,brightness*.92852,amount);
         }
 #ifndef MIRRORED
@@ -426,7 +412,7 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2
     float firn=smoothstep(.28,.73,light);
     vec3 stoneColor=vec3(.060,.055,.047);
     vec3 vegetation=vec3(.055,.067,.028);
-    vec3 glacier=mix(vec3(.20,.31,.39),vec3(.801,.823,.835),firn);
+    vec3 glacier=mix(vec3(.25,.31,.35),vec3(.801,.823,.835),firn);
     vec3 rgb=mix(mix(stoneColor,vegetation,moss),glacier,ice);
     rgb*=light/dot(rgb,vec3(.2126,.7152,.0722));
     vec3 n=macro;
@@ -434,28 +420,25 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2
     float dampStone=0.;
     float iceCrev=0.;
     vec2 qxy=p.xy-20480.;
-    if(footprint<56.){
-        vec3 q=vec3(qxy,p.z);
-        Rock rock=regionalBasalt(q,macro,58.,footprint);
+    if(footprint<56. && ice<1.) {
+        Rock rock=regionalBasalt(vec3(qxy,p.z),macro,58.,footprint);
         float u=1.-smoothstep(14.,56.,footprint);
-        float exposed=1.-.71*ice-.43*moss;
+        float exposed=(1.-ice)*(1.-.43*moss);
         vec3 g=rock.slope*(u*exposed);
         float ratio=mix(1.,clamp(rock.ratio,.25,2.1),u*exposed);
+        dampStone=(1.-smoothstep(.31,.67,rock.relief))*(1.-ice)*(1.-moss)*u;
+        rgb*=1.-.12*dampStone;
 #ifndef MIRRORED
-        // Break up outwash basalt sheen with aperiodic damp gravel patches.
-        if(ice<.95 && moss<.95){
-            vec3 wetN=desertNoiseD(q.xy*(1./48.));
-            dampStone=smoothstep(-.05,.38,wetN.x)*(1.-ice)*(1.-moss);
-            rgb*=1.-.12*dampStone;
-            if(footprint<2.2){
-                float bF=desertBand(.85,footprint);
-                vec3 fine=desertNoiseD(q.xy*(1./1.9));
-                g+=vec3(fine.yz*.24*bF*exposed,0.);
-            }
+        if(footprint<2.2 && moss<1.) {
+            float detail=exposed*(1.-smoothstep(.34,2.2,footprint));
+            vec4 gravel=textureLod(geologyBlocks,(qxy+.15*rock.slope.xy)/19.,
+                                    log2(max(.01,54.*footprint)))-.5;
+            g.xy+=gravel.rg*(1.55*detail);
+            ratio*=1.+1.06*gravel.b*detail;
         }
         if(footprint<.76 && moss>.01){
             float w=moss*(1.-smoothstep(.10,.76,footprint));
-            vec4 field=grassField(q.xy/2.5,log2(max(.01,204.8*footprint)),0.);
+            vec4 field=grassField(qxy/2.5,log2(max(.01,204.8*footprint)),0.);
             float leaf=max(.18,1.+field.b*(255./96.));
             g+=vec3(field.rg*((255./128.)/leaf),0.)*w;
             ratio*=mix(1.,leaf,w);
@@ -464,92 +447,45 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2
         rgb*=ratio;
         n=normalize(macro+g-macro*dot(macro,g));
     }
-    // #49 Vatnajokull glacier blue SSS, transverse crevasse striations, sastrugi & moraine dirt.
-    if(ice>.05) {
-        float ablIce=ice*(1.-firn);
-        float backLit=pow(clamp(.5+.5*dot(-V,sun.xyz),0.,1.),2.4);
-        float grazeRim=pow(1.-clamp(dot(n,V),0.,1.),2.2);
-        float shadowSide=1.-smoothstep(.05,.60,max(0.,dot(n,sun.xyz)));
-        // Concentrate glacial cyan-azure SSS on exposed ablation blue-ice, shadowed hollows
-        // & backlit grazing rims so bright sunlit firn stays crisp natural white.
-        float sssGlow=(.54*ablIce+.10*ice)*(.22+.78*max(backLit*grazeRim,shadowSide*.65+.30*grazeRim));
-        rgb=mix(rgb,rgb*vec3(.66,.94,1.08)+vec3(.012,.062,.108)*ablIce,clamp(sssGlow,0.,.62));
-        // Transverse crevasse bands across sloping Vatnajokull icefall tongues.
-        // Strictly gated off flat ice (macro.z < 0.96) with gentle monotonic warp (zero bullseyes).
-        float crevSlope=smoothstep(.45,.72,macro.z)*(1.-smoothstep(.88,.96,macro.z));
-        float cBand=desertVal(qxy*(1./185.)+vec2(1.7,-2.9));
-        float crevGate=smoothstep(-.16,.38,cBand+.40*(1.-firn))*ice*crevSlope;
-        if(crevGate>.02) {
-            float bC1=desertBand(7.5,footprint);
-            float cWarp=desertVal(qxy*(1./90.)+vec2(-4.3,2.1));
-            float zT=(p.z+cWarp*5.5+cBand*7.5)*(1./12.5);
-            float f1=abs(fract(zT)-.5);
-            float crack1=1.-smoothstep(.025,.16,f1);
-            float bC2=desertBand(3.0,footprint);
-            float f2=abs(fract(zT*2.41+.31+.22*cWarp)-.5);
-            float crack2=(1.-smoothstep(.035,.15,f2))*bC2*.55;
-            iceCrev=clamp(((crack1+crack2)*bC1+.15*(1.-bC1))*crevGate,0.,1.);
-            rgb=mix(rgb,vec3(.05,.24,.42)*max(.45,light),iceCrev*.82);
+    if(ice>0. && footprint<36.) {
+        // Estimate surface flow from two 160 m secants, independent of
+        // individual ice blocks. Icefall's centreline has a grade near
+        // 4 percent. Even small gradients can produce transverse cracks.
+        const vec2 dx=vec2(8.,0.);
+        vec2 fall=vec2(filteredElevation(heights,grid,cell-dx)-
+                       filteredElevation(heights,grid,cell+dx),
+                       filteredElevation(heights,grid,cell-dx.yx)-
+                       filteredElevation(heights,grid,cell+dx.yx));
+        float grade=length(fall);
+        vec4 field=textureLod(geologyLayers,qxy/1473.,4.);
+        vec2 pos=qxy+(field.ba-.5)*58.+(field.rg-.5)*9.;
+        float exposure=clamp(.65+1.6*(field.b-.5)+.57*(field.a-.5),.18,1.);
+        float strength=smoothstep(.9,5.5,grade)*(.82+.18*smoothstep(5.,29.,grade))*exposure;
+        float stress=ice*strength*(1.-.81*firn)*(1.-smoothstep(15.,36.,footprint));
+        vec3 slope=vec3(0.);
+        if(stress>.005)
+            iceCrev=iceFracture(vec3(pos,p.z),fall,footprint,stress,slope,rgb);
+        float snow=ice*(.38+.62*firn)*smoothstep(.23,.82,macro.z);
+        if(snow>.01)
+            snowDrift(pos,footprint,snow,slope,rgb);
 #ifndef MIRRORED
-            if(bC1>.01) {
-                float lipSign=(fract(zT)<.5)?1.:-1.;
-                float lipMask=smoothstep(.02,.08,f1)*(1.-smoothstep(.10,.22,f1))*crevGate*bC1;
-                vec3 cGrad=vec3(0.,0.,lipSign*.42*lipMask);
-                n=normalize(n+(cGrad-macro*dot(macro,cGrad)));
-            }
-#endif
-        }
-        // Subtle dirty lateral/ablation moraine debris along glacier margins.
-        float margin=smoothstep(.05,.38,ice)*(1.-smoothstep(.45,.92,ice));
-        rgb=mix(rgb,vec3(.12,.115,.105)*max(.5,light),margin*.42);
-#ifndef MIRRORED
-        if(footprint<10.) {
-            const vec2 wA=vec2(.76,.649923);
-            const vec2 wB=vec2(-.649923,.76);
-            vec2 sw=vec2(dot(qxy,wA),dot(qxy,wB));
-            float sW=ice*(.45+.55*firn)*smoothstep(.55,.88,macro.z);
-            vec2 sSlope=vec2(0.);
-            float rShade=0.;
-            float bSM=desertBand(9.5,footprint);
-            if(bSM>.01) {
-                vec3 snM=desertNoiseD(vec2(sw.x*(1./32.),sw.y*(1./9.5)));
-                vec2 sgM=wA*(snM.y*(1./32.))+wB*(snM.z*(1./9.5));
-                sSlope+=sgM*(.95*bSM)*sW;
-                rShade+=snM.x*.034*bSM*sW;
-            }
-            if(footprint<4.5) {
-                float bS1=desertBand(3.6,footprint);
-                vec3 sn1=desertNoiseD(vec2(sw.x*(1./13.),sw.y*(1./3.6)));
-                vec2 sg1=wA*(sn1.y*(1./13.))+wB*(sn1.z*(1./3.6));
-                float bS2=desertBand(1.2,footprint);
-                vec2 sg2=vec2(0.);
-                float sv2=0.;
-                if(bS2>.01) {
-                    vec3 sn2=desertNoiseD(vec2(sw.x*(1./4.0)+2.9,sw.y*(1./1.2)-1.7)+sn1.x*.35);
-                    sg2=wA*(sn2.y*(1./4.0))+wB*(sn2.z*(1./1.2));
-                    sv2=sn2.x;
-                }
-                vec2 mSlope=(sg1*(.56*bS1)+sg2*(.18*bS2))*sW;
-                sSlope+=mSlope;
-                rShade+=(sn1.x*.040*bS1+sv2*.020*bS2)*sW;
-                if(footprint<1.6) {
-                    float bCry=desertBand(.45,footprint);
-                    vec3 cN=desertNoiseD(qxy*(1./.55)+vec2(6.1,-9.3));
-                    vec3 cSp=vec3(cN.yz*(.32*bCry)+mSlope*1.2,0.);
-                    sparkDir=normalize(n+cSp-macro*dot(macro,cSp));
-                }
-            }
-            vec3 sGrad=vec3(sSlope,0.);
-            n=normalize(n+(sGrad-macro*dot(macro,sGrad)));
-            rgb*=1.+rShade*vec3(1.16,.95,.82);
+        // Fine fracture walls and dirty melt hollows on ablation ice.
+        if(footprint<1.6) {
+            vec4 flakes=textureLod(geologyBlocks,(qxy+.47*field.rg)/28.,
+                                    log2(max(.01,36.*footprint)))-.5;
+            float w=ice*(1.-.74*firn)*(1.-smoothstep(.18,1.6,footprint));
+            slope.xy+=flakes.rg*(1.15*w);
+            rgb*=1.+w*(.68*flakes.b+.22*flakes.a);
+            vec3 facet=vec3(flakes.rg*.56,0.);
+            sparkDir=normalize(macro+facet-macro*dot(macro,facet));
         }
 #endif
+        n=normalize(n+slope-macro*dot(macro,slope));
     }
     float coastWet=runup(cell,p,macro,footprint,(1.-.85*moss)*(1.-ice),1.,rgb);
     gain=vec2(regionalDiffuse(n,V,mix(.68,.27,ice)),1.);
     // Differentiate glossy blue ablation ice, sparkling firn, damp/coastal basalt stone,
     // and velvety matte tundra moss.
-    float blueIce=max(ice*(1.-firn),iceCrev*.75);
     float stone=(1.-ice)*(1.-moss);
     float F0=mix(.044,mix(.038,.024,dampStone),stone);
     F0=mix(F0,.024,moss);
@@ -563,7 +499,7 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2
     float gAlpha=mix(.085,.060,max(ice,coastWet));
     float specular=geologySurfaceShine(n,V,sun.xyz,sparkDir,footprint,F0,alpha,glint,gAlpha)
                   *mix(1.,.14,moss*(1.-coastWet));
-    return Geology(min(rgb,vec3(.985)),n,ice*firn,moss,specular);
+    return Geology(clamp(rgb,vec3(.005),vec3(.985)),n,ice*firn,moss,specular);
 }
 
 Geology regionalGeology(int region,vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,

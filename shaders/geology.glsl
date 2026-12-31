@@ -93,61 +93,7 @@ vec3 meltCups(vec2 p) {
 }
 #endif
 
-// Aperiodic C2 gradient noise (value, d/dx, d/dy) and analytic MTF low-pass
-// for band-limited coastal splash, fjord meltwater chutes, sastrugi & crevasses.
-vec2 geoHash2(ivec2 cell) {
-    uvec2 q=uvec2(cell)*uvec2(1597334677u,3812015801u);
-    q^=q.yx>>15u;
-    q*=uvec2(2246822519u,3266489917u);
-    q^=q.yx>>13u;
-    return vec2(q&65535u)*(2./65535.)-1.;
-}
-
-vec3 geoNoiseD(vec2 p) {
-    vec2 pi=floor(p);
-    vec2 f=p-pi;
-    ivec2 i=ivec2(pi);
-    vec2 u=f*f*f*(f*(f*6.-15.)+10.);
-    vec2 du=30.*f*f*(f*(f-2.)+1.);
-    vec2 ga=geoHash2(i);
-    vec2 gb=geoHash2(i+ivec2(1,0));
-    vec2 gc=geoHash2(i+ivec2(0,1));
-    vec2 gd=geoHash2(i+ivec2(1,1));
-    float va=dot(ga,f);
-    float vb=dot(gb,f-vec2(1.,0.));
-    float vc=dot(gc,f-vec2(0.,1.));
-    float vd=dot(gd,f-vec2(1.,1.));
-    float k1=vb-va,k2=vc-va,k3=va-vb-vc+vd;
-    float v=va+k1*u.x+k2*u.y+k3*u.x*u.y;
-    vec2 g=ga+u.x*(gb-ga)+u.y*(gc-ga)+u.x*u.y*(ga-gb-gc+gd)
-          +du*vec2(k1+k3*u.y,k2+k3*u.x);
-    return vec3(v,g);
-}
-
-// Fast aperiodic scalar value noise in [-1, 1] (~1/3 the ALU & VGPRs of geoNoiseD
-// when analytic gradients are not needed).
-float geoHash1(ivec2 cell) {
-    uint h=uint(cell.x)*374761393u+uint(cell.y)*668265263u;
-    h=(h^(h>>13u))*1274126177u;
-    return float((h^(h>>16u))&65535u)*(1./65535.);
-}
-
-float geoVal(vec2 p) {
-    vec2 pi=floor(p);
-    vec2 f=p-pi;
-    ivec2 i=ivec2(pi);
-    vec2 u=f*f*(3.-2.*f);
-    float a=geoHash1(i);
-    float b=geoHash1(i+ivec2(1,0));
-    float c=geoHash1(i+ivec2(0,1));
-    float d=geoHash1(i+ivec2(1,1));
-    return mix(mix(a,b,u.x),mix(c,d,u.x),u.y)*2.-1.;
-}
-
-float geoBand(float wavelength,float fp) {
-    float r=fp/max(.001,wavelength);
-    return exp2(-4.6*r*r);
-}
+#include "ice.glsl"
 
 Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,vec2 cell) {
     const mat3 R=geologyFrame;
@@ -174,7 +120,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     const vec3 frequency=geologyFrequency;
     vec3 bed=q*frequency;
     const float span=177.;
-    vec3 lod=log2(max(vec3(.01),1024.*bandwidth/span))+.16;
+    vec3 lod=log2(max(vec3(.01),1024.*bandwidth/span))+.085;
     vec4 drift;
     vec3 deform=geologyDeform(geologyLayers,q,drift);
     bed+=deform*68.0;
@@ -263,7 +209,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
 #endif
     // A tangent surface gradient keeps the perturbation on the same
     // hemisphere as the terrain, even when projections change weight.
-    float gscale=.75*rockiness+.64;
+    float gscale=.81*rockiness+.64;
     vec3 g=grad*gscale;
     vec3 dnormal=g-macro*dot(macro,g);
     vec3 n=normalize(macro+dnormal);
@@ -283,8 +229,8 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     float correction=clamp(reflectance/mix(.13,.056,F),.46,1.68);
     vec3 color=mix(rock,grass,coverage);
     color*=mix(1.,correction,.5);
-    float contrast=.92*mix(1.,.69,coverage);
-    contrast*=mix(1.,.76,smoothstep(.65,4.,footprint));
+    float contrast=.96*mix(1.,.66,coverage);
+    contrast*=mix(1.,.88,smoothstep(.65,4.,footprint));
     float deltaValue=contrast*(sqrt(max(.0,ratio))-1.);
     float modulation=1.+deltaValue/(1.+(.16+.48*max(0.,deltaValue))*abs(deltaValue));
     color=clamp(color*modulation*modulation,vec3(.008),vec3(.70));
@@ -319,115 +265,57 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         float rim=(1.-smoothstep(.0,min(.47,.16+width),abs(edge)))*0.63;
         color*=1.-.49*rim;
         n=normalize(mix(n,macro,snow*.65));
-        // Bright July spectra with little vegetation suggest persistent ice.
-        // The steeper faces expose bluer ice below the snow and firn.
+        // A persistent bright patch in the July survey is more likely
+        // to expose compact ice. The steeper patches retain less firn.
         float permanent=smoothstep(.74,.97,survey.a)*(1.-smoothstep(.01,.19,survey.r));
-        float blueIce=permanent*(1.-smoothstep(.39,.79,macro.z));
+        float steep=1.-smoothstep(.48,.88,macro.z);
+        float blueIce=permanent*steep;
         float pore=smoothstep(.22,.82,deposit);
-        vec3 grain=mix(vec3(.857,.898,.92),vec3(.921,.945,.96),pore);
-        grain=mix(grain,vec3(.26,.55,.74)*(.78+.32*pore),blueIce);
-        if(snow>.05) {
-            // #49 Glacier blue subsurface scattering (SSS) on compressed ice faces
-            // and backlit/grazing alpine snow rims (red absorbs ~100x faster than blue).
-            float backLit=pow(clamp(.5+.5*dot(-V,sun.xyz),0.,1.),2.4);
-            float grazeRim=pow(1.-clamp(dot(n,V),0.,1.),2.2);
-            float shadowSide=1.-smoothstep(.05,.65,max(0.,dot(n,sun.xyz)));
-            float sssGlow=(.58*blueIce+.18*permanent)
-                         *(.26+.74*max(backLit*grazeRim,shadowSide*.55+.35*grazeRim));
-            grain=mix(grain,grain*vec3(.64,.93,1.09)+vec3(.015,.075,.125)*blueIce,
-                      clamp(sssGlow,0.,.72));
-#ifndef MIRRORED
-            // Fractured transverse crevasse striations across flowing glacier tongues.
-            // Strictly monotonic warped iso-elevation bands align perpendicular to flow (zero bullseyes).
-            float crevSlope=smoothstep(.34,.56,macro.z)*(1.-smoothstep(.82,.94,macro.z));
-            float crevZone=permanent*smoothstep(480.,820.,p.z)*max(blueIce*.88,crevSlope);
-            if(crevZone>.02) {
-                float cCluster=geoVal(p.xy*(1./95.)+deform.xy*.45);
-                float bandGate=smoothstep(-.16,.40,cCluster+.25*deform.z);
-                float bCrev=geoBand(5.5,footprint);
-                float zTrans=(p.z+deform.x*16.+deform.y*10.+cCluster*6.5)*(1./11.5);
-                float f1=abs(fract(zTrans)-.5);
-                float crack1=(1.-smoothstep(.03,.17,f1))*bandGate;
-                float bCrev2=geoBand(2.4,footprint);
-                float f2=abs(fract(zTrans*2.47+.37+.22*cCluster)-.5);
-                float crack2=(1.-smoothstep(.04,.16,f2))*bandGate*bCrev2*.55;
-                // Energy-conserving LOD transition to spatial mean so distance shading stays bias-free.
-                float resolvedCrev=clamp((crack1+crack2)*bCrev+.16*bandGate*(1.-bCrev),0.,1.)*crevZone;
-                grain=mix(grain,vec3(.07,.24,.39),resolvedCrev*.78);
-                blueIce=max(blueIce,resolvedCrev*.72);
-                if(bCrev>.01) {
-                    float lipSign=(fract(zTrans)<.5)?1.:-1.;
-                    float lipMask=smoothstep(.02,.08,f1)*(1.-smoothstep(.10,.22,f1))
-                                 *bandGate*crevZone*bCrev;
-                    vec3 crevGrad=vec3(0.,0.,lipSign*.42*lipMask);
-                    n=normalize(n+(crevGrad-macro*dot(macro,crevGrad)));
-                }
+        vec3 grain=mix(vec3(.82,.86,.89),vec3(.923,.946,.96),pore);
+        grain=mix(grain,vec3(.35,.52,.62)*(.81+.32*pore),blueIce);
+        if(snow>0. && footprint<22.) {
+            vec3 slope=vec3(0.);
+            float iceStress=permanent*(1.-smoothstep(.74,.982,macro.z));
+            vec2 wind=p.xy-20480.+deform.xy*13.;
+            if(iceStress>.01) {
+                float seam=iceFracture(vec3(wind,p.z),macro.xy,footprint,iceStress,slope,grain);
+                blueIce=max(blueIce,.73*seam);
             }
-            // Wind-carved sastrugi: meso snowdrifts (< 14 m) + crisp micro-ridges (< 4.5 m).
-            if(footprint<14.) {
-                const vec2 wAlong=vec2(.82,.5723635);
-                const vec2 wAcross=vec2(-.5723635,.82);
-                vec2 wp=p.xy+deform.xy*16.;
-                vec2 sw=vec2(dot(wp,wAlong),dot(wp,wAcross));
-                float sWeight=snow*(1.-.55*blueIce)*smoothstep(.35,.78,macro.z);
-                vec2 sSlope=vec2(0.);
-                float ridgeShade=0.;
-                // Meso wind-swept snow waves (~10.5 m across-wind, ~38 m along-wind).
-                float bSM=geoBand(10.5,footprint);
-                if(bSM>.01) {
-                    vec3 snM=geoNoiseD(vec2(sw.x*(1./38.),sw.y*(1./10.5)));
-                    vec2 sgM=wAlong*(snM.y*(1./38.))+wAcross*(snM.z*(1./10.5));
-                    sSlope+=sgM*(1.75*bSM)*sWeight;
-                    ridgeShade+=snM.x*.048*bSM*sWeight;
-                }
-                if(footprint<4.5) {
-                    float bS1=geoBand(3.4,footprint);
-                    vec3 sn1=geoNoiseD(vec2(sw.x*(1./12.5),sw.y*(1./3.4)));
-                    vec2 sg1=wAlong*(sn1.y*(1./12.5))+wAcross*(sn1.z*(1./3.4));
-                    float bS2=geoBand(1.15,footprint);
-                    vec2 sg2=vec2(0.);
-                    float sVal2=0.;
-                    if(bS2>.01) {
-                        vec3 sn2=geoNoiseD(vec2(sw.x*(1./3.8)+3.7,sw.y*(1./1.15)-2.1)+sn1.x*.35);
-                        sg2=wAlong*(sn2.y*(1./3.8))+wAcross*(sn2.z*(1./1.15));
-                        sVal2=sn2.x;
-                    }
-                    vec2 microSlope=(sg1*(.82*bS1)+sg2*(.24*bS2))*sWeight;
-                    sSlope+=microSlope;
-                    ridgeShade+=(sn1.x*.052*bS1+sVal2*.026*bS2)*sWeight;
-                    // Populate snow crystal facet orientation for band-limited micro-sparkle.
-                    if(footprint<1.6) {
-                        float bCryst=geoBand(.45,footprint);
-                        vec3 cN=geoNoiseD(p.xy*(1./.55)+vec2(11.3,-7.9));
-                        vec3 cSpark=vec3(cN.yz*(.32*bCryst)+microSlope*1.2,0.);
-                        spark=mix(spark,cSpark,snow*(1.-smoothstep(.3,1.6,footprint)));
-                    }
-                }
-                vec3 sGrad=vec3(sSlope,0.);
-                n=normalize(n+(sGrad-macro*dot(macro,sGrad)));
-                // Zero-mean directional crest brightening vs cool-blue trough shading.
-                grain*=1.+ridgeShade*vec3(1.20,.95,.78);
-            }
-#endif
+            float driftCover=(1.-.78*blueIce)*smoothstep(.18,.78,macro.z);
+            if(driftCover>.01)
+                snowDrift(wind,footprint,driftCover,slope,grain);
+            n=normalize(n+(slope-macro*dot(macro,slope))*snow);
+            spark=mix(spark,slope,snow);
         }
+        // Preserve the mean visibility and impurity loss of unresolved
+        // ablation hollows when their individual walls leave the image.
+        float impurity=1.-.65*blueIce;
+        float loss=(.28-.065*permanent)*impurity;
 #ifndef MIRRORED
         if(footprint<.31 && snow>.001) {
             // Seasonal hollows lose contrast through snow transport and
             // ice exposure. Limit this term to resolved surface structure.
-            float scale=(1.-smoothstep(.018,.31,footprint))*(1.-.65*blueIce);
+            float resolved=1.-smoothstep(.018,.31,footprint);
+            float scale=resolved*impurity;
             vec4 erode=textureLod(geologyBlocks,(p.xy+deform.xy)/61.,2.8);
             vec2 scour=vec2(erode.b,erode.a)-.5;
             vec3 bowl=meltCups(p.xy-20480.+deform.xy*.33+scour*.48+spark.xy*.021);
-            vec3 slope=vec3(bowl.xy,0.);
-            float depth=.34+.59*pore+.35*erode.a;
+            vec2 crystal=(p.xy+.36*deform.xy+.093*scour+.018*bowl.xy)/6.43;
+            vec4 facet=textureLod(geologyBlocks,crystal,log2(max(.01,167.*footprint)))-.5;
+            float depth=.39+.46*pore+.96*erode.a;
+            vec3 slope=vec3(bowl.xy*depth+facet.rg*1.52,0.);
             spark=mix(spark,slope,snow*scale);
-            n=normalize(n+(slope-macro*dot(macro,slope))*scale*depth*snow);
-            float trough=clamp(1.-bowl.z+.7*scour.x+.6*scour.y,0.,1.4);
-            float wetDirt=trough*(.036+.12*(1.-permanent));
-            wetDirt+=.18*clamp(1.-sqrt(ratio),-.18,1.);
-            grain*=1.-scale*wetDirt*vec3(1.,.88,.75);
+            n=normalize(n+(slope-macro*dot(macro,slope))*scale*snow);
+            // At a cup centre, walls cut off the lower sky. Use the
+            // cosine-weighted opening of a cone, modulated by dust.
+            float aspect=.68*depth*max(0.,1.-bowl.z+.36*scour.y);
+            float occlusion=1./(1.+aspect*aspect);
+            float dust=clamp(.16-.42*scour.x-.79*facet.b-.25*facet.a,.0,.58);
+            float transmittance=occlusion*(1.-dust*(.99-.34*permanent));
+            loss=mix(loss,(1.-transmittance)*impurity,resolved);
         }
 #endif
+        grain*=1.-loss*vec3(1.,.92,.84);
         // Subtle dirty lateral moraine grit & ablation debris along snow-rock margins.
         float marginBand=smoothstep(.02,.32,snow)*(1.-smoothstep(.38,.90,snow));
         float ablation=1.-smoothstep(1150.,1650.,p.z);
@@ -471,7 +359,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     glint=mix(glint,.18,snow);
     gAlpha=mix(gAlpha,.062,snow);
     // Wet rock, intertidal splash collar, and blue glacial ice show crisp low-roughness dielectric coats.
-    float wetFilm=max(wet,iceMask);
+    float wetFilm=wet;
     float glossyFilm=max(iceMask,splashWet*.85);
     F0=mix(F0,mix(.024,.020,glossyFilm),wetFilm);
     alpha=mix(alpha,mix(.18,.13,glossyFilm),wetFilm);
