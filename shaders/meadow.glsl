@@ -1,5 +1,13 @@
 #ifndef EXPLORA_MEADOW
 #define EXPLORA_MEADOW
+// NDVI measures green biomass. A low value on a flat valley floor can
+// also mean a recent cut or exposed soil. Let that layer keep its coverage
+// as it dries. Preserve the boulder beach, bright rock, cliffs and snow.
+float grassSoil(float h,float up,vec4 survey){
+    float floorMask=smoothstep(.72,4.2,h)*(1.-smoothstep(330.,680.,h))*smoothstep(.85,.96,up);
+    return floorMask*smoothstep(.09,.34,survey.r)*(1.-smoothstep(.60,.78,survey.a));
+}
+
 // Neighbouring holdings compete in row coordinates. Filter the bisector
 // separately from the outer fringe, conserving colour across a close pass.
 // The output is premultiplied linear diffuse reflectance, like a survey plot.

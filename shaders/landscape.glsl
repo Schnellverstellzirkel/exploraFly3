@@ -161,7 +161,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         // fraction needs the deposit solver even on a flat valley floor.
         float growth=smoothstep(.31,.88,survey.r);
         float alpine=smoothstep(490.,960.,h);
-        float sward=(1.-alpine)*growth*smoothstep(.48,.88,macro.z);
+        float sward=max((1.-alpine)*growth*smoothstep(.48,.88,macro.z),grassSoil(h,macro.z,survey));
         if(survey.g==0. && sward>=1.)g=Geology(vec3(0.),macro,0.,0.,0.);
         else g=geology(p,macro,shape,view,footprint,survey);
         float openLand=1.-g.snow;
