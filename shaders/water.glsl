@@ -141,10 +141,9 @@ float foamLace(vec2 wpos,float mpp,vec2 drift) {
 }
 
 // #35 Shoreline wave-runup surf collar, multi-band shoaling breakers & receding swash foam.
-float shoreSurf(vec2 wpos,WaterSite site,float depth,float level,float windSpeed,float seaGain,float mpp,out float surfThick) {
+float shoreSurf(vec2 wpos,WaterSite site,float depth,float seaOpen,float windSpeed,float seaGain,float mpp,out float surfThick) {
     surfThick=0.;
     float shoreDist=max(0.,site.metres);
-    float seaOpen=level==0.?1.:0.;
     float windNorm=clamp(windSpeed*(1./4.8),0.,2.2);
     // Un-depth-damped coastal wave exposure: sheltered fjord walls have low site.wind
     // and short reach; exposed ocean headlands receive refracted swell even on lee sides.
@@ -153,7 +152,7 @@ float shoreSurf(vec2 wpos,WaterSite site,float depth,float level,float windSpeed
     float offshoreGain=limitEst>.25?seaGain/limitEst:0.;
     float rawExp=windNorm*site.wind*mix(.16,1.,effReach);
     float exposure=clamp(mix(rawExp,max(rawExp*.78,offshoreGain*.85),smoothstep(.25,.60,limitEst)),0.,1.35);
-    if(level>0.)exposure*=.42*smoothstep(.04,.45,site.reach);
+    exposure*=seaOpen;
     if(exposure<=.02)return 0.;
 
     float openSurf=smoothstep(.18,.68,exposure);
@@ -219,13 +218,13 @@ float seaWhitecaps(vec2 uvWind,WaterSite site,float depth,float windSpeed,float 
                    float breaker,float mpp,out float capThick) {
     capThick=0.;
     float capAA=1.-smoothstep(2.8,10.5,mpp);
-    if(capAA<=0.||breaker<.55||depth<3.2)return 0.;
+    if(capAA<=0.||breaker<1.67||depth<3.2)return 0.;
     float breakEnv=smoothstep(.58,1.20,seaGain)*smoothstep(.34,.75,site.reach)
                   *smoothstep(3.0,5.4,windSpeed*site.wind)*smoothstep(3.2,8.5,depth);
     if(breakEnv<=.01)return 0.;
 
     // Monahan Stage-A (active spilling crest) + wider Stage-B (lacy foam skirt).
-    float thresh=mix(2.20,1.44,breakEnv);
+    float thresh=mix(2.85,2.25,breakEnv);
     float skirtShape=smoothstep(thresh-.58,thresh+.55,breaker);
     if(skirtShape<=.01)return 0.;
     float coreShape=smoothstep(thresh+.05,thresh+.98,breaker);
@@ -259,48 +258,17 @@ float seaWhitecaps(vec2 uvWind,WaterSite site,float depth,float windSpeed,float 
     return clamp(max(stageB,stageA)*vis,0.,.86);
 }
 
-// #37 Subtle, altitude-filtered Langmuir circulation downwind foam windrows.
-float langmuirWindrows(vec2 uvWind,WaterSite site,float depth,float windSpeed,float langGain,float mpp) {
-    float langAA=1.-smoothstep(3.0,13.0,mpp);
-    if(langAA<=0.||depth<8.||site.wind<.52)return 0.;
-    // Real Langmuir vortices require open-water fetch & depth >= 8-18 m (keeps
-    // shallow turquoise coastal shelves clear of deep-water windrow foam).
-    float langEnv=smoothstep(.40,.82,site.reach)*smoothstep(.52,.86,site.wind)
-                 *smoothstep(3.0,5.2,windSpeed*site.wind)*smoothstep(8.,18.,depth)
-                 *smoothstep(.52,1.02,langGain)*langAA;
-    if(langEnv<=.01)return 0.;
-
-    float drift=-.18*windSpeed*options.x;
-    float u=uvWind.x+drift,v=uvWind.y;
-    // Lateral eddy meander creates realistic converging/bifurcating Y-junctions.
-    float meander=(waveNoise(vec2(u*(1./195.),v*(1./90.))+vec2(11.3,5.9))-.5)*14.;
-    float vw=v+meander;
-    // Narrow physical micro-bubble convergence ribbons (~1.5-2.5 m wide, spaced
-    // ~28 m + ~17 m cross-wind), gently widened with mpp for clean distant AA.
-    float halfW=clamp(.062+.018*mpp,.062,.15);
-    float psi1=waveNoise(vec2(u*(1./220.),vw*(1./28.))+vec2(3.1,17.4))-.5;
-    float s1=1.-smoothstep(0.,halfW,abs(psi1));
-    float s2=0.;
-    float aaFine=1.-smoothstep(1.6,6.8,mpp);
-    if(aaFine>0.) {
-        float psi2=waveNoise(vec2((u+drift*.15)*(1./120.),vw*(1./17.))+vec2(27.4,9.2))-.5;
-        float t2=1.-smoothstep(0.,halfW*.92,abs(psi2));
-        s2=t2*t2*aaFine;
-    }
-    float row=max(s1*s1,.58*s2);
-    if(row<=.01)return 0.;
-    float patchMod=smoothstep(.24,.74,waveNoise(vec2(u*(1./150.),v*(1./54.))+vec2(43.7,19.1)));
-    // Crisp cellular micro-bubble filigree up close prevents any foggy appearance.
-    float aaLace=1.-smoothstep(.30,1.8,mpp);
-    float micro=.70;
-    if(aaLace>0.) {
-        float m1=waveNoise(vec2(u*(1./1.8),v*(1./.85))+vec2(7.9,2.3));
-        float m2=waveNoise(vec2(u*(1./.65),v*(1./.38))+vec2(19.4,-8.1));
-        float w1=1.-abs(2.*m1-1.);
-        float w2=1.-abs(2.*m2-1.);
-        micro=mix(.70,clamp(.55*w1*w1+.55*w2-.08,0.,1.),aaLace);
-    }
-    return clamp(.22*langEnv*row*patchMod*micro,0.,.17);
+// Only some of the converging water carries bubbles. Use one narrow
+// filament inside the broader slick already computed for the wave spectrum.
+float langmuirWindrows(vec2 uvWind,float windSpeed,float langGain,float mpp,float convergence) {
+    if(convergence<.01)return 0.;
+    vec2 q=uvWind-vec2(.035*windSpeed*options.x,0.);
+    float patchiness=waveNoise(q*vec2(1./22.,1./6.)+vec2(43.7,19.1));
+    float material=smoothstep(.48,.82,patchiness)*smoothstep(.52,1.02,langGain);
+    if(material<=0.)return 0.;
+    float breakup=.5;
+    if(mpp<1.6)breakup=mix(.5,waveNoise(q*vec2(1./2.5,1./.9)),1.-smoothstep(.2,1.6,mpp));
+    return .023*material*convergence*breakup;
 }
 
 vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance){
@@ -310,7 +278,9 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     float sunlight=waterLight(occlusion,cell,level,ray,footprint*axial*sqrt(axial));
     float mpp=footprint*inversesqrt(max(.18,-ray.z));
     WaterSite site=basinAt(cell);
-    vec4 gain=waveGain(cell,site,true);
+    float span=footprint*axial*sqrt(axial)/max(.005,-ray.z);
+    float convergence;
+    vec4 gain=waveGain(cell,site,true,span,convergence);
     // Collapse wave-band gains immediately so gain dies before ripples/glint/column.
     float seaGain=.35*gain.x+.50*gain.y+.35*gain.z;
     float langGain=.5*(gain.y+gain.z);
@@ -338,21 +308,24 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     float directShare=directLum/max(totalLum,1.e-6);
     vec3 body=waterColumn(cell,level,site,nv,incoming,ray,n,mpp,sigma2,directShare);
 
-    // Physical marine foam (#35 surf, #36 whitecaps, #37 Langmuir windrows).
-    // Single fast-path gate skips 90%+ of deep sheltered fjord pixels in one branch.
+    // Only the marine part of a basin supports persistent bubble foam.
+    // The survey places several inland waters on the zero plane too.
     float depth=depthAt(site);
     float windSpeed=length(breeze.xy);
     float foam=0.,thick=0.;
     if(windSpeed>.05&&(depth<5.8||(site.reach>.34&&mpp<12.))) {
         vec2 wpos=cell*grid.eye.w;
         float surfThick=0.,capThick=0.;
-        float surfFoam=depth<5.8?shoreSurf(wpos,site,depth,level,windSpeed,seaGain,mpp,surfThick):0.;
+        float marine=marineFraction(cell,level);
+        float surfFoam=depth<5.8?shoreSurf(wpos,site,depth,marine,windSpeed,seaGain,mpp,surfThick):0.;
         float capFoam=0.,langFoam=0.;
-        if(site.reach>.34&&mpp<12.) {
+        if(marine>0.&&site.reach>.34&&mpp<12.) {
             vec2 windDir=breeze.xy/windSpeed;
             vec2 uvWind=vec2(dot(wpos,windDir),dot(wpos,vec2(-windDir.y,windDir.x)));
-            capFoam=seaWhitecaps(uvWind,site,depth,windSpeed,seaGain,ripple.breaker,mpp,capThick);
-            langFoam=langmuirWindrows(uvWind,site,depth,windSpeed,langGain,mpp);
+            capFoam=marine*seaWhitecaps(uvWind,site,depth,windSpeed,seaGain,ripple.breaker,mpp,capThick);
+            float exposed=smoothstep(.4,.82,site.reach)*smoothstep(8.,18.,depth)
+                         *smoothstep(3.,5.2,windSpeed*site.wind);
+            langFoam=marine*langmuirWindrows(uvWind,windSpeed,langGain,mpp,convergence*exposed);
         }
         foam=clamp(max(surfFoam,max(capFoam,langFoam))+.25*min(surfFoam,capFoam),0.,.95);
         thick=max(surfThick,capThick);

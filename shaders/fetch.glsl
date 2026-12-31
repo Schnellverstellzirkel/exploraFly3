@@ -100,50 +100,51 @@ float waveNoise(vec2 p) {
     return mix(rows.x,rows.y,f.y);
 }
 
-// Macro marine boundary-layer gust corridors, cat's-paws and feathered
-// Langmuir circulation windrow slicks in world-stable, wind-aligned space.
-// Returns vec3(gMacro, gCat, slick). Zero texture lookups, camera-invariant.
-vec3 macroWindField(vec2 cell,float wind,bool needSlick) {
-    vec2 windDir=breeze.xy/wind;
-    vec2 wpos=cell*grid.eye.w;
-    float u=dot(wpos,windDir);
-    float v=dot(wpos,vec2(-windDir.y,windDir.x));
-    float t=options.x;
-    float driftLarge=.55*wind*t;
-    // Low-frequency eddy warp curves corridors & windrows organically.
-    float w0=waveNoise(vec2((u-.35*driftLarge)*(1./540.),v*(1./360.))+vec2(17.3,41.7))-.5;
-    // Broad MABL gust corridors (~580 m along-wind x 145 m cross-wind).
-    float gMacro=waveNoise(vec2((u-driftLarge)*(1./580.),(v+140.*w0)*(1./145.))+vec2(3.1,9.7))-.5;
-    // Faster cat's-paw gust plumes (~180 m x 56 m, +7 deg off mean wind).
-    float uCat=u*.9925+v*.1219;
-    float vCat=-u*.1219+v*.9925;
-    float gCat=waveNoise(vec2((uCat-.85*wind*t)*(1./180.),(vCat+52.*w0)*(1./56.))+vec2(71.4,23.9))-.5;
-    // Soft, feathered Langmuir convergence slicks (~240 m x 52 m), naturally
-    // curved by eddy warp + gusts and broken up inside strong wind gusts
-    // (turbulent mixing disrupts surfactant films; Alpers & Huhnerfuss 1989).
-    float slick=.137;
-    if(needSlick) {
-        vec2 rel=relativeXY(grid,cell);
-        float dist2=dot(rel,rel);
-        if(dist2<4500.*4500.) {
-            float uLang=(u-.16*wind*t)*(1./240.);
-            float vLang=(v+46.*w0+22.*gCat)*(1./52.);
-            float psi=waveNoise(vec2(uLang,vLang)+vec2(113.2,57.6))-.5;
-            // Smooth bell-shaped profile (s^2) avoids sharp tracks in sun glint.
-            float s=1.-smoothstep(0.,.22,abs(psi));
-            float calm=smoothstep(-.22,.16,-gCat-.35*gMacro);
-            float raw=s*s*calm;
-            slick=mix(raw,.137,smoothstep(1800.*1800.,4500.*4500.,dist2));
-        }
+// Wind stress is correlated over patches. A single stretched lattice projects
+// almost to a scanline when seen across the wind. Advect an eddy field through
+// two shorter, differently oriented gust scales. Use the long dimension of
+// the projected water footprint to remove unresolved cross-wind variation.
+vec3 macroWindField(vec2 cell,float wind,bool slopes,float span,out float convergence) {
+    vec2 d=breeze.xy/wind;
+    vec2 uv=cell*grid.eye.w*mat2(d,vec2(-d.y,d.x));
+    float sweepM=wind*options.x;
+    vec3 visible=1.-smoothstep(vec3(35.,7.,2.),vec3(240.,52.,13.),vec3(span));
+    vec2 slow=uv-vec2(.55*sweepM,0.);
+    float eddy=waveNoise(slow*vec2(1./98.,1./87.))-.5;
+    float broad=waveNoise((slow+vec2(-71.,103.)*eddy)*vec2(1./235.,1./123.))-.5;
+    vec2 fast=uv-vec2(.85*sweepM,0.)+vec2(29.,-35.)*eddy;
+    vec2 local=mat2(.9563,-.2924,.2924,.9563)*fast;
+    float paw=waveNoise(local*vec2(1./47.,1./27.)+vec2(71.4,23.9))-.5;
+    float gMacro=(.68*broad+.32*eddy)*visible.x;
+    float gCat=paw*visible.y;
+    convergence=0.;
+    float slick=.07;
+    if(slopes&&visible.z>0.) {
+        // The same convergence lines collect foam and damp the shortest
+        // waves. Make them travel more slowly than a cat's-paw. The offset
+        // depends on the slowly advected eddies, never the observing eye.
+        vec2 q=uv-vec2(.035*sweepM,0.)+vec2(22.,34.)*eddy;
+        // A zero contour of scalar noise makes closed rings. Displace
+        // open convergence lines instead. Centre jitter is bounded so
+        // the profile and its derivative vanish before each cell edge.
+        float row=q.y*(1./31.);
+        float shift=waveNoise(vec2(q.x*(1./83.),floor(row)+57.6))-.5;
+        float offset=fract(row)-.5+.54*shift;
+        float s=1.-smoothstep(.0,.19,abs(offset));
+        float weak=smoothstep(-.24,.19,-gCat-.35*gMacro);
+        slick=mix(.07,s*s*weak,visible.z);
+        float core=1.-smoothstep(.0,.062,abs(offset));
+        convergence=core*visible.z;
     }
     return vec3(gMacro,gCat,slick);
 }
 
-vec4 waveGain(vec2 cell,WaterSite site,bool slopes) {
+vec4 waveGain(vec2 cell,WaterSite site,bool slopes,float span,out float convergence) {
+    convergence=0.;
     float wind=length(breeze.xy);
     if(wind==0.)return vec4(0.);
     vec4 response=windHistory(cell);
-    vec3 macro=macroWindField(cell,wind,slopes);
+    vec3 macro=macroWindField(cell,wind,slopes,span,convergence);
     float gMacro=macro.x,gCat=macro.y;
     float speed2=site.wind*site.wind;
     const vec4 rates=vec4(.01,.1,1.,10.);
@@ -155,7 +156,7 @@ vec4 waveGain(vec2 cell,WaterSite site,bool slopes) {
     // across relaxation timescales (long swell immune, short waves responsive).
     // Near sheltered fjord wind-onset thresholds this carves glassy lees vs
     // crisp cat's-paw plumes automatically through WaveBalance's viscous cutoff.
-    float gustSpeed=.24*gMacro+.22*gCat;
+    float gustSpeed=.16*gMacro+.17*gCat;
     vec4 macroSpeed=vec4(.05*gMacro,.18*gMacro+.08*gCat,gustSpeed,1.15*gustSpeed)*site.wind;
     // The flight model uses neutral sigma_u=2.39 u* at ten metres.
     vec4 speed=wind*max(vec4(0.),site.wind+.07282*gust+macroSpeed);
@@ -172,12 +173,12 @@ vec4 waveGain(vec2 cell,WaterSite site,bool slopes) {
     // Transient gust-stress excitation & Marangoni surfactant slick damping
     // (Alpers & Huhnerfuss 1989): short gravity & capillary bands vary strongly
     // while long ocean swell stays continuous and coherent across slicks.
-    float gustEnv=1.25*gMacro+.90*gCat;
+    // WaveBalance has already applied the wind change. Limit the extra
+    // transient response so short waves do not acquire a second full gust.
+    float gustEnv=gMacro+.84*gCat;
     float slick=macro.z*smoothstep(.28,.62,site.wind);
-    vec4 pattern=vec4(clamp(1.+.22*gMacro,.86,1.14),
-                      clamp(.99+.48*gustEnv,.60,1.42)*(1.-.10*slick),
-                      clamp(1.+.88*gustEnv,.38,1.62)*(1.-.36*slick),
-                      clamp(1.01+1.08*gustEnv,.28,1.72)*(1.-.48*slick));
+    vec4 pattern=(1.+vec4(.10*gMacro,.18*gustEnv,.31*gustEnv,.39*gustEnv))
+                *(1.-vec4(0.,.08,.33,.51)*slick);
     if(slopes) {
         // Subcritical pressure-driven wrinkles respond much faster than
         // the growth of regular waves (Perrard et al. eq. 5.6).
@@ -189,4 +190,10 @@ vec4 waveGain(vec2 cell,WaterSite site,bool slopes) {
         gain*=pattern;
     }
     return gain*limit;
+}
+
+// Vertex displacement and the small rear-view mirror.
+vec4 waveGain(vec2 cell,WaterSite site,bool slopes) {
+    float unused;
+    return waveGain(cell,site,slopes,0.,unused);
 }
