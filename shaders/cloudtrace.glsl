@@ -4,19 +4,16 @@
 #include "clouddistance.glsl"
 #include "cloudsource.glsl"
 
-const float cloudLimit=112000.;
+const float cloudLimit=88000.;
+const float cloudFade=72000.;
 
 // Distance and its inverse for a quadratic partition. Crossing a patch
 // of clear sky can omit whole bins without offsetting later samples.
-// Expand intervals fourfold beyond the end of the mist volume, where
-// pixel footprints and atmospheric attenuation suppress fine structure.
 float cloudIndex(float t,vec2 stride) {
-    t=min(t,64000.+.25*(t-64000.));
     return floor(2.*t/(stride.x+sqrt(stride.x*stride.x+2.*stride.y*t)));
 }
 float cloudKnot(float k,vec2 stride) {
-    float t=k*(stride.x+.5*stride.y*k);
-    return max(t,64000.+4.*(t-64000.));
+    return k*(stride.x+.5*stride.y*k);
 }
 
 // Premultiplied response to direct and diffuse illumination, opacity,
@@ -78,10 +75,10 @@ vec4 cloudTrace(sampler3D field,vec3 ray,float height,float limit,vec2 stride,ve
                 if(T<threshold)return sum;
             }else{
                 // Curvature changes the vertical velocity by less than
-                // 1.76% within 112 km on the local tangent chart.
+                // 1.39% within 88 km on the local tangent chart.
                 float squared=cloudStepSquared(medium);
                 if(squared>width*width){
-                    float skip=.982*sqrt(squared);
+                    float skip=.986*sqrt(squared);
                     k=max(k,cloudIndex(t+skip,stride));
                     start=cloudKnot(k,stride);
                 }

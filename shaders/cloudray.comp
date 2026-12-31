@@ -9,6 +9,7 @@ layout(binding=1) uniform sampler3D field;
 layout(binding=3) uniform sampler3D eddies;
 #include "clouddetail.glsl"
 #include "cloudtrace.glsl"
+#include "cloudvisible.glsl"
 layout(binding=4,rgba16f) uniform writeonly image2D visible;
 layout(binding=5,rgba16f) uniform writeonly image2D reflected;
 layout(binding=6) uniform sampler2D depthTex;
@@ -59,25 +60,9 @@ void main(){
             tMax=min(cloudLimit,maxDist+160.);
         }
     }
-    // Sparse banks contain disproportionately thin edges. Keep the
-    // short 24 m stride there and spread samples in denser weather.
-    vec2 stride=mix(vec2(24.,.06),vec2(34.,.13),smoothstep(.06,.30,weather.w));
     float angle=bounce?2.*mirrorLens.up.w*dot(ray,mirrorLens.forward.xyz)
                       :2.*lens.up.w*dot(ray,lens.forward.xyz);
-    vec4 q=cloudTrace(field,ray,h,tMax,stride,vec2(0.),angle/float(dims.y));
-    // The visibility buffer stores a half-float first moment and the
-    // aerial perspective volume stops at 64 km. March past it to avoid
-    // cutting a horizontal notch out of the distant bank, but encode
-    // only its residual contrast after the extra dry-air path.
-    if(q.w>64000.*q.z){
-        float distance=q.w/q.z;
-        float mid=.5*(64000.+distance);
-        float alt=max(0.,(h+ray.z*mid+dropAt(mid*ray.xy))*.001);
-        float sigma=rayleigh.g*exp(-alt/8.)+mieLoss*exp(-alt/1.2);
-        float contrast=exp(-.001*(distance-64000.)*sigma);
-        q.w=64000.*q.z;
-        q*=contrast*(1.-smoothstep(76000.,cloudLimit,distance));
-    }
+    vec4 q=visibleCloud(field,ray,h,tMax,cloudStride(weather.w),angle/float(dims.y));
     if(bounce)imageStore(reflected,at,q);
     else imageStore(visible,at,q);
 }

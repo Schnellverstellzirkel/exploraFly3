@@ -41,9 +41,16 @@ float marineColumn(float h,float mu,float limbSin){
 float iceColumn(vec3 ray,float h,out float slant){
     slant=1.;
     if(ray.z<=.015||h>=9.5||weather.w<=0.)return 0.;
-    float dz=9.5-h;
-    float x=(radius+h)*ray.z;
-    float c=dz*(2.*radius+9.5+h);
+    // The molecular lookup in the mirror starts at the receiver. Its
+    // ice intersection, like cloudBand, starts at the reflected eye.
+#if defined(MIRRORED) && !defined(PANORAMA)
+    float start=.001*(2.*options.z-grid.eye.z);
+#else
+    float start=h;
+#endif
+    float dz=9.5-start;
+    float x=(radius+start)*ray.z;
+    float c=dz*(2.*radius+9.5+start);
     float root=sqrt(x*x+c);
     float d=c/(x+root);
     slant=d/dz;
