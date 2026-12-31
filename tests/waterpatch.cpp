@@ -157,7 +157,8 @@ int main() try {
                    slot(32, black),
                    slot(33, black),
                    slot(34, black),
-                   slot(35, black)},
+                   slot(35, black),
+                   slot(36, black)},
                   2 * sizeof(float));
     auto reflect = [&](VkCommandBuffer commands) {
         mirror.transition(commands, storeOnly);
