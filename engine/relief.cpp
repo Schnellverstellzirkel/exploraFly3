@@ -9,7 +9,7 @@ constexpr VkDeviceSize stride = 3 * maxPatches * sizeof(Patch);
 struct Params {
     Lens lens;
     GridFrame grid;
-    F4 limits;
+    F4 limits, detail;
 };
 
 // The subpixel shoreline reconstruction follows this exact patch lattice.
@@ -42,6 +42,10 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
                       {texture(heights, gpu.linear), storage(instances, stride),
                        texture(hasWater ? *lakeMask : heights, gpu.linear), storage(grades)},
                       sizeof(Params));
+    if (hasWater) {
+        outcrop.create(gpu, texture(heights, gpu.linear), storage(instances, stride),
+                       texture(*lakeMask, gpu.linear), storage(grades));
+    }
 }
 
 int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
@@ -56,14 +60,36 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     auto data = static_cast<Patch *>(instances.ptr) + frame * 3 * maxPatches + offset;
     MeshLimits limits;
     int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches}, true,
-                             selected ? selected : &limits);
+                             selected ? selected : &limits, outcrop.dice.pipeline ? 12. : 0.);
     Params params{camera.lens(aspect),
                   relativeGrid(field, camera.eye),
                   {float(clearance), float(level), hasWater ? 1.f : 0.f}};
+    int primary = count;
+    if (outcrop.dice.pipeline) {
+        V3 at = (camera.eye - field.origin) / gridStep;
+        auto end = std::partition(data, data + count, [&](Patch t) {
+            if (t.step != .25f) {
+                return true;
+            }
+            double x = std::max(0., std::abs(t.x + 2. - at.x) - 2.) * gridStep;
+            double y = std::max(0., std::abs(t.y + 2. - at.y) - 2.) * gridStep;
+            return std::max(clearance, x * x + y * y) > .71 * .71 * t.range * t.range;
+        });
+        primary = int(end - data);
+        params.detail = {1.04f, .214f, .061f, outcrop.pitch};
+        params.detail.w *= float(2. * std::tan(.5 * camera.verticalFov) / extent.height);
+    }
+    if (primary < count) {
+        params.limits.w = float(offset + primary);
+        outcrop.prepare(cmd, frame, &params, count - primary, offset + primary, indexCount);
+    }
     beginDrawing(cmd, nullptr, &depth, clearDepth, extent);
     pipeline.bind(cmd, frame, &params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
-    vkCmdDrawIndexed(cmd, indexCount, count, 0, 0, offset);
+    vkCmdDrawIndexed(cmd, indexCount, primary, 0, 0, offset);
+    if (primary < count) {
+        outcrop.draw(cmd, frame, &params);
+    }
     vkCmdEndRendering(cmd);
     return count;
 }

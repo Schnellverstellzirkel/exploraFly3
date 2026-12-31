@@ -65,6 +65,7 @@ struct Selector {
     double density, clearance;
     std::span<Patch> result;
     bool cull;
+    double lateral;
     int count{};
     bool full{};
 
@@ -83,7 +84,7 @@ struct Selector {
         double low = altitude(h.lo) - drop, high = altitude(h.hi);
         V3 centre = {x + span * .5 - p.x, y + span * .5 - p.y, (low + high) * .5 - p.z};
         for (auto &plane : planes) {
-            if (dot(centre, plane.n) + span * plane.xy + (high - low) * plane.z < -1.) {
+            if (dot(centre, plane.n) + (span + lateral * 2.) * plane.xy + (high - low) * plane.z < -1.) {
                 return false;
             }
         }
@@ -169,11 +170,11 @@ double Tiles::clearance2(const Terrain &field, Point eye) const {
 
 int Tiles::select(const Terrain &field, const Camera &camera, double aspect, double density,
                   double distance2, std::span<Patch> result, bool cull,
-                  MeshLimits *selected) const {
+                  MeshLimits *selected, double lateral) const {
     if (!(density >= minDensity && density <= (cull ? maxViewDensity : 320.))) {
         throw std::runtime_error("Terrain density outside supported range");
     }
-    Selector s{{}, float(density), distance2, result, cull};
+    Selector s{{}, float(density), distance2, result, cull, lateral};
     auto axes = camera.axes;
     double y = std::tan(camera.verticalFov * .5);
     // A subpixel sample at the screen boundary must survive frustum culling.

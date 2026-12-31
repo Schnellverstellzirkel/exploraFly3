@@ -1,6 +1,7 @@
 #pragma once
 #include "pass.hpp"
 #include "patches.hpp"
+#include "outcrops.hpp"
 
 namespace fly {
 struct Relief {
@@ -8,6 +9,7 @@ struct Relief {
     Image heights;
     Buffer indices, instances, grades;
     Pass pipeline;
+    Outcrops outcrop;
     bool hasWater{};
     void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr);
     int draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,

@@ -1,0 +1,124 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define STRIPS 4
+#define STRIPS_ACCESS
+#define GRADE_BINDING 3
+#include "view.glsl"
+#include "grid.glsl"
+#include "erosion.glsl"
+#include "strips.glsl"
+layout(binding=0) uniform sampler2D heights;
+layout(binding=1,std430) readonly buffer Mesh { vec4 patches[]; };
+layout(binding=2) uniform sampler2D lakeMask;
+layout(push_constant) uniform View { Lens lens; GridFrame grid; vec4 limits; vec4 detail; };
+layout(local_size_x=8,local_size_y=8) in;
+shared vec4 nodes[289];
+
+vec4 node(vec4 tile,int i) {
+    ivec2 ij=ivec2(i%17,i/17);
+    vec2 cell=tile.xy+vec2(ij)*tile.z;
+    vec2 xy=relativeXY(grid,cell);
+    float d=sqrt(max(limits.x,dot(xy,xy)));
+    float collapse=smoothstep(.75,.9998,d/tile.w);
+    cell-=vec2(ij&1)*tile.z*collapse;
+    float h=erosionHeight(heights,grid,cell,lakeMask);
+    vec2 s=vec2(2.,0.);
+    vec2 slope=vec2(filteredElevation(heights,grid,cell+s.xy)-filteredElevation(heights,grid,cell-s.xy),
+                    filteredElevation(heights,grid,cell+s.yx)-filteredElevation(heights,grid,cell-s.yx))*.025;
+    float mask=smoothstep(.9,1.93,length(slope))*smoothstep(225.,500.,h);
+    float r=length(vec3(xy,h-grid.eye.z));
+    mask*=1.-smoothstep(.53,.71,max(d,r)/tile.w);
+    return vec4(relativeXY(grid,cell),h,mask);
+}
+
+bool inView(vec3 p,float extent) {
+    p.z-=grid.eye.z+dropAt(p.xy);
+    float d=dot(lens.forward.xyz,p)+extent;
+    return d>0. && abs(dot(p,lens.right.xyz))<d*lens.right.w*(1.+abs(lens.offset.x))+extent
+             && abs(dot(p,lens.up.xyz))<d*lens.up.w*(1.+abs(lens.offset.y))+extent;
+}
+void storeStrip(vec4 a,vec4 b,vec4 c,bool flip) {
+    if(all(equal(a,b))||all(equal(a,c))||all(equal(b,c)))return;
+    vec3 p=(a.xyz+b.xyz+c.xyz)*(1./3.);
+    // The highest and lowest vertices of an uncut or pinned edge
+    // can be more than one 2.5 m elevation band apart. Bound their
+    // actual reach in Z for culling and both neighbours' LOD.
+    float dz=max(max(abs(p.z-a.z),abs(p.z-b.z)),abs(p.z-c.z));
+    float reach=sqrt(12.5+dz*dz);
+    if(!inView(p,reach+12.))return;
+    p.z-=grid.eye.z;
+    float d=max(.1,length(p)-reach);
+    float factor=2.5/(d*detail.w);
+    int level=max(a.w,max(b.w,c.w))>0.?int(clamp(ceil(log2(factor)),0.,5.)):0;
+    uint id=atomicAdd(command[level].instances,1);
+    uint base=atomicAdd(allocated,1);
+    if(base<maxStrips && id<maxStrips) {
+        address[maxStrips*level+id]=base;
+        strips[base]=Triangle(a,flip?c:b,flip?b:c);
+    }
+}
+
+void sortByZ(inout vec4 a,inout vec4 b,inout bool flip) {
+    if(a.z>b.z){ vec4 t=b;b=a;a=t;flip=!flip; }
+}
+vec4 crossAt(vec4 a,vec4 b,float z) {
+    float w=(z-a.z)/(b.z-a.z);
+    if(max(a.w,b.w)<=0.)return w<.5?a:b;
+    precise vec4 p=a+(b-a)*w;
+    p.z=z;
+    return p;
+}
+
+void splitSlope(vec4 a,vec4 b,vec4 c){
+    bool flip=false;
+    sortByZ(a,b,flip);
+    sortByZ(b,c,flip);
+    sortByZ(a,b,flip);
+    vec3 p=vec3(.5*(a.xy+c.xy),.5*(a.z+c.z));
+    if(!inView(p,.5*(c.z-a.z)+16.))return;
+    if(max(a.w,max(b.w,c.w))<=0.) {
+        storeStrip(a,b,c,flip);
+        return;
+    }
+    float start=(floor(a.z/2.5)+1.)*2.5;
+    if(start>=c.z){
+        storeStrip(a,b,c,flip);
+        return;
+    }
+    if(c.z-start>2.5*96.){
+        atomicMax(allocated,maxStrips+1u);
+        return;
+    }
+    // Intersect both boundary chains with the same world elevation
+    // planes. An edge always uses its low endpoint first, independent
+    // of which of the two faces processes it.
+    vec4 L=a,R=a;
+    bool passed=false;
+    for(int k=0;k<=96;k++) {
+        float z=start+float(k)*2.5;
+        bool last=z>=c.z;
+        vec4 l=last?c:crossAt(a,c,z);
+        vec4 r=last?c:(z<b.z?crossAt(a,b,z):crossAt(b,c,z));
+        if(!passed && z>=b.z) {
+            if(k!=0)storeStrip(L,R,b,flip);
+            storeStrip(L,b,l,flip);
+            if(!last && z>b.z)storeStrip(l,b,r,flip);
+            passed=true;
+        }else{
+            if(k!=0)storeStrip(L,R,r,flip);
+            if(!last)storeStrip(L,r,l,flip);
+        }
+        if(last)break;
+        L=l; R=r;
+    }
+}
+void main() {
+    vec4 tile=patches[uint(limits.w)+gl_WorkGroupID.x];
+    for(uint i=gl_LocalInvocationIndex;i<289u;i+=64u)nodes[i]=node(tile,int(i));
+    barrier();
+    for(uint i=gl_LocalInvocationIndex;i<256u;i+=64u){
+        uint v=i+i/16u;
+        splitSlope(nodes[v],nodes[v+1],nodes[v+18]);
+        splitSlope(nodes[v],nodes[v+18],nodes[v+17]);
+    }
+}

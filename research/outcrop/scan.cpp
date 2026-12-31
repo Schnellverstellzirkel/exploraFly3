@@ -2,6 +2,7 @@
 // TLS sweep. Use terrain, earthworks and lake data from the in-game path.
 #include "relief.hpp"
 #include "png.hpp"
+#include "buffer_dependency.hpp"
 #include "resident_lakes.hpp"
 #include "frames.hpp"
 #include <cstdio>
@@ -91,6 +92,24 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
         out.write(static_cast<const char *>(copy.ptr), std::streamsize(pixels * sizeof(float)));
         printf("%s (%g,%g) %.1f m, %d patches, %.3f ms\n", path, x, y, z, patches,
                timings[samples / 2]);
+        if (relief.outcrop.stream.handle) {
+            const auto &stream = relief.outcrop.stream;
+            auto packet = gpu.begin();
+            bufferDependency(packet, stream, 0, 144, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                             VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                             VK_ACCESS_2_TRANSFER_READ_BIT);
+            VkBufferCopy front{0, 0, 144};
+            vkCmdCopyBuffer(packet, stream.handle, copy.handle, 1, &front);
+            gpu.finish(packet);
+            auto words = static_cast<const uint32_t *>(copy.ptr);
+            unsigned budget = 0;
+            printf("strips");
+            for (int j = 0; j < 6; ++j) {
+                printf(" %u", words[5 * j + 1]);
+                budget += words[j * 5 + 1] << (j * 2);
+            }
+            printf(" = %u triangles, links %u, fallback %u\n", budget, words[35], words[31]);
+        }
         if (prefix) {
             cmd = frame.begin();
             depth.transition(cmd, sampled);

@@ -1,0 +1,16 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define STRIPS 0
+#define STRIPS_ACCESS
+#include "strips.glsl"
+layout(local_size_x=1) in;
+void main(){
+    uint triangles=0;
+    for(int i=0;i<6;i++)triangles+=command[i].instances<<(2*i);
+    bool spill=allocated>maxStrips || triangles>4000000u;
+    if(spill) {
+        for(int i=0;i<6;i++)command[i].instances=0;
+    }else{
+        command[6].instances=0;
+    }
+}
