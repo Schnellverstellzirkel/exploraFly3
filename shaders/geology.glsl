@@ -60,6 +60,7 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
 #ifndef GEOLOGY_INPUT
 #include "grass.glsl"
 #include "cascades.glsl"
+#include "runup.glsl"
 #endif
 
 #ifndef MIRRORED
@@ -450,31 +451,11 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         cascade(regionAt(cell),p,macro,footprint,snow,color,n,wet);
 #endif
 
-    // #47 Intertidal wet-rock coastal splash zone (0..~2.5 m above sea level).
-    // Strictly gated near sea level so elevated inland lakes & valleys are unaffected.
     float splashWet=0.;
-    if(p.z<3.2 && snow<.95) {
-        float rockExposure=1.-smoothstep(.55,.95,macro.z);
-        float tideVar=.28*(facies.relief-.5);
-#ifndef MIRRORED
-        float bTide=geoBand(4.0,footprint);
-        float tideN=geoVal(p.xy*(1./16.)+deform.xy*2.5);
-        tideVar+=.36*tideN*bTide;
+#ifndef GEOLOGY_INPUT
+    splashWet=runup(cell,p,macro,footprint,(1.-.85*coverage)*(1.-snow),1.,color);
+    wet=max(wet,splashWet);
 #endif
-        float splashTop=clamp(mix(1.35,2.40,rockExposure)+tideVar,.65,2.85);
-        float coastBare=(1.-.85*coverage)*(1.-snow);
-        splashWet=(1.-smoothstep(.28,splashTop,p.z))*coastBare;
-        // Internal reflection darkening in water-filled rock pores (~0.50-0.58x albedo).
-        color*=mix(vec3(1.),vec3(.50,.53,.56),splashWet);
-        // Dark intertidal seaweed/wrack & marine mineral tide-line band (~0.15..0.75 m).
-        float bandZ=p.z-.22*tideVar;
-        float tideBand=smoothstep(.04,.24,bandZ)*(1.-smoothstep(.55,.95,bandZ))*coastBare;
-        tideBand*=.45+.55*smoothstep(.15,.80,.5+.65*(facies.relief-.5)+.65*tideVar);
-        vec3 wrack=vec3(.020,.025,.015)*clamp(sqrt(max(.04,ratio)),.55,1.45);
-        color=mix(color,wrack,tideBand*.56);
-        wet=max(wet,splashWet);
-    }
-
     color=clamp(color,vec3(.008),vec3(.96));
     vec3 glitter=normalize(n+(spark-n*dot(n,spark))*.69);
     float plant=coverage*(1.-snow);

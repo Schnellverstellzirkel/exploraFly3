@@ -225,7 +225,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         g.specular*=1.-route;
 #ifndef LAND_FJORD_ONLY
     }else{
-        g=regionalGeology(region,p,macro,shape,view,footprint,response);
+        g=regionalGeology(region,p,macro,shape,view,footprint,cell,response);
     }
 #else
     }

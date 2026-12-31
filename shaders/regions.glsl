@@ -134,7 +134,7 @@ vec4 desertClayPlates(vec2 p){
     return vec4(crack,plateSlope,id);
 }
 
-Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out vec2 gain){
+Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2 cell,out vec2 gain){
     vec2 rb=survey*(255./256.)*vec2(.625,.3125);
     float green=dot(rb,vec2(.3559264,.9201833))-.00649912;
     vec3 surface=max(vec3(.006),vec3(rb.x,green,rb.y));
@@ -301,16 +301,7 @@ Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out ve
         vec3 g=vec3(slope,0.);
         n=normalize(macro+g-macro*dot(macro,g));
     }
-    // #47 Intertidal wet beach/rock splash collar along the Atlantic coast.
-    float coastWet=0.;
-    if(p.z<2.4) {
-        vec2 xy=mod(p.xy,40960.)-20480.;
-        float bTide=desertBand(4.0,footprint);
-        float tN=desertVal(xy*(1./18.)+vec2(3.1,-4.2));
-        float splashTop=clamp(mix(1.15,2.0,1.-smoothstep(.60,.96,macro.z))+.32*tN*bTide,.55,2.4);
-        coastWet=1.-smoothstep(.22,splashTop,p.z);
-        surface*=mix(vec3(1.),vec3(.53,.55,.58),coastWet);
-    }
+    float coastWet=runup(cell,p,macro,footprint,1.,0.,surface);
     float rough=mix(.56,.76,sand);
     gain=vec2(regionalDiffuse(n,V,rough),1.);
     // Differentiated desert reflectivity:
@@ -425,7 +416,7 @@ Rock regionalBasalt(vec3 p,vec3 macro,float span,float footprint){
     return Rock(slope,l*l,r.a);
 }
 
-Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out vec2 gain){
+Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2 cell,out vec2 gain){
     // Late-summer NDSI separates ablation ice from the black outwash.
     // Preserve independent visible brightness across the tributaries.
     float index=(255.*survey.x-128.)/127.;
@@ -554,15 +545,7 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
         }
 #endif
     }
-    // #47 Intertidal wet-basalt coastal splash zone along Icelandic shores.
-    float coastWet=0.;
-    if(p.z<2.8 && ice<.5) {
-        float bTide=desertBand(4.0,footprint);
-        float tN=desertVal(qxy*(1./16.)+vec2(-2.1,4.7));
-        float splashTop=clamp(mix(1.30,2.30,1.-smoothstep(.55,.95,macro.z))+.34*tN*bTide,.65,2.7);
-        coastWet=(1.-smoothstep(.26,splashTop,p.z))*(1.-.85*moss)*(1.-ice);
-        rgb*=mix(vec3(1.),vec3(.52,.54,.57),coastWet);
-    }
+    float coastWet=runup(cell,p,macro,footprint,(1.-.85*moss)*(1.-ice),1.,rgb);
     gain=vec2(regionalDiffuse(n,V,mix(.68,.27,ice)),1.);
     // Differentiate glossy blue ablation ice, sparkling firn, damp/coastal basalt stone,
     // and velvety matte tundra moss.
@@ -584,168 +567,103 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,out 
 }
 
 Geology regionalGeology(int region,vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,
-                         out vec2 response) {
+                         vec2 cell,out vec2 response) {
     vec2 spectral=regionalSample(region,p.xy);
-    if(region==DUNES)return regionalSand(p,macro,V,footprint,spectral,response);
+    if(region==DUNES)return regionalSand(p,macro,V,footprint,spectral,cell,response);
     if(region==CANYON)return regionalCanyon(p,macro,V,footprint,spectral,response);
-    if(region==TUNDRA)return regionalTundra(p,macro,V,footprint,spectral,response);
+    if(region==TUNDRA)return regionalTundra(p,macro,V,footprint,spectral,cell,response);
     vec2 xy=mod(p.xy,40960.)-20480.;
     float index=spectral.x;
-    float growth=smoothstep(.57,.93,index);
-    float water=smoothstep(-.05,.20,.5-shape.a);
-    Pasture meadow=pasture(p,macro,V,footprint,growth,water);
-    float grade=smoothstep(.48,.89,macro.z);
-    float cover=grade*smoothstep(.25,.68,index);
-
-    // #50 Isle of Skye Scottish Highland biome mosaic:
-    // multi-scale aperiodic purple-brown Calluna heather, warm russet-copper bracken,
-    // dark wet peat-hag scars, vivid emerald-chartreuse sphagnum flushes, faint contour
-    // sheep tracks (terracettes), and weathered basalt/gabbro scree outcrops.
-    const mat2 skyeRotA=mat2(.80,.60,-.60,.80);
-    const mat2 skyeRotB=mat2(.42261826,.90630779,-.90630779,.42261826);
-    float bMeso=desertBand(28.,footprint);
-    float bDetail=desertBand(8.0,footprint);
-    float nBroad=desertVal(xy*(1./145.)+vec2(2.3,-1.7));
-    float nMeso=desertVal(skyeRotA*(xy*(1./36.)+vec2(-4.1,6.3))+vec2(nBroad,-nBroad)*.42);
-    float nFine=bDetail>.01?desertVal(skyeRotB*(xy*(1./9.2)+vec2(8.7,-3.2))+vec2(nMeso,-nMeso)*.32):0.;
-    float ecoPatch=.52*nBroad+.33*nMeso*bMeso+.15*nFine*bDetail;
-
-    // Weathered basalt/gabbro outcrops & rock ribs poking through convex ridge shoulders.
-    float convexKnoll=smoothstep(.49,.61,shape.a);
-    float steepShoulder=1.-smoothstep(.70,.93,macro.z);
-    float outcropMask=convexKnoll*steepShoulder
-                     *smoothstep(.04,.44,nMeso*.62+nBroad*.38+.20*nFine*bDetail);
-    // Coastal salt spray thins moor turf down to bare wet rock along sea cliffs & beaches.
-    float coastThin=smoothstep(.55,2.2,p.z-.35*nFine*bDetail);
-    cover=clamp(cover*(1.-.78*outcropMask)*coastThin,0.,1.);
-
-    response=mix(vec2(1.),vec2(meadow.direct,meadow.sky),cover);
-    vec3 n=meadow.normal;
-    float specScale=spectral.y*(255./128.);
-    vec3 color=meadow.albedo*specScale;
-
-    float moorWet=0.;
-    if(cover>.005) {
-        vec3 baseTint=meadow.ratio*specScale;
-        // (a) Deep purple-brown Calluna heather on drier convex knolls & ridge crests.
-        float dryConvex=smoothstep(.47,.59,shape.a)*(1.-.85*water);
-        float heatherPatch=smoothstep(-.10,.34,ecoPatch+.18*nBroad)*(.38+.62*dryConvex)
-                          *smoothstep(22.,120.,p.z);
-        vec3 heatherCol=mix(vec3(.052,.030,.033),vec3(.070,.038,.042),
-                            smoothstep(-.35,.45,nMeso*.7+.3*nFine*bDetail))*baseTint;
-
-        // (b) Warm russet-copper bracken & golden Molinia bands on sheltered mid-slopes.
-        float midSlope=smoothstep(18.,72.,p.z)*(1.-smoothstep(275.,435.,p.z))
-                      *smoothstep(.58,.77,macro.z)*(1.-smoothstep(.91,.985,macro.z));
-        float brackenPatch=smoothstep(-.08,.36,-nBroad*.62+nMeso*.56+.18*nFine*bDetail)
-                          *midSlope*(1.-.70*water);
-        vec3 brackenCol=mix(vec3(.092,.050,.016),vec3(.083,.063,.019),
-                            smoothstep(-.3,.4,nMeso))*baseTint;
-
-        // (c) Dark wet peat hags & eroded dark-umber bog-soil scars on high plateau breaks.
-        // Ragged FBM eroded patches (never closed contour rings).
-        float plateauBench=smoothstep(95.,215.,p.z)*smoothstep(.77,.93,macro.z);
-        float bogPocket=smoothstep(-.05,.38,nBroad+.22*(.52-shape.a));
-        float peatFbm=.54*nMeso+.46*nFine*bDetail;
-        float peatScar=smoothstep(.26,.52,peatFbm)*bogPocket*plateauBench;
-        float peatMask=clamp(peatScar*mix(.45,1.,bMeso),0.,1.);
-        vec3 peatCol=vec3(.018,.014,.011)*baseTint;
-
-        // (d) Vivid mossy emerald-chartreuse wet sphagnum & rush drainage flushes along concave gullies.
-        float gullyFlush=smoothstep(.052,.25,.50-shape.a)*(1.-smoothstep(.62,.88,1.-macro.z));
-        float flushVar=.42+.58*smoothstep(-.22,.44,nMeso*.55+nFine*.45*bDetail);
-        float flushMask=clamp(gullyFlush*flushVar,0.,1.);
-        vec3 flushCol=mix(vec3(.036,.074,.015),vec3(.050,.088,.017),
-                          smoothstep(-.3,.45,nMeso))*baseTint;
-
-        color=mix(color,heatherCol,heatherPatch*.80);
-        color=mix(color,brackenCol,brackenPatch*.72);
-        color=mix(color,flushCol,flushMask*.76);
-        color=mix(color,peatCol,peatMask*.86);
-        // Subtle meso-scale windswept moorland mottling (zero-mean breakup on uniform hills).
-        color*=1.+.09*nFine*bDetail;
-        moorWet=max(flushMask*.48*water,peatMask*.58);
-
+    // The survey observed July foliage. Resolve species and substrate
+    // inside its 20 m samples without repainting entire slopes at random.
+    float nv=max(.18,dot(macro,V));
+    // pasture() already projects grazing cones. Recover the minor axis
+    // first so we do not apply the same foreshortening twice.
+    float minor=footprint*sqrt(nv);
 #ifndef MIRRORED
-        if(footprint<6.0) {
-            vec2 ecoSlope=vec2(0.);
-            // Woody heather, bracken & peat tussock micro-relief.
-            float bHumm=desertBand(2.4,footprint);
-            vec3 hN=desertNoiseD(skyeRotA*(xy*(1./2.6)));
-            vec2 hGrad=(transpose(skyeRotA)*hN.yz)*(1./2.6);
-            ecoSlope+=hGrad*(.32*bHumm*(.22+heatherPatch*.65+brackenPatch*.45+peatMask*.75));
-
-            // Delicate faint contour-following sheep tracks (terracettes) on grazing mid-slopes.
-            float bTrack=desertBand(1.4,footprint);
-            float trackZone=smoothstep(.58,.74,macro.z)*(1.-smoothstep(.88,.96,macro.z))
-                           *smoothstep(18.,55.,p.z)*(1.-smoothstep(340.,480.,p.z))
-                           *(1.-peatMask)*(1.-.65*flushMask);
-            if(bTrack>.01 && trackZone>.02) {
-                float contourWarp=2.2*nMeso+.85*nFine;
-                float terr=(p.z+contourWarp)*(1./3.3);
-                float td=abs(fract(terr)-.5);
-                float trackGate=smoothstep(-.15,.38,nBroad*.5-nMeso*.65+.18);
-                float track=(1.-smoothstep(.02,.11,td))*trackZone*trackGate*bTrack;
-                color=mix(color,color*vec3(1.18,1.08,.90)+vec3(.006,.005,.003),track*.42);
-                float side=(fract(terr)<.5)?1.:-1.;
-                vec2 fallDir=macro.xy*inversesqrt(max(1.e-4,dot(macro.xy,macro.xy)));
-                ecoSlope+=fallDir*(side*.18*track);
-            }
-            vec3 eg=vec3(ecoSlope,0.);
-            n=normalize(n+eg-macro*dot(macro,eg));
-        }
+    float axial=clamp(-dot(V,lens.forward.xyz),.5,1.);
+    float factor=axial*sqrt(axial);
+    minor*=factor;
+    footprint*=factor;
 #endif
+    float scale=spectral.y*(255./128.);
+    float growth=smoothstep(.57,.91,index);
+    float hollow=smoothstep(.04,.23,.5-shape.a);
+    float steep=1.-smoothstep(.59,.91,macro.z);
+    float cover=(1.-steep)*smoothstep(.29,.70,index)*smoothstep(.48,2.1,p.z);
+    vec3 n=macro,color=vec3(0.);
+    response=vec2(1.);
+    float moorWet=0.;
+    if(cover>0.) {
+        Pasture meadow=pasture(p,macro,V,minor,growth,hollow);
+        // The 50 cm Scottish terrain/vegetation residual separates
+        // short-cropped ground from raised tussocks and eroded channels.
+        // Transfer these moments to the 1–30 m scales inside the survey.
+        const mat2 frame=mat2(.8,.6,-.6,.8);
+        float lod=log2(max(.01,.84*footprint));
+        vec4 tuft=grassField((frame*xy)/610.,lod,1.);
+        float leaf=tuft.a*(255./48.);
+        float height=tuft.b*(255./24.);
+        float detail=1.-smoothstep(4.,24.,footprint);
+        float brush=clamp(.47+detail*(.73*leaf+.36*height),0.,1.);
+        // Prefer blanket peat on low-vigour, dark plateau pixels. Exposed
+        // shoulders carry short heath and wet runnels stay green.
+        float bench=smoothstep(.78,.97,macro.z)*smoothstep(75.,255.,p.z);
+        float peat=bench*(1.-smoothstep(.69,.84,index))
+                  *(1.-smoothstep(.79,1.08,scale))*(1.-brush);
+        float heath=smoothstep(38.,167.,p.z)*(1.-growth)*(1.-.85*hollow);
+        float rush=hollow*smoothstep(.49,.81,index);
+        moorWet=.46*rush+.49*peat;
+        // Erode turf on weathered slope breaks where the substrate is
+        // already close to the surface. The rank, not absolute elevation,
+        // picks out the breaks inside a mixed cell.
+        float shelf=smoothstep(.45,.64,shape.a)*steep;
+        cover*=1.-shelf*(1.-brush);
+        vec3 base=meadow.albedo;
+        base=mix(base,meadow.ratio*vec3(.050,.046,.017),heath*(.33+.52*brush));
+        base=mix(base,meadow.ratio*vec3(.040,.059,.011),rush*(.33+.52*brush));
+        base=mix(base,meadow.ratio*vec3(.019,.016,.009),peat);
+        color=base*scale*clamp(1.+detail*(.34*height+.075*leaf),.50,1.53);
+        vec3 slope=vec3(transpose(frame)*tuft.rg,0.)*(1.9*detail);
+        n=normalize(meadow.normal+slope-macro*dot(macro,slope));
+        response=mix(vec2(1.),vec2(meadow.direct,meadow.sky),cover);
     }
 
     if(cover<1.) {
-        // Successive flood basalts, 24 flows over ~300 m, dip west.
-        // Bedding, weathered seams and gravity all remain in island metres.
+        // Flood-basalt steps dip gently west. Fracture spacing and
+        // weathering vary through the lava pile. Use joint relief on the
+        // vertical plane so ledges survive even on head-on cliffs.
         float bed=p.z-.04*xy.x;
         Rock mineral=regionalBasalt(vec3(xy,bed*.52),macro,74.,footprint);
-        vec3 g=mineral.slope*vec3(1.3,1.3,.68);
-        float thickness=12.5;
-        float age=bed/thickness+mineral.relief-.5;
-        float cracks=abs(fract(age)-.5);
-        float strata=(.22-smoothstep(.035,.18,cracks)*.22)*(1.-smoothstep(.8,5.,footprint));
-        vec3 rock=mix(vec3(.045,.044,.040),vec3(.074,.067,.053),mineral.relief);
-        rock*=clamp(mineral.ratio,.18,2.4)*(1.-strata)*(1.-.24*water);
+        vec3 slope=mineral.slope*vec3(1.3,1.3,.68);
+        vec3 rock=mix(vec3(.033,.035,.034),vec3(.065,.060,.050),mineral.relief);
+        rock*=clamp(mineral.ratio,.18,2.4)*(1.-.31*hollow);
+        if(footprint<19.) {
+            vec2 wall=vec2(dot(xy,vec2(.31,.951)),bed*1.6);
+            vec4 joint=textureLod(geologyLayers,wall/247.,
+                                   log2(max(.01,5.3*footprint)))-.5;
+            float face=steep*(1.-smoothstep(6.,19.,footprint));
+            slope+=vec3(.31*joint.r,.951*joint.r,joint.g)*(2.2*face);
+            rock*=clamp(1.+face*(1.45*joint.b+.37*joint.a),.32,1.65);
 #ifndef MIRRORED
-        // Weathered basalt/gabbro angular scree clasts on crag aprons & rocky outcrops.
-        if(footprint<4.2) {
-            float bScree=desertBand(1.4,footprint);
-            vec3 scN=desertNoiseD(skyeRotB*(xy*(1./1.8)));
-            vec2 scG=(transpose(skyeRotB)*scN.yz)*(1./1.8);
-            float screeWeight=(1.-cover)*bScree;
-            g+=vec3(scG*.42*screeWeight,0.);
-            rock*=1.+.16*scN.x*screeWeight;
-        }
+            if(footprint<2.1) {
+                vec4 chip=textureLod(geologyBlocks,(xy+mineral.slope.xy*.09)/24.,
+                                      log2(max(.01,43.*footprint)))-.5;
+                float rubble=(1.-steep)*(1.-smoothstep(.22,2.1,footprint));
+                slope.xy+=chip.rg*(1.6*rubble);
+                rock*=1.+1.19*chip.b*rubble;
+            }
 #endif
-        vec3 rockN=normalize(macro+g-macro*dot(macro,g));
+        }
+        vec3 rockN=normalize(macro+slope-macro*dot(macro,slope));
         n=normalize(mix(rockN,n,cover));
         color=mix(rock,color,cover);
     }
-
-    // #47 Intertidal wet-rock coastal splash zone on Skye headlands & sea cliffs (0..~2.5 m).
-    float coastWet=0.;
-    if(p.z<3.0) {
-        float rockExp=1.-smoothstep(.55,.95,macro.z);
-        float bTide=desertBand(4.0,footprint);
-        float tN=desertVal(xy*(1./16.)+vec2(5.1,-2.7));
-        float tideVar=.36*tN*bTide+.22*nFine*bDetail;
-        float splashTop=clamp(mix(1.30,2.40,rockExp)+tideVar,.65,2.85);
-        float coastBare=1.-.85*cover;
-        coastWet=(1.-smoothstep(.26,splashTop,p.z))*coastBare;
-        color*=mix(vec3(1.),vec3(.50,.53,.56),coastWet);
-        // Dark intertidal kelp/wrack & black Verrucaria lichen tide-line (0.15..0.80 m).
-        float bandZ=p.z-.22*tideVar;
-        float tideBand=smoothstep(.04,.24,bandZ)*(1.-smoothstep(.55,.94,bandZ))*coastBare;
-        tideBand*=.45+.55*smoothstep(-.35,.40,tN*bTide+.45*nMeso);
-        color=mix(color,vec3(.018,.023,.014),tideBand*.56);
-    }
+    float coastWet=runup(cell,p,macro,footprint,1.-.85*cover,1.,color);
 
     // Wet Skye basalt & coastal splash collar catch crisp glossy dielectric sheen;
     // damp peat/sphagnum flushes show subtle damp glint against matte highland heather.
-    float wetRock=max(water*(1.-cover),coastWet);
+    float wetRock=max(hollow*(1.-cover),coastWet);
     float F0=mix(mix(.042,mix(.024,.020,coastWet),wetRock),.024,cover);
     float alpha=mix(mix(.50,mix(.22,.14,coastWet),wetRock),mix(.78,.36,moorWet),cover);
     float glint=mix(.08*(1.-cover),.15,coastWet);
