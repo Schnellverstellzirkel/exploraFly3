@@ -16,3 +16,6 @@ $(BUILD)/trace-journey: $(BUILD)/tests/trace-journey.o $(TRACE_JOURNEY) $(TRACE_
 $(BUILD)/pilot-glances: $(BUILD)/research/rhythm/pilot.o $(TRACE_JOURNEY) $(TRACE_FLIGHT) $(WIND) $(GROUND) $(CONTACT) $(PLANE)
 	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ -lzstd -o $@
 -include $(BUILD)/research/rhythm/pilot.d
+$(BUILD)/wearable: $(BUILD)/research/rhythm/wearable.o $(TRACE_JOURNEY) $(TRACE_FLIGHT) $(WIND) $(GROUND) $(CONTACT) $(PLANE)
+	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ -lzstd -o $@
+-include $(BUILD)/research/rhythm/wearable.d

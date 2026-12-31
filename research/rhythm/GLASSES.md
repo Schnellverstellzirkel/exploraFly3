@@ -1,5 +1,8 @@
 # Pilot motion in the Grumman reference
 
+See [the current F4 rig](WEARABLE.md) for updated measurements, motion
+analysis and replay tests. The last section below describes the earlier rig.
+
 The [selected cockpit video](https://www.youtube.com/watch?v=SvJ_o_QdmI0)
 shows a propeller aircraft over Texas, a runway approach, and a return
 to flight. On-screen titles identify a Grumman Traveler and Meta glasses.
