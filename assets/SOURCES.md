@@ -17,6 +17,12 @@ given new coastlines and quantized. No accuracy or endorsement is implied.
 The scenery is unsuitable for navigation. The source checksums and reconstruction
 steps are in `tools/dtm`. Keep the credit with screenshots and other derivatives.
 
+`cascades.zst` stores drainage derived from the modified `fjord.efh` and
+`olden.efh` height fields, adapted from [© Kartverket](https://www.kartverket.no/)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The flow
+model in `research/uplands/cascades.cpp` is procedural. It does not record
+surveyed waterfalls or measured discharge.
+
 ## Cliff surface
 
 [Rock Face 03](https://polyhaven.com/a/rock_face_03) from Poly Haven,
