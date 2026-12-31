@@ -61,7 +61,8 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
                         const Image &shadow, const Image &clouds, const Image &scatter,
                         const Image &through, const Image &depth, const Buffer &lanes,
                         const Buffer &grades, const Image *branchAtlas, const Image *plots,
-                        const Buffer *villageCover, const Image *cloudView, const Image *crests) {
+                        const Buffer *villageCover, const Image *cloudView, const Image *crests,
+                        const Image *strata) {
     auto library = shore::fractures();
     geometry.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     &library, indexOffset, library.indices.data(), sizeof library.indices);
@@ -92,7 +93,8 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
     stone.graphics(gpu, "shoreflora.vert", "shoreflora.frag", shade,
                    {scene, instances, storage(geometry), texture(scatter, gpu.linear),
                     texture(through, gpu.linear), sky, slot(7, texture(rock, gpu.repeat)), layer,
-                    slot(9, texture(crests ? *crests : lakeMask, gpu.nearest))},
+                    slot(9, texture(crests ? *crests : lakeMask, gpu.nearest)),
+                    slot(10, texture(strata ? *strata : rock, gpu.repeat))},
                    sizeof(shore::Parameters));
     shade.cull = VK_CULL_MODE_NONE;
     if (branchAtlas && branchAtlas->view) {
@@ -136,14 +138,8 @@ uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain 
     count = shore::select(field, tiles, camera, size, density, params[frame],
                           std::span<shore::Group, shore::maxGroups>(jobs, shore::maxGroups),
                           &nearby[frame]);
-    if (chart && size.width && size.height && density > 0.) {
+    if (chart && params[frame].limits.x > 0) {
         auto &p = params[frame];
-        if (!count) {
-            double focal = .5 * size.height / std::tan(.5 * camera.verticalFov);
-            p = {pageEye(field.origin, camera.eye),
-                 {float(std::min(shore::chartRange, 1.75 * density)),
-                  float(std::clamp(focal / 5., 48., 110.)), 1.f / size.width, 1.f / size.height}};
-        }
         auto records = static_cast<shore::Block *>(banks.ptr) + frame * shore::chartLimit;
         unsigned n = chart->gather(field.origin, camera, double(size.width) / size.height,
                                    p.limits.x, records);

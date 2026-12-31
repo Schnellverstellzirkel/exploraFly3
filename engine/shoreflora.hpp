@@ -59,7 +59,7 @@ struct ShoreFlora {
                 const Image &through, const Image &depth, const Buffer &lanes, const Buffer &grades,
                 const Image *branchAtlas = nullptr, const Image *plots = nullptr,
                 const Buffer *villageCover = nullptr, const Image *cloudView = nullptr,
-                const Image *crests = nullptr);
+                const Image *crests = nullptr, const Image *strata = nullptr);
 
     // Prepare may overlap work before land. Draw immediately after land
     // while depth still contains only the terrain. Use the jittered camera.

@@ -64,7 +64,7 @@ struct Test {
                 peakCells = std::max(peakCells, accepted);
             }
         }
-        expect(peakCells * 6 <= maxInstances, "stream overflow");
+        expect(peakCells * 6 + chartLimit <= maxInstances, "stream overflow");
         printf("worst-case per-octave population sampled over 441 phases %u\n", peakCells);
         unsigned n = 0, passed = 0, peak = 0, total = 0;
         for (int trial = 0; trial < 1024; ++trial) {

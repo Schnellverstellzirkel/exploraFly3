@@ -20,6 +20,7 @@ layout(location=5) flat in vec4 ground;
 layout(location=6) flat in vec3 substrate;
 layout(location=7) flat in vec2 shore;
 layout(binding=9) uniform sampler2D crests;
+layout(binding=10) uniform sampler2D strata;
 layout(location=0) out vec4 result;
 
 // Ground radiosity reaching this facet. A light-facing point cannot see
@@ -40,6 +41,31 @@ vec3 incident(vec3 face) {
              (vec3(.155,.14,.12)+vec3(.66,.83,1.08)*light.x);
     vec3 reflected=sky*open+direct.rgb*(light.y*lightCos*lit*.318309886);
     return sky*(1.-g)+substrate*reflected;
+}
+
+// Secondary fractures share the two steep regional joint directions.
+// Nearest 1/64 horizontal coefficients make the 6 m material wrap
+// exactly on the same 384 m chart as the triplanar bedrock. Oblique
+// gradients map by the transpose of the world-to-texture transform.
+Rock bedding(vec3 surface,vec3 n,float footprint) {
+    const vec3 u=vec3(9./64.,63./64.,.052407779);
+    const vec3 v=vec3(-60./64.,-23./64.,.140540835);
+    const vec3 w=normalize(cross(u,v));
+    const mat3 frame=mat3(u,v,vec3(12./64.,-5./64.,w.z));
+    const mat3 normals=mat3(normalize(cross(v,frame[2])),normalize(cross(frame[2],u)),w);
+    vec3 a=n*normals;
+    a*=a;
+    a*=a;
+    a/=dot(a,vec3(1.));
+    vec3 q=(surface*frame)/6.;
+    float lod=log2(max(.01,1024.*footprint/6.))+.16;
+    vec4 x=textureLod(strata,q.yz,lod);
+    vec4 y=textureLod(strata,q.xz+vec2(.73,0.),lod);
+    vec4 z=textureLod(strata,q.xy,lod);
+    vec3 slope=vec3(0.,x.rg-.5)*a.x+vec3(y.r-.5,0.,y.g-.5)*a.y+vec3(z.rg-.5,0.)*a.z;
+    vec2 sampleBA=x.ba*a.x+y.ba*a.y+z.ba*a.z;
+    float ratio=sampleBA.x*(255./128.);
+    return Rock(2.*(frame*slope),ratio*ratio,sampleBA.y);
 }
 
 void main() {
@@ -71,6 +97,13 @@ void main() {
         mineral.ratio*=mix(1.,grain.ratio,amount);
         mineral.relief+=amount*(grain.relief-.57)*.5;
     }
+    if(shore.y>=0. && footprint<.34) {
+        Rock joints=bedding(surface,n,footprint);
+        float resolved=1.-smoothstep(.055,.34,footprint);
+        grad+=joints.slope*(.61*resolved);
+        mineral.ratio*=mix(1.,joints.ratio,.66*resolved);
+        mineral.relief+=resolved*(joints.relief-.5)*.44;
+    }
     vec3 diffuse=incident(n);
     n=normalize(n+grad-n*dot(n,grad));
     vec3 gneiss=mix(vec3(.099,.102,.101),vec3(.211,.194,.159),phase.z);
@@ -87,6 +120,9 @@ void main() {
         float stain=smoothstep(.025-edge,.13+edge,z-breakUp)*
                     (1.-smoothstep(.27-edge,.74+edge,z-breakUp))*shore.y;
         gneiss*=mix(vec3(1.),vec3(.46,.51,.41),stain);
+        float iron=smoothstep(.55,.93,mineral.relief)*smoothstep(.49-edge,.8+edge,z)*
+                   (1.-smoothstep(1.07-edge,1.68+edge,z))*shore.y;
+        gneiss*=mix(vec3(1.),vec3(1.59,1.17,.73),iron);
     }
     vec3 stoneColor=gneiss*clamp(mineral.ratio,.27,2.1)*light.z*(1.-.48*wet);
     vec3 beam=direct.rgb*(light.y*max(0.,dot(n,sun.xyz))*.318309886);

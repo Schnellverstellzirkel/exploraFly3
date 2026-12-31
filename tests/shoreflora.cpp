@@ -236,7 +236,7 @@ struct Fixture {
         vkCmdClearDepthStencilImage(cmd, depth.handle, copyTo.layout, &z, 1, &depth.range);
         depth.transition(cmd, sampled);
         uint32_t groups = render.prepare(cmd, frame, f, tiles, camera, dims, 128.);
-        require(groups > 0 && groups <= shore::maxGroups, "workgroup count");
+        require(groups > 0 && groups <= shore::jobLimit, "workgroup count");
         render.draw(cmd, frame, hdr, depth);
         if (bushes) {
             auto &shadowMasks = render.canopy;
@@ -263,6 +263,7 @@ struct Fixture {
                 "indirect payload");
         std::bitset<shore::maskColumns * shore::maskRows> occupied;
         unsigned companions = 0;
+        std::bitset<3> bankPieces;
         double area = 0.;
         Keys cells;
         double worst = 0.;
@@ -290,6 +291,31 @@ struct Fixture {
             auto p = a.root.xyz();
             double x = p.x + camera.eye.x - f.origin.x, y = p.y + camera.eye.y - f.origin.y;
             double zWorld = p.z + camera.eye.z + (p.x * p.x + p.y * p.y) / (2 * 6371000.);
+            if (render.chart && i < rocks && (a.seed & 128u)) {
+                auto &blocks = render.chart->blocks;
+                auto it = std::find_if(blocks.begin(), blocks.end(),
+                                       [&](const shore::Block &b) { return b.seed == a.seed; });
+                require(it != blocks.end() && (a.t & 0xffffffu) == (it->tangent & 0xffffffu) &&
+                            (a.n & 0xffffffu) == (it->normal & 0xffffffu),
+                        "changed chart geometry");
+                auto base = it->base() - (camera.eye - f.origin);
+                base.z -= (base.x * base.x + base.y * base.y) / (2 * 6371000.);
+                double reach = std::min(double(render.params[frame].limits.x), 165. * it->width);
+                double t = std::clamp((length(base) / reach - .72) / .28, 0., 1.);
+                double fade = 1. - t * t * (3. - 2. * t);
+                auto delta = it->offset() * fade;
+                require(length(p - (base + delta)) < .00015 &&
+                            std::abs(a.root.w - it->diameter() * fade) < .00015,
+                        "chart pivot or fade");
+                double wet = ((a.cover >> 16) & 2047) / 128. - 8.;
+                require((a.cover >> 27) == (it->shore >> 27) &&
+                            std::abs(wet - it->wetHeight() - delta.z) <= .004,
+                        "chart wet height");
+                auto index = size_t(it - blocks.begin());
+                require(!bankPieces.test(index), "duplicate chart block");
+                bankPieces.set(index);
+                continue;
+            }
             if (useBuilding) {
                 double eastGap = std::max(0., std::abs(x - centre) - 5.);
                 double northGap = std::max(0., std::abs(y - centre) - 5.);
@@ -305,6 +331,9 @@ struct Fixture {
             require(std::abs(x * 512. - (ix + .5)) < .015 && std::abs(y * 512. - (iy + .5)) < .015,
                     "page position");
             cells.emplace(std::pair{ix, iy}, a.seed);
+        }
+        if (render.chart) {
+            require(bankPieces.count() == render.chart->blocks.size(), "incomplete chart");
         }
         if (bushes) {
             require(occupied.count() > 3, "too few projected crowns");
@@ -381,6 +410,26 @@ int main(int argc, char **) try {
     x.run("near birch", 0, 3., herbs, 0., 0., true, false, true, 33., 4.8);
     x.terrain(200., 0.);
     require(x.run("level valley", 0, 200., bare).empty(), "valley leak");
+    // A thick shoulder, a cap and a flake with signed XYZ offsets.
+    // The hull bases coincide even when their shared LOD is changing.
+    auto chart = std::make_shared<shore::Chart>();
+    chart->row = {0, 0, 0, 0, 1};
+    chart->banks = {{3u + (3u << 16), 0u, 3u, 196.f, 206.f}};
+    constexpr unsigned bin = 480u * 512u, up = 127u << 16;
+    constexpr unsigned salt = (17u << 27) | (971u << 16);
+    chart->blocks = {{bin, bin, 200.f, 5.f, 127u, up, 255u, salt | 255u},
+                     {bin, bin, 200.f, 5.f, 127u, up, 193u, salt | (36u << 8) | 255u},
+                     {bin, bin, 200.f, 5.f, 127u | (218u << 24), up | (7u << 24), 205u,
+                      salt | (247u << 8) | 94u}};
+    x.render.chart = chart;
+    x.run("chart", 0, 200., bare, 0., 0., true);
+    x.run("chart shift", 1, 200., bare, 0., .713, true);
+    x.run("chart LOD", 0, 200., bare, 0., .713, false, false, false, 48., 188.);
+    auto &nodes = x.tiles.trees.front().nodes;
+    std::fill(nodes.begin(), nodes.end(), Range{2048, 2048});
+    x.run("chart alone", 1, 200., bare, 0., 0., true);
+    std::fill(nodes.begin(), nodes.end(), Range{2049, 32000});
+    x.render.chart.reset();
     require(!x.run("lake shore", 1, 200., bare, .21f, 0., true).empty(), "no elevated shoreline");
     require(x.run("meadow", 0, 200., herbs).empty(), "shrubs in open meadow");
     x.run("lake birch", 1, 200., herbs, .10f, 0., true, false, true);

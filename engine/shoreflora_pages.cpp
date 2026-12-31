@@ -9,11 +9,11 @@ constexpr int regionPages = int(regionWidth) / pageMetres;
 constexpr int cacheSide = 12;
 constexpr int levels = 6;
 constexpr double margin = 14;
-constexpr double maxRange = 550;
+constexpr double maxRange = chartRange;
 static_assert(block == 160 && regionPages == 320 && pageMetres == 128);
 static_assert(2 * maxRange + 2 * pageMetres < cacheSide * pageMetres);
 static_assert(151 * levels <= maxGroups);
-static_assert(pi * 45.42 * 45.42 * levels < maxInstances);
+static_assert(pi * 45.42 * 45.42 * levels < maxInstances - chartLimit);
 
 inline double squared(double x) {
     return x * x;
@@ -48,6 +48,7 @@ PageBounds page(const Terrain &field, const Tiles &tiles, int x, int y, double e
 uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, VkExtent2D size,
                 double density, Parameters &params, std::span<Group, maxGroups> groups,
                 bool *nearby) {
+    params = {};
     if (nearby) {
         *nearby = false;
     }
@@ -65,6 +66,10 @@ uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, 
     if (!(reach > 0 && eye.z > -reach - margin && eye.z < 3968. + reach + margin)) {
         return 0;
     }
+    // A projecting bank can be visible even when the ordinary deposit
+    // tiles are empty. Both streams must retain the same LOD envelope.
+    params = {pageEye(field.origin, camera.eye),
+              {float(reach), float(scale), 1.f / size.width, 1.f / size.height}};
     auto start = [&](double v) { return std::max(0, int(std::floor((v - reach) / pageMetres))); };
     auto end = [&](double v, int n) {
         return std::min(n * regionPages / gridSide - 1, int(std::floor((v + reach) / pageMetres)));
@@ -91,8 +96,6 @@ uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, 
     }
     PageGrid grid{field.origin + V3{double(left * pageMetres), double(bottom * pageMetres), 0}, w,
                   h, bounds, all};
-    params = {pageEye(field.origin, camera.eye),
-              {float(reach), float(scale), 1.f / size.width, 1.f / size.height}};
     uint32_t count = 0;
     forVisiblePages(grid, camera, aspect, reach, margin, [&](uint32_t index) {
         int x = left + int(index) % w, y = bottom + int(index) / w;
