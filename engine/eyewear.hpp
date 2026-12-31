@@ -1,8 +1,7 @@
 #pragma once
 #include "mount.hpp"
 #include "rotation.hpp"
-#include "seated.hpp"
-#include "rhythm.hpp"
+#include "wearable.hpp"
 
 namespace fly::eyewear {
 // Effective rectilinear focal length for the delivered 1280 by 720 clip.
@@ -43,14 +42,9 @@ constexpr V3 pivot{0., -.070, 0.};
 // of simulation time so seeking or sampling at a different FPS is harmless.
 inline double drift(double phase, uint32_t stream) {
     double whole = std::floor(phase), u = phase - whole;
-    auto sample = [&](uint32_t n) {
-        uint32_t x = n * 0x9e3779b9u + stream * 0x85ebca6bu;
-        x = (x ^ (x >> 16)) * 0x7feb352du;
-        x = (x ^ (x >> 15)) * 0x846ca68bu;
-        return (x ^ (x >> 16)) * (2. / 4294967296.) - 1.;
-    };
     auto index = uint32_t(int64_t(whole));
-    return std::lerp(sample(index), sample(index + 1), u * u * u * (10. + u * (6. * u - 15.)));
+    return std::lerp(wearable::sample(index, stream), wearable::sample(index + 1, stream),
+                     u * u * u * (10. + u * (6. * u - 15.)));
 }
 
 // The same physical reading drives the visible pilot and the lens.
@@ -115,7 +109,13 @@ inline Camera mounted(const AirView &craft, double vertical, Rotation correction
 }
 
 inline Camera cockpit(AirView &craft, double vertical, const HeadMotion &rider,
-                      const RigStabilizer &stable, double time) {
+                      const RigStabilizer &stable, double time, const Airframe *worn = nullptr) {
+    if (worn) {
+        double zoom = std::min(1., std::tan(.5 * vertical) / std::tan(.5 * field(16. / 9.)));
+        auto sample = wearable::read(*worn, rider, stable, time, zoom, mount(Mount::cockpit).pitch);
+        craft.pilot = sample.pilot;
+        return mounted(craft, vertical, spin(sample.correction));
+    }
     auto d = disturbance(craft, time, 0, vertical, {}, rider);
     craft.pilot = seated::solve(rider, d.travel, d.turn, stable.headTurn());
     auto rotor = spin(craft.pilot.head * d.rotor);

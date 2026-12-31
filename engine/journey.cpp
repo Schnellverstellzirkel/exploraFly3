@@ -479,7 +479,8 @@ void Journey::sample(double fraction) {
                       player ? view.pursuit : scene.sensor.glasses);
     }
     if (view.mount == 0) {
-        scene.camera = eyewear::cockpit(a, view.verticalFov, rider, stable, scene.time);
+        scene.camera = eyewear::cockpit(a, view.verticalFov, rider, stable, scene.time,
+                                         scene.sensor.glasses ? &shown : nullptr);
     } else {
         // The person in a chase shot scans into a turn independently
         // of a spectator orbiting outside the aircraft.

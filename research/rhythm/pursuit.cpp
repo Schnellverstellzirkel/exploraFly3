@@ -14,6 +14,7 @@ struct Sweep {
 
 void run(int id, Sweep input, bool pursuit) {
     Airframe a;
+    a.load = 1.;
     AirView v;
     v.visible = v.cockpit = true;
     v.axes = orientation(0., 0.);
@@ -28,7 +29,7 @@ void run(int id, Sweep input, bool pursuit) {
                y = (input.oy + std::round(input.pitch * f)) * .1;
         double t = (j + 1) * Timeline::step;
         h.advance(a, a, rad(x), rad(y), true, Timeline::step, pursuit);
-        auto c = eyewear::cockpit(v, rad(68.), h, stable, 11. + t);
+        auto c = eyewear::cockpit(v, rad(68.), h, stable, 11. + t, pursuit ? &a : nullptr);
         auto r = c.axes.right, d = c.axes.forward;
         auto p = c.eye - v.centre;
         std::printf("%d %.8f %.1f %.1f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.7f %.7f\n", id, t,

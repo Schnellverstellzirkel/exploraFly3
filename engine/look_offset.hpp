@@ -74,6 +74,9 @@ class LookOffset {
         active = true;
         auto visible = current;
         advance(visible, clock.lead(), glasses);
+        if (glasses) {
+            visible = wearable::glance(visible);
+        }
         auto pose = seated::solve(visible, {}, visible.turn.value);
         constexpr auto lens = wyvern::eye + eyewear::corner;
         const auto axis = pose.head.axes();
