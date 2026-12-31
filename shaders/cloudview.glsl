@@ -16,10 +16,9 @@ void cloudView(vec2 uv,vec3 ray,inout vec3 light,inout float hit){
     if(q.z<=.00001)return;
     float d=q.w/q.z;
     // A filtered cloud texel describes a volume by its mean depth. Fade
-    // its contribution as that mean crosses a slope or approaches the far
-    // horizon limit, preserving clear sky and seamless marine horizon haze.
-    float opacity=q.z*(1.-smoothstep(52000.,64500.,d));
-    if(opacity<=0.)return;
+    // its contribution as that mean crosses a slope. Far contrast is
+    // already included in the premultiplied response from cloudray.
+    float opacity=q.z;
     if(hit<65000.){
         float width=clamp(.035*d,32.,240.);
         opacity*=smoothstep(-width,width,hit-d);

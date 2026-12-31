@@ -1,4 +1,7 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
+#include "cloudconstants.glsl"
+#include "clouddistance.glsl"
 layout(local_size_x=128) in;
 layout(binding=0,rgba8) uniform image3D field;
 layout(push_constant) uniform Source { int axis; };
@@ -6,6 +9,7 @@ layout(push_constant) uniform Source { int axis; };
 // Sweep full rows in shared memory. One invocation owns all writes to
 // its four voxels. Consecutive dispatches depend on each other's storage.
 shared float prior[640];
+shared float water[640];
 
 float nearest(int i) {
     // A nonzero voxel contributes to trilinear interpolation out to one
@@ -21,6 +25,18 @@ float nearest(int i) {
     return floor(4.*sqrt(d2))*(1./255.);
 }
 
+// Mean survival of diffuse light against lateral escape. Integrate
+// reduced extinction over +/- 1024 m using two-voxel midpoint bins.
+// Normalise by a full-density interior so broad decks retain their
+// slab response. The X sweep stores its pair in the unused wet byte.
+float lateralSupport(int i){
+    const float transport=128.*cloudExtinction*(1.-.862);
+    vec2 column=vec2(0.);
+    for(int k=1;k<16;k+=2)column+=vec2(water[i-k],water[i+k]);
+    vec2 escape=exp(-transport*column);
+    return (1.-.5*(escape.x+escape.y))/(1.-exp(-8.*transport));
+}
+
 void main(){
     ivec3 front=ivec3(gl_WorkGroupID);
     int lane=int(gl_LocalInvocationIndex);
@@ -30,15 +46,25 @@ void main(){
     for(int k=0;k<4;k++){
         int i=lane+128*k;
         values[k]=imageLoad(field,origin+i*stride);
-        float d=values[k].b*(255./4.);
+        float density=cloudDensity(values[k].g);
+        float d=density>0.?0.:values[k].b*(255./4.);
         prior[64+i]=d*d;
+        water[64+i]=density;
     }
-    float wrap=(lane<64?values[0].b:values[3].b)*(255./4.);
-    prior[(576+lane)%640]=wrap*wrap;
+    int wrap=(576+lane)%640;
+    int source=lane<64?64+lane:448+lane;
+    prior[wrap]=prior[source];
+    water[wrap]=water[source];
     barrier();
     for(int k=0;k<4;k++){
         int i=lane+128*k;
-        values[k].b=nearest(64+i);
+        if(water[64+i]>0.){
+            float support=lateralSupport(64+i);
+            values[k].b=axis==0?support:cloudDistanceZero*(1.-.5*(values[k].b+support));
+        }else{
+            float distance=nearest(64+i);
+            values[k].b=axis==0?distance:min(1.,cloudDistanceZero+distance);
+        }
         imageStore(field,origin+i*stride,values[k]);
     }
 }

@@ -1,44 +1,39 @@
 #ifndef FLY_CLOUD_COLOR
 #define FLY_CLOUD_COLOR
 #if defined(CLOUD_VIEW_BINDING) || defined(PANORAMA)
-// Hemispherical ground/water/snow spectral albedo seen by a cloud base over a
-// multi-kilometre footprint. Uses existing region, map-edge and altitude cues
-// with smooth spatial variation and zero extra texture fetches.
-vec3 cloudRegionAlbedo(int reg,float patchVar,float highAlpine){
-    if(reg==DUNES)return mix(vec3(.330,.224,.128),vec3(.385,.258,.140),patchVar);
-    if(reg==CANYON)return mix(vec3(.285,.186,.116),vec3(.330,.216,.132),patchVar);
-    if(reg==TUNDRA){
-        float glacier=clamp(.32+.42*patchVar+.30*highAlpine,0.,1.);
-        return mix(vec3(.126,.148,.172),vec3(.345,.380,.422),glacier);
-    }
-    if(reg==SKYE)return mix(vec3(.112,.162,.192),vec3(.148,.192,.152),patchVar);
-    if(reg==OLDEN){
-        vec3 valley=mix(vec3(.118,.188,.212),vec3(.162,.214,.138),patchVar);
-        return mix(valley,vec3(.305,.340,.378),highAlpine*.55);
-    }
-    // FJORD: cool glacial turquoise-slate water/fjords rising into bright alpine snowfields.
-    float snow=clamp(.10+.26*patchVar+.64*highAlpine,0.,1.);
-    return mix(vec3(.108,.174,.214),vec3(.355,.390,.432),snow);
+// Broad Lambertian lower boundary per region, independent of observer
+// height. The sea stays dark outside the survey and in empty tiles.
+vec3 cloudAlbedoAt(vec2 tile){
+    vec2 cell=(tile+.5)*4096.;
+    vec2 uv=gridUv(grid,cell);
+    const vec3 sea=vec3(.039,.059,.074);
+    if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return sea;
+    int reg=regionAt(cell);
+    if(reg==DUNES)return vec3(.339,.231,.135);
+    if(reg==CANYON)return vec3(.295,.194,.122);
+    if(reg==TUNDRA)return vec3(.220,.245,.269);
+    if(reg==SKYE)return vec3(.112,.149,.124);
+    if(reg==OLDEN)return vec3(.144,.169,.146);
+    if(reg==FJORD)return vec3(.167,.195,.196);
+    return sea;
 }
 
 vec3 cloudGroundAlbedo(vec2 relativeXY){
-    vec2 cell=gridPoint(grid,relativeXY);
-    vec2 uvMap=gridUv(grid,cell);
-    float landMask=smoothstep(-0.06,0.05,min(min(uvMap.x,1.-uvMap.x),min(uvMap.y,1.-uvMap.y)));
-    const vec3 oceanAlbedo=vec3(.102,.150,.188);
-    if(landMask<=0.)return oceanAlbedo;
-    // Smooth multi-kilometre spatial patchiness anchored in world coordinates.
-    vec2 q=cell*(1./1600.);
-    float patchVar=.5+.28*sin(q.x*1.7+sin(q.y*1.3))+.22*cos(q.y*1.9-cos(q.x*1.1));
-    patchVar=clamp(patchVar,0.,1.);
-    float highAlpine=smoothstep(320.,1350.,grid.eye.z);
-    // 4-point hemispherical footprint average (6.4 km span) across tile boundaries.
-    vec2 span=vec2(320.);
-    vec3 land=.25*(cloudRegionAlbedo(regionAt(cell+vec2(-span.x,-span.y)),patchVar,highAlpine)
-                  +cloudRegionAlbedo(regionAt(cell+vec2( span.x,-span.y)),patchVar,highAlpine)
-                  +cloudRegionAlbedo(regionAt(cell+vec2(-span.x, span.y)),patchVar,highAlpine)
-                  +cloudRegionAlbedo(regionAt(cell+vec2( span.x, span.y)),patchVar,highAlpine));
-    return mix(oceanAlbedo,land,landMask);
+    // Project the cloud-base Lambert kernel h²/[π(h²+r²)²] onto a
+    // straight tile edge. Its exact half-plane integral is
+    // (1+x/sqrt(x²+h²))/2. Approximate a corner as the product of
+    // two marginals. Taper the far tails before changing neighbours.
+    vec2 tile=(gridPoint(grid,relativeXY)+.5)/4096.;
+    vec2 edge=floor(tile+.5);
+    float scale=4096.*grid.eye.w/max(1.,weather.z);
+    vec2 x=(tile-edge)*scale;
+    float tail=min(5.,.5*scale);
+    vec2 side=step(vec2(0.),x);
+    vec2 weight=mix(.5+.5*x*inversesqrt(1.+x*x),side,smoothstep(.6*tail,tail,abs(x)));
+    if(all(equal(side,weight)))return cloudAlbedoAt(edge-1.+side);
+    vec3 south=mix(cloudAlbedoAt(edge-1.),cloudAlbedoAt(edge-vec2(0,1)),weight.x);
+    vec3 north=mix(cloudAlbedoAt(edge-vec2(1,0)),cloudAlbedoAt(edge),weight.x);
+    return mix(south,north,weight.y);
 }
 #endif
 

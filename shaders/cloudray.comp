@@ -24,13 +24,13 @@ void main(){
     vec2 ndc=2.*(vec2(at)+.5)/vec2(dims)-1.;
     vec3 ray=bounce?viewRay(mirrorLens,ndc):viewRay(lens,ndc);
     float h=bounce?2.*options.z-grid.eye.z:grid.eye.z;
-    vec4 preSeg=cloudBand(h-weather.z,ray.z,65000.);
+    vec4 preSeg=cloudBand(h-weather.z,ray.z,cloudLimit);
     if(preSeg.x>=preSeg.y){
         if(bounce)imageStore(reflected,at,vec4(0.));
         else imageStore(visible,at,vec4(0.));
         return;
     }
-    float tMax=65000.;
+    float tMax=cloudLimit;
     if(!bounce && (flags&1u)!=0u){
         // Conservative minimum reversed-Z across the exact 6x6 full-res bilinear
         // support [(at - 0.5), (at + 1.5)] of this 1/3-res cloud texel.
@@ -56,13 +56,28 @@ void main(){
                 imageStore(visible,at,vec4(0.));
                 return;
             }
-            tMax=min(65000.,maxDist+160.);
+            tMax=min(cloudLimit,maxDist+160.);
         }
     }
-    vec2 stride=vec2(24.,.06);
+    // Sparse banks contain disproportionately thin edges. Keep the
+    // short 24 m stride there and spread samples in denser weather.
+    vec2 stride=mix(vec2(24.,.06),vec2(34.,.13),smoothstep(.06,.30,weather.w));
     float angle=bounce?2.*mirrorLens.up.w*dot(ray,mirrorLens.forward.xyz)
                       :2.*lens.up.w*dot(ray,lens.forward.xyz);
     vec4 q=cloudTrace(field,ray,h,tMax,stride,vec2(0.),angle/float(dims.y));
+    // The visibility buffer stores a half-float first moment and the
+    // aerial perspective volume stops at 64 km. March past it to avoid
+    // cutting a horizontal notch out of the distant bank, but encode
+    // only its residual contrast after the extra dry-air path.
+    if(q.w>64000.*q.z){
+        float distance=q.w/q.z;
+        float mid=.5*(64000.+distance);
+        float alt=max(0.,(h+ray.z*mid+dropAt(mid*ray.xy))*.001);
+        float sigma=rayleigh.g*exp(-alt/8.)+mieLoss*exp(-alt/1.2);
+        float contrast=exp(-.001*(distance-64000.)*sigma);
+        q.w=64000.*q.z;
+        q*=contrast*(1.-smoothstep(76000.,cloudLimit,distance));
+    }
     if(bounce)imageStore(reflected,at,q);
     else imageStore(visible,at,q);
 }
