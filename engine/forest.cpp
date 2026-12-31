@@ -674,8 +674,12 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
             // The first three LOD codes are regular meshes. The fourth
             // points at a near-tree record retaining every packed bit of
             // the original root. Release the slot before parent LOD fade.
-            if (c.baseModel >= 2 * branches::levels * branches::variants &&
-                c.canopyGap < shootReach * shootReach && c.dist < l0Start &&
+            // Needles resolve later than broad leaves. Limit the socket
+            // scan to their own optical range before spending a tree slot.
+            float detailReach = mv < branches::birch * branches::variants
+                                    ? std::min(shootReach, .005f * focal + 2.f)
+                                    : shootReach;
+            if (c.canopyGap < detailReach * detailReach && c.dist < l0Start &&
                 stats.selected < Sprigs::trees) {
                 auto span = sprigs.spans[mv];
                 uint32_t index = stats.selected++;

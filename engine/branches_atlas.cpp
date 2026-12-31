@@ -142,7 +142,8 @@ void projectShoot(Tile &tile, const Spray &plant) {
 
     std::vector<Sample> samples(n * n);
     auto point = [](const BladePoint &v) {
-        V3 p = pixel({v.p.x / Spray::width, v.p.y / Spray::lengthMM});
+        V3 q = v.projection();
+        V3 p = pixel({q.x / Spray::width, q.y / Spray::lengthMM});
         return V3{2. * p.x + .5, 2. * p.y + .5, v.p.z};
     };
     for (size_t k = 0; k < plant.indices.size(); k += 3) {
@@ -200,9 +201,9 @@ void projectShoot(Tile &tile, const Spray &plant) {
 }
 
 void terminal(Tile &tile, Species s, int which, bool hillCountry) {
-    if (!hillCountry && s == birch) {
+    if (!hillCountry) {
         Spray plant;
-        plant.birchShoot(which);
+        plant.grow(s, which);
         projectShoot(tile, plant);
         return;
     }

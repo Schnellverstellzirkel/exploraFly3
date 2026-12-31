@@ -7,7 +7,7 @@
 layout(location=0) in vec3 worldNormal;
 layout(location=1) in vec3 toEye;
 layout(location=2) in vec4 details;
-layout(location=3) flat in vec4 visibility;
+layout(location=3) in vec4 visibility;
 layout(location=4) flat in uint kind;
 layout(location=5) flat in uvec3 boundary;
 layout(location=0) out vec4 color;
@@ -25,15 +25,23 @@ void main(){
     float skyAccess=visibility.z;
     float gloss=0.;
     if(details.z<0.){
-        r=vec3(.118,.067,.034)*abs(details.z);
+        vec3 wood=kind==2u?vec3(.118,.067,.034)
+                 :kind==1u?vec3(.1975,.1369,.0858):vec3(.2127,.1281,.0709);
+        r=wood*abs(details.z);
         t=vec3(0.);
     }else{
-        float center=max(0.,1.-vein/max(.043,pitch))*.043/max(.043,pitch);
+        // The needle and woody spectra are per-surface measurements.
+        // Aggregated shoots use botanicalMaterial through the parent.
+        if(kind<2u){
+            r=kind==1u?vec3(.0844,.1116,.0672):vec3(.0865,.1160,.0609);
+            t=kind==1u?vec3(.0536,.0825,.0188):vec3(.0483,.1031,.0082);
+        }
+        float center=kind==2u?max(0.,1.-vein/max(.043,pitch))*.043/max(.043,pitch):0.;
         vec3 pigment=vec3(1.+details.w,1.,1.-.53*details.w)*(details.z*visibility.y);
         r*=pigment*(1.+.21*center);t*=pigment*(1.-.59*center);
         vec3 H=normalize(V+sun.xyz);
         float nh=max(0.,dot(H,n));
-        float a2=.068;
+        float a2=kind==2u?.068:mix(.075,.24,min(1.,pitch*.5));
         float q=1.+nh*nh*(a2-1.);
         float nv=abs(dot(V,n));
         float F=.031+.969*pow(max(0.,1.-dot(V,H)),5.);

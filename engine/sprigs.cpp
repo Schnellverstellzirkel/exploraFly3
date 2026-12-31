@@ -17,6 +17,15 @@ uint32_t byte(double t) {
     return uint32_t(int(std::round(127. * std::clamp(t, -1., 1.)))) & 255u;
 }
 
+// Pack the direction away from the needle's stem in two spare bytes.
+uint32_t radialCode(V3 d) {
+    d = d / (std::abs(d.x) + std::abs(d.y) + std::abs(d.z));
+    if (d.z < 0.) {
+        d = {std::copysign(1. - std::abs(d.y), d.x), std::copysign(1. - std::abs(d.x), d.y)};
+    }
+    return byte(d.x) | byte(d.y) << 8;
+}
+
 using Tip = std::array<uint32_t, 4>;
 constexpr auto produce = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto consume =
@@ -55,10 +64,7 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
     std::vector<uint16_t> indices;
     for (unsigned id = 0; id < types; ++id) {
         Spray spray;
-        if (id / 2 != birch) {
-            continue;
-        }
-        spray.birchShoot(int(id % 2));
+        spray.grow(Species(id / 2), int(id % 2));
         auto &command = init.commands[id];
         command.firstIndex = uint32_t(indices.size());
         command.indexCount = uint32_t(spray.indices.size());
@@ -66,11 +72,12 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
         indices.insert(indices.end(), spray.indices.begin(), spray.indices.end());
         for (auto &q : spray.vertices) {
             auto p = q.p, n = q.normal;
+            auto extra = norm2(q.radial) > 0. ? radialCode(q.radial) : byte(q.warm);
             vertices.push_back(
                 {pair(1.6 * p.x / Spray::width, .97 * p.y / Spray::lengthMM),
                  pair(2. * p.z / Spray::width, q.side),
                  byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (byte(.59 * q.light) << 24),
-                 byte(q.along) | (byte(q.warm) << 8) | (id << 24)});
+                 byte(q.along) | (extra << 8) | (id << 24)});
         }
     }
     if (indices.size() & 1) {

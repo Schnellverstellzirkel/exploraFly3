@@ -99,8 +99,10 @@ void main(){
     float bound=.57*length(axis)+.65*length(side)+.3*sqrt(area);
     if(clip.w+bound<lens.forward.w ||
        any(greaterThan(abs(clip.xy),vec2(clip.w+bound*1.1)+bound/vec2(lens.right.w,lens.up.w))))return;
-    // The projected size of a typical blade, in pixels (lens in metres).
-    float l=sqrt(area)*.13;
+    // At nominal scale the gate corresponds to a 40 mm birch blade,
+    // a spruce needle or a short section of a pine fascicle. Past this
+    // distance the same filaments survive as a filtered projection.
+    float l=sqrt(area)*(t.kind==2u?.13:t.kind==1u?.047:.038);
     float footprint=l/(pixel.z*max(.015,clip.w));
     if(footprint<=5.)return;
     float rank=min(127.99,13.*log2(footprint*.2));

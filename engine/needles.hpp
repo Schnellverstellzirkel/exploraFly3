@@ -8,9 +8,10 @@ struct Needles {
     double length, diameter, budsPerMM, pitch;
     bool paired;
 
-    template <class Emit> void grow(double reach, Random rnd, Emit emit) const {
-        double stem = paired ? 1.95 : 1.04;
-        emit(V3{}, zenith * reach, stem, .58 * stem, 0.);
+    double stemRadius() const { return paired ? 1.95 : 1.04; }
+
+    template <class Emit> void strands(double reach, Random rnd, Emit emit) const {
+        double stem = stemRadius();
         double phase = 2. * pi * rnd();
         double inclination = pitch + .058 * rnd.signedUnit();
         double span = length * (1. + .119 * rnd.signedUnit());
@@ -36,10 +37,18 @@ struct Needles {
                            l * (.026 * rnd.signedUnit() * cross(zenith, normal) + .036 * normal);
                 double radius = .5 * diameter * (1. + .133 * rnd.signedUnit());
                 double pigment = (.89 + .21 * t) * (1. + .191 * rnd.signedUnit());
-                emit(u, elbow, radius, radius * .98, pigment);
-                emit(elbow, v, radius * .98, radius * .32, pigment);
+                emit(u, elbow, v, normal, radius, pigment);
             }
         }
+    }
+
+    template <class Emit> void grow(double reach, Random rnd, Emit emit) const {
+        double stem = stemRadius();
+        emit(V3{}, zenith * reach, stem, .58 * stem, 0.);
+        strands(reach, rnd, [&](V3 u, V3 elbow, V3 v, V3, double radius, double pigment) {
+            emit(u, elbow, radius, radius * .98, pigment);
+            emit(elbow, v, radius * .98, radius * .32, pigment);
+        });
     }
 };
 
