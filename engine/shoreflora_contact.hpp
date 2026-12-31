@@ -106,12 +106,16 @@ inline double height(const Chart &chart, V3 p) {
 }
 
 inline double camera(const Chart &chart, V3 target, V3 eye, double margin) {
-    double start = std::max(target.z, height(chart, target) + margin + contact::cushion);
     auto box = contact::Bounds::sweep(target, eye, margin);
     // A ray may also lie completely below an overhanging shelf.
     box.high.z = 4000.;
-    double lift = 0.;
+    double lift = 0., start = 0.;
+    bool first = true;
     nearby(chart, box, [&](const Block &, const Solid &rock) {
+        if (first) {
+            start = std::max(target.z, height(chart, target) + margin + contact::cushion);
+            first = false;
+        }
         lift = std::max(lift, rock.camera(target, eye, margin, start));
     });
     return lift;

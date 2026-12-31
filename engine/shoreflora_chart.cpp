@@ -111,7 +111,7 @@ struct Formation {
         Random rng{rock.seed ^ (rock.x * 0x9e3779b9u) ^ (rock.y * 0x68e31da5u)};
         int count = 2 + int(3. * rng.get() + .48 * rock.width);
         for (int i = 0; i < count; ++i) {
-            uint32_t key = (rock.seed & ~127u) | 64u | (rng.word() & 63u);
+            uint32_t key = (rock.seed & ~127u) | 64u | (rng.word() & 31u);
             flake(rock, key, rng);
         }
     }
@@ -126,7 +126,7 @@ struct Formation {
                    axis(axes.right), axis(axes.up), key};
         rock.bed = float(ground(rock.base()));
         double w = rock.bed - level;
-        if (w < -.38 * width || w > .62 * width + 1.4) {
+        if (w < -.38 * width || w > .33 * width + .52) {
             return;
         }
         // The lower half carries shape offsets and scale until the
@@ -140,7 +140,7 @@ struct Formation {
         // Cross the two joint systems slightly. Place the upper block
         // using both face heights, never nominal half-widths.
         Block cap = rock;
-        cap.seed = (key & ~127u) | 64u | (rng.word() & 63u);
+        cap.seed = (key & ~127u) | 64u | (rng.word() & 31u);
         if (rock.variant() == cap.variant()) {
             cap.seed ^= 1u;
         }
@@ -232,16 +232,19 @@ struct Formation {
         double fieldScale = (.56 + .44 * pocket) * (.58 + .42 * relief);
         double width = (5.55 + 1.80 * marine) * fieldScale * (.50 + .50 * rng.get());
         double strike = 1.35 * noise(132., 77) + .29 * rng.signedUnit();
-        double dip = .39 * noise(64., 24) + .26 * relief + .085 * rng.signedUnit();
-        double roll = .41 * noise(95., 33);
+        double dip = .28 * noise(64., 24) + .23 * relief + .085 * rng.signedUnit() +
+                     .24 * std::atan(std::max(0., slope));
+        double roll = .29 * noise(95., 33);
         double heading = std::atan2(uphill.x, uphill.y) + strike;
         auto axes = orientation(heading, dip, roll);
         // Same optical family across a fracture set, finer breaks among
         // the toe fragments. The marine flag is independent of datum.
         uint32_t tint = rng.word() & 0xffffff00u;
+        // Thick shoulders back the overhangs on steep walls. The broken
+        // upper leaves and edge fragments use only the thinner family.
         auto slab = [&] { return tint | 192u | (rng.word() & 63u); };
         bool stacked = rng.get() < .24 + .49 * relief;
-        piece(rng, p, width, axes, slab(), level, marine, stacked);
+        piece(rng, p, width, axes, slab() | (relief > .35 ? 32u : 0u), level, marine, stacked);
         int pieces = 2 + int(4. * rng.get() + 2. * pocket);
         for (int j = 0; j < pieces; ++j) {
             bool rib = j < 2 || rng.get() < .23;
@@ -254,11 +257,56 @@ struct Formation {
             auto offset = (rib ? axes.right : side) * along + uphill * inward;
             offset.z = 0.;
             auto local = p + offset * width;
+            // Keep the rib on the contour as it bends. Following the
+            // original dip straight across a ravine pins thin ledges to
+            // the dry wall and loses the bed behind their dark underside.
+            if (rib && !lake) {
+                auto centre = local + origin;
+                double grade = .5 * (ground(centre + uphill) - ground(centre - uphill));
+                if (grade > .04) {
+                    double target = std::clamp(inward * width * grade, -.07 * pieceWidth,
+                                               .20 * pieceWidth);
+                    double correction = std::clamp((ground(centre) - target) / grade,
+                                                   -.5 * width, .5 * width);
+                    local -= uphill * correction;
+                }
+            }
             double twist = roll + .14 * rng.signedUnit(), pitch = dip + .105 * rng.signedUnit();
             auto basis = orientation(heading + (rib ? .18 : 2.) * rng.signedUnit(), pitch, twist);
             uint32_t chip = rng.word();
             uint32_t key = rib ? slab() : (chip & ~255u) | 128u | (chip % 48u);
             piece(rng, local, pieceWidth, basis, key, level, marine, false);
+        }
+        // Traction moves the small, often rounded class farther down
+        // the beach. Sample the shallow apron in fans, keeping deep,
+        // plunging banks and lake interiors free of loose floaters.
+        if (width < 2. || slope > 1.05) {
+            return;
+        }
+        int chips = 3 + int((.55 + .45 * pocket) * 11. * rng.get());
+        for (int j = 0; j < chips; ++j) {
+            double run = rng.signedUnit(), fall = rng.get();
+            double across = lake ? .12 * (fall - .5) : .064 + .39 * fall;
+            auto local = p + (side * run - uphill * across) * width;
+            double size = (.17 + width * (.065 + .18 * rng.get())) * (1. - .52 * fall);
+            auto centre = local + origin;
+            double h = ground(centre) - level;
+            if (!lake && (h < -.14 * size || h > .18 * size)) {
+                double grade = .5 * (ground(centre + uphill) - ground(centre - uphill));
+                if (grade > .04) {
+                    double correction = (h - (.2 - .35 * fall) * size) / grade;
+                    local -= uphill * std::clamp(correction, -.39 * width, .39 * width);
+                    h = ground(local + origin) - level;
+                }
+            }
+            if (h < -.23 * size || h > .41 * size) {
+                continue;
+            }
+            double spin = heading + 2.6 * rng.signedUnit(), pitch = .23 * rng.signedUnit();
+            auto basis = orientation(spin, pitch, .19 * rng.signedUnit());
+            uint32_t chip = rng.word();
+            auto id = fall > .46 ? 48u + (chip & 15u) : chip % 48u;
+            piece(rng, local, size, basis, (chip & ~255u) | 128u | id, level, marine, false);
         }
     }
 
@@ -354,6 +402,9 @@ void Chart::build(const Terrain &field, const ContactLakes &lakes, const Survey 
         overflow = uint32_t(blocks.end() - tail);
         blocks.erase(tail, blocks.end());
     }
+    // No new blocks after settlement. Release the growth allowance before
+    // sorting so the immutable chart carries only the surviving records.
+    blocks.shrink_to_fit();
     std::stable_sort(blocks.begin(), blocks.end(), [](const Block &a, const Block &b) {
         return a.page() < b.page();
     });

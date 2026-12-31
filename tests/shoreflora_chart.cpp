@@ -108,6 +108,10 @@ void cast() {
     }
     printf("camera lift %.6f m, independently sampled %.6f m\n", lift, sampled);
     require(lift > 0. && lift >= sampled - 1.e-7 && lift < sampled + .01, "camera occlusion");
+    auto moved = std::move(lakes);
+    require(moved.shoreline == chart && contactHeight(f, p, {&moved}) > p.z,
+            "moved lake atlas lost bank geometry");
+    lakes = std::move(moved);
     lakes.assign(f, {});
     require(!lakes.shoreline && !sweepTerrain(f, a, b, surface), "stale chart after reassignment");
 }
@@ -205,6 +209,30 @@ void survey(const char *file) {
     }
     printf("gather peak %u in %zu nadirs averaging %.2f us\n", peak, chart.banks.size(),
            1000. * elapsed(start) / chart.banks.size());
+    // Compare real bank approaches at 84 m/s, including treacherous low
+    // passes where a sweep can graze both a rock and the parent slope.
+    auto plain = lakes;
+    lakes.shoreline = std::make_shared<Chart>(std::move(chart));
+    std::vector<double> timings;
+    unsigned ledges = 0;
+    for (auto &bank : lakes.shoreline->banks) {
+        auto &b = lakes.shoreline->blocks[bank.first];
+        Airframe from, to;
+        from.location = f.origin + b.root() + zenith * (2.1 + (bank.key % 7) * .63);
+        to.location = from.location + V3{.21, .28, -.006};
+        from.pose = attitude(.64, -.01, .012);
+        to.pose = attitude(.642, -.011, .015);
+        auto bare = sweepTerrain(f, from, to, {&plain});
+        start = Clock::now();
+        auto hit = sweepTerrain(f, from, to, {&lakes});
+        timings.push_back(1000. * elapsed(start));
+        require(!bare || (hit && hit.fraction <= bare.fraction + 1.e-10), "lost terrain impact");
+        ledges += hit && (!bare || hit.fraction < bare.fraction);
+    }
+    std::sort(timings.begin(), timings.end());
+    printf("%u earlier bank impacts, low sweeps p50/p95/max %.1f/%.1f/%.1f us\n", ledges,
+           timings[timings.size() / 2], timings[95 * timings.size() / 100], timings.back());
+    require(ledges > 0, "bank clearance never reached");
 }
 } // namespace
 

@@ -27,7 +27,8 @@ uint32_t four8(double x, double y, double z, double w) {
     return encode(x) | (encode(y) << 8) | (encode(z) << 16) | (encode(w) << 24);
 }
 
-void variant(ShapeVertex *vertices, F4 *faces, F4 *bounds, Random &rng, bool abraded, bool slab) {
+void variant(ShapeVertex *vertices, F4 *faces, F4 *bounds, Random &rng, bool abraded,
+             bool slab, bool shoulder) {
     // Each corner is the intersection of one plane from each approximately
     // opposing pair. Diagonal dominance bounds the inverse and keeps all
     // six planes active. A common shear gives non-orthogonal joint systems.
@@ -58,8 +59,8 @@ void variant(ShapeVertex *vertices, F4 *faces, F4 *bounds, Random &rng, bool abr
     if (slab) {
         // The large, bedded pieces retain a common joint dip. Preserve the
         // worn end faces but break across a much thinner foliation sheet.
-        width = .63 + .21 * rng.symmetric();
-        depth = .292 + .122 * rng.symmetric();
+        width = shoulder ? .72 + .17 * rng.symmetric() : .63 + .21 * rng.symmetric();
+        depth = shoulder ? .49 + .11 * rng.symmetric() : .292 + .122 * rng.symmetric();
     }
     V3 scale = {1. / (upper.x - lower.x), width / (upper.y - lower.y), depth / (upper.z - lower.z)};
     V3 centre = (upper + lower) * (abraded ? .46 : .32);
@@ -125,7 +126,7 @@ Library fractures() {
     Random rng{0x8c726d43u};
     for (int i = 0; i < shapes; ++i) {
         variant(out.vertices.data() + i * shapeVertices, out.planes.data() + i * shapePlanes,
-                out.bounds.data() + i * 2, rng, i >= 48 && i < 64, i >= 64);
+                out.bounds.data() + i * 2, rng, i >= 48 && i < 64, i >= 64, i >= 96);
     }
     auto *next = out.indices.data();
     auto triangle = [&](int a, int b, int c) {
