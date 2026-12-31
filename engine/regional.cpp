@@ -1,4 +1,5 @@
 #include "regional.hpp"
+#include "survey.hpp"
 #include <bit>
 #include <cstdio>
 #include <cstring>
@@ -26,6 +27,43 @@ void readAsset(const char *path, std::span<uint8_t> out) {
         throw std::runtime_error(std::string("Corrupt ground material ") + path);
     }
 }
+// The sparse waterfall table carries a 16×16 clearance bitmap per wet
+// 160 m page. Remove only generated canopy density. Other survey channels,
+// planted records and the measured Olden swath are left intact.
+void clearStreams(Survey &cover, std::span<const uint8_t> atlas) {
+    constexpr unsigned size = 512, stride = 44;
+    auto word = [&](unsigned i) { return unsigned(atlas[2 * i]) | unsigned(atlas[2 * i + 1]) << 8; };
+    auto &tiles = cover.cells;
+    for (unsigned region = 0; region < tiles.size(); ++region) {
+        auto &tile = tiles[region];
+        if (tile.empty()) {
+            continue;
+        }
+        if (tile.size() != gridArea) {
+            throw std::invalid_argument("Incomplete survey tile");
+        }
+        for (unsigned i = 0; i < 256 * 256; ++i) {
+            unsigned x = i % 256, y = i / 256;
+            unsigned page = word(2 * (size * y + x + region * 256) + 1);
+            if (!page) {
+                continue;
+            }
+            unsigned end = 2 * (size * 256 + stride * page);
+            if (end * 2 > atlas.size()) {
+                throw std::runtime_error("Invalid cascade page");
+            }
+            for (unsigned row = 0; row < 16; ++row) {
+                unsigned occupied = word(end - 16 + row);
+                while (occupied) {
+                    unsigned col = std::countr_zero(occupied);
+                    tile[(16 * y + row) * gridSide + 16 * x + col] &= 0xfffu;
+                    occupied &= occupied - 1;
+                }
+            }
+        }
+    }
+}
+
 unsigned populated(const Terrain &field){
     unsigned used = 0;
     for (int j=0; j<field.height / gridSide; ++j) {
@@ -38,7 +76,7 @@ unsigned populated(const Terrain &field){
 }
 } // namespace
 
-void loadGrass(const Gpu &gpu, Image &target,const Terrain *field) {
+void loadGrass(const Gpu &gpu, Image &target, const Terrain *field, Survey *cover) {
     constexpr uint32_t side=512, levels=10;
     unsigned used=field?populated(*field):~0u;
     const bool dunes=used&(1u<<(unsigned(Region::dunes)-unsigned(Region::skye)));
@@ -59,7 +97,11 @@ void loadGrass(const Gpu &gpu, Image &target,const Terrain *field) {
     std::vector<uint8_t> data(layerBytes * layers);
     readAsset("assets/grass.mat.zst", std::span(data).first(2 * layerBytes));
     if (fjords && (!field || field->surveyPath.empty())) {
-        readAsset("assets/cascades.zst", std::span(data).subspan(2 * layerBytes, 4 * side * side));
+        auto atlas = std::span(data).subspan(2 * layerBytes, 4 * side * side);
+        readAsset("assets/cascades.zst", atlas);
+        if (cover) {
+            clearStreams(*cover, atlas);
+        }
     }
     if (dunes) {
         readAsset("assets/aeolian.mat.zst",

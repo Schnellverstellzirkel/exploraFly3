@@ -12,5 +12,7 @@ constexpr uint32_t regionalCount = unsigned(Region::tundra) - unsigned(Region::s
 // SKYE stores fractional vegetation inferred from NIR and red plus visible albedo.
 void readRegionalCover(Region region, std::span<uint8_t> out);
 void loadRegionalCover(const Gpu &gpu, Image &image, const Terrain &field);
-void loadGrass(const Gpu &gpu, Image &target,const Terrain *field=nullptr);
+// Pass the freshly loaded survey to exclude generated trees from wet channels.
+struct Survey;
+void loadGrass(const Gpu &gpu, Image &target, const Terrain *field=nullptr, Survey *cover=nullptr);
 } // namespace fly

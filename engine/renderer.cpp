@@ -53,7 +53,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     Survey cover;
     cover.read(field);
     loadRegionalCover(gpu, regionalCover, field);
-    loadGrass(gpu, grass, &field);
+    loadGrass(gpu, grass, &field, &cover);
     loadPlots(gpu, plots, field);
     loadLanes(gpu, laneTable, field);
     uploadLakes(gpu, lakeMask, lakes, field, &contactLakes);
