@@ -27,6 +27,75 @@ float glazingAircraftSun(vec3 p,vec3 n){
     }
     return mix(local,aircraftSunAt(aircraftMap,p,n,1.,1.),outer);
 }
+// Ultra-lean, low-VGPR curved-canopy interior ghost reflection:
+// glare-shield cowling ridge, warm-ivory dial highlights, port moving-map LCD glow,
+// and rear dome helmet/seat silhouette. Accumulates 3 scalars instead of multiple vec3s
+// so peak VGPR usage stays below the SM occupancy cliff.
+vec3 interiorGhost(vec3 lp,vec3 rLoc,float canopyVis){
+    float brow=0.,dial=0.,mapW=0.,mapBar=0.;
+    if(rLoc.z<-.20){
+        float invZ=1./rLoc.z;
+        // 1) Sunlit arched glare-shield cowling ridge & padded leather brow roll (z = 1.32).
+        float tC=(1.32-lp.z)*invZ;
+        if(tC>.03&&tC<1.55){
+            vec2 hc=lp.xy+rLoc.xy*tC;
+            float sx=hc.x*3.1546;
+            float dy=hc.y-(.625-.102*sx*sx);
+            float sMask=clamp(2.95-2.5*abs(sx),0.,1.);
+            float b=max(0.,1.-dy*dy*135.);
+            brow=sMask*(.11*clamp((dy+.05)*11.,0.,1.)*clamp((.50-dy)*3.1,0.,1.)+.40*b*b);
+        }
+        // 2) Faint warm-ivory circular instrument dial highlights (blind panel z ~ 1.12, y ~ 0.57).
+        float tD=(1.12-lp.z)*invZ;
+        if(tD>.10&&tD<1.65){
+            vec2 hd=lp.xy+rLoc.xy*tD;
+            if(abs(hd.x)<.17&&abs(hd.y-.57)<.14){
+                vec2 gd=vec2(min(abs(hd.x),abs(abs(hd.x)-.098)),hd.y-.57);
+                float r2=dot(gd,gd);
+                float ring=max(0.,1.-abs(r2-.0014)*1050.);
+                dial=ring*ring*.62+max(0.,1.-r2*380.)*.24;
+            }
+        }
+        // 3) Localized cyan-green backlit ghost of the port moving map LCD on port curve.
+        if(lp.x<-.06){
+            float denomCh=dot(rLoc,vec3(.3511,-.8272,.4384));
+            if(denomCh<-.05){
+                vec3 c0=vec3(-.218,.355,1.280)-lp;
+                float tCh=dot(c0,vec3(.3511,-.8272,.4384))/denomCh;
+                if(tCh>.02&&tCh<1.25){
+                    vec3 dCh=rLoc*tCh-c0;
+                    vec2 auv=abs(vec2(dot(dCh.xy,vec2(.9205,.3907))*23.15,
+                                      dot(dCh,vec3(-.1713,.4035,.8988))*17.36));
+                    vec2 mE=clamp((1.62-auv)*.86,0.,1.);
+                    mapW=mE.x*mE.x*mE.y*mE.y;
+                    mapBar=clamp((auv.y-.60)*5.5,0.,1.);
+                }
+            }
+        }
+    }
+    // 4) Faint pilot helmet crown & seat-top silhouette on the rear/overhead dome.
+    if(lp.y<.08&&rLoc.y<-.05){
+        vec3 toH=vec3(0.,-.21,1.49)-lp;
+        float tH=dot(toH,rLoc);
+        if(tH>.06&&tH<1.45){
+            vec3 mH=(toH-rLoc*tH)*vec3(1.,1.,.82);
+            float hMask=max(0.,1.-dot(mH,mH)*34.);
+            brow+=mix(.09,.32,clamp((-mH.z+.05)*8.,0.,1.))*(hMask*hMask*.65);
+        }
+    }
+    vec3 res=vec3(0.);
+    if(brow+dial>.001){
+        float cabinSunWt=canopyVis*max(.10,dot(sun.xyz,craft.up.xyz));
+        res=(vec3(1.,.95,.88)*brow+vec3(1.,.93,.76)*dial)*(ambient.rgb*.34+direct.rgb*(cabinSunWt*.42));
+    }
+    if(mapW>.003){
+        float illum=ambient.g*3.14159+direct.g*max(0.,sun.z);
+        float lcdW=clamp(.19*illum,.00017,.023)+.035*illum*.75;
+        res+=mix(vec3(.20,.66,.76),vec3(.32,.82,.92),mapBar)*(lcdW*1.45*mapW);
+    }
+    return res;
+}
+
 void main(){
     vec3 v=normalize(-relative);
     if(material==GLASS&&details.w>.5){
@@ -48,6 +117,10 @@ void main(){
     if(inside){
         float up=dot(reflected,craft.up.xyz);
         float opening=smoothstep(-.44,.09,up);
+        if(opening<.96){
+            vec3 rLoc=vec3(dot(reflected,craft.right.xyz),dot(reflected,craft.forward.xyz),up);
+            reflection+=interiorGhost(localPos,rLoc,canopyMacroVis);
+        }
         if(opening>0.)reflection=mix(reflection,environment(reflected,front?.054:.082),opening);
     }else{
         reflection=environment(reflected,front?.054:.082);
@@ -95,24 +168,51 @@ void main(){
     float wiperArc=0.;
     // `front` is driven by flat `material`, so fwidth stays in primitive-uniform flow.
     float uvFp=front?max(1e-4,length(fwidth(details.xy))):1e-4;
-    if(front&&canopyMacroVis>.001&&abs(localPos.x)<.156){
-        // Subtle aperiodic hash-jittered wiper-blade rubber grit micro-arcs pivoted from spindle.
-        vec2 wp=details.xy-vec2(.62,1.08);
-        float wr=length(wp);
-        float arcBand=smoothstep(.26,.34,wr)*(1.-smoothstep(.84,.94,wr))*smoothstep(-.05,.45,-wp.y);
-        if(arcBand>0.){
-            float rS=wr*62.;
-            vec2 rRnd=weatherHash2(vec2(floor(rS)*2.31,7.4));
-            if(rRnd.y>.56){
-                float dW=abs(fract(rS)-(.2+.6*rRnd.x));
-                float wP=.010;
-                float wE=max(wP,uvFp*62.*.95);
-                float wGroove=(1.-smoothstep(0.,wE*1.5,dW))*(wP/wE);
-                if(wGroove>0.){
-                    float sunFwd=max(0.,dot(-v,sun.xyz));
-                    float sf2=sunFwd*sunFwd;
-                    float angFade=smoothstep(.2,.8,weatherNoise2(vec2(atan(wp.y,wp.x)*4.5,floor(rS)*1.7)));
-                    wiperArc=arcBand*wGroove*angFade*(.04+.96*(sf2*sf2));
+    // Windscreen wiper arcs + coastal sea-salt mist film & sparse peripheral dried insect specks (#62).
+    vec2 frontFilm=vec2(0.);
+    if(front){
+        bool centerPane=abs(localPos.x)<.156;
+        if(centerPane&&canopyMacroVis>.001){
+            // Subtle aperiodic hash-jittered wiper-blade rubber grit micro-arcs pivoted from spindle.
+            vec2 wp=details.xy-vec2(.62,1.08);
+            float wr=length(wp);
+            float arcBand=smoothstep(.26,.34,wr)*(1.-smoothstep(.84,.94,wr))*smoothstep(-.05,.45,-wp.y);
+            if(arcBand>0.){
+                float rS=wr*62.;
+                vec2 rRnd=weatherHash2(vec2(floor(rS)*2.31,7.4));
+                if(rRnd.y>.56){
+                    float dW=abs(fract(rS)-(.2+.6*rRnd.x));
+                    float wP=.010;
+                    float wE=max(wP,uvFp*62.*.95);
+                    float wGroove=(1.-smoothstep(0.,wE*1.5,dW))*(wP/wE);
+                    if(wGroove>0.){
+                        float angFade=smoothstep(.2,.8,weatherNoise2(vec2(atan(wp.y,wp.x)*4.5,floor(rS)*1.7)));
+                        wiperArc=arcBand*wGroove*angFade*(.04+.96*f4);
+                    }
+                }
+            }
+        }
+        vec2 los=(details.xy-vec2(.50,.54))*vec2(1.,1.15);
+        float losMask=centerPane?clamp((dot(los,los)-.048)*9.5,0.,1.):clamp((edgeDist-.022)*10.,0.,1.);
+        float periph=clearFrame*losMask;
+        // Delicate grazing sea-salt mist film modulated by existing paneMarks dust/area (zero trig/noise).
+        float saltZone=clearFrame*(centerPane?.18+.82*losMask:1.)*clamp(1.12-edgeDist*1.85,.42,1.);
+        frontFilm.x=saltZone*(.58+min(.42,layer.dust*3.4+layer.area*1.6))*(.30+.70*grazing);
+        roughDelta+=frontFilm.x*.022;
+        if(periph>.02){
+            vec2 bugP=glassUv*15.5;
+            vec2 bh=weatherHash2(floor(bugP)*3.17+11.3);
+            if(bh.y>.83){
+                vec2 d=fract(bugP)-(vec2(.20)+.60*vec2(bh.x,fract(bh.y*17.3)));
+                if(dot(d,d)<.024){
+                    float rC=.024+.018*fract(bh.x*31.7);
+                    float rEff=max(rC,fp*14.7);
+                    vec2 ds=vec2(d.x+(bh.x-.5)*.35*d.y,d.y*.74);
+                    float cFall=max(0.,1.-dot(ds,ds)/(rEff*rEff*1.44));
+                    float core=cFall*cFall*((rC*rC)/(rEff*rEff))*periph;
+                    float hFall=max(0.,1.-dot(d,d)/(rEff*rEff*7.5));
+                    frontFilm.y=core;
+                    frontFilm.x+=hFall*hFall*max(0.,periph-core)*.75;
                 }
             }
         }
@@ -128,7 +228,9 @@ void main(){
                         +vec3(wiperArc*(inside?.12:.18))
                         +vec3(.96,.98,1.03)*(haze*(inside?.13:.07));
         float dustDirect=(.055*grit+.016*patina+.042*craze)*(inside?1.:.75);
-        vec3 unshadowed=direct.rgb*(specTerm+scratchTerm+vec3(dustDirect));
+        vec3 saltDirect=vec3(.93,.96,1.00)*(frontFilm.x*.055*min(2.,cone))
+                       +vec3(.24,.16,.08)*(frontFilm.y*.32*f4);
+        vec3 unshadowed=direct.rgb*(specTerm+scratchTerm+vec3(dustDirect)+saltDirect);
         float directNeed=max(unshadowed.r,max(unshadowed.g,unshadowed.b))*canopyMacroVis;
         float sunVis=canopyMacroVis;
         if(directNeed>.0016){
@@ -141,7 +243,9 @@ void main(){
         }
         directResp=unshadowed*sunVis;
     }
-    vec3 dustAmbient=ambient.rgb*(.008*grit+.018*patina+.030*craze)*(inside?1.:.75);
+    vec3 dustAmbient=ambient.rgb*((.008*grit+.018*patina+.030*craze)*(inside?1.:.75)
+                                  +vec3(.93,.96,1.00)*(frontFilm.x*.032)
+                                  +vec3(.045,.038,.026)*frontFilm.y);
     vec3 aeroGlaze=vec3(0.);
     if(craft.instruments.x>.01||craft.engine.x>400.){
         float boost=clamp(craft.instruments.x,0.,1.);
@@ -169,7 +273,8 @@ void main(){
     }
     float alpha=1.-rt.y;
     float patinaAlpha=clamp(patina*.12+craze*.10+grit*.030
-                           +glint*.022+haze*.065+wiperArc*.015,0.,.26);
-    float outAlpha=clamp(alpha+patinaAlpha+min(.45,dot(aeroGlaze,vec3(.25))),alpha,1.);
+                           +glint*.022+haze*.065+wiperArc*.015
+                           +frontFilm.x*.032,0.,.30);
+    float outAlpha=clamp(alpha+patinaAlpha+frontFilm.y*.58+min(.45,dot(aeroGlaze,vec3(.25))),alpha,1.);
     color=vec4((rt.x*reflection+directResp+dustAmbient+aeroGlaze)/max(.001,outAlpha),outAlpha);
 }

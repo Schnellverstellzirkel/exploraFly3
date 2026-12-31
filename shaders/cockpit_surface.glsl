@@ -293,8 +293,32 @@ void main() {
     float nv=max(.0001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
     float directFactor=beamGate*unblocked*nl;
     vec3 diffuse=base*((1.-metal)*.964);
+    float skyW=aircraftSky(n.z,details.z,skyShift);
     vec3 ground=vec3(.057,.062,.047)*max(.0,sun.z)/pi;
-    vec3 skyIrradiance=mix(ground,meanSky(n,dome,skyOpening),aircraftSky(n.z,details.z,skyShift));
+    float lowNeed=max(1.-skyW,.25-n.z);
+    if(lowNeed>.06){
+        // Live lower-hemisphere upward terrain, snow & fjord water bounce from the
+        // per-frame surroundings paraboloid (direct coarse-mip lower-face fetch, zero seam branch).
+        vec3 downDir=normalize(vec3(n.xy*.68,min(n.z,-.18)-.28));
+        vec2 pUv=downDir.xy*(probeScale/(1.-downDir.z));
+        vec3 envDown=textureLod(surroundings,vec2(.75+.25*pUv.x,.5+.5*pUv.y),3.).rgb;
+        vec3 dynGround=min(envDown,vec3(.34))*(.46+.34*details.z);
+        // Subtle animated water-glint bounce shimmer when banking low over sunlit water/fjords.
+        float agl=-1.-craft.engine.w;
+        if(agl>0.&&agl<700.&&sun.z>.04&&beamGate>.01){
+            float waterChroma=smoothstep(.02,.18,(envDown.b-envDown.r)/max(.004,envDown.b+envDown.r));
+            if(waterChroma>.01){
+                float glintAlign=max(0.,dot(n,normalize(vec3(sun.xy,-sun.z))));
+                float lowAlt=smoothstep(680.,55.,agl);
+                float t=options.x;
+                float ripple=.62+.38*(.55*sin(dot(localPos,vec3(4.7,6.3,3.1))+t*3.1)
+                                     +.45*sin(dot(localPos,vec3(-6.1,3.9,5.2))-t*4.4));
+                dynGround+=direct.rgb*(lowAlt*beamGate*waterChroma*glintAlign*glintAlign*ripple*.042*details.z);
+            }
+        }
+        ground=mix(ground,dynGround,smoothstep(.06,.24,lowNeed));
+    }
+    vec3 skyIrradiance=mix(ground,meanSky(n,dome,skyOpening),skyW);
     vec3 lobe=vec3(0.),sheen;
     if(fabric) {
         vec3 tint=clothFuzzTint(base,cockpitClothFuzz);
@@ -325,6 +349,6 @@ void main() {
     vec3 skyFlux=dome+direct.rgb*(beamGate*max(0.,sun.z)/pi);
     glow+=localLight(n,diffuse,id,skyFlux);
     vec3 bounce=(1.-openingFraction)*((.0013+.0433*openingFraction)*skyFlux+
-                                     .0098*openingFraction*ground);
+                                     .024*openingFraction*ground);
     color=vec4(glow+beam+(skyIrradiance*diffuse+sheen)*ao+bounce*diffuse,-1./gl_FragCoord.w);
 }

@@ -79,16 +79,38 @@ void main(){
     }
     else if(material==BEACON)emitted=airframeLights(details.w,transpose(axes)*v,pixel,base,rough);
     else if(material==EXHAUST){
-        // A rolled, burnished edge gives way to dark oxide and hot-section soot.
+        // Rolled burnished lip -> iridescent straw-bronze-violet-blue thermal-oxide
+        // tempering on the hot turboprop shroud -> dark carbonized inner bore.
         float s=details.w;
+        float t=details.y;
+        float aftHeat=.5-.5*cos(details.x*6.2831853);
+        float mottle=weatherNoise2(vec2(details.x*7.5,t*4.8)+vec2(sign(p.x)*2.3,1.1));
+        float fineMottle=weatherNoise2(vec2(details.x*22.,t*14.)-vec2(3.7,-1.9));
+        float vShift=.08*(1.-clamp(dot(n,v),0.,1.));
         if(s<.5){
-            float t=details.y;
-            base=mix(vec3(.073,.057,.044),vec3(.176,.129,.100),t);
-            base=mix(base,vec3(.081,.078,.105),smoothstep(.59,.87,t));
-            metal=.74;
-            rough=.42-.13*t;
+            float temp=clamp(.12+.72*t+.16*aftHeat+.11*mottle+.04*fineMottle+vShift,0.,1.);
+            vec3 steelBase=vec3(.18,.155,.135);
+            vec3 straw=vec3(.36,.265,.135);
+            vec3 bronze=vec3(.28,.135,.075);
+            vec3 violet=vec3(.17,.085,.22);
+            vec3 heatBlue=vec3(.095,.165,.30);
+            vec3 quenchGrey=vec3(.125,.145,.165);
+            vec3 patina=mix(steelBase,straw,smoothstep(.10,.30,temp));
+            patina=mix(patina,bronze,smoothstep(.28,.48,temp));
+            patina=mix(patina,violet,smoothstep(.46,.64,temp));
+            patina=mix(patina,heatBlue,smoothstep(.60,.79,temp));
+            patina=mix(patina,quenchGrey,smoothstep(.78,.96,temp));
+            float lipSoot=smoothstep(.68,.98,t)*(.35+.65*aftHeat)*clamp(.55+.45*mottle,0.,1.);
+            base=mix(patina,vec3(.026,.022,.020),lipSoot*.48);
+            metal=mix(.84,.28,lipSoot*.55);
+            rough=clamp(.34-.11*t+.06*mottle+.24*lipSoot,.18,.68);
         }else if(s<1.5){
-            base=vec3(.35,.29,.238);metal=.88;rough=.29;
+            float temp=clamp(.38+.45*t+.14*aftHeat+.08*mottle+vShift,0.,1.);
+            vec3 lipCol=mix(vec3(.34,.26,.17),vec3(.13,.16,.26),smoothstep(.45,.82,temp));
+            float boreSoot=smoothstep(.55,.96,t);
+            base=mix(lipCol,vec3(.022,.019,.018),boreSoot*.78);
+            metal=mix(.88,.22,boreSoot*.82);
+            rough=mix(.25,.60,boreSoot)+.03*fineMottle;
         }else{
             base=vec3(.014,.011,.010);rough=.66;
         }
@@ -154,6 +176,35 @@ void main(){
         rough=clamp(rough+an.roughDelta,.12,.72);
     }
     if(material<=FINLET)skin(base,rough,metal,n,ao,p,localN,pixel);
+    // Airflow-swept turboprop carbon exhaust soot trailing aft along fuselage flanks
+    // behind the twin side Python exhaust ports.
+    if((material==BODY||material==HOOD)&&p.y<-1.08&&p.y>-5.6){
+        float s=max(0.,-p.y-1.12);
+        float zAxis=-.102-.022*s;
+        float dz=p.z-zAxis;
+        float sigmaZ=.170+.098*s;
+        if(abs(dz)<sigmaZ*2.8&&abs(localN.x)>.16){
+            float flank=smoothstep(.16,.58,abs(localN.x));
+            float start=smoothstep(.04,.34,s);
+            float aftDecay=exp(-.36*s)*smoothstep(4.5,2.4,s);
+            float env=exp(-.5*(dz*dz)/(sigmaZ*sigmaZ));
+            float fpS=max(1e-4,length(pixel.yz));
+            float f1=weatherFilter(fpS*4.5);
+            float f2=weatherFilter(fpS*14.);
+            vec2 flowP=vec2(s*.85+sign(p.x)*3.7,dz/max(.14,sigmaZ));
+            float n1=f1>.02?weatherNoise2(vec2(flowP.x*1.3,flowP.y*2.3))*f1:0.;
+            float n2=f2>.02?weatherNoise2(vec2(flowP.x*3.6+n1*.9,flowP.y*6.0+n1*.45-1.7))*f2:0.;
+            float streak=clamp(.85+.22*n1+.15*n2,.36,1.25);
+            float hoodBias=material==HOOD?smoothstep(.06,.38,s)*.86:1.;
+            float soot=clamp(start*aftDecay*env*flank*streak*hoodBias*.88,0.,.86);
+            float core=smoothstep(.08,.64,soot);
+            float fringe=soot*(1.-core);
+            base=mix(base,base*vec3(.50,.41,.32)+vec3(.028,.020,.013),fringe*.82);
+            base=mix(base,vec3(.014,.012,.011),core*.92);
+            rough=mix(rough,.82,soot*.88);
+            metal*=1.-core*.78;
+        }
+    }
     float fresnel=material==HAIR?.014:material==COMPLEXION?.019:material==CORNEA?.024:.042;
     vec3 f0=mix(vec3(fresnel),base,metal);
     float nv=max(.001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
@@ -206,6 +257,49 @@ void main(){
     }
     vec3 sheen=image*mix(f0,vec3(1.-rough),pow5(1.-nv));
     vec3 aeroFx=vec3(0.);
+    // Humid subsonic high-G wingtip, flap-edge & upper-wing suction condensation wisps
+    // during brisk banked turns in damp low-altitude air (< 3200 m, > 2.1 G, > 130 kt).
+    if(!rearPass&&abs(craft.instruments.z)>2.05&&craft.engine.x>130.&&craft.instruments.y<3200.){
+        if(material==WING||material==RAIL){
+            float gMag=abs(craft.instruments.z);
+            float gDrive=smoothstep(2.05,3.05,gMag);
+            float vDrive=smoothstep(130.,215.,craft.engine.x);
+            float humid=smoothstep(3200.,550.,max(0.,craft.instruments.y));
+            float subCond=gDrive*vDrive*humid;
+            if(subCond>.004){
+                float t=options.x;
+                float rim=pow5(1.-nv);
+                float wingSpan=abs(p.x);
+                float isWing=float(material==WING);
+                float suctionSign=craft.instruments.z>=0.?1.:-1.;
+                float suctionFace=smoothstep(-.12,.52,localN.z*suctionSign);
+                float chordFrac=isWing>.5?clamp(details.x/max(.25,details.x+details.y),0.,1.):.75;
+                float flowY=p.y*2.4-t*(craft.engine.x*.12);
+                float n1=.5+.5*weatherNoise2(vec2(wingSpan*4.2+sign(p.x)*4.7,flowY*.34));
+                float n2=.5+.5*weatherNoise2(vec2(wingSpan*9.6+n1*1.1,flowY*.95-2.3));
+                float wisp=smoothstep(.10,.86,n1*.56+n2*.44);
+                // Wingtip vortex core, flap-edge/buffet-fence ribbon (x=3.82 m) & fold step (2.65 m).
+                float tipCore=isWing*smoothstep(5.40,6.50,wingSpan)*smoothstep(.12,.56,chordFrac)
+                             *(.45+.55*suctionFace);
+                float fenceDist=abs(wingSpan-3.82);
+                float flapEdge=exp(-(fenceDist*fenceDist)*(1./.085))*smoothstep(.24,.70,chordFrac)
+                              *(isWing>.5?suctionFace:.88);
+                float foldDist=abs(wingSpan-2.65);
+                float foldEdge=isWing*exp(-(foldDist*foldDist)*(1./.055))*smoothstep(.34,.78,chordFrac)
+                              *suctionFace*.58;
+                // Translucent upper-wing suction condensation sheet in hard high-G pulls.
+                float sheetG=smoothstep(2.25,3.55,gMag);
+                float spanSheet=smoothstep(1.05,2.25,wingSpan)*smoothstep(6.35,4.1,wingSpan);
+                float chordSheet=smoothstep(.08,.30,chordFrac)*smoothstep(.96,.40,chordFrac);
+                float suctionSheet=isWing*sheetG*spanSheet*chordSheet*suctionFace*.52;
+                float density=subCond*(tipCore*1.05+flapEdge*.88+foldEdge+suctionSheet)*wisp;
+                float fwdSun=max(0.,dot(-v,sun.xyz));
+                float mie=.48+.52*fwdSun*fwdSun;
+                vec3 vaporLight=horizontal*1.30+direct.rgb*((.18+.32*max(0.,sun.z))*mie);
+                aeroFx+=vaporLight*(density*(.42+.62*rim));
+            }
+        }
+    }
     // Physically grounded transonic/Mach 3 aerodynamic effects driven by real
     // boost deployment (craft.instruments.x), altitude, G-load and airspeed.
     if(!rearPass&&(craft.instruments.x>.01||craft.engine.x>390.)){
