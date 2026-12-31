@@ -1,4 +1,6 @@
 #include "metal.glsl"
+#include "airframe_radiance.glsl"
+#include "cabin_optics.glsl"
 #include "lettering.glsl"
 #include "cockpit_dials.glsl"
 #include "cockpit_finish.glsl"
@@ -111,17 +113,37 @@ vec3 bulb(int id,out float lit) {
     return hue==1?vec3(.005,.145,.041):hue==2?vec3(.331,.139,.009):vec3(.311,.006,.003);
 }
 
+// Both rounded front plates are triangle fans. The chart and inset
+// plate bury all the fan's lighting probes, leaving zero transfer even
+// on the exposed 6 mm of rubber. Continue the four adjoining screen
+// vertices' 128-ray sky moments onto this rim, only for missing probes.
+void chartRimLight(vec3 faceN,inout float opening,inout float shift){
+    vec3 d=localPos-chartCentre;
+    if(abs(dot(d,chartN))>.002||dot(faceN,chartN)<.998)return;
+    vec2 uv=chartOffset(d)/chartHalf;
+    if(any(greaterThan(abs(uv),vec2(1.22))))return;
+    uv=clamp(.5+.5*uv,0.,1.);
+    vec4 lo=mix(vec4(-.063,.020,.149,.561),vec4(-.041,.030,.149,.529),uv.x);
+    vec4 hi=mix(vec4(-.028,-.014,.073,.627),vec4(-.012,-.008,.089,.592),uv.x);
+    vec4 transfer=mix(lo,hi,uv.y);
+    opening=transfer.w;
+    shift=.75*(bodyAxes()*transfer.xyz).z;
+}
+
 void main() {
     vec3 n=normalize(normal),v=normalize(-relative);
     vec2 dx=dFdx(details.xy),dy=dFdy(details.xy);
     vec2 px=abs(dx)+abs(dy);
     float pixel=max(max(px.x,px.y),1.e-6);
     vec3 stepSize=fwidth(localPos),rx=dFdx(relative),ry=dFdy(relative);
-    vec3 nx=dFdx(n),ny=dFdy(n);
+    vec3 smoothN=n,nx=dFdx(n),ny=dFdy(n);
     float normalVariance=(dot(nx,nx)+dot(ny,ny))*(1./12.);
     int id=int(round(details.w));
     bool fabric=material==LEATHER&&(id==13||id==15||seatCloth(id));
-    float ao=details.z;
+    float openingFraction=details.z,shift=skyShift;
+    if(openingFraction==0.&&(material==DARK||material==INSTRUMENT||material==STEEL))
+        chartRimLight(transpose(bodyAxes())*smoothN,openingFraction,shift);
+    float ao=openingFraction;
     vec3 base=vec3(.017,.020,.023);
     float rough=.541,metal=.08;
     vec3 glow=vec3(0);
@@ -190,7 +212,7 @@ void main() {
         base*=mix(.31,.77,lit);
         // Subtle aged warning-lamp jewel dust rim & fine cleaning scuffs.
         vec3 lampNoise = microNoiseGrad(localPos.xz * 260. + float(id) * 3.1);
-        float rimDust = smoothstep(.78, .35, ao) * (.5 + .5 * lampNoise.x);
+        float rimDust = (1.-smoothstep(.35, .78, ao)) * (.5 + .5 * lampNoise.x);
         base = mix(base, vec3(.075, .071, .062), rimDust * .22 * (1. - lit * .7));
         rough=.161 + .09 * rimDust + .025 * lampNoise.x;
         metal=0.;
@@ -208,7 +230,7 @@ void main() {
         float chip = smoothstep(.52, .88, inkWear.x) * keepInk * .32;
         float wornInk = ink * (1. - chip);
         vec3 plateCol = vec3(.014,.015,.017) * (1. + .22 * plateN.x)
-                      + vec3(.008,.0075,.0065) * smoothstep(.82, .35, ao) * (.5 + .5 * plateN.x);
+                      + vec3(.008,.0075,.0065) * (1.-smoothstep(.35, .82, ao)) * (.5 + .5 * plateN.x);
         vec3 inkCol = mix(ivory, ivory * vec3(1.02, .94, .78), .15 + .35 * age)
                     * (.92 + .12 * inkWear.x * keepInk);
         base=mix(plateCol, inkCol, wornInk);
@@ -264,7 +286,7 @@ void main() {
             vec3 brush = keepB > .01 ? microNoiseGrad(vec2(mUv.x * 920., mUv.y * 85.)) : vec3(0.);
             float mSc = mStep < .0022 ? microScratchLayer(mat2(.82, -.57, .57, .82) * mUv,
                                                           vec2(.006, .026), .00012, mStep, .32).x : 0.;
-            float crev = smoothstep(.85, .32, ao);
+            float crev = 1.-smoothstep(.32, .85, ao);
             float oilPatina = clamp(.24 + .32 * tarnish.x + .45 * crev, 0., 1.);
             vec3 tarnishTint = (id == 9) ? vec3(.58, .50, .36) : vec3(.68, .67, .63);
             base *= mix(vec3(1.), tarnishTint, .42 * oilPatina) * (1. + .075 * brush.x * keepB + .14 * mSc);
@@ -293,31 +315,10 @@ void main() {
     float nv=max(.0001,dot(n,v)),nl=max(0.,dot(n,sun.xyz));
     float directFactor=beamGate*unblocked*nl;
     vec3 diffuse=base*((1.-metal)*.964);
-    float skyW=aircraftSky(n.z,details.z,skyShift);
-    vec3 ground=vec3(.057,.062,.047)*max(.0,sun.z)/pi;
-    float lowNeed=max(1.-skyW,.25-n.z);
-    if(lowNeed>.06){
-        // Live lower-hemisphere upward terrain, snow & fjord water bounce from the
-        // per-frame surroundings paraboloid (direct coarse-mip lower-face fetch, zero seam branch).
-        vec3 downDir=normalize(vec3(n.xy*.68,min(n.z,-.18)-.28));
-        vec2 pUv=downDir.xy*(probeScale/(1.-downDir.z));
-        vec3 envDown=textureLod(surroundings,vec2(.75+.25*pUv.x,.5+.5*pUv.y),3.).rgb;
-        vec3 dynGround=min(envDown,vec3(.34))*(.46+.34*details.z);
-        // Subtle animated water-glint bounce shimmer when banking low over sunlit water/fjords.
-        float agl=-1.-craft.engine.w;
-        if(agl>0.&&agl<700.&&sun.z>.04&&beamGate>.01){
-            float waterChroma=smoothstep(.02,.18,(envDown.b-envDown.r)/max(.004,envDown.b+envDown.r));
-            if(waterChroma>.01){
-                float glintAlign=max(0.,dot(n,normalize(vec3(sun.xy,-sun.z))));
-                float lowAlt=smoothstep(680.,55.,agl);
-                float t=options.x;
-                float ripple=.62+.38*(.55*sin(dot(localPos,vec3(4.7,6.3,3.1))+t*3.1)
-                                     +.45*sin(dot(localPos,vec3(-6.1,3.9,5.2))-t*4.4));
-                dynGround+=direct.rgb*(lowAlt*beamGate*waterChroma*glintAlign*glintAlign*ripple*.042*details.z);
-            }
-        }
-        ground=mix(ground,dynGround,smoothstep(.06,.24,lowNeed));
-    }
+    float skyW=aircraftSky(n.z,openingFraction,shift);
+    // Geometry and illumination change in the live terrain probe. A blue
+    // sample alone is not evidence that the aircraft is above water.
+    vec3 ground=lowerHemisphere(smoothN);
     vec3 skyIrradiance=mix(ground,meanSky(n,dome,skyOpening),skyW);
     vec3 lobe=vec3(0.),sheen;
     if(fabric) {
@@ -335,20 +336,21 @@ void main() {
             }
         }
         vec3 reflected=reflect(-v,n);
-        vec3 fresnel=mix(f0,vec3(1.-rough),pow5(1.-nv));
-        float opening=reflectionAccess(reflected,rough);
+        vec3 fresnel=airframeDFG(f0,nv,rough);
+        float opening=cabinOpening(localPos,transpose(bodyAxes())*reflected,rough);
         // Skip the surroundings panorama fetch when reflected rays stay inside the tub.
         vec3 probe=opening>0.?environment(reflected,rough):vec3(0.);
-        sheen=mix(ambient.rgb*.059,probe,opening)*fresnel;
+        // The returned sky crosses a clear sheet first. Closed directions
+        // see nearby cabin surfaces illuminated by the same moving sky.
+        sheen=mix(.059*dome,.89*probe,opening)*fresnel;
     }
     vec3 beam=directFactor>0.?direct.rgb*directFactor*(diffuse/pi+lobe):vec3(0.);
     // Interreflection from the cabin surfaces. Integrate the upper lobe
     // of incident flux, including the sun before local self-shadowing.
     // The constants fit diffuse transfer in the actual neutral cockpit.
-    float openingFraction=details.z;
     vec3 skyFlux=dome+direct.rgb*(beamGate*max(0.,sun.z)/pi);
     glow+=localLight(n,diffuse,id,skyFlux);
     vec3 bounce=(1.-openingFraction)*((.0013+.0433*openingFraction)*skyFlux+
-                                     .024*openingFraction*ground);
+                                     .0098*openingFraction*ground);
     color=vec4(glow+beam+(skyIrradiance*diffuse+sheen)*ao+bounce*diffuse,-1./gl_FragCoord.w);
 }

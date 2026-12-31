@@ -10,6 +10,7 @@ layout(location=5) flat in float canopyMacroVis;
 layout(early_fragment_tests) in;
 
 #include "optical_sheet.glsl"
+#include "cabin_optics.glsl"
 // Derivative-free 1-gather bilinear PCF aircraft self-shadowing for the
 // translucent canopy sheet (2048x2048 cockpitMap = 1.2 mm texels, plus full
 // movingOcclusion behind the spinning propeller).
@@ -27,64 +28,52 @@ float glazingAircraftSun(vec3 p,vec3 n){
     }
     return mix(local,aircraftSunAt(aircraftMap,p,n,1.,1.),outer);
 }
-// Physical, ultra-subtle curved-canopy interior ghost reflection:
-// broad soft glare-shield coaming/sill bounce, localized backlit port moving-map LCD
-// glow, and soft rear-dome helmet silhouette. Uses true low diffuse cabin albedos
-// (~0.04-0.07) and never projects sharp geometric rings onto the canopy or sky.
-vec3 interiorGhost(vec3 lp,vec3 rLoc,float canopyVis){
-    float brow=0.,mapW=0.,mapBar=0.;
-    if(rLoc.z<-.18){
-        float invZ=1./rLoc.z;
-        // 1) Broad, soft glare-shield coaming & padded brow reflection (z = 1.32).
-        float tC=(1.32-lp.z)*invZ;
-        if(tC>.05&&tC<1.45){
-            vec2 hc=lp.xy+rLoc.xy*tC;
-            float sx=hc.x*2.8;
-            float dy=hc.y-(.62-.10*sx*sx);
-            float sMask=smoothstep(1.35,.55,abs(sx));
-            float hood=smoothstep(-.06,.10,dy)*smoothstep(.52,.12,dy);
-            float lip=exp(-dy*dy*55.);
-            brow=sMask*(.32*hood+.48*lip);
+
+// Reflect the local cockpit radiance before applying the sheet Fresnel.
+// The coaming lip follows the parabola in cockpit.cpp, with the finite
+// width of the wrapped leather covering and a short deck behind it.
+vec3 reflectedCabin(vec3 p,vec3 ray){
+    vec3 incoming=ambient.rgb+direct.rgb*(canopyMacroVis*max(0.,dot(sun.xyz,craft.up.xyz))/pi);
+    vec3 result=.021*ambient.rgb;
+    if(ray.z<0.){
+        const float k=.275/(.317*.317);
+        float a=k*ray.x*ray.x,b=ray.z+2.*k*p.x*ray.x,c=p.z-1.34+k*p.x*p.x;
+        float det=b*b-4.*a*c;
+        if(det>0.&&b<0.&&c>0.){
+            float t=2.*c/(-b+sqrt(det));
+            vec2 q=p.xy+t*ray.xy;
+            float dx=q.x/.317;
+            float dy=q.y-(.625-.102*dx*dx);
+            float rim=1.-smoothstep(.006,.037,abs(dy));
+            float deck=smoothstep(-.01,.028,dy)*(1.-smoothstep(.18,.42,dy));
+            float width=1.-smoothstep(.92,1.04,abs(dx));
+            result+=incoming*(width*(.019*deck+.034*rim));
         }
-        // 2) Localized cyan-green backlit ghost of the port moving map LCD on port curve.
-        if(lp.x<-.08){
-            float denomCh=dot(rLoc,vec3(.3511,-.8272,.4384));
-            if(denomCh<-.05){
-                vec3 c0=vec3(-.218,.355,1.280)-lp;
-                float tCh=dot(c0,vec3(.3511,-.8272,.4384))/denomCh;
-                if(tCh>.02&&tCh<1.25){
-                    vec3 dCh=rLoc*tCh-c0;
-                    vec2 auv=abs(vec2(dot(dCh.xy,vec2(.9205,.3907))*21.5,
-                                      dot(dCh,vec3(-.1713,.4035,.8988))*16.2));
-                    vec2 mE=clamp((1.55-auv)*.75,0.,1.);
-                    mapW=mE.x*mE.x*mE.y*mE.y;
-                    mapBar=clamp((auv.y-.60)*4.5,0.,1.);
-                }
+    }
+
+    // Only the active 86.4 x 115.2 mm face can emit. Intersect its
+    // actual plane, feathering the edge by the reflected cone width.
+    // Approximate the map and ribbons by their average display drives.
+    vec3 centre=chartCentre+.00052*chartN;
+    float cosine=-dot(chartN,ray);
+    if(cosine>.02){
+        float t=dot(chartN,p-centre)/cosine;
+        if(t>0.&&t<1.6){
+            vec3 q=p+t*ray-centre;
+            vec2 hit=abs(chartOffset(q));
+            vec2 edge=hit-chartHalf;
+            float blur=.001+.023*t;
+            vec2 area=1.-smoothstep(vec2(-blur),vec2(blur),edge);
+            if(area.x*area.y>0.){
+                float band=smoothstep(.042-blur,.042+blur,hit.y);
+                vec3 drive=mix(vec3(.21,.32,.20),vec3(.081,.105,.093),band);
+                vec3 light=pi*ambient.rgb+direct.rgb*(max(0.,sun.z)*canopyMacroVis);
+                float white=chartBacklight(light)*(1.-.55*(1.-cosine)*(1.-cosine));
+                result=mix(result,drive*white,area.x*area.y);
             }
         }
     }
-    // 3) Soft pilot helmet crown silhouette on the rear/overhead dome only.
-    if(lp.y<.06&&rLoc.y<-.12){
-        vec3 toH=vec3(0.,-.21,1.49)-lp;
-        float tH=dot(toH,rLoc);
-        if(tH>.08&&tH<1.40){
-            vec3 mH=(toH-rLoc*tH)*vec3(1.,1.,.82);
-            float hMask=max(0.,1.-dot(mH,mH)*26.);
-            brow+=.38*hMask*hMask;
-        }
-    }
-    vec3 res=vec3(0.);
-    if(brow>.001){
-        // Matte dark-olive/black glare-shield diffuse albedo (~0.045) prevents glowing ghosts.
-        float cabinSunWt=canopyVis*max(.08,dot(sun.xyz,craft.up.xyz));
-        res=vec3(.92,.95,.90)*(brow*(ambient.rgb*.11+direct.rgb*(cabinSunWt*.042)));
-    }
-    if(mapW>.003){
-        float illum=ambient.g*3.14159+direct.g*max(0.,sun.z);
-        float lcdW=clamp(.19*illum,.00017,.023)+.035*illum*.75;
-        res+=mix(vec3(.20,.64,.74),vec3(.30,.78,.88),mapBar)*(lcdW*.95*mapW);
-    }
-    return res;
+    return result;
 }
 
 void main(){
@@ -102,19 +91,18 @@ void main(){
     bool front=material==WINDSCREEN;
     vec2 rt=sheet(nv,front?1.52:1.49,front?.044:.011);
     vec3 reflected=reflect(-v,n);
-    // The cockpit blocks sky lighting from below the sill. Skip the panorama
-    // fetch entirely when the reflected ray sees only the interior bounce.
-    vec3 reflection=ambient.rgb*.045;
+    float glassRough=front?.054:.082;
+    float opening=1.;
+    vec3 reflection=vec3(0.);
     if(inside){
-        float up=dot(reflected,craft.up.xyz);
-        float opening=smoothstep(-.44,.09,up);
-        if(opening<.96){
-            vec3 rLoc=vec3(dot(reflected,craft.right.xyz),dot(reflected,craft.forward.xyz),up);
-            reflection+=interiorGhost(localPos,rLoc,canopyMacroVis);
-        }
-        if(opening>0.)reflection=mix(reflection,environment(reflected,front?.054:.082),opening);
-    }else{
-        reflection=environment(reflected,front?.054:.082);
+        vec3 ray=transpose(bodyAxes())*reflected;
+        opening=cabinOpening(localPos,ray,glassRough);
+        if(opening<1.)reflection=reflectedCabin(localPos,ray);
+    }
+    // A cabin ray that escapes passes through the opposite pane first.
+    if(opening>0.){
+        vec3 exterior=environment(reflected,glassRough);
+        reflection=mix(reflection,exterior*(inside?.89:1.),opening);
     }
     // Metric arc-length canopy coordinates + exact UV-aligned world tangent basis (T, B)
     // so concentric chamois swirls always align radially around the sun at every bank/pitch.
@@ -157,37 +145,32 @@ void main(){
     float haze=min(.8,veil+(.14*layer.area+.18*grit+.12*patina+.16*craze)*min(1.8,cone));
     float roughDelta=layer.area*.025+layer.dust*.015+patina*.05+craze*.04+veil*.07;
     float wiperArc=0.;
-    // `front` is driven by flat `material`, so fwidth stays in primitive-uniform flow.
-    float uvFp=front?max(1e-4,length(fwidth(details.xy))):1e-4;
-    // Windscreen wiper arcs + coastal sea-salt mist film & sparse peripheral dried insect specks (#62).
     vec2 frontFilm=vec2(0.);
     if(front){
         bool centerPane=abs(localPos.x)<.156;
-        if(centerPane&&canopyMacroVis>.001){
-            // Subtle aperiodic hash-jittered wiper-blade rubber grit micro-arcs pivoted from spindle.
-            vec2 wp=details.xy-vec2(.62,1.08);
-            float wr=length(wp);
-            float arcBand=smoothstep(.26,.34,wr)*(1.-smoothstep(.84,.94,wr))*smoothstep(-.05,.45,-wp.y);
-            if(arcBand>0.){
-                float rS=wr*62.;
-                vec2 rRnd=weatherHash2(vec2(floor(rS)*2.31,7.4));
-                if(rRnd.y>.56){
-                    float dW=abs(fract(rS)-(.2+.6*rRnd.x));
-                    float wP=.010;
-                    float wE=max(wP,uvFp*62.*.95);
-                    float wGroove=(1.-smoothstep(0.,wE*1.5,dW))*(wP/wE);
-                    if(wGroove>0.){
-                        float angFade=smoothstep(.2,.8,weatherNoise2(vec2(atan(wp.y,wp.x)*4.5,floor(rS)*1.7)));
-                        wiperArc=arcBand*wGroove*angFade*(.04+.96*f4);
-                    }
+        float wiped=0.;
+        if(centerPane){
+            // Distances on the raked pane in metres, from the spindle at
+            // the lower rim. The blade sweeps from the parked starboard
+            // edge, leaving both a hub and an outer ring untouched.
+            vec2 wp=glassUv-vec2(.030,-.155);
+            float r=length(wp);
+            wiped=smoothstep(.117,.158,r)*(1.-smoothstep(.516,.553,r))
+                 *smoothstep(.034,.12,wp.y);
+            if(wiped>0.&&canopyMacroVis>.001){
+                float row=r*112.;
+                vec2 seed=weatherHash2(vec2(floor(row)*2.31,7.4));
+                if(seed.y>.56){
+                    float offset=abs(fract(row)-(.2+.6*seed.x));
+                    float width=max(.010,fp*112.);
+                    float arc=(1.-smoothstep(0.,width,offset))*(.010/width);
+                    float broken=smoothstep(.2,.8,weatherNoise2(vec2(atan(wp.y,wp.x)*4.5,floor(row)*1.7)));
+                    wiperArc=wiped*arc*broken*(.04+.96*f4);
                 }
             }
         }
-        vec2 los=(details.xy-vec2(.50,.54))*vec2(1.,1.15);
-        float losMask=centerPane?clamp((dot(los,los)-.048)*9.5,0.,1.):clamp((edgeDist-.022)*10.,0.,1.);
-        float periph=clearFrame*losMask;
-        // Delicate grazing sea-salt mist film modulated by existing paneMarks dust/area (zero trig/noise).
-        float saltZone=clearFrame*(centerPane?.18+.82*losMask:1.)*clamp(1.12-edgeDist*1.85,.42,1.);
+        float periph=clearFrame*(1.-.93*wiped);
+        float saltZone=periph*clamp(1.12-edgeDist*1.85,.42,1.);
         frontFilm.x=saltZone*(.58+min(.42,layer.dust*3.4+layer.area*1.6))*(.30+.70*grazing);
         roughDelta+=frontFilm.x*.022;
         if(periph>.02){
@@ -214,12 +197,12 @@ void main(){
     vec3 directResp=vec3(0.);
     if(canopyMacroVis>.001){
         float nlSun=max(0.,dot(n,sun.xyz));
-        vec3 specTerm=nlSun>0.?nlSun*specular(n,v,vec3(.041),.13+roughDelta*.5):vec3(0.);
+        vec3 specTerm=nlSun>0.?opening*nlSun*specular(n,v,vec3(.041),.13+roughDelta*.5):vec3(0.);
         vec3 scratchTerm=vec3(glint)*(inside?.44:.68)
                         +vec3(wiperArc*(inside?.12:.18))
                         +vec3(.96,.98,1.03)*(haze*(inside?.13:.07));
         float dustDirect=(.055*grit+.016*patina+.042*craze)*(inside?1.:.75);
-        vec3 saltDirect=vec3(.93,.96,1.00)*(frontFilm.x*.055*min(2.,cone))
+        vec3 saltDirect=vec3(.93,.96,1.00)*(frontFilm.x*.043*forwardLobe(mu,32.))
                        +vec3(.24,.16,.08)*(frontFilm.y*.32*f4);
         vec3 unshadowed=direct.rgb*(specTerm+scratchTerm+vec3(dustDirect)+saltDirect);
         float directNeed=max(unshadowed.r,max(unshadowed.g,unshadowed.b))*canopyMacroVis;
@@ -253,8 +236,10 @@ void main(){
             float bow=pow(max(0.,localN.y),1.8);
             // Keep interior cockpit view clear while giving exterior glazing bow-shock & frost cues.
             float viewGain=inside?.22:1.;
-            float vapor=exp(-pow((mach-1.02)/.24,2.))*rho*(.45+.55*sin(localPos.y*12.-t*54.));
-            vec3 mist=vec3(.74,.84,.96)*vapor*(.28+.72*fres)*viewGain*.22;
+            float dm=(mach-1.02)/.24;
+            float vapor=exp(-dm*dm)*rho*(.66+.34*sin(localPos.y*12.+t*54.));
+            vec3 mist=(ambient.rgb+.10*canopyMacroVis*direct.rgb)
+                     *vapor*(.28+.72*fres)*viewGain*.42;
             float heat=smoothstep(1.25,3.,mach)*rho;
             float shimmer=.88+.12*sin(localPos.y*24.+abs(localPos.x)*14.-t*64.);
             vec3 edgeGlow=mix(vec3(.35,.60,1.05),vec3(1.65,.62,.14),bow*smoothstep(1.8,3.,mach))
@@ -263,9 +248,10 @@ void main(){
         }
     }
     float alpha=1.-rt.y;
-    float patinaAlpha=clamp(patina*.12+craze*.10+grit*.030
-                           +glint*.022+haze*.065+wiperArc*.015
-                           +frontFilm.x*.032,0.,.30);
-    float outAlpha=clamp(alpha+patinaAlpha+frontFilm.y*.58+min(.45,dot(aeroGlaze,vec3(.25))),alpha,1.);
+    // Coverage attenuates transmission independently of sun alignment.
+    // Looking into a glint changes the source term, not the dirt mass.
+    float patinaAlpha=clamp(patina*.12+craze*.10+layer.dust*clearFrame*.030
+                           +strength*(.012+layer.area*.022)+frontFilm.x*.018,0.,.30);
+    float outAlpha=clamp(alpha+rt.y*(patinaAlpha+frontFilm.y*.58)+min(.45,dot(aeroGlaze,vec3(.25))),alpha,1.);
     color=vec4((rt.x*reflection+directResp+dustAmbient+aeroGlaze)/max(.001,outAlpha),outAlpha);
 }

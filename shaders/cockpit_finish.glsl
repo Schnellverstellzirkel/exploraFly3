@@ -196,18 +196,3 @@ void panelFinish(int id,vec2 footprint,inout vec3 base,inout float rough,
     base = mix(base, vec3(.068, .064, .054), crevice * dustPatch * .26 * (1. - metal));
     rough = clamp(rough + .14 * crevice * dustPatch + .055 * macroMottle.x * (1. - exposed), .16, .93);
 }
-
-// Local opening toward the canopy, plus the pilot occultation missing
-// from the exterior probe. The unlit part receives a diffuse cabin bounce.
-float reflectionAccess(vec3 reflected, float rough) {
-    vec3 ray=transpose(bodyAxes())*reflected;
-    float edge=(1.11-localPos.z)*2.;
-    float blur=.12+.8*rough*rough;
-    float sky=smoothstep(edge-blur,edge+blur,ray.z);
-    vec3 pilot=vec3(0.,-.18,1.51)-localPos;
-    float forward=dot(pilot,ray);
-    vec3 miss=pilot-forward*ray;
-    float diameter=length(miss);
-    float clear=smoothstep(.081-.19*blur,.156+.19*blur,diameter);
-    return sky*mix(1.,clear,smoothstep(.08,.27,forward));
-}

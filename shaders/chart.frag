@@ -3,16 +3,29 @@
 #include "wyvern.glsl"
 #include "lettering.glsl"
 #include "panorama.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "shadow.glsl"
+#include "caster.glsl"
+#include "aircraftlight_sun.glsl"
+#include "aircraftlight.glsl"
+#include "cabin_optics.glsl"
 layout(early_fragment_tests) in;
 layout(binding=2) uniform sampler2D chart;
 layout(binding=4,std140) uniform Navigation {
     vec4 atlas, motion;
     vec4 trail[16];
 };
+layout(binding=3) uniform sampler2D occlusion;
 layout(binding=8) uniform sampler2D surround;
+layout(location=0) in vec3 localPos;
 layout(location=1) in vec3 relative;
 layout(location=2) in vec3 normal;
 layout(location=3) in vec4 details;
+layout(location=5) in float skyShift;
+layout(location=6) in vec4 exteriorFlux;
+layout(location=7) flat in float terrainGate;
+layout(location=8) in float skyOpening;
 layout(location=0) out vec4 color;
 
 float segment(vec2 p,vec2 a,vec2 b) {
@@ -128,85 +141,75 @@ float chartNoise(vec2 p) {
     return mix(mix(h.x,h.y,u.x),mix(h.z,h.w,u.x),u.y);
 }
 
+// Use the panel's irradiance, terrain horizon and moving aircraft shadow.
+// A distant exterior camera can omit the small cockpit shadow map.
+float chartSun(vec3 n){
+    if(exteriorFlux.w<=0.)return 0.;
+    float terrainVis=terrainGate<0.?airLight(occlusion,gridPoint(grid,relative.xy),grid.eye.z+relative.z):terrainGate;
+    float vis=terrainVis*exteriorFlux.w;
+    if(vis<=0.)return 0.;
+    vec2 d=abs(cockpitProjection(lightSpace(relative).xy)-.5);
+    if(focusWeight()>0.&&max(d.x,d.y)<.49&&textureSize(cockpitMap,0).x>1)
+        return vis*aircraftSunAt(cockpitMap,relative,n,1.,focusScale());
+    return vis*cabinOpening(localPos,transpose(bodyAxes())*sun.xyz,.1);
+}
+
 void main() {
-    vec2 uv=details.xy;
-    vec2 p=uv*vec2(360.,480.);
-    vec2 dp=max(fwidth(p),vec2(.65));
-    vec3 lcd=p.y<62.||p.y>418.?strip(p,dp,p.y>418.):terrain(p,dp);
     vec3 n=normalize(normal),v=normalize(-relative);
     float view=clamp(dot(v,n),0.,1.);
-    float fres5=pow(1.-view,5.);
+    // The top edge of the chartMount quad is horizontal in aircraft
+    // coordinates. Its actual normal fixes both tangent signs.
+    vec3 T=normalize(cross(craft.up.xyz,n)),B=cross(n,T);
+    const vec2 mmToUv=.0005/chartHalf;
+    // Refract from the cover surface to the active layer at 0.8 mm.
+    vec2 shift=vec2(dot(T,v),dot(B,v))*(.8*inversesqrt(1.25+view*view))*mmToUv;
+    vec2 uv=details.xy-shift;
+    vec2 p=uv*vec2(360.,480.);
+    vec2 dp=max(fwidth(p),vec2(.65));
+    vec2 edge=min(p,vec2(360.,480.)-p);
+    vec2 border=smoothstep(-.5*dp,dp+.65,edge);
+    vec3 lcd=p.y<62.||p.y>418.?strip(p,dp,p.y>418.):terrain(p,dp);
+    float activeArea=border.x*border.y;
 
-    // Tangent basis on the planar LCD quad for recessed bezel parallax & sun shadow.
-    vec2 du=dFdx(uv),dv=dFdy(uv);
-    vec3 rx=dFdx(relative),ry=dFdy(relative);
-    vec3 rawT=rx*dv.y-ry*du.y;
-    float tLen2=dot(rawT,rawT);
-    vec3 T=tLen2>1e-12?rawT*(inversesqrt(tLen2)*sign(du.x*dv.y-dv.x*du.y))
-                      :normalize(cross(abs(n.z)<.9?vec3(0.,0.,1.):vec3(1.,0.,0.),n));
-    vec3 B=cross(n,T);
-
-    // 1) Crisp recessed bezel inner drop-shadow along the extreme 2-4% display border.
-    vec2 viewShift=clamp(vec2(dot(T,v),dot(B,v))*vec2(.016,.012),vec2(-.018),vec2(.018));
-    vec2 dEdge=min(uv-max(vec2(0.),-viewShift),(1.-uv)-max(vec2(0.),viewShift));
-    float bezelAo=smoothstep(0.,.030,dEdge.x)*smoothstep(0.,.024,dEdge.y);
-    float nlSun=max(0.,dot(n,sun.xyz));
-    vec2 sunTan=vec2(dot(T,sun.xyz),dot(B,sun.xyz));
-    vec2 sunProj=clamp(sunTan*(vec2(.026,.020)/max(.28,nlSun)),vec2(-.042),vec2(.042));
-    float shX=smoothstep(-.004,.009,sunProj.x>0.?(1.-uv.x)-sunProj.x:uv.x+sunProj.x);
-    float shY=smoothstep(-.004,.009,sunProj.y>0.?(1.-uv.y)-sunProj.y:uv.y+sunProj.y);
-    float bezelSunVis=nlSun>.02?shX*shY:1.;
-
-    // 2) Subtle organic finger-oil / touch smudge roughness patches in lower-right/center zoom area.
-    vec2 wUv=uv+vec2(chartNoise(uv*9.5+vec2(1.7,-3.2))-.5,
-                     chartNoise(uv*9.5+vec2(-4.1,2.8))-.5)*.085;
-    float s1=smoothstep(.20,.03,length((wUv-vec2(.72,.34))*vec2(1.15,.85)));
-    float s2=smoothstep(.18,.02,length((wUv-vec2(.56,.46))*vec2(.95,1.25)));
-    float s3=smoothstep(.14,.02,length((wUv-vec2(.79,.57))*vec2(1.20,.95)));
-    float oilBreak=smoothstep(.18,.88,chartNoise(uv*26.+vec2(6.3,-1.9)));
-    float smudge=clamp((s1*.85+s2*.66+s3*.52)*oilBreak,0.,1.);
-    float roughGlass=mix(.085,.31,smudge);
-
-    // 3) Thin-film multi-layer anti-reflective (AR) coating color shift:
-    //    deep purple-violet near normal incidence shifting to emerald-green at oblique angles.
-    float cosT=sqrt(max(.10,1.-max(0.,1.-view*view)*(1./(1.32*1.32))));
-    vec3 arPhase=(3.14159265*(1070.*cosT+92.*smudge))/vec3(650.,535.,450.);
-    vec3 arWave=sin(arPhase);
-    arWave*=arWave;
-    vec3 arTint=mix(vec3(.18)+vec3(1.12)*arWave,vec3(1.),clamp(fres5*1.30+smudge*.32,0.,1.));
-
-    float cover=mix(.024,.054,smudge)+.26*fres5;
+    // A bonded anti-reflective cover, with higher scatter where it has
+    // been handled. Smears stay on the glass as the underlying map moves.
+    vec2 glass=details.xy;
+    float film=chartNoise(glass*vec2(7.,11.));
+    float speck=chartNoise(glass*vec2(38.,49.)+film);
+    float smudge=smoothstep(.57,.90,film)*mix(.15,1.,speck);
+    float rough=.143+.125*smudge;
+    vec3 f0=vec3(.0044,.0036,.0048)+smudge*.006;
+    float grazing=1.-view;
+    float g2=grazing*grazing;
+    vec3 cover=mix(f0,vec3(1.),g2*g2*grazing);
     vec3 ray=reflect(-v,n);
-    float opening=smoothstep(-.16,.30,dot(ray,craft.up.xyz));
-    vec3 sheen=mix(ambient.rgb*.15,exteriorRadiance(surround,ray,roughGlass),opening);
+    float visible=cabinOpening(localPos,transpose(bodyAxes())*ray,rough);
+    vec3 sheen=.059*exteriorFlux.rgb;
+    if(visible>0.)sheen=mix(sheen,.89*exteriorRadiance(surround,ray,rough),visible);
 
-    // 4) Direct-sunlight glare washout + ultra-subtle backlit LCD angular contrast shift.
-    float offAxis=(1.-view)*(1.-view);
-    float luma=dot(lcd,vec3(.2126,.7152,.0722));
-    lcd=mix(lcd,vec3(luma)*vec3(.95,.99,1.05),.12*offAxis);
-    float sunExpose=nlSun*smoothstep(.20,.75,details.z)*smoothstep(.02,.18,sun.z)*bezelSunVis;
-    vec3 sunGlare=vec3(0.);
-    if(sunExpose>.001){
+    float nl=max(0.,dot(n,sun.xyz));
+    float vis=nl>0.?chartSun(n):0.;
+    vec3 sunBeam=direct.rgb*(vis*nl);
+    vec3 highlight=vec3(0.);
+    if(vis>0.){
         vec3 h=normalize(v+sun.xyz);
-        float nh=max(0.,dot(n,h));
-        float a=roughGlass*roughGlass;
-        float a2=a*a;
+        float nh=clamp(dot(n,h),0.,1.),vh=clamp(dot(v,h),0.,1.);
+        float a=rough*rough,a2=a*a;
         float d=nh*nh*(a2-1.)+1.;
-        float ndf=a2/(3.14159265*d*d);
-        float spec=min(2.6,ndf*.25)*nlSun;
-        sunGlare=direct.rgb*(sunExpose*spec*(.022+.038*smudge))*mix(arTint,vec3(1.),.38+.50*smudge);
+        float mask=nl*sqrt(a2+(1.-a2)*view*view)+view*sqrt(a2+(1.-a2)*nl*nl);
+        vec3 F=mix(f0,vec3(1.),pow(1.-vh,5.));
+        highlight=sunBeam*F*(.5*a2/(pi*d*d*max(mask,.00001)));
     }
-    vec3 blackLift=direct.rgb*(sunExpose*(.0032+.0046*smudge));
-
-    // Backlight is in the same scene-linear units as the panel lamps.
-    // Tone mapping, glasses exposure, focus and shutter apply afterwards.
-    // A transflective instrument combines its dimmable backlight with
-    // daylight returned through the colour filters.
-    float illuminance=dot(ambient.rgb*3.14159+direct.rgb*max(sun.z,0.),vec3(.21,.72,.07));
-    float white=clamp(.19*illuminance,.00017,.023)+.035*illuminance*details.z;
-    float bezelDim=mix(.56,1.,bezelAo)*mix(.86,1.,bezelSunVis);
-    vec3 light=(.003+.0035*offAxis+lcd*mix(lcd,vec3(1.),.21))*(white*(.42+.58*view))*bezelDim+blackLift;
-    vec3 oilVeil=ambient.rgb*(smudge*.018*mix(.55,1.,bezelAo));
-    vec3 glassRefl=sheen*arTint*mix(.55,1.,bezelAo)+sunGlare+oilVeil;
-    color=vec4(mix(light,glassRefl,cover),-1./gl_FragCoord.w);
+    vec3 dome=exteriorFlux.rgb;
+    vec3 daylight=dome*pi+direct.rgb*(max(0.,sun.z)*exteriorFlux.w);
+    vec3 throughSky=meanSky(n,dome,skyOpening)*aircraftSky(n.z,details.z,skyShift)*details.z;
+    vec3 incident=throughSky+sunBeam/pi;
+    // White combines a dimmable backlight and a diffuse daylight return
+    // through the colour filters. A shadow on the glass cannot switch
+    // off the backlight. Apply the interface reflection only once.
+    vec3 white=chartBacklight(daylight)+.11*incident;
+    vec3 drive=.0025+.004*g2+lcd*mix(lcd,vec3(1.),.29);
+    vec3 panel=white*drive*(activeArea*(1.-.55*g2));
+    vec3 scatter=incident*(.0028+.003*smudge);
+    color=vec4(mix(panel,sheen,cover)+highlight+scatter,-1./gl_FragCoord.w);
 }

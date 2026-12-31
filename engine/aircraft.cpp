@@ -249,7 +249,8 @@ void Aircraft::create(const Gpu &gpu, Binding scene, const Image &sky, const Ima
                              texture(shadow, gpu.repeat), uniform(chartData, chartStride),
                              texture(cloudShade.view ? cloudShade : shadow, gpu.repeat),
                              texture(lettering, gpu.linear),
-                             slot(8, texture(surround.view ? surround : sky, gpu.linear))},
+                             slot(8, texture(surround.view ? surround : sky, gpu.linear)),
+                             slot(14, texture(cockpitMap, gpu.nearest))},
                             sizeof(State));
     }
     configure(hull, "wyvern.vert", "wyvern.frag", mode);
