@@ -14,7 +14,12 @@ METER = pyln.Meter(RATE)
 
 
 def render(binary, condition, *args):
-    raw = subprocess.check_output([binary.resolve(), condition, *args])
+    if condition == "pcm":
+        raw = binary.read_bytes()
+        if len(raw) < 2 * RATE * 8 or len(raw) % 8:
+            raise ValueError(f"{binary} needs at least two seconds of stereo f32le at 48 kHz")
+    else:
+        raw = subprocess.check_output([binary.resolve(), condition, *args])
     x = np.frombuffer(raw, dtype="<f4").astype(float).reshape(-1, 2)
     if not np.isfinite(x).all():
         raise ValueError(f"{condition} has nonfinite output")
@@ -54,7 +59,8 @@ def stats(binary, condition):
     loud = METER.integrated_loudness(x)
     focus = 100 * np.median(concentration(x))
     coherence = np.corrcoef(x.T)[0, 1]
-    row = f"{binary.name:12} {condition:8} {loud:6.2f} {peak:6.2f} {focus:6.2f}% {coherence:6.3f}"
+    label = str(binary) if condition == "pcm" else binary.name
+    row = f"{label:12} {condition:8} {loud:6.2f} {peak:6.2f} {focus:6.2f}% {coherence:6.3f}"
     if condition in ("cockpit", "fin", "cut"):
         tones, top = components(x)
         row += "  " + " ".join(f"{n:5.1f}" for n in [*tones, top])
@@ -63,6 +69,10 @@ def stats(binary, condition):
             METER.integrated_loudness(raw[i * RATE : (i + 1) * RATE]) for i in [1, 4, 8]
         )
         row += f"   increase {loud - quiet:+.1f} LU, return {closed - quiet:+.1f} LU"
+    if condition == "pcm":
+        hz, psd = signal.welch(x, RATE, nperseg=RATE, noverlap=0, axis=0)
+        upper = psd[(hz >= 5000) & (hz < 20000)].sum(axis=0).mean()
+        row += f"   5–20 kHz {10 * np.log10(upper + 1.e-24):.1f} dBFS"
     print(row, flush=True)
 
 
@@ -91,12 +101,15 @@ if __name__ == "__main__":
     parser.add_argument("binaries", type=Path, nargs="+")
     parser.add_argument("--ab", type=Path)
     parser.add_argument("--scene", default="pull")
-    args = parser.parse_args()
-    print(
-        "binary       scene      LUFS   dBTP    focus    L/R    41    80   130   160   240   320   480   3k+"
+    parser.add_argument(
+        "--pcm", action="store_true", help="compare decoded 48 kHz stereo float files"
     )
-    for mode in ("cockpit", "fin", "cut", "pull", "orbit", "flight", "speed"):
+    args = parser.parse_args()
+    columns = "binary       scene      LUFS   dBTP    focus    L/R"
+    print(columns if args.pcm else columns + "    41    80   130   160   240   320   480   3k+")
+    scenes = ("pcm",) if args.pcm else ("cockpit", "fin", "cut", "pull", "orbit", "flight", "speed")
+    for mode in scenes:
         for binary in args.binaries:
             stats(binary, mode)
     if args.ab:
-        comparison(args.binaries, args.scene, args.ab)
+        comparison(args.binaries, "pcm" if args.pcm else args.scene, args.ab)
