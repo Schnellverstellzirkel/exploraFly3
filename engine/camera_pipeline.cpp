@@ -1,4 +1,5 @@
 #include "camera_pipeline.hpp"
+#include "recording_ray.hpp"
 #include <algorithm>
 
 namespace fly {
@@ -157,6 +158,9 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             run(cmd, glareWide.extent);
 
             glareWide.transition(cmd, sampled);
+            if (projection == Projection::wide && parameters.filter.z > 0.f) {
+                prepareRecordingMotion(parameters, size);
+            }
             footage[index].bind(cmd, frame, &parameters);
             run(cmd, recording[index].extent);
             predicting = true;
