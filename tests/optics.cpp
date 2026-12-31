@@ -20,6 +20,15 @@ bool checkVision() {
         Autofocus::eyeScale(12., 2160) != 2. * field || Autofocus::eyeScale(12., 0) != 0.) {
         return false;
     }
+    // At 124° horizontal the scene minifies each blur disc. A one-degree
+    // crop may magnify a dial but cannot exceed the display's angular scale.
+    constexpr double aspect = 16. / 9.;
+    const double slope = std::tan(.5 * actionFov(aspect, rad(124)));
+    const double wide = Autofocus::eyeScale(12., 1080, slope);
+    if (std::abs(wide / field - std::tan(rad(22.5)) / slope) > 1e-10 ||
+        Autofocus::eyeScale(12., 1080, std::tan(rad(.5)) / aspect) != field) {
+        return false;
+    }
     SkyFrame day{};
     day.sun.z = 1;
     day.direct = pack(V3{1, .982, .965} * (100000. / 133100.));
@@ -63,6 +72,26 @@ bool checkVision() {
     }
     printf("Photopic gain %.3f to %.3f · all 2049 airframe fractions · 24–1000 Hz\n", neutral,
            shade);
+    auto swing = [&](int degrees) {
+        Camera camera{};
+        camera.verticalFov = actionFov(aspect, rad(degrees));
+        day.lens = camera.lens(aspect);
+        const double light = read(2048, 56, -1.);
+        return std::log2(read(2048, 17, -1.) / light);
+    };
+    const double full = swing(124), crop = swing(22), tele = swing(1);
+    printf("Observer bright-to-dark step at 124°, 22°, 1° · %.4f, %.4f, %.4f EV\n", full,
+           crop, tele);
+    if (!(full > crop && crop > tele && tele > 0. && tele < .04 && crop < 1.)) {
+        return false;
+    }
+    // Suppressing gain changes during zoom must not suppress a change to
+    // the incident light itself.
+    const double before = read(0, 44, -1.);
+    day.direct = pack(day.direct.xyz() * .25);
+    if (std::abs(read(0, 44, -1.) / before - 4.) > 1e-8) {
+        return false;
+    }
     return true;
 }
 

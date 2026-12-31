@@ -8,7 +8,7 @@ layout(binding=1,std430) writeonly buffer Reading {
     float afRawMean;
     float afAnchor;
 };
-layout(push_constant) uniform Scale { float reference; uint autofocus; };
+layout(push_constant) uniform Scale { float reference; uint autofocus; float eyePitch; };
 shared uint bins[128];
 shared uint afHist[64];
 shared float afD[128];
@@ -55,7 +55,10 @@ void main() {
     // Center-weighted autofocus in diopter (1/m) space using a 128-tap
     // equal-area Vogel disk (~20% of min screen dimension radius).
     // Excludes analytic thin rigging (depth == 0) and spinning blades (<-65500).
+    // At wide angles, only the central eight degrees are good evidence
+    // for the point of regard. A crop never makes the disk larger.
     float radiusPx=.20*min(fdims.x,fdims.y);
+    if(eyePitch>0.)radiusPx=min(radiusPx,tan(radians(8.))/eyePitch);
     float u=(float(i)+.5)*(1./128.);
     float theta=float(i)*2.3999632297;
     vec2 pos=.5*fdims+vec2(cos(theta),sin(theta))*(sqrt(u)*radiusPx);
@@ -63,8 +66,10 @@ void main() {
     float rawDepth=texelFetch(hdr,coord,0).a;
     float d=0., w=0.;
     if (rawDepth!=0. && rawDepth>-65500.) {
+        // Accommodate to range along each ray. Reprojection stores axial Z.
         float ad=abs(rawDepth);
-        d=ad>=64960.?0.:clamp(1./max(.12,ad),0.,8.);
+        float range=ad*sqrt(1.+u*radiusPx*radiusPx*eyePitch*eyePitch);
+        d=ad>=64960.?0.:clamp(1./max(.12,range),0.,8.);
         w=exp(-2.5*u);
         uint bin=uint(clamp(floor(63.*sqrt(d*.125)+.5),0.,63.));
         atomicAdd(afHist[bin],uint(w*65536.+.5));

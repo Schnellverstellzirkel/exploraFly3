@@ -55,7 +55,7 @@ struct LightMeter {
 // refresh-rate-independent exponential lens-motor damping, and thin-lens CoC scaling.
 struct Autofocus {
     static double pupilMM(double luminance);
-    static double eyeScale(double gain, uint32_t height);
+    static double eyeScale(double gain, uint32_t height, double tanHalfFovY = 0.);
     static double cocScale(double tanHalfFovY, uint32_t height);
     static float maxCoc(uint32_t height);
 
@@ -105,9 +105,10 @@ struct Sampling {
 struct MeterRequest {
     float reference;
     uint32_t autofocus;
+    float eyePitch{}; // ray slope per pixel, zero for photographic focus
 };
 
-static_assert(sizeof(MeterRequest) == 8);
+static_assert(sizeof(MeterRequest) == 12);
 
 struct Optics {
     Sampling sampling;

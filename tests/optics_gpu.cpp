@@ -348,6 +348,56 @@ int main() try {
         std::abs(blur - optics.cocScale()) > 1.e-5 || optics.exposure.gain != float(liveEye.gain)) {
         return 18;
     }
+    // A diagonal illumination boundary crosses both complete and partial
+    // tiles. Keep the two plateaus uniform. Neither side should acquire a
+    // halo when a dark neighbouring surface enters the adaptation estimate.
+    auto direct = [&](double fov, auto lightAt) {
+        optics.reset();
+        Camera view{};
+        view.verticalFov = actionFov(double(w) / h, rad(fov));
+        optics.sampling.advance(size, view, {}, {}, 0.);
+        SkyFrame sunlit{view.lens(double(w) / h)};
+        sunlit.ambient.w = 1.f;
+        optics.expose(0, sunlit, {.lockedEye = true}, 0., true, {.vision = true});
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                int j = 4 * (y * w + x);
+                auto [light, depth] = lightAt(x, y);
+                signal[j] = signal[j + 1] = signal[j + 2] = _Float16(light);
+                signal[j + 3] = _Float16(depth);
+            }
+        }
+        return resolve();
+    };
+    auto angle = [](int x, int y) { return x * 2 + y > w + h / 2; };
+    auto edge = direct(124., [&](int x, int y) {
+        return angle(x, y) ? std::pair{.12f, 600.f} : std::pair{.002f, -.75f};
+    });
+    int lo[2]{255, 255}, hi[2]{};
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            int k = angle(x, y), v = edge[4 * (y * w + x)];
+            lo[k] = std::min(lo[k], v);
+            hi[k] = std::max(hi[k], v);
+        }
+    }
+    const int halo = std::max(hi[0] - lo[0], hi[1] - lo[1]);
+    // Fine graduations on a 75 cm dial should remain clear while the
+    // observer looks outside. Keep distinct extended highlights too.
+    auto dial = direct(124., [&](int x, int) {
+        if (x >= w / 2) {
+            return std::pair{x < w * 3 / 4 ? 1.6f : 3.2f, 600.f};
+        }
+        return std::pair{x % 8 ? .004f : .07f, -.75f};
+    });
+    auto centre = [&](int x) { return int(dial[4 * ((h / 2) * w + x)]); };
+    const int ink = centre(32), paint = centre(33);
+    const int cloud = centre(w * 7 / 8) - centre(w * 5 / 8);
+    printf("Eye · shaded dial %d–%d, bright stop %d codes, diagonal spread %d codes\n", paint,
+           ink, cloud, halo);
+    if (halo > 3 || lo[0] < 15 || paint < 20 || ink - paint < 50 || cloud < 10) {
+        return 19;
+    }
     printf("Temporal resolve, %d partial edge pixels over 8 phases and %d/255 worst trail outside "
            "a moving silhouette\n",
            partial, trail);

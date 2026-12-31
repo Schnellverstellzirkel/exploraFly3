@@ -20,11 +20,11 @@ layout(binding=5,std140) uniform DofParams {
     vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
     uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
     uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+    vec4 observer;
 };
 layout(binding=6,std430) writeonly buffer DofHalf { uvec2 halfPlanes[]; };
 shared vec4 shQuad[256]; // rgb: Karis-encoded HDR, a: signedCoC (full-res px)
-shared float shNear[256];
-shared float shFar[256];
+shared vec4 shTile[256]; // near/far radius and two shadow-weighted moments
 #endif
 layout(push_constant) uniform Reprojection {
     vec4 worldX,worldY,worldZ;
@@ -69,12 +69,7 @@ float nearer(float a,float b) {
 }
 
 #ifdef DEFOCUS_TILES
-float pixelSignedCoC(float rawDepth) {
-    if (dofLens.y<=0. || abs(rawDepth)<1e-4) return 0.;
-    float ad=abs(rawDepth);
-    float d=ad>=64960.?0.:1./max(.08,ad);
-    return clamp(dofLens.y*(dofLens.x-d),-dofLens.z,dofLens.z);
-}
+#include "optics_focus.glsl"
 
 vec3 bokehEncode(vec3 rgb, float expGain) {
     float m=max(0.,max(rgb.r,max(rgb.g,rgb.b)))*expGain;
@@ -164,10 +159,10 @@ void main(){
     // 2. Per-16x16-tile (maxNearCoC, maxFarCoC) reduction into raw dofTiles.
     if (dofLens.y>0.) {
         uint li=gl_LocalInvocationIndex;
-        float sc=inside?pixelSignedCoC(outDepth):0.;
+        float sc=inside?signedCoC(outDepth,pixel):0.;
         shQuad[li]=vec4(inside?bokehEncode(outLinear,dofTone.x):vec3(0.),sc);
-        shNear[li]=max(0.,-sc);
-        shFar[li]=max(0.,sc);
+        float q=inside&&dofTone.y<0.?shadeWeight(outLinear*dofTone.x):0.;
+        shTile[li]=vec4(max(0.,-sc),max(0.,sc),q,q*q);
         barrier();
 
         uvec2 loc=gl_LocalInvocationID.xy;
@@ -209,10 +204,13 @@ void main(){
             }
         }
 
-        for(uint s=128u;s>0u;s>>=1u){
+        // Four-way reduction reuses the existing tile dispatch and barrier.
+        // The hull edge and the sky can share a tile without sharing the
+        // adapting light. Interpolate moments before estimating variance.
+        for(uint s=64u;s>0u;s>>=2u){
             if(li<s){
-                shNear[li]=max(shNear[li],shNear[li+s]);
-                shFar[li]=max(shFar[li],shFar[li+s]);
+                vec4 a=shTile[li],b=shTile[li+s],c=shTile[li+2u*s],d=shTile[li+3u*s];
+                shTile[li]=vec4(max(max(a.xy,b.xy),max(c.xy,d.xy)),a.zw+b.zw+c.zw+d.zw);
             }
             barrier();
         }
@@ -220,7 +218,12 @@ void main(){
             uvec2 tile=gl_WorkGroupID.xy;
             if(tile.x<dofGrid.z && tile.y<dofGrid.w){
                 uint idx=tile.y*dofGrid.z+tile.x;
-                tiles[idx]=packHalf2x16(vec2(shNear[0],shFar[0]));
+                tiles[idx]=packHalf2x16(shTile[0].xy);
+                if(dofTone.y<0.) {
+                    uvec2 n=min(uvec2(16),dofGrid.xy-16u*tile);
+                    vec2 moments=shTile[0].zw/float(n.x*n.y);
+                    tiles[2u*uint(dofTone.w)+idx]=packHalf2x16(moments);
+                }
             }
         }
     }

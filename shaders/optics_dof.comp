@@ -12,6 +12,7 @@ layout(binding=5,std140) uniform DofParams {
     vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
     uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
     uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+    vec4 observer;
 };
 
 void main() {
@@ -47,6 +48,7 @@ layout(binding=5,std140) uniform DofParams {
     vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
     uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
     uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+    vec4 observer;
 };
 layout(binding=6,std430) buffer DofHalf { uvec2 halfPlanes[]; };
 shared bool borderClear;
@@ -245,19 +247,30 @@ layout(binding=5,std140) uniform DofParams {
     vec4 dofTone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
     uvec4 dofGrid; // x: width, y: height, z: tilesX, w: tilesY
     uvec4 dofHalfInfo; // x: halfW, y: halfH, z: halfScale (2 or 4), w: halfCapacity
+    vec4 observer;
 };
 layout(binding=6,std430) readonly buffer DofHalf { uvec2 halfPlanes[]; };
+#include "optics_focus.glsl"
 
 vec3 bokehDecode(vec3 c, float expGain) {
     float m=max(0.,max(c.r,max(c.g,c.b)))*expGain;
     return c/max(.04,1.-.25*m);
 }
 
-float signedCoC(float rawDepth) {
-    if (dofLens.y<=0. || abs(rawDepth)<1e-4) return 0.;
-    float ad=abs(rawDepth);
-    float d=ad>=64960.?0.:1./max(.08,ad);
-    return clamp(dofLens.y*(dofLens.x-d),-dofLens.z,dofLens.z);
+vec2 moments(ivec2 cell) {
+    uvec2 p=uvec2(clamp(cell,ivec2(0),ivec2(dofGrid.zw)-1));
+    return unpackHalf2x16(tiles[2u*uint(dofTone.w)+p.y*dofGrid.z+p.x]);
+}
+
+vec3 toDisplay(vec3 light,ivec2 pixel) {
+    if(dofTone.y>=0.||dofLens.y<=0.)
+        return displayRGB(light,dofTone.x,vec2(pixel),dofTone.y);
+    vec2 grid=(vec2(pixel)+.5)/16.-.5;
+    ivec2 cell=ivec2(floor(grid));
+    vec2 t=fract(grid);
+    vec2 top=mix(moments(cell),moments(cell+ivec2(1,0)),t.x);
+    vec2 bottom=mix(moments(cell+ivec2(0,1)),moments(cell+ivec2(1,1)),t.x);
+    return encodeDisplay(photopic(light*dofTone.x,mix(top,bottom,t.y)),vec2(pixel));
 }
 
 vec4 fetchPlane(uint base, ivec2 p, ivec2 hDims) {
@@ -297,11 +310,11 @@ void main() {
 
     // Fast bypass: 0 bokeh lookups when entire 16x16 neighborhood is cleanly in focus.
     if (tileMax.x<deadzone && tileMax.y<deadzone) {
-        imageStore(result,pixel,vec4(displayRGB(sharpLin,expGain,vec2(pixel),dofTone.y),1.));
+        imageStore(result,pixel,vec4(toDisplay(sharpLin,pixel),1.));
         return;
     }
 
-    float cSCoC=signedCoC(rawDepth);
+    float cSCoC=signedCoC(rawDepth,pixel);
     float cNear=max(0.,-cSCoC);
     float cFar=max(0.,cSCoC);
     float invScale=1./float(dofHalfInfo.z);
@@ -357,6 +370,6 @@ void main() {
         }
     }
 
-    imageStore(result,pixel,vec4(displayRGB(finalRGB,expGain,vec2(pixel),dofTone.y),1.));
+    imageStore(result,pixel,vec4(toDisplay(finalRGB,pixel),1.));
 }
 #endif

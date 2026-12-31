@@ -42,14 +42,16 @@ struct DofUniform {
     F4 tone; // x: exposure, y: compression, z: deadzonePx, w: tileCapacity
     uint32_t dimsX, dimsY, tilesX, tilesY;
     uint32_t halfW, halfH, halfScale, halfCapacity;
+    F4 observer; // scene slope/px, central display degrees/px, 5 mm pupil px/D
 };
 
-static_assert(sizeof(DofUniform) == 64);
+static_assert(sizeof(DofUniform) == 80);
 
-// 16x16 tiles up to 8192x8192 (512x512 tiles), two halves (raw + dilated) per frame slot.
+// 16x16 tiles up to 8192x8192. Two CoC planes and the visual adaptation moments.
 constexpr uint32_t dofMaxTileSide = 512;
 constexpr uint32_t dofTileCapacity = dofMaxTileSide * dofMaxTileSide;
-constexpr VkDeviceSize dofTileBytes = VkDeviceSize(dofTileCapacity) * 2 * sizeof(uint32_t);
+constexpr VkDeviceSize dofTileBytes = VkDeviceSize(dofTileCapacity) * 3 * sizeof(uint32_t);
+constexpr double displaySlope = .4142135623730950488; // tan(45 degrees / 2)
 // Half-res prefilter/bg/fg planes sized for up to 4K (1920x1080 half-res = 2.07M texels).
 // Resolutions above 4K seamlessly step to 1/4-res within the exact same static allocation.
 constexpr uint32_t dofHalfCapacity = 2048 * 1152;
@@ -275,7 +277,7 @@ Correction priority(const LightMeter::Histogram &samples, bool pilot, MeterProfi
 // to the same diffuse reference as the physical camera. Each input
 // saturates smoothly at bright emittances so the solar disc cannot
 // control adaptation. A square root preserves the influence of shade.
-double fieldShift(const LightMeter::Histogram &h) {
+double fieldShift(const LightMeter::Histogram &h, const Lens &lens, double surround) {
     constexpr double mass = 2048. * 1024.;
     static const auto weight = [] {
         std::array<double, 64> w{};
@@ -288,6 +290,16 @@ double fieldShift(const LightMeter::Histogram &h) {
     double total = 0.;
     for (size_t i = 0; i < 64; ++i) {
         total += weight[i] * (h[i] + h[64 + i]);
+    }
+    // The viewport samples only part of the forward hemisphere. Estimate
+    // its solid angle from the four corner rays and use incident daylight
+    // for the unseen surround. A zoomed-in sliver supplies correspondingly
+    // little evidence for a change of illumination over the whole field.
+    const double x = lens.right.w, y = lens.up.w;
+    if (x > 0. && y > 0.) {
+        const double fraction = 2. / pi * std::atan(x * y / std::sqrt(1. + x * x + y * y));
+        const double peripheral = std::sqrt(5 * surround / (4 + surround));
+        total = std::lerp(peripheral, total, std::sqrt(fraction));
     }
     // Partial constancy in daylight. A single dark surface is weak
     // evidence of a change in illumination, even across the whole field.
@@ -317,12 +329,13 @@ double Autofocus::pupilMM(double luminance) {
     return 2. + 11.5 / (std::pow(std::max(0., luminance) * (field / 846.), .41) + 2.);
 }
 
-double Autofocus::eyeScale(double gain, uint32_t height) {
+double Autofocus::eyeScale(double gain, uint32_t height, double tanHalfFovY) {
     // Reconstruct the luminance of the adapted field from the same
     // middle grey used by the direct-view meter (recorded or live).
     double level = solar * (.18 / .82) / std::max(1.e-9, gain);
-    constexpr double screen = .4142135623730950488; // tan(45 degrees / 2)
-    return (height * .5 / screen) * (.0005 * pupilMM(level));
+    // Wide framing minifies the retinal blur disc along with its subject.
+    // Magnifying the image cannot enlarge the pupil seen by the player.
+    return (height * .5 / std::max(displaySlope, tanHalfFovY)) * (.0005 * pupilMM(level));
 }
 
 Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histogram *samples,
@@ -330,6 +343,7 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
     double gain = source.ambient.w;
     if (sensor.automatic) {
         double target;
+        double surround = 1.;
         if (profile.key > 0) {
             double incidentGain = std::max(1.e-6, gain);
             reference = incidentGain / profile.key;
@@ -338,6 +352,11 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
             double sky = pi * dot(luma, source.ambient.xyz());
             double beam = std::max(0.f, source.sun.z) * dot(luma, source.direct.xyz());
             double lux = std::max(.01, (sky + beam) * solar);
+            if (profile.vision && sky + beam > 0.) {
+                // A partly sheltered observer. The unseen field receives
+                // diffuse sky and, on average, half of the direct beam.
+                surround = (sky + .5 * beam) / (sky + beam);
+            }
             reference = solar * incident / (reflected * lux);
             target = std::log2(100. * lux / incident);
         }
@@ -347,7 +366,7 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
                 target += std::log2(profile.key / (.18 / .82));
             }
             if (samples) {
-                target += fieldShift(*samples);
+                target += fieldShift(*samples, source.lens, surround);
             }
         } else if (samples) {
             tone = priority(*samples, pilot, profile);
@@ -399,9 +418,9 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
 void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot,
                     MeterProfile profile) {
     double dt = time - seconds;
-    // Losing correspondence between successive images invalidates temporal
-    // antialiasing and focus. A continuous observer keeps adapting through
-    // a rapid glance. Scene changes and seeks still explicitly reset().
+    // Losing image correspondence invalidates temporal antialiasing. A
+    // continuous observer keeps adapting and accommodating through a rapid
+    // glance. Scene changes and seeks still explicitly reset().
     const bool track = sensor.automatic || (profile.vision && sensor.lockedEye);
     const bool reset = !track || !metering || observing != profile.vision ||
                        live != sensor.automatic || (sampling.cut() && !profile.vision) || dt < 0 ||
@@ -432,18 +451,17 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
 
     const uint32_t viewportHeight = history[0].extent.height;
     const double coc = profile.vision
-                           ? Autofocus::eyeScale(exposure.gain, viewportHeight)
+                           ? Autofocus::eyeScale(exposure.gain, viewportHeight, source.lens.up.w)
                            : Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
     if (track && !live) {
         meter.reference = exposure.gain / (.18 / .82);
     }
     cocScalePx = float(coc);
     maxCocPx = Autofocus::maxCoc(viewportHeight);
-    autofocus = track && !profile.fixedFocus && !sensor.glasses;
+    autofocus = track && (!profile.fixedFocus || observing) && !sensor.glasses;
     if (autofocus) {
         const bool afValid = hasReading && packet.afWeight > 1e-4f;
-        af.advance(double(packet.afDiopter), afValid, reset || sampling.cut() ? -1. : dt, coc,
-                   primeNow);
+        af.advance(double(packet.afDiopter), afValid, reset ? -1. : dt, coc, primeNow);
     } else {
         af.reset();
         if (sensor.glasses && !profile.fixedFocus) {
@@ -466,7 +484,9 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     if (!metering) {
         return false;
     }
-    MeterRequest request{float(meter.reference), autofocus};
+    const float pitch = observing && autofocus ? sampling.sensorHeight() / history[0].extent.height
+                                               : 0.f;
+    MeterRequest request{float(meter.reference), autofocus, pitch};
     histogram.bind(cmd, frame, &request);
     vkCmdDispatch(cmd, 1, 1, 1);
     constexpr auto bytes = sizeof(MeterPacket);
@@ -566,8 +586,10 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     const float infT = 1.f - std::clamp(float(af.focusDiopter) / 1.0f, 0.f, 1.f);
     const float smoothInf = infT * infT * (3.f - 2.f * infT);
     const float wideDeadzone = std::lerp(0.95f, 2.35f, smoothInf);
-    const float deadzonePx =
-        (observing ? .95f : std::lerp(dofDeadzonePx, wideDeadzone, smoothWide)) * scaleY;
+    const float deadzonePx = observing ? dofDeadzonePx
+                                      : std::lerp(dofDeadzonePx, wideDeadzone, smoothWide) * scaleY;
+    const double pitch = sampling.sensorHeight() / size.height;
+    const double displayPitch = 2. * displaySlope / size.height;
     DofUniform params{
         {float(af.focusDiopter), dofActive ? cocScalePx : 0.f, maxCocPx,
          sampling.data.filter.z >= 1.f ? 1.f : 0.f},
@@ -579,7 +601,9 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
         halfW,
         halfH,
         halfScale,
-        dofHalfCapacity};
+        dofHalfCapacity,
+        {float(pitch), float(displayPitch / rad(1.)),
+         float(.0025 / std::max(displayPitch, pitch)), 0.f}};
     std::memcpy(static_cast<char *>(dofParams.ptr) + frame * dofParamStride, &params,
                 sizeof(params));
 
