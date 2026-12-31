@@ -200,7 +200,7 @@ int main() try {
     source.direct = pack({.3125, .3125, .3125});
     Sensor camera{.automatic = true};
     auto expose = [&](unsigned index, float value, bool still = false, bool mixed = false,
-                      int cabin = 0, bool pilot = false, bool vision = false) {
+                      int cabin = 0, bool pilot = false, bool vision = false, int left = 0) {
         auto slot = index % framesInFlight;
         double time = still ? 0. : index / 60.;
         optics.sampling.advance(size, {}, {}, {}, time);
@@ -215,7 +215,7 @@ int main() try {
         hdr.transition(cmd, copyTo);
         if (mixed || cabin > 0) {
             for (int i = 0; i < w * h; ++i) {
-                bool inside = i % w < cabin;
+                bool inside = i % w >= left && i % w < left + cabin;
                 float outside = mixed && i % w >= w / 2 ? .125f : value;
                 _Float16 light = _Float16(inside ? .001953125f : outside);
                 signal[4 * i] = signal[4 * i + 1] = signal[4 * i + 2] = light;
@@ -347,6 +347,30 @@ int main() try {
     if (std::abs(focus - 1.) > .01 || focus != optics.focusDiopter() ||
         std::abs(blur - optics.cocScale()) > 1.e-5 || optics.exposure.gain != float(liveEye.gain)) {
         return 18;
+    }
+    // At a wide field of view, the same number of pixels corresponds
+    // to more solid angle in the middle. Changing the zoom after the
+    // measurement must leave that reading attached to its own frustum.
+    auto stripe = [&](int left, bool zoom) {
+        optics.reset();
+        camera = {.automatic = true};
+        Camera view{};
+        double result = 0.;
+        for (unsigned i = 0; i <= framesInFlight; ++i) {
+            if (i == framesInFlight) {
+                optics.prime();
+            }
+            const double degrees = zoom && i == framesInFlight ? 1. : 124.;
+            view.verticalFov = actionFov(double(w) / h, rad(degrees));
+            source.lens = view.lens(double(w) / h);
+            result = expose(i, .015625f, true, false, w / 4, true, true, left);
+        }
+        return result;
+    };
+    const double sideGain = stripe(0, false), middleGain = stripe(3 * w / 8, false);
+    printf("Eye · shaded quarter on the side/centre %.4f/%.4f\n", sideGain, middleGain);
+    if (middleGain < 1.10 * sideGain || middleGain != stripe(3 * w / 8, true)) {
+        return 20;
     }
     // A diagonal illumination boundary crosses both complete and partial
     // tiles. Keep the two plateaus uniform. Neither side should acquire a

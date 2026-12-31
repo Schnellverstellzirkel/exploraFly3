@@ -39,8 +39,16 @@ void main() {
         // each neighbour prevents jumps across bin edges.
         float index=clamp(44.+4.*log2(max(.0001,light*reference)),0.,63.);
         uint left=uint(index);
-        uint t=uint(fract(index)*1024.+.5);
-        atomicAdd(bins[group+left],1024u-t);
+        // A rectilinear projection enlarges the corners. The eye pools
+        // solid angle (the ray Jacobian), the camera pools photosites.
+        uint mass=1024u;
+        if(eyePitch>0.) {
+            vec2 slope=(uv-.5)*fdims*eyePitch;
+            float c=inversesqrt(1.+dot(slope,slope));
+            mass=uint(1024.*c*c*c+.5);
+        }
+        uint t=uint(fract(index)*float(mass)+.5);
+        atomicAdd(bins[group+left],mass-t);
         atomicAdd(bins[group+min(left+1u,63u)],t);
     }
 

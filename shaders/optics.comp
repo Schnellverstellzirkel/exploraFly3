@@ -152,12 +152,9 @@ void main(){
         }
     }
 #ifdef DEFOCUS_TILES
-    // When DoF is enabled, perform BOTH:
-    // 1. CoC-weighted half-resolution (or 1/4-res >4K) Karis prefilter downsample
-    //    into halfPlanes[0 .. halfCap-1] (eliminates sub-pixel specular beading and
-    //    prevents sharp foreground/background cross-bleeding across 2x2 edges).
-    // 2. Per-16x16-tile (maxNearCoC, maxFarCoC) reduction into raw dofTiles.
-    if (dofLens.y>0.) {
+    // Direct view also needs the light moments on targets too large
+    // for the gather scratch. Only active bokeh can write halfPlanes.
+    if (dofLens.y>0.||dofTone.y<0.) {
         uint li=gl_LocalInvocationIndex;
         float sc=inside?signedCoC(outDepth,pixel):0.;
         shQuad[li]=vec4(inside?bokehEncode(outLinear,dofTone.x):vec3(0.),sc);
@@ -167,7 +164,7 @@ void main(){
 
         uvec2 loc=gl_LocalInvocationID.xy;
         uint hScale=dofHalfInfo.z;
-        if ((loc.x&(hScale-1u))==0u && (loc.y&(hScale-1u))==0u) {
+        if (dofLens.y>0. && (loc.x&(hScale-1u))==0u && (loc.y&(hScale-1u))==0u) {
             uvec2 hp=uvec2(pixel)/hScale;
             if (hp.x<dofHalfInfo.x && hp.y<dofHalfInfo.y) {
                 float dead=dofTone.z;

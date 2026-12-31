@@ -278,19 +278,22 @@ Correction priority(const LightMeter::Histogram &samples, bool pilot, MeterProfi
 // saturates smoothly at bright emittances so the solar disc cannot
 // control adaptation. A square root preserves the influence of shade.
 double fieldShift(const LightMeter::Histogram &h, const Lens &lens, double surround) {
-    constexpr double mass = 2048. * 1024.;
     static const auto weight = [] {
         std::array<double, 64> w{};
         for (size_t i = 0; i < w.size(); ++i) {
             const double r = std::exp2(.25 * double(i) - 11.);
-            w[i] = std::sqrt(5 * r / (4 + r)) / mass;
+            w[i] = std::sqrt(5 * r / (4 + r));
         }
         return w;
     }();
     double total = 0.;
+    unsigned mass = 0;
     for (size_t i = 0; i < 64; ++i) {
-        total += weight[i] * (h[i] + h[64 + i]);
+        const unsigned n = h[i] + h[64 + i];
+        total += weight[i] * n;
+        mass += n;
     }
+    total = mass ? total / mass : 1.;
     // The viewport samples only part of the forward hemisphere. Estimate
     // its solid angle from the four corner rays and use incident daylight
     // for the unseen surround. A zoomed-in sliver supplies correspondingly
@@ -445,14 +448,28 @@ void Optics::expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time
     if (primeNow || !sensor.automatic) {
         priming = false;
     }
-    exposure = meter.advance(source, sensor, hasReading ? &packet.histogram : nullptr,
+    // The histogram predates this frame by the number of frames in
+    // flight. Apply the angular footprint at measurement time even
+    // during a rapid change of magnification.
+    auto reading = source;
+    if (observing) {
+        if (live && hasReading) {
+            reading.lens.right.w = measuredField[frame].right;
+            reading.lens.up.w = measuredField[frame].up;
+        }
+        measuredField[frame] = {source.lens.right.w, source.lens.up.w};
+    }
+    exposure = meter.advance(reading, sensor, hasReading ? &packet.histogram : nullptr,
                              reset || primeNow ? -1 : dt, pilot, profile);
     ready[frame] = false;
 
     const uint32_t viewportHeight = history[0].extent.height;
-    const double coc = profile.vision
-                           ? Autofocus::eyeScale(exposure.gain, viewportHeight, source.lens.up.w)
-                           : Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
+    // Recorded gains arrive through ambient.w. Match its precision on
+    // live frames before computing the pupil and accommodation deadband.
+    const double coc =
+        profile.vision
+            ? Autofocus::eyeScale(float(exposure.gain), viewportHeight, source.lens.up.w)
+            : Autofocus::cocScale(double(source.lens.up.w), viewportHeight);
     if (track && !live) {
         meter.reference = exposure.gain / (.18 / .82);
     }
@@ -484,8 +501,7 @@ bool Optics::measure(VkCommandBuffer cmd, uint32_t frame) {
     if (!metering) {
         return false;
     }
-    const float pitch = observing && autofocus ? sampling.sensorHeight() / history[0].extent.height
-                                               : 0.f;
+    const float pitch = observing ? 2.f * measuredField[frame].up / history[0].extent.height : 0.f;
     MeterRequest request{float(meter.reference), autofocus, pitch};
     histogram.bind(cmd, frame, &request);
     vkCmdDispatch(cmd, 1, 1, 1);
@@ -588,7 +604,7 @@ void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
     const float wideDeadzone = std::lerp(0.95f, 2.35f, smoothInf);
     const float deadzonePx = observing ? dofDeadzonePx
                                       : std::lerp(dofDeadzonePx, wideDeadzone, smoothWide) * scaleY;
-    const double pitch = sampling.sensorHeight() / size.height;
+    const double pitch = 2. * measuredField[frame].up / size.height;
     const double displayPitch = 2. * displaySlope / size.height;
     DofUniform params{
         {float(af.focusDiopter), dofActive ? cocScalePx : 0.f, maxCocPx,

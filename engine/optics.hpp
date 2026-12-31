@@ -152,6 +152,9 @@ struct Optics {
     Autofocus af;
     VkDeviceSize dofTileStride{}, dofParamStride{};
     float cocScalePx{}, maxCocPx{};
+    struct Frustum {
+        float right, up;
+    } measuredField[framesInFlight]{};
     double seconds{};
     bool autofocus{}, metering{}, observing{}, live{}, priming{}, ready[framesInFlight]{};
 };

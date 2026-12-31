@@ -263,7 +263,7 @@ vec2 moments(ivec2 cell) {
 }
 
 vec3 toDisplay(vec3 light,ivec2 pixel) {
-    if(dofTone.y>=0.||dofLens.y<=0.)
+    if(dofTone.y>=0.)
         return displayRGB(light,dofTone.x,vec2(pixel),dofTone.y);
     vec2 grid=(vec2(pixel)+.5)/16.-.5;
     ivec2 cell=ivec2(floor(grid));
