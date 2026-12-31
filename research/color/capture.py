@@ -55,12 +55,17 @@ Record qColor;
     qColor.normal=vec4(g.normal,0.);
     qColor.context=vec4(g.snow,stand,groundLight(occlusion,cell),h);
     return surface;""")
-    lake = replace(lake, '    return mix(body,skyReturn,f)+beam*specular;', """
+    lake = replace(lake, '    vec3 surface=mix(body,skyReturn,f)+beam*specular;', """
     qColor.beam=vec4(skyReturn*f+beam*specular,cloudLight(p.xy,level));
     qColor.diffuse=vec4(skyFlux,viewSky);
     qColor.normal=vec4(n,0.);
     qColor.context=vec4(f,specular,airLight(occlusion,cell,level),level);
-    return mix(body,skyReturn,f)+beam*specular;""")
+    vec3 surface=mix(body,skyReturn,f)+beam*specular;""")
+    # Report the reflected component after foam coverage. Diffuse light
+    # from bubbles stays with the body in the endpoint partition.
+    lake = replace(lake, '        surface=mix(surface,foamLit,foam);', """
+        qColor.beam.rgb=mix(qColor.beam.rgb,skyReturn*wetSpec,foam);
+        surface=mix(surface,foamLit,foam);""")
     cloud = replace(cloud, '    light=mix(light,cloud,opacity);', """
     qColor.air.w=opacity;
     light=mix(light,cloud,opacity);""")
