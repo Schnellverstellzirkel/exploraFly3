@@ -128,8 +128,7 @@ vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,vec3 skyFallback,
     return mix(skyFallback,light,valid);
 }
 
-// Band-limited cellular lacy sea-foam web in [0, 1] using fetch.glsl's waveNoise
-// (zero extra texture fetches, smooth mean convergence across altitude).
+// Break up partially aerated water, filtering out narrow streaks at range.
 float foamLace(vec2 wpos,float mpp,vec2 drift) {
     float aa0=1.-smoothstep(2.0,8.0,mpp);
     float aa1=1.-smoothstep(.55,2.4,mpp);
@@ -152,80 +151,49 @@ float foamLace(vec2 wpos,float mpp,vec2 drift) {
     return clamp(.42*n0+.40*r1+.32*r2-.07,0.,1.);
 }
 
-// #35 Shoreline wave-runup surf collar, multi-band shoaling breakers & receding swash foam.
-float shoreSurf(vec2 wpos,WaterSite site,float depth,float seaOpen,float windSpeed,float seaGain,float mpp,out float surfThick) {
-    surfThick=0.;
-    float shoreDist=max(0.,site.metres);
-    float windNorm=clamp(windSpeed*(1./4.8),0.,2.2);
-    // Un-depth-damped coastal wave exposure: sheltered fjord walls have low site.wind
-    // and short reach; exposed ocean headlands receive refracted swell even on lee sides.
-    float effReach=max(site.reach,seaOpen*.55*smoothstep(.58,.92,site.wind));
-    float limitEst=clamp(depth*(1./max(.25,.56*windNorm*max(site.wind,.2))),0.,1.);
-    float offshoreGain=limitEst>.25?seaGain/limitEst:0.;
-    float rawExp=windNorm*site.wind*mix(.16,1.,effReach);
-    float exposure=clamp(mix(rawExp,max(rawExp*.78,offshoreGain*.85),smoothstep(.25,.60,limitEst)),0.,1.35);
-    exposure*=seaOpen;
-    if(exposure<=.02)return 0.;
-
-    float openSurf=smoothstep(.18,.68,exposure);
-    float aaSet=1.-smoothstep(12.,48.,mpp);
-    float aaMacro=1.-smoothstep(6.,24.,mpp);
-    float aaMed=1.-smoothstep(2.,9.,mpp);
+// The same fetch-limited significant wave height used for displacement
+// sets the breaker line. Short capillary slopes can be high in deep shelter
+// without providing the energy for a white rim all around a fjord.
+float shoreSurf(vec2 p,WaterSite site,float depth,float hs,float mpp,out float thick) {
+    thick=0.;
+    float wave=smoothstep(.055,.48,hs);
+    if(wave<=0.||depth>3.1*hs)return 0.;
     float t=options.x;
-    // Multi-scale alongshore wave-set grouping breaks concentric bands into natural
-    // staggered 25-60 m ocean surf segments.
-    float setGrp=aaSet>0.?mix(.5,waveNoise(wpos*(1./46.)+vec2(t*.04,-t*.03)+vec2(31.2,17.8)),aaSet):.5;
-    float macro=aaMacro>0.?mix(.5,waveNoise(wpos*(1./22.)+vec2(t*.08,-t*.06)),aaMacro):.5;
-    float med=aaMed>0.?mix(.5,waveNoise(wpos*(1./8.5)+vec2(-t*.18,t*.12)+vec2(13.7,4.2)),aaMed):.5;
+    float d=max(.0,site.metres);
+    float slope=max(.025,site.slope);
+    float cliff=smoothstep(.12,.63,slope);
+    // Groups of larger waves arrive at slightly different times along the
+    // bank. Their width and breaking depth vary together.
+    float group=mix(waveNoise((p+vec2(.6,-.23)*t)/28.),.5,smoothstep(7.,28.,mpp));
+    float stagger=mix(waveNoise((p+vec2(-.37,.13)*t)/8.5),.5,smoothstep(2.,8.5,mpp));
+    float height=hs*(.72+.54*group);
+    float limit=height/(.49+.18*cliff);
+    float zone=1.-smoothstep(.72,1.19,depth/limit);
+    if(zone<=0.)return 0.;
 
-    // 1. Shore-contact swash / cliff-splash collar hugging the wet-dry seam.
-    // Calm sheltered fjords stay a delicate, wispy 0.3-0.8 m shoreline thread;
-    // exposed Skye basalt cliffs & ocean beaches develop lively surging collars.
-    float dCollar=mix(max(depth,.38*shoreDist),depth,openSurf);
-    float cliffBoost=1.+.48*openSurf*smoothstep(.25,.75,site.slope);
-    float runupPulse=.20*sin(.55*t+4.2*macro+2.4*setGrp);
-    float collarDepth=(mix(.42,1.65,openSurf)*cliffBoost)*mix(.70,1.28,macro)+runupPulse*(.12+.65*openSurf);
-    float collar=1.-smoothstep(.04,max(.20,collarDepth),dCollar);
-    float approxWidth=max(.34,collarDepth/max(site.slope,.12));
-    float threadAA=clamp(approxWidth/max(mpp*.90,approxWidth),0.,1.);
-    float alongBreak=mix(smoothstep(.32,.80,med*.62+macro*.38),smoothstep(.10,.55,med*.5+macro*.5),openSurf);
-    float collarFoam=collar*mix(.30,.92,openSurf)*mix(.28,1.,alongBreak)*threadAA;
-
-    // 2. Multi-band shoaling wave trains advancing shoreward (exposed coasts).
-    float breakerFoam=0.,swashVeil=0.;
-    if(openSurf>.01&&depth<4.8) {
-        float slopeScale=mix(1.55,2.28,clamp(site.slope*2.4,0.,1.));
-        float shoal=sqrt(shoreDist+1.6)*slopeScale;
-        float phase=shoal*2.65+t*1.12+4.2*(setGrp-.5)+2.8*(macro-.5)+1.15*(med-.5);
-        float kPhase=2.65*slopeScale*(.5*inversesqrt(shoreDist+1.6));
-        float bandAA=1.-smoothstep(.16,.58,mpp*kPhase*(1./6.2831853));
-        float u=fract(phase*(1./6.2831853));
-        // Asymmetric plunging bore: sharp shoreward roller front + trailing swash wake.
-        float lead=smoothstep(.85,.99,u);
-        float trail=1.-smoothstep(0.,.54,u);
-        float bore=mix(.28,max(lead,trail),bandAA);
-        float crestCore=mix(.14,max(smoothstep(.90,.995,u),1.-smoothstep(0.,.18,u)),bandAA);
-        float outerLimit=1.8+1.9*exposure;
-        float zone=smoothstep(.04,.30,depth)*(1.-smoothstep(outerLimit*.60,outerLimit+1.0,depth));
-        // Wave-set grouping causes outer breakers to peak and taper organically alongshore.
-        float setAmp=mix(.45,1.25,smoothstep(.15,.85,setGrp*.65+macro*.35));
-        breakerFoam=zone*openSurf*(.40*bore+.60*crestCore)*setAmp;
-        swashVeil=zone*openSurf*.46*(1.-smoothstep(.4,outerLimit+.5,depth))*mix(.65,1.15,macro);
-    }
-
-    float raw=max(collarFoam,max(breakerFoam,swashVeil));
-    if(raw<=.005)return 0.;
-    float lace=foamLace(wpos,mpp,vec2(-t*.22,t*.14));
-    float activeCore=max(collarFoam*.85,breakerFoam*.92);
-    float dense=smoothstep(.38,.78,activeCore+(lace-.5)*.45);
-    float lacy=smoothstep(.26,.78,lace+.52*raw-.20)*clamp(raw*1.35,0.,1.);
-    surfThick=clamp(dense,0.,1.);
-    return clamp(max(lacy,dense*.94),0.,.94);
+    // Integrate dt/dx = 1/sqrt(g*depth) up a locally straight beach.
+    // The small depth offset bounds the wavenumber in the swash.
+    float u=depth+.12;
+    const float omega=1.94; // dominant swell period of about 3.2 s
+    float phase=omega*(t+2.*sqrt(u/9.81)/slope)+4.*group+2.6*stagger;
+    float front=fract(phase*(1./6.2831853));
+    float cycles=mpp*omega*inversesqrt(9.81*u)*(1./6.2831853);
+    float lead=smoothstep(.87,1.,front);
+    float trail=1.-smoothstep(0.,.39,front);
+    float bore=mix(max(lead,trail),.26,smoothstep(.10,.48,cycles));
+    float runup=height*mix(.57,1.12,cliff)*(.81+.44*bore);
+    float wash=1.-smoothstep(0.,runup,max(depth,.072*d));
+    float cover=clamp(height/(max(mpp,.001)*slope),0.,1.);
+    float beat=wave*zone*cover*smoothstep(.12,.79,.55*group+.45*stagger);
+    float roller=bore*(1.-.71*cliff);
+    float froth=beat*max(roller,wash*(.24+.62*bore));
+    if(froth<.002)return 0.;
+    float lace=foamLace(p,mpp,vec2(-t*.22,t*.14));
+    thick=smoothstep(.24,.89,froth+.27*(lace-.5));
+    return min(.86,froth*(.38+.81*lace));
 }
 
-// #36 Wind-driven open-sea whitecaps & breaking wave crests (Monahan Stage A/B).
-// Uses ripple.breaker from gravity-wave bands 0-2: Stage-A frothy spilling crest
-// cores surrounded by wider Stage-B translucent lacy bubble-foam skirts.
+// Gravity-wave crests carry an active core and a weaker fringe of bubbles.
 float seaWhitecaps(vec2 uvWind,WaterSite site,float depth,float windSpeed,float seaGain,
                    float breaker,float mpp,out float capThick) {
     capThick=0.;
@@ -235,7 +203,6 @@ float seaWhitecaps(vec2 uvWind,WaterSite site,float depth,float windSpeed,float 
                   *smoothstep(3.0,5.4,windSpeed*site.wind)*smoothstep(3.2,8.5,depth);
     if(breakEnv<=.01)return 0.;
 
-    // Monahan Stage-A (active spilling crest) + wider Stage-B (lacy foam skirt).
     float thresh=mix(2.85,2.25,breakEnv);
     float skirtShape=smoothstep(thresh-.58,thresh+.55,breaker);
     if(skirtShape<=.01)return 0.;
@@ -261,9 +228,8 @@ float seaWhitecaps(vec2 uvWind,WaterSite site,float depth,float windSpeed,float 
         r2=mix(.5,w2,aa2);
     }
     float lace=clamp(.36*n0+.44*r1+.32*r2-.08,0.,1.);
-    // Stage-B translucent lacy foam skirt eliminates hard-edged white dot look.
+    // A translucent fringe keeps the edges of isolated whitecaps soft.
     float stageB=smoothstep(.26,.76,lace+.42*skirtShape-.16)*skirtShape*.54;
-    // Stage-A aerated spilling crest core carved organically by cellular lace.
     float stageA=smoothstep(.28,.82,coreShape*1.05+(lace-.45)*.55)*coreShape*.86;
     float vis=mix(.52,1.,breakEnv)*capAA;
     capThick=stageA*vis;
@@ -291,9 +257,8 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     float mpp=footprint*inversesqrt(max(.18,-ray.z));
     WaterSite site=basinAt(cell);
     float span=footprint*axial*sqrt(axial)/max(.005,-ray.z);
-    float convergence;
-    vec4 gain=waveGain(cell,site,true,span,convergence);
-    // Collapse wave-band gains immediately so gain dies before ripples/glint/column.
+    float convergence,hs;
+    vec4 gain=waveGain(cell,site,true,span,convergence,hs);
     float seaGain=.35*gain.x+.50*gain.y+.35*gain.z;
     float langGain=.5*(gain.y+gain.z);
     // Resolve wave geometry against the projected pixel area. Keep the
@@ -327,18 +292,19 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     float directLum=dot(directIn,vec3(.2126,.7152,.0722));
     float totalLum=dot(incoming,vec3(.2126,.7152,.0722));
     float directShare=directLum/max(totalLum,1.e-6);
-    vec3 body=waterColumn(cell,level,site,nv,incoming,ray,n,mpp,sigma2,directShare);
+    float marine=marineFraction(cell,level);
+    vec2 mass=waterMass(cell,level,marine);
+    vec3 body=waterColumn(cell,mass,site,nv,incoming,ray,n,mpp,sigma2,gain.yz,directShare);
 
     // Only the marine part of a basin supports persistent bubble foam.
     // The survey places several inland waters on the zero plane too.
     float depth=depthAt(site);
     float windSpeed=length(breeze.xy);
     float foam=0.,thick=0.;
-    if(windSpeed>.05&&(depth<5.8||(site.reach>.34&&mpp<12.))) {
+    if(windSpeed>.05&&(depth<3.1*hs||(site.reach>.34&&mpp<12.))) {
         vec2 wpos=cell*grid.eye.w;
         float surfThick=0.,capThick=0.;
-        float marine=marineFraction(cell,level);
-        float surfFoam=depth<5.8?shoreSurf(wpos,site,depth,marine,windSpeed,seaGain,mpp,surfThick):0.;
+        float surfFoam=shoreSurf(wpos,site,depth,marine*hs,mpp,surfThick);
         float capFoam=0.,langFoam=0.;
         if(marine>0.&&site.reach>.34&&mpp<12.) {
             vec2 windDir=breeze.xy/windSpeed;

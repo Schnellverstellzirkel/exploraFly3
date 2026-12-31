@@ -11,16 +11,21 @@ vec2 phaseSlope(WavePatch a,vec3 h) {
 }
 
 Ripples ripples(vec2 p,float mpp,vec4 gain) {
-    // Per-band along-wind slope variance fractions and reference RMS heights (m)
+    // Per-band along-wind slope variance fractions
     // of the 4.8 m/s Donelan-Banner + Horvath spectrum (L = 216, 36, 6, 1 m).
     const vec4 bandAlong=vec4(.9182,.8112,.7318,.7089);
-    const vec4 bandHeightRms=vec4(.135015,.034733,.005978,.000894);
+    const vec4 breakWeight=vec4(.38,1.,.42,0.);
     vec2 g=vec2(0.);
     float variance=0.,alongVar=0.,crestSum=0.,crestNorm=0.,breakSum=0.,breakNorm=0.;
     for(int i=0;i<4;i++) {
         vec4 band=waterBands[i]; // cos, sin, reciprocal period, mean-square slope
         float lod=log2(max(1.e-6,mpp*128.*band.z));
         float amp=gain[i];
+        // Keep the full gravity-wave normalizer as the resolved heights
+        // fade. Normalizing by the surviving bands resurrects whitecaps
+        // whenever only one band remains visible in a distant pixel.
+        float bw=amp*breakWeight[i];
+        breakNorm+=bw*bw;
         if(lod>=5.||amp==0.){
             float v=band.w*amp*amp;
             variance+=v;
@@ -48,17 +53,10 @@ Ripples ripples(vec2 p,float mpp,vec4 gain) {
         float cw=w*amp*rmsS;
         crestSum+=cw*hNorm;
         crestNorm+=cw*cw;
-        // Gravity-wave breaking index (Bands 0-2: 216 m, 36 m, 6 m; excludes
-        // 1 m capillary band 3 and Band 2 high-k slope pinpricks so whitecaps
-        // form broad multi-metre breaking crests, never tiny pixel dots).
-        if(i<3) {
-            float bw=w*amp*(i==1?1.:(i==2?.42:.38));
-            float steep=i==1?.32*(length(s)/max(rmsS,1.e-5)-1.15):0.;
-            breakSum+=bw*(.82*hNorm+steep);
-            breakNorm+=bw*bw;
-        }
+        float steep=i==1?.32*(length(s)/max(rmsS,1.e-5)-1.15):0.;
+        breakSum+=w*bw*(.82*hNorm+steep);
     }
     float crest=crestSum*inversesqrt(crestNorm+1.e-6);
-    float breaker=breakNorm>1.e-6?breakSum*inversesqrt(breakNorm):-2.;
+    float breaker=breakSum*inversesqrt(breakNorm+1.e-6);
     return Ripples(g,variance,variance>1.e-12?alongVar/variance:.787,p,mpp,crest,breaker);
 }

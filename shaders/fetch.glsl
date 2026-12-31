@@ -1,3 +1,7 @@
+// RMS heights in metres of the 4.8 m/s spectrum. Shared by wave
+// breaking, the solar glint envelope and the shallow-water curvature fit.
+const vec4 bandHeightRms=vec4(.135015,.034733,.005978,.000894);
+
 // The eye is split into integer and fractional coordinates of an
 // equilateral lattice. Rotate each band independently as in spectrum.cpp.
 // Three phase-shifted FFT samples share a direction of propagation.
@@ -139,8 +143,9 @@ vec3 macroWindField(vec2 cell,float wind,bool slopes,float span,out float conver
     return vec3(gMacro,gCat,slick);
 }
 
-vec4 waveGain(vec2 cell,WaterSite site,bool slopes,float span,out float convergence) {
+vec4 waveGain(vec2 cell,WaterSite site,bool slopes,float span,out float convergence,out float height) {
     convergence=0.;
+    height=0.;
     float wind=length(breeze.xy);
     if(wind==0.)return vec4(0.);
     vec4 response=windHistory(cell);
@@ -168,7 +173,7 @@ vec4 waveGain(vec2 cell,WaterSite site,bool slopes,float span,out float converge
                    waveMoments(shift.z,velocity.z,slopes).z,
                    waveMoments(shift.w,velocity.w,slopes).w);
     gain*=min(vec4(1.),speed/.73868665);
-    float height=.558*exp2(.556667*shift.x+.33*velocity.x);
+    height=.558*exp2(.556667*shift.x+.33*velocity.x);
     float limit=min(1.,.55*depthAt(site)/max(height,.0001));
     // Transient gust-stress excitation & Marangoni surfactant slick damping
     // (Alpers & Huhnerfuss 1989): short gravity & capillary bands vary strongly
@@ -194,6 +199,6 @@ vec4 waveGain(vec2 cell,WaterSite site,bool slopes,float span,out float converge
 
 // Vertex displacement and the small rear-view mirror.
 vec4 waveGain(vec2 cell,WaterSite site,bool slopes) {
-    float unused;
-    return waveGain(cell,site,slopes,0.,unused);
+    float unused,height;
+    return waveGain(cell,site,slopes,0.,unused,height);
 }
