@@ -2,6 +2,7 @@
 #define GRADE_BINDING 30
 #define LAND_FJORD_ONLY
 #extension GL_GOOGLE_include_directive : require
+#define JOINT_DEPTH
 #include "landscape.glsl"
 #include "land_tile.glsl"
 
@@ -25,7 +26,7 @@ void main() {
     vec3 p=ray*d;
     float h=grid.eye.z+p.z+dropAt(p.xy);
     float footprint=d*2.*lens.up.w/float(dims.y);
-    vec3 light=landscape(p,h,footprint);
+    vec3 light=landscape(p,h,footprint,RockSample(pixel,dims,lens,z,ray));
     light=travel(scatter,through,(vec2(pixel)+.5)/vec2(dims),d,light);
     light=mix(light,skyAt(ray),smoothstep(.72*volumeRange,1.3*volumeRange,d));
     cloudView((vec2(pixel)+.5)/vec2(dims),ray,light,d);

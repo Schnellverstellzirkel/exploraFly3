@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #define MIRRORED 1
+#define JOINT_DEPTH
 #include "landscape.glsl"
 layout(binding=8,rgba16f) uniform writeonly image2D mirror1;
 layout(binding=9,rgba16f) uniform writeonly image2D mirror2;
@@ -13,6 +14,7 @@ void main(){
     ivec2 dims=imageSize(result);
     // This pass is rounded up to whole 8x8 groups so no lane leaves a barrier.
     vec3 ray=viewRay(mirrorLens,2.*(vec2(pixel)+.5)/vec2(dims)-1.);
+    ivec2 sourcePixel=pixel;
     float z=texelFetch(depthTex,pixel,0).x;
     // A mirror pixel over dry terrain can blend sky into the water when
     // geometry clips at a shore. Locate the receiver before inpainting.
@@ -40,6 +42,7 @@ void main(){
                 // closer to the clipped water crossing than the original.
                 if(candidate<=sourceRay||2.*d*sourceRay*candidate>
                     mirrorLens.forward.w*(sourceRay+candidate))continue;
+                sourcePixel=px;
                 ray=q;
                 z=nearZ;
                 fill=d;
@@ -55,7 +58,7 @@ void main(){
         lengthToHit=min(65000.,max(d,fill));
         vec3 point=d*ray;
         float h=point.z+2.*options.z-grid.eye.z+dropAt(point.xy);
-        light=landscape(point,h,d*2.*mirrorLens.up.w/float(dims.y));
+        light=landscape(point,h,d*2.*mirrorLens.up.w/float(dims.y),RockSample(sourcePixel,dims,mirrorLens,z,ray));
         float segment=max(0.,d-(grid.eye.z-options.z)/max(ray.z,.0001));
         vec3 tr=exp(-(rayleigh+.008)*(.001*segment));
         light=mix(skyLight,light,tr);

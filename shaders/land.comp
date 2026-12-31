@@ -1,6 +1,7 @@
 #version 460
 #define GRADE_BINDING 30
 #extension GL_GOOGLE_include_directive : require
+#define JOINT_DEPTH
 #include "landscape.glsl"
 layout(binding=8) uniform sampler3D scatter;
 layout(binding=9) uniform sampler3D through;
@@ -43,7 +44,7 @@ void main() {
         float footprint=d*2.*lens.up.w/float(dims.y);
         HydroEdge edge=hydroEdge(depthTex,lakeMask,crestZ,heights,lens,grid,meshLimits,
                                  pixel,pitch,ray,nw,flatDistance,waveZ);
-        if(edge.water<1.) light=landscape(p,h,footprint);
+        if(edge.water<1.) light=landscape(p,h,footprint,RockSample(pixel,dims,lens,z,ray));
         if(edge.water>0.) {
             vec3 wet=water(p,ray,footprint,edge.lake?h:0.,historyDistance);
             historyDistance=mix(d,historyDistance,edge.water);

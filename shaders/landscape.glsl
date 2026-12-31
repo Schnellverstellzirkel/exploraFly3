@@ -134,7 +134,12 @@ float canopySun(vec2 cell,float h,vec3 macro,int region) {
     return mix(.10,1.,exp(-4.2*airmass*optical));
 }
 
+#ifdef JOINT_DEPTH
+#include "joint_facet.glsl"
+vec3 landscape(vec3 point,float h,float rawFootprint,RockSample hit) {
+#else
 vec3 landscape(vec3 point,float h,float rawFootprint) {
+#endif
     vec2 cell=gridPoint(grid,point.xy);
     vec4 shape=textureLod(climate,gridUv(grid,cell),0.);
     vec3 broad=terrainNormal(shape.rg);
@@ -142,6 +147,10 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     vec4 host=vec4(broad,0.);
 #ifdef GRADE_BINDING
     if(region<=OLDEN)host=subfacet(cell,broad,rawFootprint);
+#endif
+    float fracture=0.;
+#ifdef JOINT_DEPTH
+    if(region<=OLDEN)fracture=jointFacet(hit,cell,h,host);
 #endif
     vec3 macro=host.xyz;
     vec3 view=-normalize(point);

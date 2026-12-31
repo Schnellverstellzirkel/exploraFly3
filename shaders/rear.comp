@@ -4,6 +4,7 @@
 // mirror. Use the same survey, shadow, surface and atmosphere as the forward view.
 #define MIRRORED 1
 #define PANORAMA 1
+#define JOINT_DEPTH
 #include "landscape.glsl"
 #include "panorama.glsl"
 layout(binding=8) uniform sampler2D lakes;
@@ -56,7 +57,7 @@ void main(){
         float h=ground<ocean?grid.eye.z+p.z+dropAt(p.xy):0.;
         float footprint=d*imageStep.z*axial;
         bool wet=ground>=ocean || textureLod(lakes,gridUv(grid,cell),0.).r>.448;
-        vec3 surface=wet?reflectedWater(ray,p,cell,h,footprint):landscape(p,h,footprint);
+        vec3 surface=wet?reflectedWater(ray,p,cell,h,footprint):landscape(p,h,footprint,RockSample(pixel,ivec2(round(1./imageStep.xy)),reflected,z,ray));
         vec3 tr=exp(-(rayleigh+.008)*(.001*d));
         light=mix(skyLight,surface,tr);
     }
