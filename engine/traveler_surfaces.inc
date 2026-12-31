@@ -51,52 +51,97 @@ void Mesh::wings() {
     }
 }
 
-// Continue the original measured port bow across the opposite side.
-// The crown stations are shared exactly with the existing header. The
-// lower rebate meets the new sill on both sides.
+// The right arch starts at the last measured station of the fitted
+// liner. Continue its three outlines around the starboard side light.
+// The two posts are at different angles to the off-centre pilot.
 void Mesh::starboard() {
     const auto body = datum();
-    auto mirror = [&](V3 p) { return p + body.right * (2. * (.26 - dot(p, body.right))); };
-    std::array<V3, 15> seal{}, flange{}, trim{}, side{};
-    seal[0] = body.world({.766, .456, -.407});
-    flange[0] = body.world({.755, .439, -.407});
-    trim[0] = body.world({.755, .335, -.407});
-    side[0] = body.world({.781, .325, -.407});
-    for (size_t i = 1; i + 1 < seal.size(); ++i) {
-        seal[i] = mirror(survey::seal[i - 1]);
-        flange[i] = mirror(survey::flange[i - 1]);
-        trim[i] = mirror(survey::trim[i - 1]);
-        side[i] = mirror(survey::side[i - 1]);
+    constexpr V3 rim[]{{.766, .456, -.407}, {.770, .460, -.217}, {.769, .464, -.148},
+                       {.765, .467, -.090}, {.754, .470, -.046}, {.732, .471, -.012},
+                       {.699, .473, .016},  {.665, .475, .034},  {.625, .478, .049},
+                       {.595, .474, .061}};
+    constexpr V3 land[]{{.755, .439, -.407}, {.755, .446, -.217}, {.755, .449, -.148},
+                        {.752, .454, -.090}, {.744, .458, -.041}, {.723, .459, .001},
+                        {.692, .458, .032},  {.657, .457, .052},  {.616, .456, .067},
+                        {.585, .455, .078}};
+    constexpr V3 opening[]{{.755, .335, -.407}, {.755, .345, -.217}, {.752, .354, -.148},
+                           {.748, .362, -.09},  {.742, .369, -.046}, {.734, .373, -.005},
+                           {.723, .372, .046},  {.713, .361, .071},  {.701, .334, .082},
+                           {.646, .347, .138}};
+    static_assert(std::size(rim) == std::size(land) && std::size(land) == std::size(opening));
+    std::array<V3, std::size(rim) + 1> seal{}, flange{}, trim{}, side{};
+    for (size_t i = 0; i < std::size(rim); ++i) {
+        seal[i] = body.world(rim[i]);
+        flange[i] = body.world(land[i]);
+        trim[i] = body.world(opening[i]);
+        side[i] = trim[i] + body.right * .018;
     }
     seal.back() = std::end(survey::seal)[-1];
     flange.back() = std::end(survey::flange)[-1];
     trim.back() = std::end(survey::trim)[-1];
-    side.back() = trim.back() + body.right * .026;
     arch(seal, flange);
-    loft(CanopyPost, flange, trim, 5, .012);
-    loft(Reveal, side, trim, 5, .001);
+    loft(CanopyPost, flange, trim, 5);
+    constexpr size_t stations = std::size(opening) - 1;
+    loft(Reveal, Profile(side).first(stations), Profile(trim).first(stations), 5, .001);
+    batch();
+    roof(trim);
 }
 
-void Mesh::roof() {
-    // Smooth cap between the two rails of the sliding canopy. The
-    // forward edge laps over the fitted header, hiding the joint above it.
+// Follow the boundary order and subdivisions of header.py. Sweep the
+// existing padding and liner edges aft to avoid daylight at the joints.
+void Mesh::roof(Profile trim) {
     auto body = datum();
-    auto ceiling = [&](double u, double v) {
-        double r = u * 2. - 1., q = r * r;
-        double z = .274 - .146 * q * q + .013 * v;
-        return body.world({.26 + .524 * r, .504 - .114 * q - 1.218 * v, z});
+    auto aft = [&](V3 p, double v) { return p + v * (.011 * body.up - 1.218 * body.forward); };
+    auto strip = [&](auto at, int n) {
+        parametric(RoofPad, n, 3, [&](double u, double v) { return aft(at(u), v); });
     };
-    parametric(RoofPad, 40, 4, ceiling);
+    auto curve = [&](Profile profile, int divisions) {
+        strip([&](double u) { return spline(profile, u * (profile.size() - 1)); },
+              (profile.size() - 1) * divisions);
+    };
+    auto fan = [&](int part, V3 anchor, int count, auto edge) {
+        V3 n = unit(cross(edge(0.) - anchor, edge(1.) - anchor));
+        if (dot(n, anchor) > 0.) n = -n;
+        size_t first = startOfBlock(count + 2);
+        vertices.push_back({pack(anchor, part), pack(n)});
+        for (int i = 0; i <= count; ++i) {
+            vertices.push_back({pack(edge(double(i) / count), part), pack(n)});
+            if (i) {
+                indices.insert(indices.end(), {uint16_t(first), uint16_t(first + i),
+                                               uint16_t(first + i + 1)});
+            }
+        }
+    };
+    auto join = [&](V3 anchor, V3 p, V3 q) {
+        // The pad return and the two straight liner joints form a fan.
+        fan(RoofPad, anchor, 6, [&](double v) {
+            return p + (q - p) * v - .012 * north * (4. * v * (1. - v));
+        });
+        strip([&](double u) { return anchor + (q - anchor) * u; }, 1);
+    };
+    V3 port = survey::trim[std::size(survey::side) - 1];
+    join(port, survey::pad[0], survey::top[0]);
+    curve(survey::top, 9);
+    auto shoulder = Profile(survey::trim).last(3);
+    join(shoulder[0], std::end(survey::pad)[-1], std::end(survey::top)[-1]);
+    curve(shoulder, 7);
+    strip([&](double u) { return spline(trim, trim.size() - 1. - 2. * u); }, 10);
     for (double hand : {-1., 1.}) {
-        auto edge = [&](double u) { return hand < 0 ? u : 1. - u; };
-        parametric(CanopyPost, 6, 3,
-                   [&](double u, double v) { return ceiling(edge(u * .087), v) - .008 * body.up; });
-        parametric(CanopyPost, 1, 3, [&](double u, double v) {
-            return ceiling(edge(.087), v) - .008 * body.up * u;
+        batch();
+        V3 upper = hand < 0 ? port : trim[trim.size() - 3];
+        V3 lower = upper + body.right * (hand * .019) - .036 * body.up;
+        // Continue the rolled corner to the lower edge of the rail.
+        auto edge = hand < 0 ? Profile(survey::trim).first(std::size(survey::side)) : trim;
+        auto top = hand < 0 ? edge.size() - 1 : edge.size() - 3;
+        fan(CanopyPost, lower, 10, [&](double u) { return spline(edge, top - 2. * u); });
+        parametric(CanopyPost, 3, 5, [&](double u, double v) {
+            return aft(upper + (lower - upper) * u, v);
         });
-        parametric(Rubber, 1, 4, [&](double u, double v) {
-            auto a = ceiling(edge(0), v) - .008 * body.up;
-            return a + u * (.014 * hand * body.right + .013 * body.up);
+        parametric(Rubber, 1, 5, [&](double u, double v) {
+            return aft(lower + u * (.014 * hand * body.right + .013 * body.up), v);
         });
+        for (double f : {.087, .365, .632}) {
+            button(aft((upper + lower) * .5, f), .0038, -hand * body.right);
+        }
     }
 }

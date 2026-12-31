@@ -206,9 +206,10 @@ float cabinGGX(vec3 n,vec3 v,vec3 l,float rough){
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==CanopyPost||part==RoofPad){
         TrimGrain trim=moldedTrimGrain(local,n);
-        float seam=1.-.26*exp2(-min(tex.x,1.-tex.x)*53.);
-        vec3 vinyl=part==CanopyPost?vec3(.17,.18,.18):vec3(.113,.101,.08);
-        return vinyl*trim.toneMult*seam*(.72+.28*max(0.,dot(n,light)));
+        if(part==RoofPad)return vec3(.155,.156,.136)*(.94+.08*trim.toneMult);
+        float high=smoothstep(-.13,.14,local.z);
+        vec3 vinyl=mix(vec3(.138,.161,.172),vec3(.202,.226,.228),high);
+        return vinyl*trim.toneMult;
     }
     if(part==RolledEdge){
         float direct=max(0.,dot(n,light));

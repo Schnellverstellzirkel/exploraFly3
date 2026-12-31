@@ -66,22 +66,27 @@ unsigned reject(const Lens &l, V3 p) {
 int main() try {
     auto m = traveler::interior();
     auto basis = traveler::datum();
-    unsigned probes = 0, holes = 0;
-    for (V3 eye : {V3{}, V3{.095, .08, -.105}, V3{-.09, .12, -.071}}) {
-        for (int j = 0; j < 17; ++j) {
-            for (int i = 0; i < 43; ++i) {
-                V3 target = basis.world({-.308 + i * .027, .77, -.510 - j * .035});
-                probes++;
-                if (!covered(m, eye, target - eye)) {
-                    holes++;
+    auto check = [&](const char *name, int across, int tall, auto target) {
+        unsigned probes = 0, holes = 0;
+        for (V3 eye : {V3{}, V3{.095, .08, -.105}, V3{-.09, .12, -.071}}) {
+            for (int j = 0; j < tall; ++j) {
+                for (int i = 0; i < across; ++i) {
+                    probes++;
+                    if (!covered(m, eye, basis.world(target(i, j)) - eye)) {
+                        holes++;
+                    }
                 }
             }
         }
-    }
-    std::printf("%u / %u unobstructed rays through lower cabin\n", holes, probes);
-    if (holes != 0) {
-        throw std::runtime_error("Gap under instrument rack");
-    }
+        std::printf("%u / %u unobstructed rays through %s\n", holes, probes, name);
+        if (holes != 0) {
+            throw std::runtime_error("Gap in cabin");
+        }
+    };
+    check("lower cabin", 43, 17,
+          [](int i, int j) { return V3{-.308 + i * .027, .77, -.510 - j * .035}; });
+    check("roof", 29, 11,
+          [](int i, int j) { return V3{-.220 + i * .034, .065 + j * .051, .325}; });
     size_t index = 0;
     for (auto &b : m.batches) {
         if (b.first != index || b.count % 3 || index + b.count > m.indices.size()) {

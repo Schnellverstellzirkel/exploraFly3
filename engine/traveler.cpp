@@ -32,6 +32,11 @@ constexpr V3 frame(double u, double v, double z) {
     double rake = std::clamp((980. - u) / 840., 0., 1.);
     return station(u, v, z / (1. - bowCorrection - rake * rakeCorrection));
 }
+
+constexpr V3 top[]{frame(121, -654, .289),  frame(358, -645, .328),
+                   frame(514, -628, .346),  frame(631, -600, .357),
+                   frame(761, -561, .365),  frame(934, -539, .371),
+                   frame(1210, -543, .389), frame(1740, -606, .4)};
 } // namespace survey
 
 V3 spline(Profile line, double t) {
@@ -252,7 +257,7 @@ struct Mesh : Geometry {
     void panel(Profile lip);
     void wings();
     void starboard();
-    void roof();
+    void roof(Profile trim);
 
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
@@ -509,10 +514,7 @@ struct Mesh : Geometry {
         loft(Reveal, side, Profile(trim).first(std::size(side)), 5, .001);
         using survey::frame;
         using survey::pad;
-        static constexpr V3 top[]{frame(121, -654, .289),  frame(358, -645, .328),
-                                  frame(514, -628, .346),  frame(631, -600, .357),
-                                  frame(761, -561, .365),  frame(934, -539, .371),
-                                  frame(1210, -543, .389), frame(1740, -606, .4)};
+        using survey::top;
         std::array<V3, std::size(pad)> edge{}, recess{};
         for (size_t i = 0; i < edge.size(); i++) {
             auto outward =
@@ -554,8 +556,6 @@ Geometry interior() {
     m.receiver();
     m.batch();
     m.starboard();
-    m.batch();
-    m.roof();
     m.batch();
     m.wings();
     return m;
