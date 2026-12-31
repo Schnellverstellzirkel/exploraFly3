@@ -2,6 +2,7 @@
 // particular the test need not bake an aircraft just to test a 32² lake.
 #include "scene.hpp"
 #include "waterfield.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -158,6 +159,11 @@ int main() try {
                    slot(34, black),
                    slot(35, black)},
                   2 * sizeof(float));
+    auto reflect = [&](VkCommandBuffer commands) {
+        mirror.transition(commands, storeOnly);
+        reflection.bind(commands, 0);
+        vkCmdDispatch(commands, 4, 4, 1);
+    };
     auto cmd = gpu.begin();
     waves.transform(cmd, 0.);
     filters.update(cmd);
@@ -167,9 +173,7 @@ int main() try {
     vkCmdDrawIndexed(cmd, 6, 32, 0, 0, 128);
     vkCmdEndRendering(cmd);
     crestZ.transition(cmd, sampled);
-    mirror.transition(cmd, storeOnly);
-    reflection.bind(cmd, 0);
-    vkCmdDispatch(cmd, 4, 4, 1);
+    reflect(cmd);
     mirror.transition(cmd, sampled);
     result.transition(cmd, storeOnly);
     float meshLimits[2]{168.f, 144.f};
@@ -194,12 +198,34 @@ int main() try {
     auto verify = gpu.begin();
     mirror.readback(verify, copy);
     gpu.finish(verify);
-    for (int i = 0; i < int(pixels); ++i) {
-        auto p = samples + 4 * i;
-        if (!std::isfinite(double(p[0]) + p[1] + p[2] + p[3])) {
+    std::array<_Float16, pixels * 4> observed;
+    std::memcpy(observed.data(), samples, sizeof observed);
+
+    // Direction-dependent scattering changes even a constant sky lookup.
+    // Repeat the same dispatch without the wall to isolate any leakage.
+    auto clear = gpu.begin();
+    VkClearColorValue empty{};
+    mirrorZ.transition(clear, copyTo);
+    vkCmdClearColorImage(clear, mirrorZ.handle, copyTo.layout, &empty, 1, &mirrorZ.range);
+    mirrorZ.transition(clear, sampled);
+    reflect(clear);
+    mirror.readback(clear, copy);
+    gpu.finish(clear);
+    for (unsigned i = 0; i < pixels; ++i) {
+        auto p = observed.data() + 4 * i;
+        auto skyPixel = samples + 4 * i;
+        if (!std::isfinite(double(p[0]) + p[1] + p[2] + p[3]) ||
+            !std::isfinite(double(skyPixel[0]) + skyPixel[1] + skyPixel[2] + skyPixel[3]) ||
+            !(skyPixel[1] > 0. && skyPixel[3] > 64000.)) {
+            std::fprintf(stderr, "Invalid mirror sample at (%u,%u)\n", i % dim.width, i / dim.width);
             return 1;
         }
-        if (wall[i] == 0.f && std::abs(double(p[1]) - .05) > .0001) {
+        // Every untouched ray must preserve all four channels. Also require
+        // the intended geometry to be present so a missing wall cannot pass.
+        bool valid = wall[i] == 0.f ? std::equal(p, p + 4, skyPixel) : p[3] > 27. && p[3] < 40.;
+        if (!valid) {
+            std::fprintf(stderr, "Incorrect mirror visibility at (%u,%u)\n", i % dim.width,
+                         i / dim.width);
             return 1;
         }
     }
