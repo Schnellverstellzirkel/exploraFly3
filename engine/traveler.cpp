@@ -50,6 +50,35 @@ struct Mesh : Geometry {
         indices.reserve(196608);
     }
 
+    void batch() {
+        uint32_t first = batches.empty() ? 0 : batches.back().first + batches.back().count;
+        if (first == indices.size()) {
+            return;
+        }
+        auto body = datum();
+        auto shaft = unit(-body.forward + .115 * body.up);
+        V3 lo = vertices[indices[first]].point.xyz(), hi = lo;
+        for (size_t i = first; i < indices.size(); ++i) {
+            const Vertex &v = vertices[indices[i]];
+            V3 p = v.point.xyz(), radius{};
+            if (v.point.w >= Powder && v.normal.w == 1) {
+                // A full revolution about the sliding shaft bounds every
+                // steering angle, including the ends of the arm sweep.
+                V3 pivot = v.coordinates.xyz(), d = p - pivot;
+                p = pivot + shaft * dot(d, shaft);
+                double r = length(cross(d, shaft));
+                radius = V3{r, r, r} + .074 * V3{std::abs(shaft.x), std::abs(shaft.y),
+                                                 std::abs(shaft.z)};
+            } else if (v.point.w >= Powder && v.normal.w == 2) {
+                radius = {.064, .064, .064};
+            }
+            V3 a = p - radius, b = p + radius;
+            lo = {std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)};
+            hi = {std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)};
+        }
+        batches.push_back({first, uint32_t(indices.size()) - first, (lo + hi) * .5, (hi - lo) * .5});
+    }
+
     size_t startOfBlock(size_t count) {
         const auto first = vertices.size();
         if (count > 65536 - first) {
@@ -248,6 +277,7 @@ struct Mesh : Geometry {
         loft(CowlGasket, seam, gasket);
         loft(Felt, gasket, eyebrow, 6, .004);
         loft(PanelLip, eyebrow, lip);
+        batch();
         panel(lip);
     }
 
@@ -466,10 +496,13 @@ struct Mesh : Geometry {
 Geometry interior() {
     Mesh m;
     m.bow();
+    m.batch();
     m.nose();
+    m.batch();
     m.compass();
     m.latch();
     m.receiver();
+    m.batch();
     return m;
 }
 } // namespace fly::traveler

@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     auto model = traveler::interior();
-    std::vector<TilePoint> projected(model.vertices.size());
+    std::vector<V3> eye(model.vertices.size());
     std::ifstream path(argv[1], std::ios::binary);
     std::ofstream out(argv[2], std::ios::binary);
     for (int frame = 0; frame < 930; ++frame) {
@@ -72,17 +72,37 @@ int main(int argc, char **argv) {
         }
         auto basis = spin({key[6], key[8], -key[7]});
         V3 offset{key[9], key[11], -key[10]};
-        for (size_t i = 0; i < projected.size(); ++i) {
-            auto v = basis * model.vertices[i].point.xyz() + offset;
-            if (!(v.y > .01 && std::abs(v.x) < 20. && std::abs(v.z) < 20.)) {
+        for (size_t i = 0; i < eye.size(); ++i) {
+            eye[i] = basis * model.vertices[i].point.xyz() + offset;
+            if (!(norm2(eye[i]) < 400.)) {
                 throw std::runtime_error("Invalid cabin pose");
             }
-            projected[i] = {(960. + 1575. * v.x / v.y) / 8., (540. - 1575. * v.z / v.y) / 8.};
         }
         Mask mask{};
+        // The sill, seat and wings cross the eye plane. Clip each
+        // triangle before perspective division, using the game's near.
+        constexpr double near = .025;
         for (size_t i = 0; i < model.indices.size(); i += 3) {
-            auto vertex = [&](size_t k) { return projected[model.indices[i + k]]; };
-            cover(mask, vertex(0), vertex(1), vertex(2));
+            TilePoint polygon[4];
+            unsigned count = 0;
+            auto add = [&](V3 v) {
+                polygon[count++] = {(960. + 1575. * v.x / v.y) / 8.,
+                                    (540. - 1575. * v.z / v.y) / 8.};
+            };
+            V3 a = eye[model.indices[i + 2]];
+            for (size_t j = 0; j < 3; j++) {
+                V3 b = eye[model.indices[i + j]];
+                if ((a.y >= near) != (b.y >= near)) {
+                    add(a + (b - a) * ((near - a.y) / (b.y - a.y)));
+                }
+                if (b.y >= near) {
+                    add(b);
+                }
+                a = b;
+            }
+            for (unsigned j = 2; j < count; ++j) {
+                cover(mask, polygon[0], polygon[j - 1], polygon[j]);
+            }
         }
         out.write(reinterpret_cast<const char *>(mask.data()), mask.size());
     }

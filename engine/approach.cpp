@@ -68,6 +68,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
     auto mesh = traveler::interior();
     count = mesh.indices.size();
+    cabinBatches = std::move(mesh.batches);
     firstIndex = mesh.vertices.size() * sizeof(traveler::Vertex);
     cockpit.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                    mesh.vertices.data(), firstIndex, mesh.indices.data(),
@@ -183,7 +184,10 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
             pack({speed, height, view.velocity.z}, view.radiansPerSecond * (30. / pi)), view.aim};
         cabin.bind(cmd, slot, &panel);
         vkCmdBindIndexBuffer(cmd, cockpit.handle, firstIndex, VK_INDEX_TYPE_UINT16);
-        vkCmdDrawIndexed(cmd, count, 1, 0, 0, 0);
+        traveler::visible(cabinBatches, sampledView, double(size.width) / size.height, axis, offset,
+                          [&](uint32_t first, uint32_t n) {
+                              vkCmdDrawIndexed(cmd, n, 1, first, 0, 0);
+                          });
     }
     frame.mark("cabin");
     worldProps.bind(cmd, slot);

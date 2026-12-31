@@ -3,6 +3,7 @@
 #include "sun_field.hpp"
 #include "roadway.hpp"
 #include "approach_track.hpp"
+#include "traveler.hpp"
 
 namespace fly {
 struct Approach {
@@ -13,6 +14,7 @@ struct Approach {
     Buffer parameters;
     Buffer cockpit;
     VkDeviceSize firstIndex{};
+    std::vector<traveler::Batch> cabinBatches;
     Buffer props;
     HeightMesh ground;
     Buffer roads, markings;

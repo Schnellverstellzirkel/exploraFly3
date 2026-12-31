@@ -163,6 +163,7 @@ struct Deck {
             box(Bakelite, {a, 64, 12}, 14, 8, 3);
             print({a, 51, 15.1}, 2.6, keys[i]);
         }
+        m.batch();
         box(Bakelite, {x, 116, 6}, 158, 78, 12);
         box(Rubber, {x, 112, 18}, 100, 58, 1);
         face(Navigator, {x, 112, 19.1}, 96, 54);
@@ -203,6 +204,7 @@ struct Deck {
     void install(Profile lip) {
         column(-34);
         column(514);
+        m.batch();
         gauge(ClockLED, -219, 184, 29);
         gauge(Ammeter, -219, 251, 29);
         gauge(Airspeed, -142, 147);
@@ -213,12 +215,15 @@ struct Deck {
         gauge(Climb, 62, 225);
         gauge(Course, 154, 131);
         gauge(Tacho, 154, 225);
+        m.batch();
         box(Bakelite, {169, 60, 0}, 132, 34, 2);
         print({169, 60, 2.1}, 16., "AA-5");
         box(Bakelite, {62, 75, 0}, 81, 19, 1);
         print({62, 71, 1.1}, 4.2, "FUEL PUMP");
         print({62, 79, 1.1}, 6., "ON");
+        m.batch();
         radios();
+        m.batch();
         // Clamped chart reader with a raised rubber surround.
         box(Bakelite, {254, 176, 0}, 58, 110, 31, 4);
         box(Brushed, {254, 176, 31}, 87, 181, 15, 4);
@@ -229,6 +234,7 @@ struct Deck {
             knob(Screw, {236, 176 + h * 90, 54}, 3, 2);
             knob(Screw, {272, 176 + h * 90, 54}, 3, 2);
         }
+        m.batch();
         // Unoccupied ports beyond the radios and the glove compartment.
         for (double x : {584., 685.}) {
             ring(Brushed, {x, 149, 0}, 41, 39, 3, 32);
@@ -244,8 +250,11 @@ struct Deck {
         print({625, 56, 1.1}, 5., "CHECK LIST");
         print({625, 70, 1.1}, 4.2, "FUEL   OIL   TRIM");
         print({625, 83, 1.1}, 4.2, "FLAPS   LIGHTS");
+        m.batch();
         console();
+        m.batch();
         rack(lip);
+        m.batch();
         surround();
     }
 };
@@ -382,6 +391,7 @@ void Deck::surround() {
         m.stock(Cushion, {place({x + 25, 571, 757}), {basis.right, -down, out},
                           {.220, .071, .267}, .055});
     }
+    m.batch();
     for (double x : {-286., 802.}) {
         double side = x < 0 ? 1 : -1;
         box(Trim, {x, 430, -170}, 52, 741, 1350, 8);
@@ -398,6 +408,7 @@ void Deck::surround() {
             m.button(place({x + side * 37, 124, z}), .0041, side * body.right);
         }
     }
+    m.batch();
     // Carry the existing port bow down to its base on the sill.
     V3 outer[]{survey::seal[0], survey::flange[0], survey::trim[0], survey::side[0]};
     V3 foot[]{place({-295, 74, 301}), place({-266, 74, 312}), place({-259, 74, 452}),
