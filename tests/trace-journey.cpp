@@ -1,4 +1,5 @@
 #include "journey.hpp"
+#include "eyewear.hpp"
 #include <bit>
 #include <cstdio>
 #include <filesystem>
@@ -166,6 +167,32 @@ void run(const Terrain &field, Settings settings, bool dynamic, const char *keep
                     seek.labelMismatches);
         if (seek.differences || seek.labelMismatches) {
             throw std::runtime_error("Journey seek mismatch");
+        }
+
+        // Force glasses on for a clean external shot. Its direct angles
+        // should receive the external rig effect without a new motor path.
+        replay.playbackGlasses = true;
+        int checked = 0;
+        for (int i = 0; i < n; i += 17) {
+            live.seek(i);
+            if (live.rig.mount == 0 || live.scene.sensor.glasses) {
+                continue;
+            }
+            live.sample(0.);
+            replay.seek(i);
+            replay.sample(0.);
+            auto expected = live.scene.camera;
+            eyewear::motion(expected, live.scene.aircraft, live.scene.time, live.rig.mount,
+                             live.stabilization.filteredRates(), live.head);
+            auto &seen = replay.scene.camera;
+            if (!same(expected.axes.forward, seen.axes.forward) ||
+                !same(expected.axes.up, seen.axes.up) || norm2(expected.eye - seen.eye)) {
+                throw std::runtime_error("Glasses override changed a direct camera path");
+            }
+            ++checked;
+        }
+        if (!checked) {
+            throw std::runtime_error("No direct camera shots in mixed replay");
         }
     }
 }

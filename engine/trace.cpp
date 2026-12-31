@@ -983,7 +983,9 @@ void Playback::read(bool restore) {
     } else {
         const auto previous = a;
         integrate(a, current_.input.pilot, wind, Timeline::step);
-        if (priorMount != v.mount || v.snap) {
+        // An omitted motor record initializes from the direct angles on
+        // a seek. Sequential playback must produce the same state here.
+        if (priorMount != v.mount || v.snap || (r.full && !r.hasHead)) {
             current_.head = HeadMotion(v.pan, v.tilt);
         } else if (trace_.oldGlances_) {
             previousGlance(current_.head, previous, a, v.pan, v.tilt, v.mount == 0);

@@ -415,6 +415,27 @@ void headMotion() {
     reject([&] { tiny.begin(a, input, 0, {}, &head); }, "Insufficient snapshot budget accepted");
 }
 
+void directAngles() {
+    Trace log(8192);
+    TraceInput input;
+    input.view.mount = 5;
+    auto a = launch({0., 0., 2000.}, .4);
+    log.begin(a, input);
+    for (unsigned i = 1; i <= Trace::stride + 1; ++i) {
+        input.view.pan += .004;
+        integrate(a, input.pilot, {}, Timeline::step);
+        require(log.push(a, input), "Exterior checkpoint capacity");
+    }
+    Playback sequential(log), seek(log);
+    sequential.at(Trace::stride - 1);
+    auto &live = sequential.at(Trace::stride);
+    auto &jump = seek.at(Trace::stride);
+    require(same(live.head.pan.value, jump.head.pan.value) &&
+                same(live.head.pan.rate, jump.head.pan.rate) &&
+                same(live.head.pan.value, live.input.view.pan),
+            "Omitted exterior head differs across a seek");
+}
+
 void legacy(const char *path) {
     auto log = Trace::load(path);
     log.verify();
@@ -650,6 +671,7 @@ int main(int argc, char **argv) try {
     limits();
     presentation();
     headMotion();
+    directAngles();
     file(log, reference);
     residuals();
     metering();

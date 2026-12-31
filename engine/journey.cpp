@@ -461,7 +461,8 @@ void Journey::sample(double fraction) {
         }
         stable.advance(shown.rates, lead);
     }
-    double offset = player ? player->at(index).input.world.timeOffset : 0.;
+    const auto *recorded = player ? &player->at(index).input.world : nullptr;
+    double offset = recorded ? recorded->timeOffset : 0.;
     scene.time = double(tick) * Timeline::step + lead + offset;
     auto &a = scene.aircraft;
     a = airView(shown, rig.mount == 0);
@@ -490,7 +491,9 @@ void Journey::sample(double fraction) {
         HeadMotion flying(check, rad(4.) * std::abs(scan));
         a.pilot = seated::solve(flying, {}, {rad(3.) * a.controls.pitch, -.15 * a.axes.right.z, 0.},
                                 stable.headTurn());
-        if (scene.sensor.glasses) {
+        // A clean exterior recording contains direct angles. Enabling
+        // glasses in playback cannot recover an unrecorded motor path.
+        if (scene.sensor.glasses && (!recorded || recorded->sensor.glasses)) {
             view.pan = rider.pan.value;
             view.tilt = rider.tilt.value;
         }
