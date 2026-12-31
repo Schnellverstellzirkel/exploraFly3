@@ -138,8 +138,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     }
     const MeterProfile profile{
         .key = .436, .weight = .60, .fixedFocus = true, .vision = !recording};
-    sensor.expose(slot, sky, {true, view.compensation, .00031, 0, recording}, seconds, true,
-                  profile);
+    sensor.expose(slot, sky, {true, view.compensation, recording ? .00031 : 0., 0, recording},
+                  seconds, true, profile);
     const auto &axis = craft.axes;
     V3 offset = axis.local(view.camera.eye - craft.centre);
     ExposureSample sampleData{

@@ -110,7 +110,9 @@ vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelW
 }
 
 // Both rasterized objects and the landscape see the same rotor in front of
-// the world and behind the windshield. Mark the blade as non-reprojectable.
+// the world and behind the windshield. The short camera exposure can
+// resolve an opaque blade. A translucent sweep in daylight still shows
+// terrain whose depth we need for temporal reconstruction.
 vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth){
     if(sunlight.w<.5)return vec4(sceneScale*radiance,z);
     vec3 cr=dir*cabinAxes();
@@ -120,7 +122,7 @@ vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth)
     if(coverage>0.){
         vec3 back=vec3(.023,.037,.0567)+vec3(.007,.009,.012)*clamp(-cr.z*.8+.4,0.,1.);
         radiance=mix(radiance,back,coverage);
-        z=0.;
+        if(lens.offset.w>=0.||coverage>=.5)z=0.;
     }
     return vec4(sceneScale*windshieldScatter(dir,cr,radiance,pixelWidth),z);
 }

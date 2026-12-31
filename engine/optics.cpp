@@ -365,6 +365,12 @@ Exposure LightMeter::advance(const SkyFrame &source, Sensor sensor, const Histog
         }
         Correction tone{};
         if (profile.vision) {
+            // Photopic temporal integration. Use the midpoint of the
+            // 10–15 ms cone range for rapidly swept geometry and its
+            // shadows. A change in the field level must not freeze a prop.
+            if (sensor.shutter <= 0.) {
+                sensor.shutter = .0125;
+            }
             if (profile.key > 0.) {
                 target += std::log2(profile.key / (.18 / .82));
             }

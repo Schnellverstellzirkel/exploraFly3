@@ -42,6 +42,13 @@ bool checkVision() {
         return meter.advance(day, eye, &view, dt, true, profile).gain;
     };
     double neutral = read(0, 44, -1);
+    auto integration = meter.advance(day, eye, nullptr, -1., true, profile);
+    auto measured = meter.advance(day, {.automatic = true, .shutter = .00031}, nullptr, -1.,
+                                  true, profile);
+    if (integration.shutter != .0125 || measured.shutter != .00031 ||
+        std::abs(integration.gain - measured.gain) > 1.e-10) {
+        return false;
+    }
     // The cockpit is an object in the field. Merely relabelling a pixel
     // must not change its brightness weight, even at 50 or 75% coverage.
     double previous = neutral;
