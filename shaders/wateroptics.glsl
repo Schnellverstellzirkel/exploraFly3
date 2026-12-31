@@ -31,14 +31,7 @@ const float clay=24.+7.*(log(50./3.)/log(90./3.));
 vec2 waterMass(vec2 cell,float level){
     int region=regionAt(cell);
     if(level>0.)return vec2(region==SKYE?humic:region==TUNDRA?glacial:alpine,1.);
-    if(region!=OLDEN && region!=CANYON && region!=TUNDRA)return vec2(openSea,1.);
-    // Follow terrain generation's superellipse. The local suspension
-    // dilutes into seawater over the artificial continental shelf.
-    vec2 xy=(fract(cell/4096.)-.5)*40960.;
-    float margin=20480.-sqrt(sqrt(dot(xy*xy,xy*xy)));
-    vec2 uv=gridUv(grid,cell);
-    float nearLand=smoothstep(350.,9800.,margin);
-    if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))nearLand=0.;
+    float nearLand=1.-marineFraction(cell,level);
     if(nearLand<=0.)return vec2(openSea,1.);
     return vec2(region==CANYON?clay:glacial,nearLand);
 }
