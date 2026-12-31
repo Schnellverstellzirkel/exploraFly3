@@ -33,6 +33,14 @@ float geologySurfaceShine(vec3 n,vec3 V,vec3 L,vec3 sparkle,float scale,
         float gAlpha=sqrt(glintAlpha*glintAlpha+.09*scale*scale);
         float tiny=geologyNDF(gAlpha,dotH);
         float fade=1.-smoothstep(.08,1.6,scale);
+        // Subtle snow/ice micro-facet crystal sparkle, variance-filtered by scale
+        // so individual crystal glints vanish cleanly before Nyquist.
+        if(glintAlpha<.07 && scale<.95) {
+            float cFade=1.-smoothstep(.03,.95,scale);
+            float cAlpha=sqrt(.034*.034+.085*scale*scale);
+            float crystal=geologyNDF(cAlpha,dotH);
+            tiny=mix(tiny,crystal,.18*cFade*cFade);
+        }
         kernel=mix(kernel,tiny,glintWeight*fade*fade);
     }
 #endif
