@@ -184,8 +184,12 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
                {slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
                 slot(10, texture(r.mirror, gpu.linear)), slot(12, texture(crest, gpu.nearest))});
     }
+    if (r.shore.stone.pipeline) {
+        rebind(r.shore.stone, {slot(9, texture(crest, gpu.nearest))});
+    }
     if (r.shore.contact.pipeline) {
-        rebind(r.shore.contact, {slot(3, texture(depth, gpu.nearest))});
+        rebind(r.shore.contact,
+               {slot(3, texture(depth, gpu.nearest)), slot(9, texture(crest, gpu.nearest))});
     }
     if (r.villages.shade.pipeline) {
         rebind(r.villages.shade, {slot(1, texture(depth, gpu.nearest))});
