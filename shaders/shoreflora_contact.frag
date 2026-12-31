@@ -4,6 +4,7 @@
 layout(binding=3) uniform sampler2D depthTex;
 layout(binding=4) uniform sampler2D canopy;
 layout(binding=8) uniform sampler2D cloudLayer;
+layout(binding=9) uniform sampler2D crests;
 layout(std430,binding=5) readonly buffer Foliage { vec4 centres[]; };
 layout(location=0) flat in vec4 centre;
 layout(location=1) flat in vec4 axisU;
@@ -73,6 +74,16 @@ void main() {
     float z=texelFetch(depthTex,ivec2(gl_FragCoord.xy),0).x;
     vec2 ndc=2.*gl_FragCoord.xy*limits.zw-1.+lens.offset.xy;
     vec3 p=lens.forward.xyz+lens.right.xyz*(ndc.x*lens.right.w)-lens.up.xyz*(ndc.y*lens.up.w);
+    // The sea is shaded in the land compute stage and therefore has
+    // no dry depth. Reconstruct the visible receiver for a bank shadow.
+    bool water=false;
+    if(detail.x<0. && p.z<0.) {
+        float plane=-p.z*lens.forward.w/max(.01,grid.eye.z+dropAt(centre.xy));
+        float waves=grid.eye.z<128.?textureLod(crests,gl_FragCoord.xy*limits.zw,0.).x:0.;
+        float surface=max(plane,waves);
+        water=surface>z;
+        z=max(z,surface);
+    }
     float axial=lens.forward.w/max(1.e-7,z);
     vec3 q=(p*axial-centre.xyz)*centre.w;
     vec3 t=vec3(dot(q,axisU.xyz),dot(q,axisV.xyz),dot(q,axisN.xyz));
@@ -87,6 +98,10 @@ void main() {
     float ao=.5*(cosine+sqrt(cosine*cosine+.18*cone*cone))*cone*cone;
     ao*=(plant?.54:.83)*(1.-smoothstep(.85,2.1,radial/(sphere*sphere)));
     float amount=mix(ao,shadow,shadow>ao?correction.w:beam.w);
+    if(water) {
+        // Leave ambient sky reflection in the shadow of the solar disc.
+        amount=max(.86*ao,.68*amount);
+    }
     vec3 sky=correction.rgb*(max(0.,shadow-ao)/max(.001,amount));
     // A shadow cast onto solid geometry cannot darken an intervening cloud.
     float clear=1.;

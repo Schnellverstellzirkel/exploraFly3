@@ -102,6 +102,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 4);
     clouds.createViews(gpu, scene, size, reflected, &depth);
     villages.settle(gpu, field, contactLakes, cover);
+    shore.settle(field, contactLakes, cover);
     cover.upload(gpu, vegetation);
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
@@ -259,7 +260,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     shade.compute(gpu, "land_mixed.comp", landInputs, sizeof(LandPush));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
                  clouds.shade, scatter, through, depth, laneTable, relief.grades, &forest.atlas,
-                 &plots, &villages.cover, &clouds.view);
+                 &plots, &villages.cover, &clouds.view, &crestZ);
     tufts.create(gpu, scene, field, erosionCache.ground, lakeMask, vegetation, regionalCover, grass,
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover,

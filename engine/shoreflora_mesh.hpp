@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace fly::shore {
-inline constexpr int shapes = 64;
+inline constexpr int shapes = 128;
 inline constexpr int shapeVertices = 24;
 inline constexpr int shapeIndices = 132;
 inline constexpr int shapePlanes = 14;

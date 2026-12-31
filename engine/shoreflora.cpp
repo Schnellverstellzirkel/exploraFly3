@@ -2,10 +2,15 @@
 #include "shoreflora.hpp"
 #include "shoreflora_mesh.hpp"
 #include "shoreflora_bush.hpp"
+#include "contact.lakes.hpp"
+#include "lanes.hpp"
+#include "survey.hpp"
 
 namespace fly {
 namespace {
-constexpr VkDeviceSize groupStride = sizeof(shore::Group) * shore::maxGroups;
+constexpr VkDeviceSize groupStride = sizeof(shore::Group) * shore::jobLimit;
+constexpr VkDeviceSize bankStride = sizeof(shore::Block) * shore::chartLimit;
+static_assert(groupStride % 256 == 0 && bankStride % 256 == 0);
 constexpr VkDeviceSize contactOffset = sizeof(VkDrawIndexedIndirectCommand);
 constexpr VkDeviceSize indexOffset = offsetof(shore::Library, indices);
 constexpr VkDeviceSize twigIndexOffset = offsetof(shore::Shrubs, indices);
@@ -34,15 +39,33 @@ void clearMask(VkCommandBuffer cmd, Image &target) {
 }
 } // namespace
 
+void ShoreFlora::settle(const Terrain &field, ContactLakes &lakes, const Survey &land) {
+    chart.reset();
+    lakes.shoreline.reset();
+    if (land.cells[0].empty() && land.cells[1].empty()) {
+        return;
+    }
+    // Include the uncut approaches to bridges in the setback. Standalone
+    // terrain has no road network.
+    std::vector<uint32_t> roads;
+    if (field.surveyPath.empty()) {
+        roads = lanes::read("assets/lanes.efl");
+    }
+    auto coast = std::make_shared<shore::Chart>();
+    coast->build(field, lakes, land, roads);
+    chart = lakes.shoreline = std::move(coast);
+}
+
 void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, const Image &lakeMask,
                         const Image &vegetation, const Image &rock, const Image &climate,
                         const Image &shadow, const Image &clouds, const Image &scatter,
                         const Image &through, const Image &depth, const Buffer &lanes,
                         const Buffer &grades, const Image *branchAtlas, const Image *plots,
-                        const Buffer *villageCover, const Image *cloudView) {
+                        const Buffer *villageCover, const Image *cloudView, const Image *crests) {
     auto library = shore::fractures();
     geometry.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     &library, indexOffset, library.indices.data(), sizeof library.indices);
+    banks.create(gpu, bankStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     groups.create(gpu, groupStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     stream.create(gpu, shore::streamStride * framesInFlight,
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
@@ -59,7 +82,8 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
         gpu, "shoreflora.comp",
         {scene, instances, storage(groups, groupStride), texture(heights, gpu.linear),
          texture(lakeMask, gpu.linear), texture(climate, gpu.linear), texture(shadow, gpu.repeat),
-         sky, slot(17, texture(vegetation, gpu.linear)), slot(26, storage(lanes)),
+         sky, slot(9, storage(banks, bankStride)), slot(17, texture(vegetation, gpu.linear)),
+         slot(26, storage(lanes)),
          slot(27, texture(hasPlots ? *plots : vegetation, gpu.linear)),
          slot(28, storage(hasBuildings ? *villageCover : lanes)), slot(29, storage(grades))},
         sizeof(shore::Parameters));
@@ -67,7 +91,8 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
     shade.color = VK_FORMAT_R16G16B16A16_SFLOAT;
     stone.graphics(gpu, "shoreflora.vert", "shoreflora.frag", shade,
                    {scene, instances, storage(geometry), texture(scatter, gpu.linear),
-                    texture(through, gpu.linear), sky, slot(7, texture(rock, gpu.repeat)), layer},
+                    texture(through, gpu.linear), sky, slot(7, texture(rock, gpu.repeat)), layer,
+                    slot(9, texture(crests ? *crests : lakeMask, gpu.nearest))},
                    sizeof(shore::Parameters));
     shade.cull = VK_CULL_MODE_NONE;
     if (branchAtlas && branchAtlas->view) {
@@ -98,18 +123,34 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
     contact.graphics(gpu, "shoreflora_contact.vert", "shoreflora_contact.frag", shade,
                      {scene, instances, storage(geometry), texture(depth, gpu.nearest),
                       texture(shrub.pipeline ? canopy : rock, gpu.linear),
-                      storage(shrub.pipeline ? twigs : geometry), layer},
+                      storage(shrub.pipeline ? twigs : geometry), layer,
+                      slot(9, texture(crests ? *crests : lakeMask, gpu.nearest))},
                      sizeof(shore::Parameters));
 }
 
 uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain &field,
                              const Tiles &tiles, const Camera &camera, VkExtent2D size,
                              double density) {
-    auto jobs = static_cast<shore::Group *>(groups.ptr) + frame * shore::maxGroups;
+    auto jobs = static_cast<shore::Group *>(groups.ptr) + frame * shore::jobLimit;
     auto &count = counts[frame];
     count = shore::select(field, tiles, camera, size, density, params[frame],
                           std::span<shore::Group, shore::maxGroups>(jobs, shore::maxGroups),
                           &nearby[frame]);
+    if (chart && size.width && size.height && density > 0.) {
+        auto &p = params[frame];
+        if (!count) {
+            double focal = .5 * size.height / std::tan(.5 * camera.verticalFov);
+            p = {pageEye(field.origin, camera.eye),
+                 {float(std::min(shore::chartRange, 1.75 * density)),
+                  float(std::clamp(focal / 5., 48., 110.)), 1.f / size.width, 1.f / size.height}};
+        }
+        auto records = static_cast<shore::Block *>(banks.ptr) + frame * shore::chartLimit;
+        unsigned n = chart->gather(field.origin, camera, double(size.width) / size.height,
+                                   p.limits.x, records);
+        for (unsigned i = 0; i < n; i += 64) {
+            jobs[count++] = {i, 0x80000000u | std::min(n - i, 64u)};
+        }
+    }
     if (!count) {
         return 0;
     }

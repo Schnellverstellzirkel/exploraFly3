@@ -1,8 +1,12 @@
 #pragma once
 #include "resident_runs.hpp"
 #include <cassert>
+#include <memory>
 
 namespace fly {
+namespace shore {
+struct Chart;
+} // namespace shore
 // The shader needs one bit per corner, telling whether any lake tap
 // contributed to its 5x5 filter. Retain the source spans by row and
 // query that support on demand instead of retaining a full R8 atlas.
@@ -13,8 +17,11 @@ struct ContactLakes {
 
     std::vector<uint32_t> row;
     std::vector<Span> spans;
+    // The flight sweep and renderer see the same immutable shore geometry.
+    std::shared_ptr<const shore::Chart> shoreline;
 
     void assign(const Terrain &field, std::span<const resident::Run> runs) {
+        shoreline.reset();
         row.clear();
         spans.clear();
         if (runs.empty()) {

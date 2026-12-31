@@ -18,6 +18,8 @@ layout(location=3) flat in vec4 light;
 layout(location=4) flat in vec4 phase;
 layout(location=5) flat in vec4 ground;
 layout(location=6) flat in vec3 substrate;
+layout(location=7) flat in vec2 shore;
+layout(binding=9) uniform sampler2D crests;
 layout(location=0) out vec4 result;
 
 // Ground radiosity reaching this facet. A light-facing point cannot see
@@ -46,22 +48,50 @@ void main() {
     vec3 face=cross(dFdy(local.xyz),dFdx(local.xyz));
     vec3 geo=face*inversesqrt(max(1.e-25,dot(face,face)));
     vec3 n=normalize(geo+(.18+phase.w/max(.28,1.-phase.w))*radial);
+    // Crest depth is distinct from the dry terrain attachment. Use
+    // the same reverse-Z test as water so passing waves hide the foot.
+    if(shore.y>=0. && grid.eye.z<128. && grid.eye.z+point.z<3. &&
+       textureLod(crests,gl_FragCoord.xy*limits.zw,0.).x>gl_FragCoord.z)discard;
     float footprint=pixel*inversesqrt(max(.18,dot(n,-point/max(.01,d))));
-    Rock mineral=sampleRock(local.xyz+phase.xyz*4.8,n,4.8,footprint,false);
+    vec3 surface=local.xyz+phase.xyz*4.8;
+    if(shore.y>=0.) {
+        // Periodic world coordinates preserve material across adjacent
+        // slabs and through LOD. 384 m contains both texture periods.
+        vec2 anchor=(vec2(eye.index%196608)+.5)*(1./512.)-eye.residual;
+        surface=vec3(anchor+point.xy,grid.eye.z+point.z+dropAt(point.xy));
+    }
+    Rock mineral=sampleRock(surface,n,4.8,footprint,false);
     vec3 grad=mineral.slope*.91;
-    float fine=1.-smoothstep(.004,.023,footprint);
+    float fine=1.-smoothstep(.004,shore.y>=0.?.095:.023,footprint);
     if(fine>0.) {
-        Rock grain=sampleRock(local.xyz+phase.zxy,n,.68,footprint,false);
-        grad+=grain.slope*(fine*.57);
-        mineral.ratio*=mix(1.,.43+.57*grain.ratio,fine);
+        Rock grain=shore.y>=0.?sampleRock(surface,n,.64,footprint,false):
+                               sampleRock(local.xyz+phase.zxy,n,.68,footprint,false);
+        float amount=fine*(shore.y>=0.?.81:.57);
+        grad+=grain.slope*amount;
+        mineral.ratio*=mix(1.,grain.ratio,amount);
+        mineral.relief+=amount*(grain.relief-.57)*.5;
     }
     vec3 diffuse=incident(n);
     n=normalize(n+grad-n*dot(n,grad));
     vec3 gneiss=mix(vec3(.099,.102,.101),vec3(.211,.194,.159),phase.z);
-    vec3 stoneColor=gneiss*clamp(mineral.ratio,.27,2.1)*light.z*(1.-.43*light.w);
+    float wet=light.w;
+    if(shore.y>=0.) {
+        // The water line crosses the mesh in metres. The lower stain
+        // follows the mineral relief while the upper splash edge has a
+        // much longer range on the exposed coast than on inland lakes.
+        float z=shore.x+local.z;
+        float breakUp=(mineral.relief-.57)*mix(.19,.42,shore.y);
+        float edge=min(.35,footprint);
+        float top=mix(.28,1.44,shore.y)+breakUp;
+        wet=1.-smoothstep(.025-edge,max(.1,top)+edge,z);
+        float stain=smoothstep(.025-edge,.13+edge,z-breakUp)*
+                    (1.-smoothstep(.27-edge,.74+edge,z-breakUp))*shore.y;
+        gneiss*=mix(vec3(1.),vec3(.46,.51,.41),stain);
+    }
+    vec3 stoneColor=gneiss*clamp(mineral.ratio,.27,2.1)*light.z*(1.-.48*wet);
     vec3 beam=direct.rgb*(light.y*max(0.,dot(n,sun.xyz))*.318309886);
     vec3 sparkle=normalize(n+.69*mineral.slope);
-    float specular=geologyShine(n,-point/max(.01,d),sun.xyz,sparkle,footprint,light.w,0.,0.);
+    float specular=geologyShine(n,-point/max(.01,d),sun.xyz,sparkle,footprint,wet,0.,0.);
     vec3 reflected=stoneColor*(diffuse+beam)+direct.rgb*(specular*light.y);
     vec2 uv=gl_FragCoord.xy*limits.zw;
     result=shoreAtmosphere(point,uv,reflected);

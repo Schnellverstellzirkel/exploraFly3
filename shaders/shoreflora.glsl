@@ -36,9 +36,9 @@ layout(std430,binding=2) readonly buffer Foliage {
 };
 #else
 layout(std430,binding=2) readonly buffer Geometry {
-    uvec4 shape[64*24];
-    vec4 planes[64*14];
-    vec4 bounds[64*2];
+    uvec4 shape[128*24];
+    vec4 planes[128*14];
+    vec4 bounds[128*2];
 };
 #endif
 mat3 support(uvec4 data) {

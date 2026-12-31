@@ -2,7 +2,9 @@
 #include "pass.hpp"
 #include "patches.hpp"
 #include "visibility.hpp"
+#include "shoreflora_chart.hpp"
 #include <array>
+#include <memory>
 
 namespace fly {
 namespace shore {
@@ -14,7 +16,9 @@ inline constexpr uint32_t candidates = 64;
 // Every emitting point lies in the 44-pitch circle (.4 * 110).
 // Its complete cell lies in the 45.42-pitch circle, area < 6500.
 // Each lane writes either one stone, one plant, or nothing.
-inline constexpr uint32_t maxInstances = 6 * 6500;
+// Each additional job reads at most 64 blocks from the immutable chart.
+inline constexpr uint32_t maxInstances = 6 * 6500 + chartLimit;
+inline constexpr uint32_t jobLimit = (maxGroups + (chartLimit + 63) / 64 + 31) & ~31u;
 inline constexpr VkDeviceSize firstInstanceByte = 64;
 inline constexpr VkDeviceSize streamLength = firstInstanceByte + maxInstances * 32;
 inline constexpr VkDeviceSize streamStride = 256 + maxInstances * 32;
@@ -39,7 +43,8 @@ uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, 
 } // namespace shore
 
 struct ShoreFlora {
-    Buffer geometry, groups, stream, twigs;
+    Buffer geometry, groups, stream, twigs, banks;
+    std::shared_ptr<const shore::Chart> chart;
     Image canopy;
     Pass place, contact, stone, shrub, mask;
     bool hasPlots{}, hasBuildings{};
@@ -47,12 +52,14 @@ struct ShoreFlora {
     std::array<uint32_t, framesInFlight> counts{};
     std::array<bool, framesInFlight> nearby{};
 
+    void settle(const Terrain &field, ContactLakes &lakes, const Survey &land);
     void create(const Gpu &gpu, Binding scene, const Image &heights, const Image &lakeMask,
                 const Image &vegetation, const Image &rock, const Image &climate,
                 const Image &shadow, const Image &clouds, const Image &scatter,
                 const Image &through, const Image &depth, const Buffer &lanes, const Buffer &grades,
                 const Image *branchAtlas = nullptr, const Image *plots = nullptr,
-                const Buffer *villageCover = nullptr, const Image *cloudView = nullptr);
+                const Buffer *villageCover = nullptr, const Image *cloudView = nullptr,
+                const Image *crests = nullptr);
 
     // Prepare may overlap work before land. Draw immediately after land
     // while depth still contains only the terrain. Use the jittered camera.

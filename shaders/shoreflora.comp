@@ -74,8 +74,14 @@ uint shrubMotion(uint seed,vec2 p,float lee) {
     return (packSnorm4x8(vec4(0.,0.,bend))&0xffff0000u)|variant;
 }
 
+#include "shoreflora_bank.glsl"
+
 void main() {
     uvec2 job=jobs[gl_WorkGroupID.x];
+    if((job.y&0x80000000u)!=0u) {
+        if(gl_LocalInvocationIndex<(job.y&127u))bankBlock(job.x+gl_LocalInvocationIndex);
+        return;
+    }
     uint level=job.y;
     uint stride=256u<<level;
     uvec2 tile=uvec2(job.x&65535u,job.x>>16);
@@ -177,7 +183,7 @@ void main() {
     // angular blocks on coasts as well as in unworked glacial deposits.
     float abrasion=.76*beach*(1.-smoothstep(.2,1.2,diameter));
     uint shapeId=float(key&65535u)<abrasion*65536.?48u+(key&15u):(key%48u);
-    key=(key&~63u)|shapeId;
+    key=(key&~255u)|shapeId;
     float yaw=6.28318530718*(float(key>>16)*(1./65536.));
     vec2 axis=vec2(cos(yaw),sin(yaw));
     vec3 x=normalize(vec3(axis,dot(axis,grade)));

@@ -21,7 +21,7 @@ extern double labCPU;
 ''')
 replace("    bool stones = ", """    auto started = std::chrono::steady_clock::now();
     bool stones = labEnabled && """)
-ready = "shore.prepare(cmd, frame, field, relief.tiles, camera, size, state.density);"
+ready = "shore.prepare(cmd, frame, field, relief.tiles, camera, size, mesh.density);"
 replace(ready, ready+"""
     labCPU = std::chrono::duration<double,std::micro>(
         std::chrono::steady_clock::now() - started).count();""")

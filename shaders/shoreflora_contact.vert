@@ -13,7 +13,7 @@ void main() {
     uint index=uint(gl_InstanceIndex);
     bool plant=index>=count;
     Clast rock=clasts[plant?bushAddress(index-count):index];
-    uint variant=rock.data.z&63u;
+    uint variant=rock.data.z&127u;
     bool tall=(variant&8u)!=0u;
     float crown=tall?.34:.24;
     vec4 lower=plant?vec4(-.61,-.61,0.,.32):bounds[variant*2u];
@@ -27,7 +27,8 @@ void main() {
     axisN=vec4(axes[2],lower.w);
     vec4 cover=unpackUnorm4x8(rock.data.w);
     beam=vec4(sun.xyz*axes,cover.y);
-    detail=vec2(cover.w,float((variant&15u)*6u));
+    bool sea=!plant && (rock.data.z&128u)!=0u && grid.eye.z+rock.root.z<6.;
+    detail=vec2(sea?-1.:cover.w,float((variant&15u)*6u));
     // The light fraction of sunlight varies by channel. Blend out the
     // largest fraction and restore the difference in reflected skylight.
     // Atmospheric colour from the canopy-free sky, magnitude from the
