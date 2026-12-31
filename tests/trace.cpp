@@ -393,6 +393,20 @@ void headMotion() {
                     same(got.shoulder.value, ref.shoulder.value),
                 "Mid-glance checkpoint changed");
     }
+    // A valid checksum and a one-bit displacement error must not pass
+    // either of the two historical interpretations of this checkpoint.
+    log.begin(a, input, 0, {}, &head);
+    for (unsigned i = 1; i <= Trace::stride; ++i) {
+        auto prev = a;
+        integrate(a, input.pilot, {}, Timeline::step);
+        head.advance(prev, a, input.view.pan, 0., true);
+        if (i == Trace::stride) {
+            head.turn.value.x = std::nextafter(head.turn.value.x, 1.);
+        }
+        require(log.push(a, input, false, i, &head), "Head checkpoint capacity");
+    }
+    log.save(file.path());
+    reject([&] { Trace::load(file.path()).verify(); }, "Undetected single-bit head divergence");
     head.pan.rate = NAN;
     log.begin(a, input, 0, {}, &head);
     log.save(file.path());
@@ -585,7 +599,6 @@ void residuals() {
 }
 
 void file(const Trace &log, const std::vector<TraceSample> &ref) {
-    std::filesystem::create_directories(".cache/trace");
     Temporary tmp;
     log.save(tmp.path());
     auto size = std::filesystem::file_size(tmp.path());
@@ -630,6 +643,7 @@ void file(const Trace &log, const std::vector<TraceSample> &ref) {
 } // namespace
 
 int main(int argc, char **argv) try {
+    std::filesystem::create_directories(".cache/trace");
     Trace log(2 << 20);
     auto reference = script(log);
     trajectories(log, reference);

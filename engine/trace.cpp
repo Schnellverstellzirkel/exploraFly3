@@ -171,6 +171,80 @@ void previousGlance(HeadMotion &memory, const Airframe &before, const Airframe &
     turn.approach(rotation * brace, 21., dt);
 }
 
+struct PoseMismatch final : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Recordings from 7a6a1a8 stored instantaneous displacement in the springs.
+// Preserve their add/subtract rounding at every tick and compare the raw
+// state at checkpoints. Expose just the underlying springs to the renderer.
+struct LegacyShake {
+    V3 travel, turn;
+
+    static double buffetDrive(const Airframe &s) {
+        if (s.speed <= 15.) {
+            return 0.;
+        }
+        double rho = airDensity(s.location.z);
+        double q = (rho * s.speed * s.speed) / (1.225 * 125. * 125.);
+        double qScale = q / (.35 + q);
+        double highG = ramp(2.2, 5.2, std::abs(s.load));
+        double highQ = .45 * ramp(1.65, 3.2, q) + .35 * saturate(s.boost);
+        double effective = s.alpha - Wyvern::zero;
+        double onset = effective >= 0. ? Wyvern::onset : Wyvern::inverted;
+        double margin = std::abs(effective) / onset;
+        double preStall = .55 * ramp(.74, 1.02, margin) + .85 * saturate(s.separation);
+        return qScale * saturate(highG + preStall + highQ);
+    }
+
+    static LegacyShake offsets(const Airframe &s) {
+        if (s.rpm <= 0. && s.speed <= 15.) {
+            return {};
+        }
+        V3 tremor{}, travel{};
+        if (s.rpm > 0.) {
+            double rpmFrac = std::clamp(s.rpm / 1200., 0., 1.4);
+            double engineLoad = .35 + .65 * saturate(s.power) + .25 * saturate(s.boost);
+            double propAmp = rpmFrac * rpmFrac * engineLoad;
+            double p4 = 4. * s.rotorPhase;
+            double p8 = 8. * s.rotorPhase;
+            tremor += {propAmp * (.00022 * std::sin(p4) + .00011 * std::sin(p8 + .42)),
+                       propAmp * (.00018 * std::cos(p4 + .31) - .00010 * std::sin(p8 + 1.15)),
+                       propAmp * (.00014 * std::sin(p4 + 1.24) + .00007 * std::cos(p8 + .67))};
+        }
+        if (s.speed > 15.) {
+            double rho = airDensity(s.location.z);
+            double q = (rho * s.speed * s.speed) / (1.225 * 125. * 125.);
+            double slipAmp = .000085 * (q / (.6 + q));
+            double s1 =
+                2. * s.rotorPhase + .21 * s.location.x + .16 * s.location.y - .14 * s.location.z;
+            double s2 =
+                2. * s.rotorPhase - .18 * s.location.x + .23 * s.location.y + .11 * s.location.z;
+            double s3 =
+                2. * s.rotorPhase + .12 * s.location.x - .22 * s.location.y + .19 * s.location.z;
+            tremor += {slipAmp * std::sin(s1), slipAmp * .82 * std::cos(s2),
+                       slipAmp * .65 * std::sin(s3 + .7)};
+            double buffet = buffetDrive(s);
+            if (buffet > 0.) {
+                double b1 =
+                    s.rotorPhase + .24 * s.location.x + .17 * s.location.y + .13 * s.location.z;
+                double b2 =
+                    s.rotorPhase - .19 * s.location.x + .25 * s.location.y - .16 * s.location.z;
+                double swell = .72 + .28 * std::sin(.055 * s.location.x - .041 * s.location.y +
+                                                    .063 * s.location.z);
+                double amp = buffet * swell;
+                double pitchWave = .58 * std::sin(b1) + .42 * std::sin(b2 + 1.13);
+                double rollWave = .54 * std::cos(b1 + .62) - .46 * std::sin(b2 + .29);
+                double yawWave = .52 * std::sin(b2 + 1.94) + .48 * std::cos(b1 + 2.31);
+                tremor += {amp * .0042 * pitchWave, amp * .0034 * rollWave, amp * .0024 * yawWave};
+                travel = {amp * .0016 * std::cos(b2 + .47), amp * .0009 * std::sin(b1 + 1.71),
+                          amp * .0022 * (.60 * std::sin(b1 + .33) + .40 * std::cos(b2 + .89))};
+            }
+        }
+        return {travel, tremor};
+    }
+};
+
 template <class A, class F> auto dynamics(A &a, auto &&rig, F visit) {
     auto &x = a.location;
     auto &v = a.velocity;
@@ -587,7 +661,7 @@ void Trace::begin(const Airframe &start, const TraceInput &input, int64_t simTic
         throw std::invalid_argument("Negative trace tick");
     }
     used_ = 0;
-    oldGlances_ = false;
+    oldGlances_ = legacyShake_ = false;
     checkpoints_.clear();
     count_ = 0;
     full_ = false;
@@ -784,10 +858,11 @@ Trace Trace::load(const char *path, size_t maxBytes) {
         checksum(h, t.stream(), t.lastState_) != h[2]) {
         throw std::runtime_error("Corrupt trace");
     }
-    // Build the sparse index while validating the file, without running any physics.
+    // Validate the records and build the sparse index before any physics probe.
     size_t offset = 0;
     TraceSample sample;
     bool seenHead = false;
+    uint32_t probe = 0;
     RigMemory memory;
     for (uint32_t i = 0; i <= count; ++i) {
         Record r(t.stream().subspan(offset), t.lastInput_, t.history_);
@@ -822,7 +897,12 @@ Trace Trace::load(const char *path, size_t maxBytes) {
                 }
             }
         }
+        auto previousMount = sample.input.view.mount;
         inputs(sample.input, sample.aircraft.wind, unpack<true>(t.lastInput_));
+        if (!probe && r.hasBody && !r.cut && previousMount == 0 && sample.input.view.mount == 0 &&
+            !sample.input.view.snap && (sample.aircraft.rpm > 0. || sample.aircraft.speed > 15.)) {
+            probe = i;
+        }
         if (t.clock_ < 0 ||
             !(sample.input.view.verticalFov > 0 && sample.input.view.verticalFov < pi)) {
             throw std::runtime_error("Invalid trace time or field of view");
@@ -836,6 +916,23 @@ Trace Trace::load(const char *path, size_t maxBytes) {
     t.stabilization_ = RigStabilizer(sample.aircraft.rates, memory);
     t.count_ = count;
     t.full_ = true; // A loaded stream exactly fills its allocation.
+    // The short-lived format had no version bit. Probe just one interval
+    // ending in an unsnapped cockpit sample with vibration. Step into the
+    // checkpoint so its recorded values cannot replace the prediction.
+    // Neither decoder gets a tolerance or an exemption from verification.
+    if (probe) {
+        auto check = [&] {
+            Playback p(t);
+            p.at(probe - 1);
+            p.at(probe);
+        };
+        try {
+            check();
+        } catch (const PoseMismatch &) {
+            t.legacyShake_ = true;
+            check();
+        }
+    }
     return t;
 }
 
@@ -900,18 +997,32 @@ void Playback::read(bool restore) {
     if (trace_.oldGlances_) {
         current_.head.twist.value = HeadMotion::torso(current_.head.pan.value);
     }
+    LegacyShake shake{};
+    if (trace_.legacyShake_ && v.mount == 0) {
+        shake = LegacyShake::offsets(a);
+        if (!restore && !r.cut && priorMount == v.mount && !v.snap) {
+            current_.head.shoulder.value += shake.travel;
+            current_.head.turn.value += shake.turn;
+        }
+    }
     current_.cut = r.cut;
     offset_ += r.size;
     if (r.full || position_ == trace_.count_) {
         auto check = dynamics(a, rig.memory(), packWords);
         if ((r.full && check != r.state) ||
-            (r.hasHead && pose(current_.head, packWords) != r.head) ||
             (r.hasBody && motion(current_.head, packWords) != r.body) ||
             (position_ == trace_.count_ && check != trace_.lastState_) ||
             encode(a.wind.x) != encode(wind.x) || encode(a.wind.y) != encode(wind.y) ||
             encode(a.wind.z) != encode(wind.z)) {
             throw std::runtime_error("Flight replay diverged at tick " + std::to_string(position_));
         }
+        if (r.hasHead && pose(current_.head, packWords) != r.head) {
+            throw PoseMismatch("Head replay diverged at tick " + std::to_string(position_));
+        }
+    }
+    if (trace_.legacyShake_ && v.mount == 0) {
+        current_.head.shoulder.value -= shake.travel;
+        current_.head.turn.value -= shake.turn;
     }
 }
 

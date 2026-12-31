@@ -106,89 +106,6 @@ struct HeadMotion {
         return (linear + angular) / gravity;
     }
 
-    // Smooth aerodynamic buffet intensity [0, 1] driven by high-G loading (|G| > 2.2),
-    // high dynamic pressure / boost, and near-stall or separated flow. Stateless in
-    // Airframe so flight-trace checkpoints and reverse seeks stay bit-for-bit exact.
-    static double buffetDrive(const Airframe &s) {
-        if (s.speed <= 15.) {
-            return 0.;
-        }
-        double rho = airDensity(s.location.z);
-        double q = (rho * s.speed * s.speed) / (1.225 * 125. * 125.);
-        double qScale = q / (.35 + q);
-        double highG = ramp(2.2, 5.2, std::abs(s.load));
-        double highQ = .45 * ramp(1.65, 3.2, q) + .35 * saturate(s.boost);
-        double effective = s.alpha - Wyvern::zero;
-        double onset = effective >= 0. ? Wyvern::onset : Wyvern::inverted;
-        double margin = std::abs(effective) / onset;
-        double preStall = .55 * ramp(.74, 1.02, margin) + .85 * saturate(s.separation);
-        return qScale * saturate(highG + preStall + highQ);
-    }
-
-    // Airframe structural micro-vibration (4P/8P contra-rotating propeller orders +
-    // tiny slipstream shimmer) plus 14–26 Hz organic high-G / pre-stall buffet shake.
-    // All rotor harmonics use integer multiples of rotorPhase so 2*pi wraps are C^inf.
-    static V3 airframeTremor(const Airframe &s) {
-        if (s.rpm <= 0. && s.speed <= 15.) {
-            return {};
-        }
-        V3 tremor{};
-        if (s.rpm > 0.) {
-            double rpmFrac = std::clamp(s.rpm / 1200., 0., 1.4);
-            double engineLoad = .35 + .65 * saturate(s.power) + .25 * saturate(s.boost);
-            double propAmp = rpmFrac * rpmFrac * engineLoad;
-            double p4 = 4. * s.rotorPhase;
-            double p8 = 8. * s.rotorPhase;
-            tremor += {propAmp * (.00022 * std::sin(p4) + .00011 * std::sin(p8 + .42)),
-                       propAmp * (.00018 * std::cos(p4 + .31) - .00010 * std::sin(p8 + 1.15)),
-                       propAmp * (.00014 * std::sin(p4 + 1.24) + .00007 * std::cos(p8 + .67))};
-        }
-        if (s.speed > 15.) {
-            double rho = airDensity(s.location.z);
-            double q = (rho * s.speed * s.speed) / (1.225 * 125. * 125.);
-            double slipAmp = .000085 * (q / (.6 + q));
-            double s1 =
-                2. * s.rotorPhase + .21 * s.location.x + .16 * s.location.y - .14 * s.location.z;
-            double s2 =
-                2. * s.rotorPhase - .18 * s.location.x + .23 * s.location.y + .11 * s.location.z;
-            double s3 =
-                2. * s.rotorPhase + .12 * s.location.x - .22 * s.location.y + .19 * s.location.z;
-            tremor += {slipAmp * std::sin(s1), slipAmp * .82 * std::cos(s2),
-                       slipAmp * .65 * std::sin(s3 + .7)};
-            double buffet = buffetDrive(s);
-            if (buffet > 0.) {
-                // Organic dual-sine oscillation locked to 14–26 Hz across all headings
-                // (1P ~20 Hz shifted ±5 Hz by two orthogonal 3D frozen-turbulence vectors).
-                double b1 =
-                    s.rotorPhase + .24 * s.location.x + .17 * s.location.y + .13 * s.location.z;
-                double b2 =
-                    s.rotorPhase - .19 * s.location.x + .25 * s.location.y - .16 * s.location.z;
-                double swell = .72 + .28 * std::sin(.055 * s.location.x - .041 * s.location.y +
-                                                    .063 * s.location.z);
-                double amp = buffet * swell;
-                double pitchWave = .58 * std::sin(b1) + .42 * std::sin(b2 + 1.13);
-                double rollWave = .54 * std::cos(b1 + .62) - .46 * std::sin(b2 + .29);
-                double yawWave = .52 * std::sin(b2 + 1.94) + .48 * std::cos(b1 + 2.31);
-                tremor += {amp * .0042 * pitchWave, amp * .0034 * rollWave, amp * .0024 * yawWave};
-            }
-        }
-        return tremor;
-    }
-
-    static V3 buffetHeave(const Airframe &s) {
-        double buffet = buffetDrive(s);
-        if (buffet <= 0.) {
-            return {};
-        }
-        double b1 = s.rotorPhase + .24 * s.location.x + .17 * s.location.y + .13 * s.location.z;
-        double b2 = s.rotorPhase - .19 * s.location.x + .25 * s.location.y - .16 * s.location.z;
-        double swell =
-            .72 + .28 * std::sin(.055 * s.location.x - .041 * s.location.y + .063 * s.location.z);
-        double amp = buffet * swell;
-        return {amp * .0016 * std::cos(b2 + .47), amp * .0009 * std::sin(b1 + 1.71),
-                amp * .0022 * (.60 * std::sin(b1 + .33) + .40 * std::cos(b2 + .89))};
-    }
-
     void advance(const Airframe &before, const Airframe &after, double yaw, double pitch,
                  bool cockpit, double dt = Timeline::step, bool pursuit = false) {
         if (dt <= 0.) {
@@ -214,10 +131,7 @@ struct HeadMotion {
                   .072 * down * down + .019 * leftRight * leftRight,
                   -.030 * down - .018 * sweep * sweep + .010 * nod};
         V3 slip{.022 * side, .020 * surge, -.028 * drop};
-        V3 heaveBefore = buffetHeave(before), heaveAfter = buffetHeave(after);
-        shoulder.value -= heaveBefore;
         shoulder.approach(follow * brace + slip, 17., dt);
-        shoulder.value += heaveAfter;
 
         V3 up = after.pose.inverse() * zenith;
         V3 right{std::cos(pan.value), -leftRight, 0.};
@@ -233,12 +147,7 @@ struct HeadMotion {
                     rad(11.5 * horizon - 3.5 * tiltBack + 2.5 * leftRight + cant * sweep +
                         2.8 * side - 9.5 * across),
                     rad(-3.9 * lookIn - 1.25 * side)};
-        // Step the low-frequency neck spring cleanly without high-frequency
-        // vibration polluting turn.rate, then restore instantaneous airframe tremor.
-        V3 vibBefore = airframeTremor(before), vibAfter = airframeTremor(after);
-        turn.value -= vibBefore;
         turn.approach(rotation * brace, 26., dt);
-        turn.value += vibAfter;
     }
 };
 } // namespace fly
