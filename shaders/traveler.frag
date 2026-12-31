@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
 #include "traveler.inc"
+#include "traveler_instruments.glsl"
 #include "blade.glsl"
 #include "weathering.glsl"
 #include "fibre.glsl"

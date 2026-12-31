@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
 #include "traveler.inc"
+#include "traveler_instruments.glsl"
 #include "airfield_light.glsl"
 struct Vertex { vec4 point,normal,coordinates; };
 layout(binding=1,std430) readonly buffer Mesh { Vertex mesh[]; };

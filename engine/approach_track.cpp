@@ -1,5 +1,6 @@
 #include "approach_track.hpp"
 #include "rotation.hpp"
+#include "traveler_disk.hpp"
 #include <fstream>
 #include <stdexcept>
 
@@ -87,6 +88,11 @@ ApproachView ApproachTrack::sample(double seconds, double compensation) const {
     double t = time - i;
     out.velocity = motion[i].velocity * (1. - t) + motion[i + 1].velocity * t;
     out.rates = motion[i].rates * (1. - t) + motion[i + 1].rates * t;
+    // The recording does not give control positions. Estimate the throttle
+    // from quasi-steady disk torque at field density, and centre the yokes.
+    auto axial = dot(out.body().axes.forward, out.velocity);
+    auto load = traveler::diskLoad(out.radiansPerSecond, axial, 1.17);
+    out.aim.z = float(std::clamp(load.torque / traveler::ratedTorque, 0., 1.));
     return out;
 }
 } // namespace fly

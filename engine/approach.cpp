@@ -3,6 +3,7 @@
 #include "markings.hpp"
 #include "airfield_survey.hpp"
 #include "traveler.hpp"
+#include "wing.hpp"
 #include "glass.hpp"
 #include "windscreen.hpp"
 #include <array>
@@ -21,6 +22,11 @@ struct alignas(256) ExposureSample {
 };
 
 static_assert(sizeof(ExposureSample) == 256);
+
+struct Instruments {
+    F4 flight; // equivalent airspeed (m/s), MSL (m), climb (m/s), shaft rpm
+    F4 aim;
+};
 
 } // namespace
 
@@ -100,7 +106,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                   {uniform(parameters, sizeof(ExposureSample)), storage(props)});
     cabin.graphics(gpu, "traveler.vert", "traveler.frag",
                    {imager.hdr.format, depth.format, VK_CULL_MODE_NONE},
-                   {uniform(parameters, sizeof(ExposureSample)), storage(cockpit), film});
+                   {uniform(parameters, sizeof(ExposureSample)), storage(cockpit), film},
+                   sizeof(Instruments));
     runway.compute(gpu, "approach.comp",
                    {uniform(parameters, sizeof(ExposureSample)), output(imager.hdr),
                     texture(nearDem, gpu.linear), texture(farDem, gpu.linear),
@@ -168,7 +175,13 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     frame.mark("terrain");
     beginDrawing(cmd, &imager.hdr, &depth, false, {}, true);
     if (craft.cockpit) {
-        cabin.bind(cmd, slot);
+        // Use the aeroplane's motion even when the head moves. The measured
+        // path, like the propeller load estimate, assumes still air.
+        double height = elevation + view.body().centre.z;
+        double speed = fly::length(view.velocity) * std::sqrt(airDensity(height) / 1.225);
+        Instruments panel{
+            pack({speed, height, view.velocity.z}, view.radiansPerSecond * (30. / pi)), view.aim};
+        cabin.bind(cmd, slot, &panel);
         vkCmdBindIndexBuffer(cmd, cockpit.handle, firstIndex, VK_INDEX_TYPE_UINT16);
         vkCmdDrawIndexed(cmd, count, 1, 0, 0, 0);
     }
