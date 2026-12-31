@@ -43,6 +43,7 @@ void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground
     unsigned start = words.empty() ? header : words.size();
     words.resize(start + directory + pages * block);
     words[y * 4 + x] = start;
+    transport[y * 4 + x] = uint16_t(first);
     for (unsigned p = 0; p < pages; ++p) {
         // Earthworks can move the 10 m control points. Survey detail is
         // encoded relative to those controls and may only change the blend.
@@ -84,6 +85,7 @@ void Terrain::load(std::span<const char *const> paths, int columns, Point southw
     values = resident::loadAtlas(paths, columns);
     regions = {};
     grades.words.clear();
+    grades.transport.fill(0);
     for (unsigned i = 0; i < paths.size(); ++i) {
         if (paths[i]) {
             grades.read(paths[i], i % columns, i / columns, values, columns * gridSide);

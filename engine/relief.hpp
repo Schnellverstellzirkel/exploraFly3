@@ -11,7 +11,8 @@ struct Relief {
     Pass pipeline;
     Outcrops outcrop;
     bool hasWater{};
-    void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr);
+    void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr,
+                const Survey *cover = nullptr, const ContactLakes *lakes = nullptr);
     int draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,
              const Camera &camera, double density, bool reflection = false, double level = 0,
              MeshLimits *selected = nullptr, VkExtent2D rear = {}, bool clearDepth = true);

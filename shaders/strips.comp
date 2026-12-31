@@ -11,6 +11,18 @@ layout(binding=0) uniform sampler2D heights;
 layout(binding=1,std430) readonly buffer Mesh { vec4 patches[]; };
 layout(binding=2) uniform sampler2D lakeMask;
 layout(push_constant) uniform View { Lens lens; GridFrame grid; vec4 limits; vec4 detail; };
+struct Window { uint row[3]; };
+layout(binding=5,std430) readonly restrict buffer Exposure { Window masks[]; };
+float strength(ivec2 ij){
+    uint k=uint(limits.w)+gl_WorkGroupID.x;
+    ivec2 q=min(ij>>3,ivec2(1));
+    uint a=masks[k].row[q.y]>>(8*q.x);
+    uint b=masks[k].row[q.y+1]>>(8*q.x);
+    ivec2 r=ij-q*8;
+    ivec2 l=ivec2(a,b)&255, h=ivec2(a>>8,b>>8)&255;
+    ivec2 t=l*(8-r.x)+h*r.x;
+    return float(t.x*(8-r.y)+t.y*r.y)*(1./(64.*255.));
+}
 layout(local_size_x=8,local_size_y=8) in;
 shared vec4 nodes[289];
 
@@ -22,10 +34,7 @@ vec4 node(vec4 tile,int i) {
     float collapse=smoothstep(.75,.9998,d/tile.w);
     cell-=vec2(ij&1)*tile.z*collapse;
     float h=erosionHeight(heights,grid,cell,lakeMask);
-    vec2 s=vec2(2.,0.);
-    vec2 slope=vec2(filteredElevation(heights,grid,cell+s.xy)-filteredElevation(heights,grid,cell-s.xy),
-                    filteredElevation(heights,grid,cell+s.yx)-filteredElevation(heights,grid,cell-s.yx))*.025;
-    float mask=smoothstep(.9,1.93,length(slope))*smoothstep(225.,500.,h);
+    float mask=strength(ij);
     float r=length(vec3(xy,h-grid.eye.z));
     mask*=1.-smoothstep(.53,.71,max(d,r)/tile.w);
     return vec4(relativeXY(grid,cell),h,mask);

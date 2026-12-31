@@ -1,6 +1,7 @@
 #include "outcrops.hpp"
 #include "buffer_dependency.hpp"
 #include "joint.hpp"
+#include "patches.hpp"
 #include <cstdlib>
 #include <vector>
 
@@ -15,7 +16,8 @@ constexpr auto transfer = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 constexpr auto indirect = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
 } // namespace
 
-void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding lake,
+void Outcrops::create(const Gpu &gpu, const Terrain &field, const Survey *cover,
+                      const ContactLakes *lakes, Binding heights, Binding patches, Binding lake,
                       Binding grades) {
     const char *request = std::getenv("EF3_OUTCROP");
     if (!gpu.multiIndirect || !request) {
@@ -25,6 +27,14 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
     if (!(pitch >= 2.f && pitch <= 64.f)) {
         return;
     }
+    auto map = std::make_shared<joint::Exposure>();
+    if (!map->build(field, cover, lakes)) {
+        return;
+    }
+    exposure = std::move(map);
+    constexpr VkDeviceSize strengthStride = 3u * maxPatches * sizeof(joint::Window);
+    strengths.create(gpu, strengthStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                     true);
     static const joint::Charts f;
     charts.upload(gpu, {joint::side, joint::side}, VK_FORMAT_R16G16_SNORM, f.values.data(),
                   sizeof(f.values));
@@ -56,7 +66,9 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                   false);
-    cut.compute(gpu, "strips.comp", {heights, patches, lake, grades, storage(stream)}, 128);
+    cut.compute(
+        gpu, "strips.comp",
+        {heights, patches, lake, grades, storage(stream), storage(strengths, strengthStride)}, 128);
     finish.compute(gpu, "strips_end.comp", {storage(stream)});
     dice.graphics(gpu, "strips.vert", nullptr, {}, {storage(stream), texture(charts, gpu.repeat)},
                   128);

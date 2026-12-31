@@ -5,6 +5,8 @@
 #include "buffer_dependency.hpp"
 #include "resident_lakes.hpp"
 #include "frames.hpp"
+#include "contact.lakes.hpp"
+#include "survey.hpp"
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
@@ -35,9 +37,12 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
     field.load({&map, 1}, 1);
     Image mask;
     std::vector<Lake> lakes;
-    uploadLakes(gpu, mask, lakes, field);
+    ContactLakes guard;
+    uploadLakes(gpu, mask, lakes, field, &guard);
+    Survey cover;
+    cover.read(field);
     Relief relief;
-    relief.create(gpu, field, &mask);
+    relief.create(gpu, field, &mask, &cover, &guard);
     Image depth;
     depth.create(gpu, extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |

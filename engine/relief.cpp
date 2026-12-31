@@ -16,7 +16,8 @@ struct Params {
 static_assert(patchCells == 16 && patchSide == 4 && rootLevel == 10 && morphStart == .75);
 } // namespace
 
-void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask) {
+void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask,
+                    const Survey *cover, const ContactLakes *lakes) {
     tiles.build(field);
     heights.upload(gpu, {uint32_t(field.width), uint32_t(field.height)}, VK_FORMAT_R16_UNORM,
                    field.values.data(), field.values.size() * sizeof(uint16_t));
@@ -43,8 +44,8 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask)
                        texture(hasWater ? *lakeMask : heights, gpu.linear), storage(grades)},
                       sizeof(Params));
     if (hasWater) {
-        outcrop.create(gpu, texture(heights, gpu.linear), storage(instances, stride),
-                       texture(*lakeMask, gpu.linear), storage(grades));
+        outcrop.create(gpu, field, cover, lakes, texture(heights, gpu.linear),
+                       storage(instances, stride), texture(*lakeMask, gpu.linear), storage(grades));
     }
 }
 
@@ -67,15 +68,27 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     int primary = count;
     if (outcrop.dice.pipeline) {
         V3 at = (camera.eye - field.origin) / gridStep;
-        auto end = std::partition(data, data + count, [&](Patch t) {
-            if (t.step != .25f) {
-                return true;
+        auto masks =
+            static_cast<joint::Window *>(outcrop.strengths.ptr) + frame * 3 * maxPatches + offset;
+        // Move only eligible finest patches to the indirect tail. Keep the
+        // original index packet intact for the bounded overflow draw.
+        for (int i = 0; i < primary;) {
+            auto t = data[i];
+            if (t.step == .25f && clearance < .71 * .71 * t.range * t.range) {
+                double x = std::max(0., std::abs(t.x + 2. - at.x) - 2.) * gridStep;
+                double y = std::max(0., std::abs(t.y + 2. - at.y) - 2.) * gridStep;
+                if (x * x + y * y <= .71 * .71 * t.range * t.range) {
+                    auto w = outcrop.exposure->at(int(t.x), int(t.y));
+                    if (w) {
+                        --primary;
+                        std::swap(data[i], data[primary]);
+                        masks[primary] = w;
+                        continue;
+                    }
+                }
             }
-            double x = std::max(0., std::abs(t.x + 2. - at.x) - 2.) * gridStep;
-            double y = std::max(0., std::abs(t.y + 2. - at.y) - 2.) * gridStep;
-            return std::max(clearance, x * x + y * y) > .71 * .71 * t.range * t.range;
-        });
-        primary = int(end - data);
+            ++i;
+        }
         params.detail = {1.04f, .214f, .061f, outcrop.pitch};
         params.detail.w *= float(2. * std::tan(.5 * camera.verticalFov) / extent.height);
     }

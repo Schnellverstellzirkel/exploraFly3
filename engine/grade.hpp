@@ -1,5 +1,6 @@
 #pragma once
 #include "heights.hpp"
+#include <array>
 #include <span>
 #include <string_view>
 
@@ -9,6 +10,7 @@ namespace fly {
 struct Grades {
     static constexpr unsigned header = 16, directory = 1024 * 1024 / 2, block = 128;
     std::vector<uint32_t> words;
+    std::array<uint16_t, header> transport{}; // Highest 1-based road page in each tile.
     void read(std::string_view path, unsigned x, unsigned y, Heights &ground, int pitch);
 
     std::span<const uint32_t> payload() const {

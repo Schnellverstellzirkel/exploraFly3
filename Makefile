@@ -61,7 +61,7 @@ $(BUILD)/ground: $(BUILD)/tests/ground.o $(GROUND) $(BUILD)/engine/gpu.o $(BUILD
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
 $(BUILD)/patches: $(BUILD)/tests/patches.o $(BUILD)/engine/patches.o $(GROUND)
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
-RELIEF := $(BUILD)/engine/outcrops.o $(BUILD)/engine/joint.o $(GROUND) $(BUILD)/engine/patches.o $(BUILD)/engine/relief.o
+RELIEF := $(BUILD)/engine/cliff_exposure.o $(BUILD)/engine/outcrops.o $(BUILD)/engine/joint.o $(GROUND) $(BUILD)/engine/patches.o $(BUILD)/engine/relief.o
 $(BUILD)/relief: $(BUILD)/tests/relief.o $(RELIEF) $(BUILD)/engine/gpu.o $(BUILD)/engine/pass.o | $(BUILD)/shaders/terrain.vert.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
 WAVES := $(BUILD)/engine/spectrum.o $(BUILD)/engine/waves.o
