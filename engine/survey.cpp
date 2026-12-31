@@ -1,6 +1,7 @@
 #include "survey.hpp"
 #include "resident_pages.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -10,7 +11,7 @@
 
 namespace fly {
 namespace {
-std::vector<uint16_t> readTile(const char *path) {
+std::vector<uint16_t> readTile(const char *path, size_t count = gridArea) {
     auto close = [](FILE *p) { std::fclose(p); };
     std::unique_ptr<FILE, decltype(close)> f(std::fopen(path, "rb"), close);
     if (!f || std::fseek(f.get(), 0, SEEK_END)) {
@@ -18,16 +19,49 @@ std::vector<uint16_t> readTile(const char *path) {
     }
     long bytes = std::ftell(f.get());
     std::rewind(f.get());
-    if (bytes <= 0 || size_t(bytes) > ZSTD_compressBound(gridArea * 2)) {
+    if (bytes <= 0 || size_t(bytes) > ZSTD_compressBound(count * 2)) {
         throw std::runtime_error("Invalid cover size");
     }
     auto in = resident::zeroGrid<uint8_t>(bytes);
-    auto data = resident::zeroGrid<uint16_t>(gridArea);
+    auto data = resident::zeroGrid<uint16_t>(count);
     if (std::fread(in.data(), 1, bytes, f.get()) != in.size() ||
-        ZSTD_decompress(data.data(), gridArea * 2, in.data(), in.size()) != gridArea * 2) {
+        ZSTD_decompress(data.data(), count * 2, in.data(), in.size()) != count * 2) {
         throw std::runtime_error(std::string("Bad land cover in ") + path);
     }
     return data;
+}
+
+// The sparse waterfall table carries a 16×16 clearance bitmap per wet
+// 160 m page. Remove only generated canopy density. Other survey channels,
+// planted records and the measured Olden swath are left intact.
+void clearStreams(std::array<std::vector<uint16_t>, 2> &tiles) {
+    constexpr unsigned size = 512, stride = 44;
+    auto atlas = readTile("assets/cascades.zst", 2 * size * size);
+    for (unsigned region = 0; region < tiles.size(); ++region) {
+        auto &tile = tiles[region];
+        if (tile.empty()) {
+            continue;
+        }
+        for (unsigned i = 0; i < 256 * 256; ++i) {
+            unsigned x = i % 256, y = i / 256;
+            unsigned page = atlas[2 * (size * y + x + region * 256) + 1];
+            if (!page) {
+                continue;
+            }
+            unsigned end = 2 * (size * 256 + stride * page);
+            if (end > atlas.size()) {
+                throw std::runtime_error("Invalid cascade page");
+            }
+            for (unsigned row = 0; row < 16; ++row) {
+                unsigned occupied = atlas[end - 16 + row];
+                while (occupied) {
+                    unsigned col = std::countr_zero(occupied);
+                    tile[(16 * y + row) * gridSide + 16 * x + col] &= 0xfffu;
+                    occupied &= occupied - 1;
+                }
+            }
+        }
+    }
 }
 
 // Integrate each crown's projected area into neighbouring survey cells.
@@ -107,6 +141,9 @@ void Survey::read(const Terrain &field) {
         if (needed[i] && (cells[i].empty() || source != path)) {
             next[i] = readTile(path.empty() ? names[i] : path.c_str());
         }
+    }
+    if (path.empty() && (!next[0].empty() || !next[1].empty())) {
+        clearStreams(next);
     }
     source = path;
     clearance.clear();

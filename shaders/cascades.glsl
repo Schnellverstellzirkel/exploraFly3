@@ -14,7 +14,7 @@ void cascade(int region,vec3 p,vec3 macro,float footprint,float snow,
     if(header==0u)return;
     vec3 local=vec3(p.xy-160.*vec2(tile),p.z);
     ivec2 cell=clamp(ivec2(local.xy*(6./160.)),ivec2(0),ivec2(5));
-    int offset=36*(int(header>>16)-1)+cell.y*6+cell.x;
+    int offset=44*(int(header>>16)-1)+cell.y*6+cell.x;
     uint mask=packUnorm4x8(texelFetch(grassScan,ivec3(offset&511,256+(offset>>9),2),0));
     if(mask==0u)return;
     float best=400.,width=0.,hand=0.;

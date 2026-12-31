@@ -20,6 +20,7 @@ constexpr int side = 512, tile = 160, margin = 21;
 using Texel = std::array<uint8_t, 4>;
 std::array<Texel, side * side> atlas;
 constexpr int cells = 6;
+constexpr int pageWords = cells * cells + 8; // segment masks and 256 crown exclusion bits
 int cursor = 0, pageCount = 0;
 
 // Priority flood. Bucket queues exploit the bounded 16 bit heights. Keep the
@@ -179,7 +180,7 @@ void bake(const char *file, int region) {
             ++count;
         }
     }
-    int used = 0, peak = 0;
+    int used = 0, peak = 0, exclusions = 0;
     for (int i = 0; i < 256 * 256; ++i) {
         auto &list = pages[i];
         if (list.empty()) {
@@ -190,8 +191,8 @@ void bake(const char *file, int region) {
         peak = std::max(peak, int(list.size()));
         // A 6x6 bitmask index keeps the innermost search local. Each
         // search tests only segments whose padded bounds overlap its cell.
-        int masks = side * 256 + pageCount * cells * cells;
-        if (list.size() > 32 || masks + cells * cells + 2 * (cursor + list.size()) > atlas.size()) {
+        int masks = side * 256 + pageCount * pageWords;
+        if (list.size() > 32 || masks + pageWords + 2 * (cursor + list.size()) > atlas.size()) {
             throw std::runtime_error("Atlas full");
         }
         int page = ++pageCount; // reserve zero for an empty page
@@ -214,11 +215,34 @@ void bake(const char *file, int region) {
                 }
                 atlas[masks + j][bit / 8] |= uint8_t(1u << (bit % 8));
             }
+            // The vegetation field and the procedural forest use the
+            // same 10 m cells. Clear roots only in cells touched by the
+            // wetted track. Preserve the measured Olden canopy footprint.
+            double dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+            for (int j = 0; j < 256; ++j) {
+                double east = x * tile + (j % 16) * gridStep + 5.;
+                double north = y * tile + (j / 16) * gridStep + 5.;
+                if (region == 1 && east + 5. >= 23280. && east - 5. < 27376. &&
+                    north + 5. >= 21480. && north - 5. < 25576.) {
+                    continue;
+                }
+                double u = east - s.a.x, v = north - s.a.y;
+                double t = std::clamp((u * dx + v * dy) / std::max(.01, dx * dx + dy * dy),
+                                      0., 1.);
+                double width = s.a.width + t * (s.b.width - s.a.width);
+                // Half-diagonal covers roots at the far corner of a cell.
+                if (std::hypot(u - t * dx, v - t * dy) <= width + 7.08) {
+                    auto &bits = atlas[masks + cells * cells + j / 32][(j / 8) % 4];
+                    auto flag = uint8_t(1u << (j % 8));
+                    exclusions += !(bits & flag);
+                    bits |= flag;
+                }
+            }
             ++bit;
         }
     }
-    std::printf("%s: %d segments, %d pages, %d peak, %d cumulative slots\n", file, count,
-                used, peak, cursor);
+    std::printf("%s: %d segments, %d pages, %d peak, %d cumulative slots, %d wet cells\n",
+                file, count, used, peak, cursor, exclusions);
 }
 } // namespace
 
