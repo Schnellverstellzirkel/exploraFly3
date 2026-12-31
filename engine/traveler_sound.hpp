@@ -72,9 +72,10 @@ inline SoundState soundOf(const ApproachView &frame, double elevation, const aut
     return s;
 }
 
-inline SoundState listen(const ApproachView &view, const auto &site, uint32_t segment) {
+inline SoundState listen(const ApproachView &view, const auto &site, uint32_t segment, bool glasses) {
     auto s = soundOf(view, site.elevation, [&](double x, double y) { return site.surface(x, y); });
     s.segment = segment;
+    s.glasses = glasses;
     return s;
 }
 } // namespace fly::traveler

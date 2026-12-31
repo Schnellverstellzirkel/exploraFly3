@@ -477,7 +477,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                 2. * std::atan(std::tan(view.camera.verticalFov * .5) / zoomScale);
         }
         if (audible && !paused && host.focused()) {
-            sound = traveler::listen(view, *approach, segment);
+            sound = traveler::listen(view, *approach, segment, glasses);
             audio.update(sound);
         }
         if (screenshot) {

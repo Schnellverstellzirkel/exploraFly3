@@ -174,7 +174,8 @@ void exportAirfield(const Settings &settings) {
         auto view = approach.sample(time, settings.compensation);
         SoundState sound;
         if (audible) {
-            sound = traveler::listen(view, approach, uint32_t(seconds / Approach::length));
+            sound = traveler::listen(view, approach, uint32_t(seconds / Approach::length),
+                                     settings.airfieldGlasses);
         }
         struct Instant {
             double time;

@@ -174,6 +174,7 @@ void Journey::startFlight(Point point, double bearing, double slope, double bank
     rig.snap = false;
     cut = true;
     ++resets;
+    ++sound.segment;
     append(true);
 }
 
@@ -383,6 +384,7 @@ void Journey::seek(uint32_t offset) {
         throw std::out_of_range("Requested time outside replay");
     }
     restore(player->at(offset));
+    ++sound.segment;
     index = offset;
     cut = true;
 }
@@ -409,7 +411,11 @@ void Journey::step(Pilot p) {
         if (finished()) {
             return;
         }
-        restore(player->at(++index));
+        const auto &state = player->at(++index);
+        restore(state);
+        if (state.cut) {
+            ++sound.segment;
+        }
         return;
     }
     double dt = Timeline::step;
@@ -491,7 +497,17 @@ void Journey::sample(double fraction) {
             eyewear::motion(scene.camera, a, scene.time, view.mount, rates, rider);
         }
     }
-    sound = soundOf(shown, scene.camera, a.cockpit, a.clearance, ground == 0.);
+    // The lens sits to the left of the face. Both the ears and the array
+    // follow the physical head, independent of digital stabilization.
+    Camera listener = scene.camera;
+    if (a.cockpit) {
+        listener.eye = a.centre + a.axes.world(a.pilot.onHead(PilotPose::skull));
+        listener.axes.right = a.axes.world(a.pilot.head * east);
+    }
+    auto observation = soundOf(shown, listener, a.cockpit, a.clearance, ground == 0.);
+    observation.segment = sound.segment;
+    observation.glasses = scene.sensor.glasses;
+    sound = observation;
 }
 
 void Journey::render(Frame &frame, Renderer &renderer) {

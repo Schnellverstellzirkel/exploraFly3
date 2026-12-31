@@ -31,6 +31,7 @@ struct SoundState {
     float groundSpeed{};
     uint32_t segment{}; // increments on a seek, wrap or respawn
     std::array<float, 3> compression{}; // main left, main right, nose, in metres
+    bool glasses{}; // capture with the worn array, independent of camera mount
 };
 
 SoundState soundOf(const Airframe &aircraft, const Camera &listener, bool cockpit, double clearance,
