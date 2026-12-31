@@ -8,7 +8,19 @@
 layout(local_size_x=64) in;
 layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
 
+// Each bin counts blocks of 512 triangles.
+uint costOf(uint id){return (terminal.draws[id].indices+1535u)/1536u;}
+
 #ifdef EMIT_SPRIGS
+Botanical corner(BranchVertex v,vec3 V,vec3 ray,mat2 yaw,uint species){
+    vec3 n=normalize(v.normal);
+    n.xy=yaw*n.xy;
+    return botanicsBranch(n,V,sun.xyz,species,v.sky,branchSun(v,ray),v.slope);
+}
+vec2 slopes(vec4 x){
+    return vec2(x.y+x.w-x.x-x.z,x.z+x.w-x.x-x.y)/max(1.e-6,x.x+x.y+x.z+x.w);
+}
+
 shared float cut;
 void budget(){
     // Saturation never picks an arbitrary arriving invocation. Set a
@@ -41,9 +53,9 @@ void main(){
     uvec2 span=groups[slot+1];
     uint i=address%socketCap;
     float rank=uintBitsToFloat(terminal.detail[address]);
-    float fraction=smoothstep(cut,cut+14.,rank);
-    terminal.detail[address]=floatBitsToUint(fraction);
-    if(fraction<=0.)return;
+    float level=max(0.,rank-cut);
+    terminal.detail[address]=floatBitsToUint(level);
+    if(level<=0.)return;
 #else
     uint tree=gl_WorkGroupID.y;
     uint slot=seatOf(tree);
@@ -100,14 +112,27 @@ void main(){
     if(clip.w+bound<lens.forward.w ||
        any(greaterThan(abs(clip.xy),vec2(clip.w+bound*1.1)+bound/vec2(lens.right.w,lens.up.w))))return;
     // At nominal scale the gate corresponds to a 40 mm birch blade,
-    // a spruce needle or a short section of a pine fascicle. Past this
-    // distance the same filaments survive as a filtered projection.
-    float l=sqrt(area)*(t.kind==2u?.13:t.kind==1u?.047:.038);
+    // a lateral spruce shoot or a section of a pine fascicle.
+    float l=sqrt(area)*.13;
+    if(t.kind!=2u){
+        vec2 outside=max(vec2(0.),abs(clip.xy)-clip.w)*vec2(lens.right.w,lens.up.w);
+        float fraction=1.-smoothstep(0.,bound,length(outside));
+        // Use the geometric mean of the socket and the physical tuft
+        // scale. Large crown variants still give way to a closer tuft.
+        l=.0205*min(1.2,sqrt(sqrt(area)/.31))*fraction;
+    }
     float footprint=l/(pixel.z*max(.015,clip.w));
     if(footprint<=5.)return;
     float rank=min(127.99,13.*log2(footprint*.2));
     uint bin=uint(rank);
-    uint weight=(terminal.draws[id].indices+1535u)/1536u;
+    uint weight=costOf(id);
+    if(t.kind!=2u){
+        // Charge the sections first, including a fill allowance for their
+        // overlapping masks. At the finer threshold only pay the balance.
+        uint coarse=min(weight,costOf(id+6u)+(t.kind==0u?4u:1u));
+        if(rank>strandStep)atomicAdd(terminal.cost[uint(rank-strandStep)],weight-coarse);
+        weight=coarse;
+    }
     // At most one entry per reserved socket. Build the next dispatch in
     // this pass so its size follows visible work, even at maximum zoom.
     uint dest=atomicAdd(terminal.live,1u);
@@ -116,6 +141,7 @@ void main(){
     atomicAdd(terminal.cost[bin],weight);
     terminal.detail[address]=floatBitsToUint(rank);
 #else
+    if(t.kind!=2u&&level<=strandStep)id+=6u;
     vec3 depth=normal*sqrt(.6/area);
     float access=.25*(a.sky+b.sky+c.sky+d.sky);
     vec3 ray=branchRay(sun.xyz,t.kind,t.extent,t.height);
@@ -124,14 +150,27 @@ void main(){
     // The parent stores a transfer from sunlight and skylight to
     // outgoing radiance. Carry that boundary condition into the first
     // resolved leaves; transfer the angular detail with their volume.
-    vec3 n=normalize(a.normal+b.normal+c.normal+d.normal);
-    n.xy=yaw*n.xy;
-    Botanical previous=botanicsBranch(n,normalize(-base-axis*.5),sun.xyz,t.kind,
-                                     access,lit,.25*(a.slope+b.slope+c.slope+d.slope));
+    vec3 V=normalize(-base-axis*.5);
+    Botanical previous;
+    uint gradients=0u;
+    if(t.kind==2u){
+        vec3 n=normalize(a.normal+b.normal+c.normal+d.normal);
+        n.xy=yaw*n.xy;
+        previous=botanicsBranch(n,V,sun.xyz,t.kind,access,lit,.25*(a.slope+b.slope+c.slope+d.slope));
+    }else{
+        // Retain the directional gradients over the strip at birth.
+        // Normalize in green, the strongest channel in all three species.
+        Botanical u=corner(a,V,ray,yaw,t.kind),v=corner(b,V,ray,yaw,t.kind),
+                  w=corner(c,V,ray,yaw,t.kind),x=corner(d,V,ray,yaw,t.kind);
+        previous=Botanical(.25*(u.beam+v.beam+w.beam+x.beam),.25*(u.sky+v.sky+w.sky+x.sky));
+        vec2 beam=slopes(vec4(u.beam.g,v.beam.g,w.beam.g,x.beam.g));
+        vec2 sky=slopes(vec4(u.sky.g,v.sky.g,w.sky.g,x.sky.g));
+        gradients=packSnorm4x8(vec4(beam,sky));
+    }
     uvec4 parent=uvec4(packHalf2x16(previous.beam.rg),packHalf2x16(previous.sky.rg),
                        packHalf2x16(vec2(previous.beam.b,previous.sky.b)),packSnorm4x8(vec4(6.*fold,halfWidth)));
     uint k=atomicAdd(terminal.draws[id].count,1u);
-    terminal.shoots[id*tipCap+k]=Shoot(vec4(base,fraction),vec4(side,.5*(a.tint+d.tint)),
-                                         vec4(axis,access),vec4(depth,lit),parent);
+    terminal.shoots[id*tipCap+k]=Shoot(vec4(base,level),side,.5*(a.tint+d.tint),
+                                       axis,packHalf2x16(vec2(access,lit)),depth,gradients,parent);
 #endif
 }

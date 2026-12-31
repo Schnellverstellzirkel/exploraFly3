@@ -1,4 +1,5 @@
 #include "spray.hpp"
+#include <stdexcept>
 
 namespace fly::branches::detail {
 namespace {
@@ -302,10 +303,10 @@ void stem(Tile &tile, int species) {
     }
 }
 
-int reduce(Tile &tile, int n) {
+int halfResolution(Tile &tile, int n, int height) {
     // Alpha-weighted color filtering prevents the empty area brightening
     // or darkening the branch. Always reduce the unmodified coverage.
-    for (int y = 0; y < n; y += 2) {
+    for (int y = 0; y < height; y += 2) {
         for (int x = 0; x < n; x += 2) {
             int p = y * n + x;
             int r = 0, g = 0, b = 0, a = 0;
@@ -327,17 +328,17 @@ int reduce(Tile &tile, int n) {
     return n / 2;
 }
 
-double quantile(const Tile &tile, int n, double cover) {
+double quantile(const Tile &tile, int n, int height, double cover) {
     // Invert the bilinear alpha distribution once instead of repeatedly
     // rethresholding. Four quarter-texel samples per cell, integer weights.
     int counts[4081]{};
     int steps = n <= 16 ? 8 : 2;
-    for (int y = 0; y < n; ++y) {
+    for (int y = 0; y < height; ++y) {
         for (int x = 0; x < n; ++x) {
             int i = y * n + x;
             int a = tile[i].a, b = x + 1 < n ? tile[i + 1].a : 0;
-            int c = y + 1 < n ? tile[i + n].a : 0;
-            int d = y + 1 < n && x + 1 < n ? tile[i + n + 1].a : 0;
+            int c = y + 1 < height ? tile[i + n].a : 0;
+            int d = y + 1 < height && x + 1 < n ? tile[i + n + 1].a : 0;
             if (steps == 2) {
                 counts[a * 9 + b * 3 + c * 3 + d]++;
                 counts[b * 9 + a * 3 + d * 3 + c]++;
@@ -353,7 +354,7 @@ double quantile(const Tile &tile, int n, double cover) {
             }
         }
     }
-    int want = int(steps * steps * n * n * cover + .5);
+    int want = int(steps * steps * n * height * cover + .5);
     int threshold = 4080;
     while (threshold && (want -= counts[threshold]) > 0) {
         --threshold;
@@ -414,7 +415,7 @@ Mask exportTile(Library &lib, Tile &tile, int id) {
     int offset = 0, n = tileSize;
     for (int mip = 0; mip < Library::mips; ++mip) {
         int width = Library::width >> mip;
-        double pivot = id >= 12 ? 127.5 : quantile(tile, n, area);
+        double pivot = id >= 12 ? 127.5 : quantile(tile, n, n, area);
         // Keep the transfer affine, so it commutes with bilinear filtering.
         double scale = 127.5 / std::max(pivot, 255. - pivot);
         uint8_t alpha[256];
@@ -436,13 +437,147 @@ Mask exportTile(Library &lib, Tile &tile, int id) {
         }
         offset += width * width;
         if (mip + 1 < Library::mips) {
-            n = reduce(tile, n);
+            n = halfResolution(tile, n, n);
         }
     }
     mask.coverage = id >= 12 ? 1. : area * (tileSize * tileSize) / (extent * extent);
     return mask;
 }
 } // namespace
+
+TuftMap::TuftMap() {
+    int size = 0;
+    for (int i = 0; i < mips; ++i) {
+        size += 4 * (width >> i) * (height >> i);
+    }
+    pixels.resize(size);
+}
+
+void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
+    const bool paired = species == pine;
+    const int w = 128, h = paired ? 96 : 32;
+    Tile tile(w * h);
+    for (auto twig : spray.twigs) {
+        lod.stem(twig.a, twig.b, twig.root, twig.tip);
+        if (twig.first == twig.end) {
+            continue;
+        }
+        V3 axis = unit(twig.b - twig.a);
+        V3 u = unit(cross(axis, zenith)), v = cross(axis, u);
+        // A section meets the twig along its entire axis. Project parallel
+        // to the atlas Z axis so that both levels share their XY silhouette.
+        // Store each strand's missing depth to recover it at the next level.
+        V3 along = cross(zenith, u);
+        double run = dot(axis, along);
+        for (int k : {-1, 1}) {
+            V3 side = u + (.86 * k) * zenith;
+            auto include = [&](const BladePoint &p) {
+                return (dot(u, p.radial) * dot(v, p.radial) < 0.) == (k > 0);
+            };
+            double start = 0., reach = 0., radius = 0.;
+            for (size_t j = twig.first; j < twig.end; ++j) {
+                auto &q = spray.vertices[j];
+                if (include(q)) {
+                    V3 p = q.projection() - twig.a;
+                    double t = dot(along, p) / run, x = dot(u, p);
+                    q.lift = p.z - t * axis.z - x * side.z;
+                    start = std::min(start, t);
+                    reach = std::max(reach, t);
+                    radius = std::max(radius, std::abs(x));
+                }
+            }
+            start -= 1.;
+            reach += 1. - start;
+            radius += 1.;
+            double sx = (w - 4.) / (reach * run), sy = (h - 4.) / (2. * radius);
+            auto texel = [&](V3 p) {
+                return V3{1.5 + sx * (dot(along, p - twig.a) - run * start),
+                          .5 * (h - 1) + sy * dot(u, p - twig.a)};
+            };
+            std::fill(tile.begin(), tile.end(), Ink{});
+            for (size_t j = twig.first; j < twig.end; j += paired ? 6 : 4) {
+                if (!include(spray.vertices[j])) {
+                    continue;
+                }
+                for (size_t l = j; l < j + (paired ? 4 : 2); l += 2) {
+                    const auto &a = spray.vertices[l], &b = spray.vertices[l + 2];
+                    V3 p = texel(a.p), q = texel(b.p), d = q - p;
+                    double inv = 1. / std::max(1.e-10, norm2(d));
+                    // Transverse projection of a circle into this texel grid.
+                    double scale = std::hypot(sx * d.y, sy * d.x) * std::sqrt(inv);
+                    double margin = -scale * std::min(a.side, b.side) + .5;
+                    int x0 = std::max(0, int(std::min(p.x, q.x) - margin));
+                    int y0 = std::max(0, int(std::min(p.y, q.y) - margin));
+                    int x1 = std::min(w - 1, int(std::max(p.x, q.x) + margin));
+                    int y1 = std::min(h - 1, int(std::max(p.y, q.y) + margin));
+                    // Tangents point toward the bud. Two transverse
+                    // components suffice, leaving blue for pigment.
+                    Ink ink{channel(127.5 * (1. + dot(b.normal, u))),
+                            channel(127.5 * (1. + dot(b.normal, v))),
+                            channel(127.5 * a.light), 255};
+                    for (int y = y0; y <= y1; ++y) {
+                        for (int x = x0; x <= x1; ++x) {
+                            V3 delta{x - p.x, y - p.y};
+                            double t = std::clamp(dot(delta, d) * inv, 0., 1.);
+                            double r = -scale * std::lerp(a.side, b.side, t);
+                            double alpha = std::min(2. * r, .5 + r - length(delta - t * d));
+                            if (alpha <= 0.) {
+                                continue;
+                            }
+                            over(tile[y * w + x], ink, alpha);
+                        }
+                    }
+                }
+            }
+            int index = count[species]++;
+            int x0 = (index % (width / w)) * w;
+            int y0 = (index / (width / w)) * h + (paired ? spruceHeight : 0);
+            if (y0 + h > (paired ? height : spruceHeight)) {
+                throw std::runtime_error("Terminal tuft atlas full");
+            }
+            int area = 0;
+            for (auto &p : tile) {
+                area += p.a;
+            }
+            double cover = area / (255. * w * h);
+            int offset = 0;
+            for (int level = 0; level < mips; ++level) {
+                int nx = w >> level, ny = h >> level, stride = width >> level;
+                // Sheets of one tuft share an axis. Their independently
+                // filtered masks overlap more at lower resolutions. Match
+                // the union back to the full sprig's projected cover.
+                double target = cover * (1. + (level + .25) * (paired ? .060 : .137));
+                double pivot = quantile(tile, nx, ny, target);
+                double gain = 127.5 / std::max(pivot, 255. - pivot);
+                for (int y = 0; y < ny; ++y) {
+                    int dst = 4 * (offset + ((y0 >> level) + y) * stride + (x0 >> level));
+                    for (int x = 0; x < nx; ++x) {
+                        auto c = tile[y * nx + x];
+                        pixels[dst++] = c.r;
+                        pixels[dst++] = c.g;
+                        pixels[dst++] = c.b;
+                        pixels[dst++] = channel(127.5 + gain * (c.a - pivot));
+                    }
+                }
+                offset += stride * (height >> level);
+                if (level + 1 < mips) {
+                    halfResolution(tile, nx, ny);
+                }
+            }
+            unsigned first = unsigned(lod.vertices.size());
+            for (double t : {0., 1.}) {
+                for (double x : {-1., 1.}) {
+                    V3 p = twig.a + (start + t * reach) * axis + x * radius * side;
+                    double tx = (x0 + 2 + t * (w - 4)) / width;
+                    double ty = (y0 + .5 * h + x * (.5 * h - 2)) / height;
+                    lod.vertices.push_back({p, axis, 1., 0., tx, ty});
+                }
+            }
+            lod.join(first, first + 1, first + 2);
+            lod.join(first + 2, first + 1, first + 3);
+        }
+    }
+}
 
 Cover makeAtlas(Library &lib, Habitat habitat) {
     int bytes = 0;

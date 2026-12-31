@@ -7,7 +7,7 @@ namespace fly {
 // GPU-resident instances of the terminal shoots. geometry and links
 // are immutable. stream is a bounded working set reused across views.
 struct Sprigs {
-    static constexpr unsigned trees = 64, perTree = 4096, bins = 128, types = 6, limit = 1024;
+    static constexpr unsigned trees = 64, perTree = 4096, bins = 128, types = 10, limit = 1024;
 
     struct Record {
         std::array<VkDrawIndexedIndirectCommand, types> commands{};
@@ -17,9 +17,10 @@ struct Sprigs {
         uint32_t pad[2]{};
     };
 
-    static_assert(sizeof(Record) == 656 && offsetof(Record, emit) == 632);
+    static_assert(sizeof(Record) == 736 && offsetof(Record, emit) == 712);
 
     Buffer geometry, links, stream;
+    Image sections;
     VkDeviceSize firstIndex{};
     Record init;
     std::array<branches::Library::Span, branches::variants * branches::speciesCount> spans;

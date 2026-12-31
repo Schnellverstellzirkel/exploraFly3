@@ -62,22 +62,39 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
     links.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, table.data(), 4 * table.size());
     std::vector<Tip> vertices;
     std::vector<uint16_t> indices;
+    detail::TuftMap maps;
+    // Two variants per species followed by their four conifer reductions.
+    std::array<Spray, types> forms;
     for (unsigned id = 0; id < types; ++id) {
-        Spray spray;
-        spray.grow(Species(id / 2), int(id % 2));
+        auto &spray = forms[id];
+        if (id < 6) {
+            spray.grow(Species(id / 2), int(id % 2));
+        }
+        if (id < 4) {
+            maps.reduce(spray, Species(id / 2), forms[6 + id]);
+        }
         auto &command = init.commands[id];
         command.firstIndex = uint32_t(indices.size());
         command.indexCount = uint32_t(spray.indices.size());
         command.vertexOffset = int32_t(vertices.size());
         indices.insert(indices.end(), spray.indices.begin(), spray.indices.end());
-        for (auto &q : spray.vertices) {
+        for (const auto &q : spray.vertices) {
             auto p = q.p, n = q.normal;
-            auto extra = norm2(q.radial) > 0. ? radialCode(q.radial) : byte(q.warm);
+            bool strand = norm2(q.radial) > 0.;
+            auto extra = strand ? radialCode(q.radial) : byte(q.warm);
+            auto z = pair(2. * p.z / Spray::width, q.side);
+            if (strand) {
+                // The second half of this word stores the signed radius
+                // and the depth displacement from the tuft section.
+                double field = id < 2 ? 24. : 96.;
+                z = (z & 65535u) | (byte(q.side) << 16) | (byte(q.lift / field) << 24);
+            }
+            auto parameter =
+                id >= 6 && q.light > 0. ? pair(q.along, 0.) : byte(q.along) | (extra << 8);
             vertices.push_back(
-                {pair(1.6 * p.x / Spray::width, .97 * p.y / Spray::lengthMM),
-                 pair(2. * p.z / Spray::width, q.side),
+                {pair(1.6 * p.x / Spray::width, .97 * p.y / Spray::lengthMM), z,
                  byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (byte(.59 * q.light) << 24),
-                 byte(q.along) | (extra << 8) | (id << 24)});
+                 parameter | (id << 24)});
         }
     }
     if (indices.size() & 1) {
@@ -88,6 +105,8 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
                     vertices.data(), firstIndex, indices.data(), indices.size() * 2);
     auto tips = storage(geometry);
     tips.buffer.range = firstIndex;
+    sections.upload(gpu, {maps.width, maps.height}, VK_FORMAT_R8G8B8A8_UNORM, maps.pixels.data(),
+                    maps.pixels.size(), maps.mips);
     constexpr auto bytes = sizeof(Record) + trees * perTree * 8 + types * limit * 80;
     stream.create(gpu, bytes,
                   VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
@@ -100,7 +119,9 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
     publish.compute(gpu, "sprigs_emit.comp", data, size);
     visible.graphics(gpu, "sprigs.vert", "sprigs.frag",
                      {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_D32_SFLOAT, VK_CULL_MODE_NONE},
-                     {scene, slot(8, tips), slot(13, storage(stream))}, size);
+                     {scene, slot(8, tips), slot(9, texture(sections, gpu.linear)),
+                      slot(13, storage(stream))},
+                     size);
 }
 
 void Sprigs::prepare(VkCommandBuffer cmd, uint32_t frame, const void *packet, unsigned count,

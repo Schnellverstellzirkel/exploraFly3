@@ -11,6 +11,7 @@ struct BladePoint {
     // On a strand p is the centre, normal is its tangent, side is its
     // signed radius in mm, and radial points away from the woody stem.
     V3 radial{};
+    double lift{};
 
     V3 projection() const {
         return norm2(radial) > 0. ? p + side * unit(cross(normal, zenith)) : p;
@@ -21,6 +22,12 @@ struct Spray {
     static constexpr double width = 240., lengthMM = 400.;
     std::vector<BladePoint> vertices;
     std::vector<uint16_t> indices;
+    struct Tuft {
+        V3 a, b;
+        size_t first, end;
+        double root, tip;
+    };
+    std::vector<Tuft> twigs;
 
     void join(unsigned a, unsigned b, unsigned c) {
         assert(std::max({a, b, c}) < vertices.size() && vertices.size() <= 65535);
@@ -127,16 +134,19 @@ struct Spray {
         const bool paired = species == pine;
         const Needles &model = paired ? pineNeedles : spruceNeedles;
         Random r{0x74f3003u + uint32_t(spray(species, which)) * 0x126ad1u};
+        auto wood = [&](V3 a, V3 b, double x, double y) {
+            stem(a, b, x, y);
+            twigs.push_back({a, b, vertices.size(), vertices.size(), x, y});
+        };
         auto tuft = [&](V3 a, V3 b, double gain) {
             V3 axis = unit(b - a), u = unit(cross(axis, zenith)), v = cross(axis, u);
             auto turn = [&](V3 p) { return p.x * u + p.y * v + p.z * axis; };
-            double wood = model.stemRadius();
-            stem(a, b, 1.18 * wood, .69 * wood);
+            double calibre = model.stemRadius();
+            wood(a, b, 1.18 * calibre, .69 * calibre);
             // A short woody bud caps the leader beyond the last insertion.
-            stem(b, b + (paired ? 6. : 3.8) * axis, 1.32 * wood, .29 * wood);
-            r();
-            model.strands(length(b - a), r,
-                          [&](V3 base, V3 elbow, V3 end, V3 radial, double radius, double pigment) {
+            stem(b, b + (paired ? 6. : 3.8) * axis, 1.32 * calibre, .29 * calibre);
+            twigs.back().first = vertices.size();
+            auto strand = [&](V3 base, V3 elbow, V3 end, V3 radial, double radius, double pigment) {
                 V3 tangent = turn(unit(end - base));
                 unsigned first = unsigned(vertices.size());
                 auto ring = [&](V3 p, V3 t, double w) {
@@ -156,14 +166,17 @@ struct Spray {
                     join(j, j + 1, j + 2);
                     join(j + 2, j + 1, j + 3);
                 }
-            });
+            };
+            r(); // Fork the random stream for this single tuft.
+            model.strands(length(b - a), r, strand);
+            twigs.back().end = vertices.size();
         };
         // Grow laterals in three dimensions. Pine retains bare lengths
         // between its terminal fascicles, spruce carries another rank
         // of short needled side shoots off each lateral.
         V3 tip{7. * r.signedUnit(), paired ? 334. : 382., 17. * r.signedUnit()};
         double collar = paired ? .69 : .61;
-        stem({}, tip * collar, paired ? 3.4 : 2.45, model.stemRadius());
+        wood({}, tip * collar, paired ? 3.4 : 2.45, model.stemRadius());
         tuft(tip * collar, tip, 1.1);
         int count = paired ? 10 : 16;
         for (int j = 0; j < count; ++j) {
@@ -176,7 +189,7 @@ struct Spray {
             double gain = (.82 + .33 * f) * (1. + .11 * r.signedUnit());
             if (paired) {
                 V3 joint = p + (.345 + .22 * r()) * (q - p);
-                stem(p, joint, 2.29, 1.98);
+                wood(p, joint, 2.29, 1.98);
                 tuft(joint, q, gain);
                 continue;
             }
@@ -197,5 +210,17 @@ struct Spray {
             coniferShoot(s, which);
         }
     }
+};
+
+// Two inclined sections per tuft. At 16 sections per row the 196 spruce
+// sections take 13 rows of 32 samples and the 44 pine ones 3 rows of 96.
+struct TuftMap {
+    static constexpr int width = 2048, spruceHeight = 13 * 32, height = spruceHeight + 3 * 96;
+    static constexpr int mips = 3;
+    std::vector<uint8_t> pixels;
+    int count[2]{};
+
+    TuftMap();
+    void reduce(Spray &spray, Species species, Spray &lod);
 };
 } // namespace fly::branches::detail
