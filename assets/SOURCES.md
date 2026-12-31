@@ -70,6 +70,9 @@ visible reflectance within mapped cultivated polygons from the same N50
 source as the trail data below. The dates and harvest conditions differ
 from the photos. See `tools/sentinel`, `research/geology/early`, 
 `tools/vegetation.cpp` and [pasture mapping](../research/plots/README.md).
+`olden.plots.meadow.zst` combines the Stryn N50 source with modified
+Copernicus Sentinel data from 2018. [Inferred field boundaries and cut
+directions](../research/lowland/README.md) represent a plausible season.
 
 ## Other regions and ground materials
 
