@@ -60,22 +60,23 @@ void displace(Spring<V3> &motion, V3 acceleration, double dt) {
 }
 } // namespace
 
-void Seat::reset(const Flight &flight) {
+void Seat::start(V3 rates, double phase) {
     *this = {};
-    previousRates = flight.rates;
+    previousRates = rates;
     gaze.value = neutral;
     scan.value = readout(neutral.y);
     fov = 2. * std::atan(540. / 1575.);
     nearPlane = .025;
-    breath = flight.phase;
+    breath = phase;
     seed = unsigned(1000000. * (1. + std::sin(breath)));
 }
 
+void Seat::reset(const Flight &flight) {
+    start(flight.rates, flight.phase);
+}
+
 void Seat::takeover(const ApproachView &current, const ApproachView &adjacent, double deltaSeconds) {
-    Flight initial;
-    initial.phase = current.phase;
-    initial.rates = current.rates;
-    reset(initial);
+    start(current.rates, current.phase);
     const auto &camera = current.camera;
     fov = camera.verticalFov;
     nearPlane = camera.nearPlane;
@@ -110,7 +111,7 @@ void Seat::takeover(const ApproachView &current, const ApproachView &adjacent, d
         v = (next.axes.local(adjacent.camera.eye - next.centre) - offset) / deltaSeconds;
         w = increment(head, relative(next.axes, adjacent.camera.axes)) / deltaSeconds;
     }
-    deflection.rate = v - cross(w, head.world(lever));
+    residual = v - cross(w, head.world(lever));
     double rollRate = dot(w, {std::sin(yaw), std::cos(yaw), 0.}) / std::cos(pitch);
     gaze.rate = {dot(w, {std::cos(yaw), -std::sin(yaw), 0.}), rollRate,
                  std::sin(pitch) * rollRate - w.z};
@@ -120,7 +121,10 @@ void Seat::step(const Flight &flight, const Gear &gear, double dt) {
     if (gear.crashed || dt <= 0.) {
         return;
     }
-    elapsed += dt;
+    auto vary = [&] {
+        seed = 1664525u * seed + 1013904223u;
+        return double(seed >> 8) * (2. / 16777216.) - 1.;
+    };
     auto a = flight.orientation.axes();
     V3 up = a.local(zenith);
     V3 w = flight.rates;
@@ -139,30 +143,43 @@ void Seat::step(const Flight &flight, const Gear &gear, double dt) {
             excitation += V3{.25 * tyres[j].x, .20 * tyres[j].y, .60} * force;
         }
     }
-    displace(deflection, excitation, dt);
+    // Unresolved airframe excitation, sampled independently of display
+    // rate. Vibration from the tread and separated flow rises with speed.
+    if (elapsed + 1.e-10 >= nextVibration) {
+        vibration = {vary(), vary(), vary()};
+        nextVibration += 1. / 48.;
+    }
+    double speed = saturate(norm2(flight.velocity) / (42. * 42.));
+    double engine = ramp(0., 240., flight.radiansPerSecond);
+    double amplitude = .16 * engine + speed * (.34 + .8 * flight.separation);
+    if (gear.grounded) {
+        amplitude += .58 * ramp(0., 25., length(flight.velocity));
+    }
+    displace(deflection, excitation + vibration * amplitude, dt);
 
     // Independent, low-amplitude fixation changes drive the neck and
     // shoulders through their own response times. No render-frame noise.
     if (elapsed >= nextFixation) {
-        auto vary = [&] {
-            seed = 1664525u * seed + 1013904223u;
-            return double(seed >> 8) * (2. / 16777216.) - 1.;
-        };
         fixation = {vary(), vary(), vary()};
         nextFixation += .62 + .34 * vary();
     }
+    elapsed += dt;
+    // Let the measured posture persist through the cut. Allow the
+    // acquired turn rate to settle before actively re-centring.
+    double recovery = ramp(.25, 1.25, elapsed);
     double breathe = std::sin(breath + 2. * pi * .26 * elapsed);
-    shoulder.approach({.005 * fixation.z, .003 * breathe + .003 * fixation.x,
-                       .0025 * breathe + .001 * fixation.y},
-                      3.5, dt);
+    shoulder.approach({.008 * fixation.z, .004 * breathe + .006 * fixation.x,
+                       .0025 * breathe + .003 * fixation.y},
+                      2.5 + 2.5 * recovery, dt);
     // A little horizon compensation, look into turns, nod under braking.
     // Use body projections rather than extracting bank near the poles.
     V3 load = specific / gravity - zenith;
     V3 aim{limit(-.085 * up.y - .055 * w.x - .035 * load.y - .010 * load.z, rad(3.5)),
            limit(.25 * up.x - .050 * w.y + .025 * load.x, rad(6.)),
            limit(-.30 * w.z - .09 * up.x, rad(7.))};
-    V3 attention = hadamard(fixation, {rad(.40), rad(.52), rad(.85)});
-    gaze.approach(neutral + aim + attention, 6.5, dt);
+    V3 attention = hadamard(fixation, {rad(.55), rad(.82), rad(1.10)});
+    auto error = neutral + aim + attention - gaze.value;
+    gaze.approach(gaze.value + error * (.22 + .78 * recovery), 3.2 + 4.3 * recovery, dt);
     scan.approach(readout(gaze.value.y), 12., dt);
 }
 
@@ -173,8 +190,14 @@ ApproachView Seat::view(const Flight &flight, double compensation) const {
                    (.40 + .60 * saturate(flight.power));
     double once = drive * std::sin(flight.phase);
     double twice = drive * std::sin(2. * flight.phase);
-    auto head = pose(gaze.value + V3{.00016 * twice, .00013 * once, .00009 * once});
-    V3 d = shoulder.value + deflection.value + leverChange(head) +
+    V3 flex = deflection.value;
+    V3 tilt{limit(.75 * flex.z - .85 * flex.y, rad(1.2)), limit(.90 * flex.x, rad(1.2)),
+            limit(.90 * flex.x + .50 * flex.y, rad(1.2))};
+    auto head = pose(gaze.value + tilt + V3{.00016 * twice, .00013 * once, .00009 * once});
+    // The acquired velocity is the homogeneous response of a separate
+    // critical mode so it does not excite additional seat rotation.
+    V3 inherited = residual * (elapsed * std::exp(-20. * elapsed));
+    V3 d = shoulder.value + inherited + flex + leverChange(head) +
            V3{.00009 * once, .00005 * twice, .00011 * twice};
     V3 position = eye + V3{travel(d.x, .044, .026), travel(d.y, .042, .033),
                            travel(d.z, .023, .022)};

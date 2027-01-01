@@ -18,10 +18,12 @@ struct Seat {
     Spring<V3> shoulder, deflection; // m
     Spring<V3> gaze;                 // pitch, bank, heading in rad
     Spring<V3> scan;                 // seconds across image width, height
-    V3 previousRates{}, fixation{};
-    double elapsed{}, nextFixation{}, breath{};
+    V3 previousRates{}, residual{}, fixation{}, vibration{};
+    double elapsed{}, nextFixation{}, nextVibration{}, breath{};
     unsigned seed{};
     std::array<double, 3> wheels{};
     double fov{}, nearPlane{}, offsetX{}, offsetY{};
+
+    void start(V3 rates, double phase);
 };
 } // namespace fly::traveler
