@@ -237,3 +237,22 @@ On a Radeon 780M, alternate original / revised / revised / original
 materials with identical markings, 160 frames from 453 at 1920×1080.
 The airport compute pass took 1.045 / 1.042 / 1.063 / 1.009 ms.
 Other stages also vary with host load.
+
+## Paint wear
+
+The average colour of the transverse arrows already agreed within one
+luma level. The sunward threshold stripes were too bright and the centre
+dashes too even. Broaden the paint's dielectric reflection and let wheel
+traffic leave filtered longitudinal streaks. Evaluate variation per
+material before applying fractional paint coverage. At every other frame
+of the same bursts, on the dashes at least 10 cm inside the stroke, the
+80th percentile eight-pixel luma change rises from 1.0 to 4.0 against
+6.1 in the flight. Inside the threshold stripes away from the sun it
+rises from 1.7 to 3.0 against 3.0. Several painted surfaces still lack
+the bright and dark extremes visible in the recording.
+
+Across all 130 frames, the threshold region (210–270 m) improves from
+7.96 to 7.19 RGB error. Whole-runway error falls from 6.33 to 6.18.
+Temporal error rises from 3.31 to 3.36. The frame-to-frame brightness
+change on the threshold region rises from 4.87 to 5.04 against 5.37
+in the recording.
