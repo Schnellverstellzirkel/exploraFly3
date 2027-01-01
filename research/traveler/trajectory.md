@@ -6,6 +6,9 @@ from a distant ridge. Use [the rigid cabin solution](rig.md) twice.
 It constrains the motion of the pilot and determines which observations
 can belong to the outside world.
 
+See the [subsequent multi-view adjustment](sightfit.md) for the current
+world track and its checks against all 930 rendered frames.
+
 ## Visibility and distant bearings
 
 [The moving-scene BA work by Chen et al.](https://openaccess.thecvf.com/content/ICCV2025/papers/Chen_Back_on_Track_Bundle_Adjustment_for_Dynamic_Scene_Reconstruction_ICCV_2025_paper.pdf)
