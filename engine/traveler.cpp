@@ -556,6 +556,7 @@ struct Mesh : Geometry {
         auto seat = [&](double u) {
             return spline(seam, segments * u) + .001 * spline(returnMm, segments * u);
         };
+        constexpr double beadRadius = .00325;
         auto bead = [&](double u, double v) {
             double a = v * .5 * pi;
             V3 centre = seat(u) - (.00170 + margin(u).x) * zenith;
@@ -563,7 +564,7 @@ struct Mesh : Geometry {
             V3 tangent = unit(seat(u + .0001) - seat(u - .0001));
             V3 front = unit(cross(body.up, tangent));
             V3 high = cross(tangent, front);
-            return centre + .00325 * ((1. - std::sin(a)) * front + std::cos(a) * high);
+            return centre + beadRadius * ((1. - std::sin(a)) * front + std::cos(a) * high);
         };
         // The centre of the upholstered deck follows the windshield
         // return. The starboard end flattens out under the receiver.
@@ -590,9 +591,26 @@ struct Mesh : Geometry {
             V3 a = bead(u, 1.);
             return a + v * (mat(u) - a);
         });
-        for (size_t i = first; i < vertices.size(); ++i) {
+        // Measure the exposed rubber in roll radii for the horizon
+        // test. A bias of one distinguishes the rubber from the roll.
+        for (size_t i = first; i < first + across + 1; ++i) {
+            auto &near = vertices[i + across + 1];
+            double run = length(near.point.xyz() - vertices[i].point.xyz());
             vertices[i].coordinates.z = 1.f;
+            near.coordinates.z = float(1. + run / beadRadius);
         }
+        // The narrow retainer beds into the roll around its perimeter.
+        // The stud head shows on the rubber behind the curl.
+        constexpr double stud = .351;
+        parametric<Facing::VU>(CowlGasket, 10, 4, [&](double u, double v) {
+            double x = 2. * u - 1.;
+            double y = 1. - x * x;
+            double lift = .00108 * y * y * (4. * v * (1. - v)) - .00016;
+            return bead(stud + .009 * x, v) + lift * zenith;
+        });
+        constexpr double shank = .346;
+        auto screw = (bead(shank, 1.) + mat(shank)) * .5;
+        pin(screw, {-.21, -.29, 1.}, .004, .36f, .092f);
         // A short folded return over the rounded trim at the windscreen
         // foot. The stations follow the bend in millimetres from its seat.
         constexpr V3 keeper[]{{-3.1, 1.0, .1}, {-.9, -1.6, .9}, {1.8, -4.1, 3.2},

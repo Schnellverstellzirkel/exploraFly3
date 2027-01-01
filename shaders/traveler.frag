@@ -479,9 +479,16 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
         if(fill.x>.5){
-            // Less fill under the bright roll. The exposed rubber
-            // also picks up the sky at grazing angles.
-            float opening=(.40+.60*max(0.,n.z))*smoothstep(-.25,.57,tex.y);
+            // In the local cross-section the roll stands one radius
+            // above the rubber. Clip the diffuse hemisphere and test
+            // whether the ray to the sun clears the roll.
+            float run=max(0.,fill.x-1.);
+            float dome=.5+.5*run*inversesqrt(1.+run*run);
+            float incidence=max(0.,dot(n,light));
+            float beam=smoothstep(-.5,.5,run*incidence-light.y);
+            beam*=1.-blade(local,light,scan,.0093);
+            float opening=.40*dome*(.40+.60*max(0.,n.z))
+                         +.62*beam*incidence*inversesqrt(.015+incidence*incidence);
             vec3 seal=(vec3(.013,.016,.024)+vec3(.009,.013,.024)*fres)*tg.toneMult*opening;
             return feltBinding(seal,tex.y-1.,v,light);
         }
