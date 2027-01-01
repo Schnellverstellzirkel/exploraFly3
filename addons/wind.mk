@@ -51,3 +51,7 @@ $(BUILD)/contact-prune: $(BUILD)/research/wind/prune.o
 check: $(BUILD)/contact-cliff.ok
 $(BUILD)/contact-cliff: $(BUILD)/tests/contact_cliff.o $(CONTACT) $(GROUND) $(BUILD)/engine/joint.o $$(PLANE)
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+
+check: $(BUILD)/cliff-support.ok
+$(BUILD)/cliff-support: $(BUILD)/tests/cliff_support.o $(BUILD)/engine/cliff_exposure.o
+	$(CXX) $(LDFLAGS) $^ -o $@
