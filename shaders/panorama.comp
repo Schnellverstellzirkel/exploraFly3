@@ -45,8 +45,11 @@ vec3 waterIncident(vec3 ray,vec3 point,vec2 cell,float h,float footprint){
     float ndv=clamp(-ray.z,0.,1.);
     float f=.0204+.9796*pow(1.-ndv,5.);
     float beam=cloudLight(point.xy,h)*airLight(occlusion,cell,h);
-    vec3 flux=cloudAmbient(point.xy,h)*.933542+direct.rgb*(max(0.,sun.z)*beam*.96/pi);
-    vec3 body=waterColumn(cell,h,basinAt(cell),ndv,flux,ray,vec3(0,0,1),footprint,.0025);
+    float directShare;
+    float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
+    vec3 skyFlux=cloudAmbient(point.xy,h)*mix(.12,1.,viewSky);
+    vec3 flux=waterIrradiance(skyFlux,direct.rgb*beam,directShare);
+    vec3 body=waterColumn(cell,h,basinAt(cell),ndv,flux,ray,vec3(0,0,1),footprint,.0025,directShare);
     return mix(body,skyAt(vec3(ray.xy,-ray.z)),f);
 }
 vec4 capture(vec3 ray){

@@ -66,8 +66,47 @@ def projection(illuminant):
     return illuminant/light.max(), light/light.max()
 
 
+def sky_paths(table):
+    """Integrate diffuse illumination over the same tabulated water columns."""
+    from roughness import fresnel
+
+    def secant(mu):
+        return 4 / np.sqrt(7 + 9 * mu**2)
+
+    x, w = np.polynomial.legendre.leggauss(32)
+    c = .5 * (x + 1.)
+    weights = c * (1 - fresnel(c)) * w
+    transmission = weights.sum()
+    weights /= transmission
+    assert abs(transmission - .933542) < 5e-7
+    assert abs(weights @ secant(c) - 1.192886) < 5e-7
+
+    # Compare against angular integration within the same LUT. This
+    # isolates the light-path approximation from spectral fitting error.
+    rng = np.random.default_rng(2837)
+    for medium, name in enumerate(names):
+        u, h, sun, view, ground, share = rng.uniform(size=(6, 4096, 1))
+        depth = (2**(12*h) - 1)/16
+        bed = .045 + .15*ground
+        share[::2] = 0.  # Half the samples are in full shadow.
+
+        def response(down):
+            white, _, _, change = filtered(table, medium, u, depth, down, secant(view), bed)
+            return white + change
+
+        beam = response(secant(sun))
+        sky = sum(p * response(s) for p, s in zip(weights, secant(c)))
+        target = (1-share)*sky + share*beam
+        combined = response((1-share)*1.192886 + share*secant(sun))
+        old = np.sqrt(np.mean((beam-target)**2))
+        rms = np.sqrt(np.mean((combined-target)**2))
+        print(f'{name:8} sun path RMS {old:.7f}   mixed path RMS {rms:.7f}')
+        assert rms < old
+
+
 def test(path):
     table = np.fromfile(path, dtype=np.float16).reshape(3, 32, 64, 4).astype(float)
+    sky_paths(table)
     rng = np.random.default_rng(334701)
     lights = {
         str(t): projection(np.expm1(1.438777e7 / (nm*6500.)) / np.expm1(1.438777e7 / (nm*t)))

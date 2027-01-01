@@ -2,18 +2,9 @@ layout(binding=10) uniform sampler2D mirror;
 layout(binding=11) uniform sampler2DArray sea;
 #include "basins.glsl"
 #include "fetch.glsl"
+#define WATER_CAUSTICS 1
 #include "wateroptics.glsl"
 #include "ripples.glsl"
-
-float fresnelWater(float cosine) {
-    // Air to freshwater, averaged polarizations.
-    const float eta2=16./9.;
-    float c=clamp(cosine,0.,1.);
-    float u=c*inversesqrt(eta2-1.+c*c);
-    vec2 v=u*vec2(1.,eta2);
-    vec2 r=(1.-v)/(1.+v);
-    return .5*dot(r,r);
-}
 
 #include "waterglint.glsl"
 
@@ -289,11 +280,8 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     float f=facetFresnel(nv,spread);
     float viewSky=textureLod(climate,gridUv(grid,cell),0.).b;
     vec3 skyFlux=cloudAmbient(p.xy,level)*mix(.12,1.,viewSky);
-    vec3 directIn=beam*max(0.,sun.z)*(1.-fresnelWater(sun.z))/pi;
-    vec3 incoming=.933542*skyFlux+directIn;
-    float directLum=dot(directIn,vec3(.2126,.7152,.0722));
-    float totalLum=dot(incoming,vec3(.2126,.7152,.0722));
-    float directShare=directLum/max(totalLum,1.e-6);
+    float directShare;
+    vec3 incoming=waterIrradiance(skyFlux,beam,directShare);
     float marine=marineFraction(cell,level);
     vec2 mass=waterMass(cell,level,marine);
     vec3 body=waterColumn(cell,mass,site,nv,incoming,ray,n,mpp,sigma2,gain.yz,directShare);

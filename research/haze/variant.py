@@ -45,8 +45,9 @@ elif kind in ('gas', 'surface'):
     if kind == 'surface':
         text = substitute(text, 'float rawFootprint,vec3 view)',
                           'float rawFootprint,vec3 view,vec3 incident,vec3 diffuseSky)')
-        text = substitute(text, 'cloudAmbient(point.xy,h)', 'diffuseSky')
-        text = substitute(text, 'cloudLight(point.xy,h)*', '')
+        text = substitute(text, 'float clearSky;', 'float clearSky=1.;')
+        text = substitute(text, 'cloudAmbient(point.xy,h,clearSky)', 'diffuseSky')
+        text = substitute(text, 'cloudLight(point.xy,h)', '1.')
         text = text.replace('direct.rgb', 'incident')
 elif kind == 'mirror':
     text = Path('shaders/mirror.comp').read_text()

@@ -30,14 +30,15 @@ vec4 sampleGround(vec2 uv,float width){
         float directSun=airLight(occlusion,cell,h);
         float sky=textureLod(climate,uv,0.).b;
         float s=max(0.,sun.z),f=fresnel(s);
-        vec3 col=beam*(directSun*s*(1.-f)/pi)+flux*(.933542*mix(.12,1.,sky));
+        float directShare;
+        vec3 col=waterIrradiance(flux*mix(.12,1.,sky),beam*directSun,directShare);
         // Two Gauss points for the outgoing water angular mean. Redistribute
         // the delta reflection of the sun uniformly over the upper hemisphere.
         L=vec3(0.);
         for(int i=0;i<2;++i){
             float nv=.5+(float(i)-.5)*.57735026919;
             vec3 ray=vec3(sqrt(1.-nv*nv),0.,-nv);
-            vec3 body=waterColumn(cell,h,basinAt(cell),nv,col,ray,vec3(0,0,1),width,.0025);
+            vec3 body=waterColumn(cell,h,basinAt(cell),nv,col,ray,vec3(0,0,1),width,.0025,directShare);
             L+=.5*mix(body,flux*sky,fresnel(nv));
         }
         L+=beam*(directSun*f/(2.*pi));

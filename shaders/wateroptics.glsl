@@ -1,11 +1,31 @@
+float fresnelWater(float cosine) {
+    // Air to freshwater, averaged polarizations.
+    const float eta2=16./9.;
+    float c=clamp(cosine,0.,1.);
+    float u=c*inversesqrt(eta2-1.+c*c);
+    vec2 v=u*vec2(1.,eta2);
+    vec2 r=(1.-v)/(1.+v);
+    return .5*dot(r,r);
+}
+
+// Downwelling irradiance divided by pi. For a uniform sky, the integral
+// of 2 cos(theta) (1 - Fresnel) over the incident cosines is .933542.
+vec3 waterIrradiance(vec3 skyFlux,vec3 beam,out float directShare) {
+    vec3 directIn=beam*max(0.,sun.z)*(1.-fresnelWater(sun.z))/pi;
+    vec3 incoming=.933542*skyFlux+directIn;
+    float directLum=dot(directIn,vec3(.2126,.7152,.0722));
+    float totalLum=dot(incoming,vec3(.2126,.7152,.0722));
+    directShare=directLum/max(totalLum,1.e-6);
+    return incoming;
+}
+
 // Return the path length relative to vertical, after Snell refraction.
 // At n = 4/3 the longest path is 1.512 times the depth.
 float refractedPath(float c) {
     return inversesqrt(7./16.+(9./16.)*c*c);
 }
 
-vec3 columnLight(float row, float depth, float nv, vec3 incoming, vec3 floorAlbedo){
-    float h=depth*(refractedPath(max(0.,sun.z))+1.4*refractedPath(nv))/2.4;
+vec3 columnLight(float row,float h,vec3 incoming,vec3 floorAlbedo) {
     float x=clamp(log2(1.+16.*h)/12.,0.,1.);
     vec2 uv=vec2((x*63.+.5)/64.,(row+.5)/waterRows);
     vec4 white=textureLod(waterOptics,uv,0.);
@@ -46,7 +66,7 @@ float waterClarity(vec2 mass) {
     return mix(1.,c,mass.y);
 }
 
-#ifndef PANORAMA
+#ifdef WATER_CAUSTICS
 // Evaluate curvature on the illuminated patch, with the same phases,
 // advection and local wave response as the visible water. In a narrow
 // band the least-squares estimate of -Laplacian(h) from h is k² h,
@@ -105,7 +125,7 @@ vec3 bottomAlbedo(vec2 cell,vec3 ray,vec3 n,float mpp,float variance,vec2 mass,
     float lod=log2(max(.01,1024.*radius/span));
     float value=irregular(xy/span,lod).b*(255./128.);
     vec3 albedo=clamp(vec3(.132,.12,.102)*(value*value),.045,.195);
-#ifndef PANORAMA
+#ifdef WATER_CAUSTICS
     float focus=shallowCaustics(cell,path,depth,radius,mass,gain,directShare);
     albedo=clamp(albedo*focus,vec3(.018),vec3(.58));
 #endif
@@ -116,13 +136,18 @@ vec3 waterColumn(vec2 cell,vec2 mass,WaterSite site,float nv,vec3 incoming,
                  vec3 ray,vec3 n,float mpp,float variance,vec2 gain,float directShare) {
     float depth=depthAt(site);
     vec3 bed=bottomAlbedo(cell,ray,n,mpp,variance,mass,gain,directShare,depth);
-    vec3 result=columnLight(mass.x,depth,nv,incoming,bed);
-    if(mass.y<1.)result=mix(columnLight(openSea,depth,nv,incoming,bed),result,mass.y);
+    // Diffuse rays keep their angular distribution even when a cloud or
+    // mountain blocks the sun. Average their refracted secant with the
+    // same transmitted sky weights as waterIrradiance.
+    float down=mix(1.192886,refractedPath(max(0.,sun.z)),directShare);
+    float h=depth*(down+1.4*refractedPath(nv))/2.4;
+    vec3 result=columnLight(mass.x,h,incoming,bed);
+    if(mass.y<1.)result=mix(columnLight(openSea,h,incoming,bed),result,mass.y);
     return result;
 }
 
 vec3 waterColumn(vec2 cell,float level,WaterSite site,float nv,vec3 incoming,
-                 vec3 ray,vec3 n,float mpp,float variance) {
+                 vec3 ray,vec3 n,float mpp,float variance,float directShare) {
     vec2 mass=waterMass(cell,level,marineFraction(cell,level));
-    return waterColumn(cell,mass,site,nv,incoming,ray,n,mpp,variance,vec2(0.),0.);
+    return waterColumn(cell,mass,site,nv,incoming,ray,n,mpp,variance,vec2(0.),directShare);
 }

@@ -149,7 +149,7 @@ void main(){
                 float flux=diffuse?.933542*mix(.12,1.,skyAccess):
                           illum*max(0.,sun.z)*(1.-fresnel(sun.z))/pi;
                 vec3 column=waterColumn(cell,h,basinAt(cell),nv,energy*flux,
-                                         direction,vec3(0,0,1),10.,.0025);
+                                         direction,vec3(0,0,1),10.,.0025,diffuse?0.:1.);
                 localLight=(1.-f)*column;
                 sunVisibility=illum;
                 fluid+=T*delta*localLight;
