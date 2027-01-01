@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract Kartverket N50 DyrketMark contours in UTM 32 metres.
+"""Extract Kartverket N50 land cover contours in UTM 32 metres.
 
 This reader deliberately supports only the compound polygons in the cited
 SOSI delivery. Preserve holes and shared edges by using a single even-odd
@@ -13,7 +13,8 @@ import sys
 import zipfile
 
 
-def fields(archive):
+def fields(archive, feature=b"DyrketMark"):
+    label = b"..OBJTYPE " + feature
     with zipfile.ZipFile(archive) as z:
         path, = (n for n in z.namelist() if n.endswith("_25832_N50Arealdekke_SOSI.sos"))
         data = z.read(path)
@@ -27,7 +28,7 @@ def fields(archive):
     entries.append((spans[-1][1], int(spans[-1][2]), spans[-1].end(), len(data)))
     curves = {k: (a,b) for kind,k,a,b in entries if kind == b"KURVE"}
     for kind, k, a, b in entries:
-        if kind != b"FLATE" or b"..OBJTYPE DyrketMark" not in data[a:b]:
+        if kind != b"FLATE" or label not in data[a:b].splitlines():
             continue
         coords = []
         ends = Counter()
