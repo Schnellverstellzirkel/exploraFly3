@@ -181,6 +181,9 @@ that crosses the loop boundary. The checks require FFmpeg and ffprobe.
 
 ## Native video comparison
 
+See [error by surface, spatial scale and motion](gaps.md) for a breakdown
+of the full clip and repeatable checks on capture and rendering.
+
 Use `compare.py` with NumPy, OpenCV, Python 3.10+ and FFmpeg.
 Keep the reference on the local machine. Use 30 Hz, 1920 × 1080 and no HUD.
 
