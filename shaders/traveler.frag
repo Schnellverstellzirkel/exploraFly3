@@ -233,6 +233,15 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==RolledEdge){
         vec3 r=reflect(-v,n);
         float direct=max(0.,dot(n,light));
+        if(fill.x>.5){
+            // The polished crimp is close to the dark pile. Only the
+            // upper half of its mirror directions see the windshield.
+            float opening=smoothstep(.32,.66,r.z);
+            float sun=1.-blade(local,light,scan,.0093);
+            float beam=direct*(.13+.85*smoothstep(.36,.79,n.z))+2.7*metalSun(n,r,light,.04);
+            return vec3(.004,.006,.009)+opening*vec3(.41,.44,.49)
+                  +vec3(1.02,1.05,1.1)*beam*sun;
+        }
         float window=smoothstep(-.30,.55,r.y);
         float sky=smoothstep(-.20,.31,r.z);
         float fres=pow(max(0.,1.-abs(dot(n,v))),3.);
@@ -301,7 +310,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
             p.x-=paddleSlope*p.z;
             d.x-=paddleSlope*d.z;
             vec3 centre=vec3(0.,0.,-paddleHalf.z);
-            direct*=1.-caseShade(p-centre+paddleHalf,d,2.*paddleHalf,.0027);
+            direct*=1.-caseShade(p-centre+paddleHalf,d,2.*paddleHalf,.00188);
         }else{
             direct*=1.-caseShade(p-plugCentre+plugHalf,d,2.*plugHalf,.0018);
         }
@@ -317,16 +326,12 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float beam=(.94-.14*roof)*nl+1.3*metalSun(np,r,light,.107);
         vec3 shell=vec3(.69,.85,1.08)*(diffuse+direct*beam)*an.toneMult;
         if(part==ReceiverTop){
-            // Clearance in the lid for the folded aerial. The exposed
-            // edge catches the beam, the opposite wall sees the sky.
-            vec2 hinge=1000.*p.xy;
-            float bed=length(vec2(hinge.x,hinge.y-clamp(hinge.y,3.,48.)))-9.8;
-            float aa=max(.12,.45*length(fwidth(hinge)));
-            float lid=smoothstep(-.002,-.001,p.z);
-            float groove=lid*(1.-smoothstep(.0,.48+aa,abs(bed)));
-            float recess=lid*(1.-smoothstep(-aa,aa,bed));
-            float glaze=.55*direct*smoothstep(-1.,1.,hinge.x);
-            return shell*(1.-.085*recess+(.44*glaze-.28)*groove);
+            // The clear finish trades the body colour for the view
+            // through the windshield at grazing incidence.
+            float window=smoothstep(-.35,.49,r.y);
+            float cap=smoothstep(.0012,.003,-p.z-paddlePivot.z);
+            vec3 coat=vec3(.16,.18,.22)*(.76+2.1*sky);
+            return mix(shell*(1.-.33*cap),coat,(.04+.26*fres)*window);
         }
         float side=max(0.,dot(np,-radioRight));
         float aperture=direct*smoothstep(0.,.16,dot(-radioRight,light));
@@ -334,21 +339,24 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         shell*=1.-.79*smoothstep(.34,.9,tex.x);
         // Rolled edges of the two openings in the aluminium side plate.
         vec2 uv=tex.yx*(1000.*radioSize.yz);
-        vec2 port=uv-vec2(43.,18.7);
+        vec2 port=uv-vec2(43.,18.5);
         vec2 box=abs(port)-vec2(23.,1.);
         float opening=length(max(box,0.))+min(0.,max(box.x,box.y))-3.65;
         float lip=1.-smoothstep(.0,1.35,abs(opening));
-        shell=mix(shell,vec3(.194,.223,.275)*(.43+aperture*.78),1.-smoothstep(-.6,.6,opening));
+        float button=length(port-vec2(16.7,0.));
+        float rubber=1.-smoothstep(2.8,3.8,button);
+        vec3 plate=mix(vec3(.194,.223,.275),vec3(.113,.145,.186),rubber);
+        shell=mix(shell,plate*(.43+aperture*.78),1.-smoothstep(-.6,.6,opening));
         shell*=1.-.62*lip;
         shell+=vec3(.24,.28,.37)*lip*(.28+direct*1.32)*smoothstep(2.,4.,port.y);
-        vec2 vent=abs(uv-vec2(61.,27.))-vec2(3.2,.48);
+        vec2 vent=abs(uv-vec2(60.,26.))-vec2(3.2,.48);
         float slot=length(max(vent,0.));
         float edge=1.-smoothstep(.20,1.,abs(slot-1.6));
         shell=mix(shell,vec3(.007,.011,.014),1.-smoothstep(.25,1.15,slot));
-        shell+=vec3(.21,.26,.34)*direct*edge;
+        shell+=vec3(.16,.18,.23)*direct*edge;
         // Parting line and openings in the rolled lower return.
         float aa=max(.1,.45*length(fwidth(uv)));
-        float joint=1.-smoothstep(0.,.39+aa,abs(uv.y-18.7));
+        float joint=1.-smoothstep(0.,.39+aa,abs(port.y));
         float repeat=clamp(round((uv.x-18.)/3.6),0.,14.);
         vec2 cut=abs(uv-vec2(18.+3.6*repeat,32.7));
         float grille=length(vec2(cut.x,max(0.,cut.y-1.)))-.86;
@@ -363,8 +371,12 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float gloss=metalSun(n,r,light,.12);
         float gap=dot(radioCorner-local,radioUp)-radioSize.z;
         float aperture=1.-.88*smoothstep(-.006,0.,gap);
-        return vec3(.002,.004,.009)+aperture*vec3(.021,.031,.047)*sky
-             +vec3(.73,.88,1.)*direct*(.014*max(0.,dot(n,light))+.48*gloss);
+        vec3 rubber=vec3(.002,.003,.006)+aperture*vec3(.012,.018,.023)*sky
+             +vec3(.73,.88,1.)*direct*(.011*max(0.,dot(n,light))+.24*gloss);
+        // The pad compresses the lower fibres while the loose ends
+        // splay over the contact by about half their height.
+        rubber+=vec3(.004,.006,.008)*smoothstep(-.001,.003,gap);
+        return feltBinding(rubber,tex.y+.0017,v,light);
     }
     if(part==ReceiverFace){
         AnodizedWeather an=anodizedFinish(local,n);
@@ -373,15 +385,19 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float sky=smoothstep(-.4,.7,r.z);
         vec2 mm=(tex.yx-vec2(0.,.5))*(1000.*radioSize.xz);
         float lightwell=1.-smoothstep(5.,11.,mm.y);
-        vec3 smoked=vec3(.0019,.0054,.0124)*(.16+.84*lightwell)*an.toneMult;
+        vec3 smoked=vec3(.0019,.0054,.0124)*(.24+.76*lightwell)*an.toneMult;
         smoked+=vec3(.013,.019,.036)*(.25*fres+.23*sky*lightwell);
         smoked+=vec3(.5,.53,.58)*direct*metalSun(np,r,light,.018);
 
         // The labels and recessed lenses share a physical pitch. Integrate
         // the edges across the projected footprint of the clear cover.
-        float pitch=13.95;
-        float lamp=clamp(round((mm.x-22.6)/pitch),0.,3.);
-        vec2 p=mm-vec2(22.6+lamp*pitch,0.);
+        // A millimetre of acrylic separates the printing and light
+        // pipes from the cover. Follow the refracted view ray into it.
+        vec2 across=vec2(dot(v,radioRight),-dot(v,radioUp));
+        vec2 backing=mm-1.05*across*inversesqrt(1.49*1.49-dot(across,across));
+        float pitch=13.97;
+        float lamp=clamp(round((backing.x-22.33)/pitch),0.,3.);
+        vec2 p=backing-vec2(22.33+lamp*pitch,0.);
         float radius=length(p);
         float fw=max(.1,.45*length(fwidth(mm)));
         vec2 window=abs(mm-vec2(500.*radioSize.x,0.))-vec2(47.,1.4);
@@ -389,8 +405,10 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float rim=1.-smoothstep(.0,.6+fw,abs(seal));
         smoked+=vec3(.002,.003,.004)*rim*smoothstep(.0,7.,mm.y);
         smoked*=1.-.22*rim;
-        float lensMask=1.-smoothstep(1.34-fw,1.34+fw,radius);
-        smoked+=vec3(.053,.081,.090)*indicatorLegend(p,lamp,fw);
+        float lensMask=1.-smoothstep(1.19-fw,1.19+fw,radius);
+        // The printed legends see only cabin fill on the shaded face.
+        float ink=.21+.69*direct*max(dot(np,light),0.);
+        smoked+=vec3(.053,.081,.090)*ink*indicatorLegend(p,lamp,fw);
         vec3 colour=lamp==1.?vec3(.003,.005,.14):vec3(.87,1.53,1.44);
         // A shallow convex light pipe with a reflective retaining ring.
         float ring=1.-smoothstep(.0,.32+fw,abs(radius-1.53));
@@ -407,11 +425,12 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 r=reflect(-v,np);
         float sky=smoothstep(-.30,.65,r.z);
         float rim=fres*max(0.,1.-facing);
-        float gloss=metalSun(np,r,light,.038);
+        float gloss=metalSun(np,r,light,.052);
         float edge=smoothstep(.45,.98,abs(dot(np,radioRight)));
         vec3 rubber=vec3(.031,.050,.091)*tg.toneMult;
-        rubber+=vec3(.34,.42,.6)*(rim+.27*edge)*(.26+.53*sky);
-        float lit=.11*max(0.,dot(np,light))+(1.4+3.*rim)*gloss;
+        rubber+=vec3(.34,.42,.6)*(.58*rim+.27*edge)*(.26+.53*sky);
+        float cap=max(0.,dot(np,radioUp));
+        float lit=.22*max(0.,dot(np,light))+(2.5+3.*rim+3.*cap)*gloss;
         rubber+=vec3(.92,.97,.99)*direct*lit;
         return rubber;
     }

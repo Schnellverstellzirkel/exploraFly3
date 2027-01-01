@@ -850,16 +850,41 @@ struct Mesh : Geometry {
                 indices.insert(indices.end(), {uint16_t(first), a, b});
             }
         }
-        stock(ReceiverPad, {at(.0615, .045, height + .0055), axes, {.052, .037, .007}, .0027});
+        size_t fittings = vertices.size();
+        stock(ReceiverPad, {at(.0615, .034, height + .005), axes, {.043, .020, .0066}, .0031});
 
-        // A folding blade with a broad flat cheek, a rolled cap and a
-        // silver hinge. The hinge nests in a shallow crown on the lid.
-        stock(ReceiverTop, {at(.063, .040, .0002), axes, {.051, .031, .00075}, .00056});
+        // The stamped lid narrows toward the lamps. Transform the fillet
+        // normals with the same varying width as the shoulder.
+        Fillet lid{at(.0619, .043, 0.), axes, {.050, .036, .0042}, .004};
+        lid.surface([&](auto a, auto b, auto c, auto d) {
+            auto vertex = [&](Fillet::Sample s) {
+                double taper = .82 + 5. * s.local.y;
+                auto p = s.position + ((taper - 1.) * s.local.x) * radioRight
+                         - .75 * s.local.z * radioUp;
+                auto nx = dot(s.normal, radioRight) / taper;
+                auto n = s.normal + nx * ((1. - taper) * radioRight - 5. * s.local.x * radioForward)
+                         + 3. * dot(s.normal, radioUp) * radioUp;
+                return Vertex{pack(p, ReceiverTop), pack(unit(n)), {}};
+            };
+            quad(vertex(a), vertex(b), vertex(c), vertex(d));
+        });
+        stock(ReceiverTop, {at(.0619, .070, -.001), axes, {.021, .0037, .00048}, .0004});
+
+        // The blade folds across the rear edge. Its hinge rises out of
+        // a tapered fairing, tallest at the axle.
         V3 pivot = at(paddlePivot.x, paddlePivot.y, paddlePivot.z);
-        stock(ReceiverTop, {pivot + .002 * radioUp, axes, {.012, .0063, .0052}, .0044});
+        constexpr V3 fairing[]{{.0044, .0051, .001}, {.006, .0093, .0046},
+                               {.008, .0103, .0057}, {.011, .0101, .0052},
+                               {.018, .0088, .0038}, {.026, .0067, .0025},
+                               {.034, .0037, .0014}, {.038, .0012, .0006}};
+        parametric<Facing::VU>(ReceiverTop, 12, 14, [&](double u, double v) {
+            auto q = spline(fairing, v * (std::size(fairing) - 1));
+            double a = pi * (u - .5);
+            return at(paddlePivot.x + q.y * std::sin(a), q.x, .0001 - q.z * std::cos(a));
+        });
         const V3 stem = unit(radioUp - paddleSlope * radioRight);
         const Axes fold{cross(radioForward, stem), radioForward, stem};
-        Fillet paddle{pivot + paddleHalf.z * stem, fold, paddleHalf, .0027};
+        Fillet paddle{pivot + paddleHalf.z * stem, fold, paddleHalf, .00188};
         paddle.surface<2>([&](auto a, auto b, auto c, auto d) {
             auto sample = [&](Fillet::Sample s) {
                 return Vertex{pack(s.position, Aerial), pack(s.normal),
@@ -871,12 +896,12 @@ struct Mesh : Geometry {
         // Strain relief, retaining strap and the free loop over the felt.
         // Keep all supports in the case frame so they follow a remount.
         stock(ReceiverPad, {at(plugCentre.x, plugCentre.y, plugCentre.z), axes, plugHalf, .0018});
-        V3 loop[]{at(.014, .043, .040),   at(-.003, .019, .038),   at(-.015, .001, .034),
-                  at(-.022, -.006, .031), at(-.025, -.005, .028),  at(-.025, .001, .0248),
-                  at(-.024, .008, .022),  at(-.0215, .014, .0203), at(-.014, .023, .0200),
-                  at(-.006, .026, .020)};
-        V3 strap[]{at(-.004, .032, .0196), at(-.006, .041, .020), at(-.008, .055, .0245),
-                   at(-.006, .064, .029),  at(-.002, .071, .033), at(.013, .076, .039)};
+        V3 loop[]{at(.025, .031, .040),      at(-.003, .016, .03955),  at(-.0171, .0007, .03465),
+                  at(-.0233, -.0048, .0326), at(-.026, -.0047, .0288), at(-.0266, -.0013, .0254),
+                  at(-.025, .0061, .0231),   at(-.023, .0125, .0218),  at(-.0141, .0206, .02075),
+                  at(-.006, .024, .0195)};
+        V3 strap[]{at(-.005, .027, .0194), at(-.006, .036, .0203),   at(-.008, .049, .0267),
+                   at(-.0067, .0609, .0309), at(-.0003, .0641, .0354), at(.024, .054, .039)};
         // Sweep one continuous skin through the boot and ferrule. The
         // tangents here stay clear of the vertical, including in the bend.
         auto jacket = [&](Profile path, int begin, int end, int part, auto radius) {
@@ -896,18 +921,50 @@ struct Mesh : Geometry {
                 if (dot(radial, v.normal.xyz()) < 0.)
                     v.normal = pack(-v.normal.xyz());
                 if (part == RolledEdge)
-                    v.coordinates.x = .66f;
+                    v.coordinates.z = 1.f;
             }
         };
         auto relief = [](double t) {
-            double boot = std::clamp(t - 2.6, 0., 1.);
-            double band = std::clamp(4. * (1. - std::abs(t - 7.5)), 0., 1.);
-            return .00098 + .00167 * boot + .00053 * band;
+            double boot = std::clamp(t - 2.8, 0., 1.);
+            double band = std::clamp(2. * (1.35 - std::abs(t - 7.)), 0., 1.);
+            return .00095 + .0022 * boot + .00148 * band;
         };
-        jacket(loop, 0, 7, ReceiverPad, relief);
-        jacket(loop, 7, 8, RolledEdge, relief);
+        jacket(loop, 0, 6, ReceiverPad, relief);
+        jacket(loop, 6, 8, RolledEdge, relief);
         jacket(loop, 8, 9, ReceiverPad, relief);
-        jacket(strap, 0, 5, ReceiverPad, [](double) { return .00235; });
+        jacket(strap, 0, 5, ReceiverPad, [](double) { return .00219; });
+
+        // The pad sinks into a few millimetres of pile. Project the
+        // rubber and lead onto the actual felt once at assembly. The
+        // second coordinate measures the depth below the pile surface.
+        for (size_t j = fittings; j < vertices.size(); ++j) {
+            auto &v = vertices[j];
+            if (v.point.w == ReceiverPad)
+                v.coordinates = pack({v.point.x, -.10, 0.});
+        }
+        for (size_t i = 0; i < indices.size(); i += 3) {
+            auto &a = vertices[indices[i]].point;
+            if (a.w != Felt || std::abs(a.x - radioCorner.x) > .21 ||
+                std::abs(a.y - radioCorner.y) > .17)
+                continue;
+            auto b = vertices[indices[i + 1]].point.xyz() - a.xyz();
+            auto c = vertices[indices[i + 2]].point.xyz() - a.xyz();
+            auto normal = cross(b, c);
+            auto den = dot(normal, radioUp);
+            if (std::abs(den) < 1.e-12)
+                continue;
+            auto u = cross(c, radioUp) / den;
+            auto w = cross(radioUp, b) / den;
+            for (size_t j = fittings; j < vertices.size(); ++j) {
+                auto &v = vertices[j];
+                if (v.point.w != ReceiverPad)
+                    continue;
+                auto p = v.point.xyz() - a.xyz();
+                double x = dot(p, u), y = dot(p, w);
+                if (x >= 0. && y >= 0. && x + y <= 1.)
+                    v.coordinates.y = float(-dot(p, normal) / den);
+            }
+        }
     }
 
     // The port post continues down below the traced part of the window.
