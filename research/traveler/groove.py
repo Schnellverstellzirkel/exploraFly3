@@ -23,9 +23,8 @@ PITCH = .5
 AXIS = np.array([.8315, .5555])
 
 
-def chart():
-    """Survey stations on the physical shoulder, with gradients in cabin axes."""
-    y, x = np.mgrid[160.:114.:-PITCH, -273.:-208.:PITCH]
+def surface(x, y):
+    """Positions and tangent gradients of stations in sheet millimetres."""
     points = veil.sheet_points(np.stack((x, y), axis=2) * .001)
     p = points[..., [0, 2, 1]] * [1, 1, -1]
     bends = veil.BENDS
@@ -45,7 +44,7 @@ def chart():
         g = a + z @ b + (z @ c)[..., None] ** 2 * c
         return g - n * (g * n).sum(2, keepdims=True)
 
-    return x, y, points, p, gradient(3), gradient(18)
+    return points, p, n, gradient(3), gradient(18)
 
 
 def directions(row, p, gu, gv):
@@ -67,7 +66,8 @@ def crest(frame, uv, selected):
 
 
 def survey(source, games, labels, poses, chips):
-    x, y, points, *basis = chart()
+    y, x = np.mgrid[160.:114.:-PITCH, -273.:-208.:PITCH]
+    points, p, _, gu, gv = surface(x, y)
     # Restrict detection to the clear sky, away from the adjacent
     # streaks, blade and horizon. Fit the point and angle on these
     # same detections, independent of the renderer's predicted peak.
@@ -86,7 +86,7 @@ def survey(source, games, labels, poses, chips):
         visible = cv.remap(sky, (uv - 1.5) / 4., None, cv.INTER_NEAREST) != 0
         if not (search & visible).any():
             continue
-        q = directions(row, *basis)
+        q = directions(row, p, gu, gv)
         v, u, peak = crest(frames[0], uv, search & visible)
         if peak > 6.:
             rows.append([i, *q[v, u], *points[v, u], *uv[v, u]])
