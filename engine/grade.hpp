@@ -9,6 +9,10 @@ namespace fly {
 // payloads. Tile bases use the same 4 x 4 address space as Regions.
 struct Grades {
     static constexpr unsigned header = 16, directory = 1024 * 1024, block = 128;
+    // The top bit selects a 40 m page of sixteen 3-byte survey codes.
+    // Codes reference one dictionary shared by every participating tile.
+    static constexpr unsigned band = 1u << 31, bandWords = 12;
+    static constexpr unsigned edgeWords = 64 * 2, bookWords = edgeWords + 4096 * 5;
     std::vector<uint32_t> words;
     std::array<uint32_t, header>
         transport{}; // Address of the first word after each set of road pages.
@@ -41,8 +45,25 @@ struct Grades {
         if (!page) {
             return 0;
         }
-        unsigned k = (y & 15) * 16 + (x & 15);
-        return (words[page + k / 2] >> ((k & 1) * 16)) & 65535u;
+        auto half = [&](unsigned base, unsigned k) {
+            return (words[base + k / 2] >> ((k & 1) * 16)) & 65535u;
+        };
+        if ((page & band) == 0) {
+            return half(page, (y & 15) * 16 + (x & 15));
+        }
+        page ^= band;
+        unsigned cell = (y & 12) + ((x >> 2) & 3);
+        unsigned lo = half(page, cell);
+        unsigned u = x & 3, v = y & 3;
+        // An edge belongs to its eastern or northern neighbour. Slot zero
+        // in each row is the unmodified host anchor with its blend weight.
+        if (!u || !v) {
+            unsigned code = (v ? lo >> 6 : lo) & 63;
+            return half(header + 2 * code, u + v);
+        }
+        unsigned hi = (words[page + 8 + cell / 4] >> ((cell & 3) * 8)) & 255;
+        unsigned code = (hi << 4) | (lo >> 12);
+        return half(header + edgeWords + 5 * code, 3 * (v - 1) + u);
     }
 };
 } // namespace fly

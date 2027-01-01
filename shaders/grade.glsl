@@ -17,7 +17,20 @@ uint gradePage(uvec2 p) {
     return gradeWords[tile+q.y*1024u+q.x];
 }
 uint gradePoint(uint page,uvec2 p) {
-    return page==0u?0u:gradeHalf(page,(p.y&15u)*16u+(p.x&15u));
+    if(page<0x80000000u)return page==0u?0u:gradeHalf(page,(p.y&15u)*16u+(p.x&15u));
+    // Same 24-bit stencil as Grades::at. The lower 16 bits suffice for
+    // both exterior edges. All possible indices address the shared book.
+    page^=0x80000000u;
+    uint cell=(p.y&12u)+((p.x>>2u)&3u);
+    uint lo=gradeHalf(page,cell);
+    uvec2 s=p&3u;
+    if(s.x==0u||s.y==0u){
+        uint code=(s.y>0u?lo>>6u:lo)&63u;
+        return gradeHalf(16u+code*2u,s.x+s.y);
+    }
+    uint hi=bitfieldExtract(gradeWords[page+8u+(cell>>2u)],int(cell&3u)*8,8);
+    uint code=(hi<<4u)|(lo>>12u);
+    return gradeHalf(144u+code*5u,3u*(s.y-1u)+s.x);
 }
 uvec4 gradeQuad(uvec2 p,uint page) {
     uvec2 a=p+uvec2(1,0),b=p+uvec2(0,1),c=p+1u;

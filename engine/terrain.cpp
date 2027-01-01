@@ -1,15 +1,16 @@
 #include "resident_heights.hpp"
 #include "terrain.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <fstream>
 #include <zstd.h>
 
 namespace fly {
 namespace {
-std::vector<uint32_t> readPages(const std::string &file) {
+std::vector<uint32_t> readPages(const std::string &file, bool bands = false) {
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     auto n = in.tellg();
-    if (n <= 0 || n > 32 * 1024 * 1024) {
+    if (n <= 0 || n > (bands ? 54 : 32) * 1024 * 1024) {
         throw std::runtime_error("Missing or invalid " + file);
     }
     std::vector<char> packed(static_cast<size_t>(n));
@@ -17,8 +18,10 @@ std::vector<uint32_t> readPages(const std::string &file) {
         throw std::runtime_error("Short " + file);
     }
     auto size = ZSTD_getFrameContentSize(packed.data(), packed.size());
-    constexpr unsigned pageBytes = (Grades::block + 1) * 4;
-    if (!size || size % pageBytes || size > 65535 * pageBytes) {
+    unsigned prefix = bands ? (Grades::bookWords + 1) * 4 : 0;
+    unsigned pageBytes = ((bands ? Grades::bandWords : Grades::block) + 1) * 4;
+    unsigned maxPages = bands ? Grades::directory : 65535;
+    if (size <= prefix || (size - prefix) % pageBytes || size > prefix + maxPages * pageBytes) {
         throw std::runtime_error("Invalid terrain page size in " + file);
     }
     std::vector<uint32_t> data(size / 4);
@@ -40,8 +43,21 @@ void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground
     if (pages > 65535) {
         throw std::runtime_error("Too many terrain pages");
     }
-    unsigned start = words.empty() ? header : words.size();
-    words.resize(start + directory + pages * block);
+    auto bands = readPages(base + ".bands.zst", true);
+    if (bands[0] != 0x31424645) {
+        throw std::runtime_error("Invalid survey dictionary format");
+    }
+    const auto book = bands.begin() + 1;
+    if (words.empty()) {
+        words.resize(header);
+        words.insert(words.end(), book, book + bookWords);
+    } else if (!std::equal(book, book + bookWords, words.begin() + header)) {
+        throw std::runtime_error("Inconsistent terrain dictionaries");
+    }
+    unsigned start = words.size();
+    unsigned begin = start + directory + pages * block;
+    unsigned count = (bands.size() - 1 - bookWords) / (bandWords + 1);
+    words.resize(begin + count * bandWords);
     words[y * 4 + x] = start;
     transport[y * 4 + x] = start + directory + first * block;
     for (unsigned p = 0; p < pages; ++p) {
@@ -77,6 +93,16 @@ void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground
             }
         }
     }
+    for (unsigned p = 0; p < count; ++p) {
+        auto src = bands.data() + 1 + bookWords + p * (bandWords + 1);
+        unsigned key = *src++;
+        if (key >= directory || words[start + key]) {
+            throw std::runtime_error("Invalid or overlapping survey pages");
+        }
+        unsigned baseWord = begin + p * bandWords;
+        words[start + key] = band | baseWord;
+        std::copy_n(src, bandWords, words.data() + baseWord);
+    }
 }
 
 void Terrain::load(std::span<const char *const> paths, int columns, Point southwestCentre) {
@@ -86,13 +112,31 @@ void Terrain::load(std::span<const char *const> paths, int columns, Point southw
     regions = {};
     grades.words.clear();
     grades.transport.fill(0);
-    for (unsigned i = 0; i < paths.size(); ++i) {
-        if (paths[i]) {
-            grades.read(paths[i], i % columns, i / columns, values, columns * gridSide);
-        }
-        regions.set(i % columns, i / columns, paths[i] ? regionOf(paths[i]) : Region::sea);
-    }
     width = columns * gridSide;
+    for (unsigned i = 0; i < paths.size(); ++i) {
+        const auto x = i % columns, y = i / columns;
+        regions.set(x, y, paths[i] ? regionOf(paths[i]) : Region::sea);
+        if (!paths[i]) {
+            continue;
+        }
+        // A test atlas can repeat a tile. Reuse its absolute page addresses
+        // and copy the already applied road anchors to the second height grid.
+        unsigned prior = 0;
+        while (prior < i && (!paths[prior] || paths[prior] != std::string_view(paths[i]))) {
+            ++prior;
+        }
+        const auto u = prior % columns, v = prior / columns;
+        if (prior == i || !grades.active(u * gridSide, v * gridSide)) {
+            grades.read(paths[i], x, y, values, width);
+            continue;
+        }
+        grades.words[4 * y + x] = grades.words[4 * v + u];
+        grades.transport[4 * y + x] = grades.transport[4 * v + u];
+        for (int j = 0; j < gridSide; ++j) {
+            std::copy_n(&values[(v * gridSide + j) * width + u * gridSide], gridSide,
+                        &values[(y * gridSide + j) * width + x * gridSide]);
+        }
+    }
     height = int(paths.size() / columns) * gridSide;
     origin = southwestCentre - V3{regionWidth / 2, regionWidth / 2, 0};
     surveyPath.clear();
