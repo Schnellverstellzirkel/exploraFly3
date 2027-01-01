@@ -116,16 +116,28 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
     vec2 along=strip.axes[1];
     // An RMS local slope of 0.10 limits the path at grazing angles.
     vec2 oblique=inversesqrt(vec2(.01)+.99*vec2(v*v,l*l));
-    float kv=(.5+lean*dot(V.xy,along))*oblique.x;
-    float kl=(.5+lean*dot(L.xy,along))*oblique.y;
+    // A cut sward contains upright stems among randomly lying litter.
+    // The projected area of vertical blades of uniform azimuth is
+    // 2 sin(theta)/pi. Integrate both populations over the same layer.
+    float upright=.26+.36*live;
+    vec2 side=sqrt(max(vec2(0.),1.-vec2(v*v,l*l)));
+    vec2 projection=mix(vec2(.5),.63661977*side,upright);
+    float kv=(projection.x+lean*dot(V.xy,along))*oblique.x;
+    float kl=(projection.y+lean*dot(L.xy,along))*oblique.y;
     float area=.42+.52*live+.29*patchiness;
     vec2 through=exp(-area*vec2(kv,kl));
     float hit=kv/(kv+kl)*(1.-through.x*through.y);
-    vec2 phase=botanicalPhase(clamp(dot(V,L),-1.,1.));
-    float scattering=phase.x+(.50-.11*live)*phase.y;
-    vec3 first=vec3(1.85,1.60,1.21)*(visible*hit*scattering);
-    vec3 fill=sky*(vec3(1.43,1.28,1.13)*(1.-through.x));
-    vec3 under=vec3(1.36,1.18,1.04)*through.x*(sky*exp(-.6*area)+through.y*beam);
+    // For upright leaves the same phase integral acts on the azimuthal
+    // cosine. Its weight is 3/4 sin(view) sin(sun) before normalization.
+    float c=clamp(dot(V,L),-1.,1.);
+    float product=side.x*side.y;
+    float horizontal=clamp((c-v*l)/max(1.e-5,product),-1.,1.);
+    vec2 phase=mix(.5*botanicalPhase(c),.75*product*botanicalPhase(horizontal),upright)/projection.x;
+    vec3 passing=vec3(.360,.301,.181)*(1.-.22*live);
+    vec3 scattering=phase.x+passing*phase.y;
+    vec3 first=vec3(1.91,1.95,1.44)*(visible*hit*scattering);
+    vec3 fill=sky*(vec3(1.65,1.63,1.32)*(1.-through.x));
+    vec3 under=vec3(.89,.81,.67)*through.x*(sky*exp(-.83*area)+through.y*beam);
     // Interreflection from exposed straw under cut stems. Sum diffuse
     // returns with a mean escape probability for the cut litter layer.
     vec3 recollision=managed*vec3(.094,.108,.038);

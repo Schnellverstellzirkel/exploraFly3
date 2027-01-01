@@ -13,6 +13,9 @@ vec3 woodLight(vec3 beam,vec3 sky,uint seed,float height){
     float depth=2.15-1.6*h;
     float blocked=cover*depth*depth/(1.-cover+cover*depth*depth);
     vec3 fill=vec3(1.15,1.14,1.66)*(1.-.94*blocked)*(.55+.6*h);
+    // Reflected terrain light reaches low, exposed branches from below.
+    // Enclosed trees see little lit ground through surrounding foliage.
+    fill+=vec3(.54,.65,.49)*(1.-blocked)*(1.-.65*h);
     return tint*(vec3(3.20,2.9,1.98)*beam+fill*sky);
 }
 float standNoise(vec2 p){

@@ -110,7 +110,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
             float bw=clamp(.65+.55*foot,.65,4.);
             mineral=smoothstep(-bw,bw,8.*field.b-4.)*wAir*(1.-water);
             float value=field.r;
-            vec3 pasture=mix(vec3(1.13,.99,.704),vec3(.782,.994,.533),live);
+            vec3 pasture=mix(vec3(1.13,.99,.704),vec3(.890,1.01,.580),live);
             vec3 earth=pasture*(.13+.39*value);
             vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
             base=mix(valley,earth,wAir);

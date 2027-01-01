@@ -113,3 +113,32 @@ returning to the coarser material survey. At 1280 × 720 the existing
 360 frames. Normalized temporal change was 0.96% median, 6.12% at p95
 and 8.74% at p99. The fitted sky term assumes diffuse lighting and
 does not reconstruct a reflected skyline.
+
+## Short and upright leaves
+
+[Grassland radiative transfer work](https://www.sciencedirect.com/science/article/pii/S1574954125000779)
+treats management, leaf angle distribution, transmission and the soil
+boundary as separate contributors. Keep the [existing cut layer](field_light.md).
+Let a fraction of its area be upright leaves of uniform azimuth.
+Estimate that fraction from surveyed vegetation activity. At zenith
+angle θ these leaves present mean projected area 2 sin(θ) / π, while
+the random fraction presents 1/2.
+
+For either sign of transmission, the product of the leaf cosines
+integrated over upright leaves is the [spherical phase](../botanics/README.md)
+at the **azimuth** difference times 3/4 sin(view) sin(sun). This follows
+by integrating the positive and negative parts of the product of two
+cosines over a circle. Combine the two populations before dividing by
+their combined projected area. This also handles directly overhead
+views, where the upright term tends to zero regardless of azimuth.
+
+With 8,192 midpoint normals, 513 azimuth differences, 13 light and 13
+view zenith cosines and upright fractions of 0.26, 0.44 and 0.62,
+maximum normalized phase error was 0.00028 against the circular
+integral and exact spherical expression. The grass composition,
+spectral transmission and diffuse amplitudes are daylight estimates
+informed by native RGB residuals grouped by material and direction.
+They have no local leaf spectrometer calibration. Isolated trees
+also receive an estimate of reflected ground light from below.
+The [blocked sky fraction](field_light.md#woods-and-haze) reduces this
+contribution where neighbouring crowns shade the ground.
