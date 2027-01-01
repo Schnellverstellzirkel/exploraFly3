@@ -67,8 +67,8 @@ def quadrature(poses, labels, size=48):
     return np.percentile(np.concatenate(returned), (5, 50, 95))
 
 
-def streak():
-    """Invert the curved millimetre chart at half-millimetre spacing."""
+def sheet_points(target):
+    """Invert the curved acrylic chart. Input and output are in metres."""
     params = glaze.numbers(WIND.split("#else")[1])
 
     def image(xz):
@@ -84,8 +84,7 @@ def streak():
 
         return np.column_stack((coordinate(3), coordinate(18))), p
 
-    run, gap = np.mgrid[160.:360.:.5, 173.:233.:.5]
-    target = .001 * (run[..., None] * [.5371, -.84352] + gap[..., None] * [.84352, .5371])
+    shape = target.shape[:-1]
     target = target.reshape(-1, 2)
     xz = np.tile([.39, -.06], (len(target), 1))
     for _ in range(5):
@@ -97,7 +96,14 @@ def streak():
                                       dv * a[:, 0] - du * a[:, 1])) / det[:, None]
     uv, p = image(xz)
     np.testing.assert_allclose(uv, target, atol=1.e-8)
-    return (p[:, [0, 2, 1]] * [1, -1, 1]).reshape(*run.shape, 3).astype("f")
+    return (p[:, [0, 2, 1]] * [1, -1, 1]).reshape(*shape, 3).astype("f")
+
+
+def streak():
+    """Sample the long bright streak at half-millimetre spacing."""
+    run, gap = np.mgrid[160.:360.:.5, 173.:233.:.5]
+    target = run[..., None] * [.5371, -.84352] + gap[..., None] * [.84352, .5371]
+    return sheet_points(.001 * target)
 
 
 def stripe_profile(frame, chart, matrix, support):
