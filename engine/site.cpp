@@ -24,7 +24,8 @@ struct Barrier {
 static_assert(sizeof(Header) == 16 && sizeof(Roof) == 36 && sizeof(Barrier) == 20);
 
 enum Finish {
-    siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete, signal, vessel
+    siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete, signal,
+    vessel, clerestory
 };
 
 struct Surface {
@@ -67,6 +68,45 @@ struct Site {
         }
     }
 
+    // Cut openings into the envelope instead of laying a shutter over a
+    // continuous wall. Lintels and the jambs share the door's real depth
+    // in the solar mesh and in views down the line of bays.
+    void bays(V3 a, V3 b, V3 depth, Roof r) {
+        V3 tangent = unit(b - a), inward = cross(zenith, tangent) * .098;
+        double span = length(b - a), width = span * .83;
+        double opening = std::min(r.eave * .89, 9.);
+        double sill = height((a + b) * .5), top = std::min(a.z - .31, sill + opening);
+        V3 lintel = zenith * (a.z - top), drop = depth - lintel;
+        int count = std::clamp(int(std::lround(width / std::max(11.9, 3.8 * opening))), 1, 4);
+        double pitch = width / count, margin = (span - width) * .5;
+        Surface skin{siding, r.tone, span};
+        V3 previous = a;
+        for (int i = 0; i < count; ++i) {
+            double x = margin + pitch * i + (i ? .115 : 0.);
+            double y = margin + pitch * (i + 1) - (i + 1 < count ? .115 : 0.);
+            V3 left = a + tangent * x, right = a + tangent * y;
+            V3 p = left - lintel, q = right - lintel;
+            V3 u = p + inward, v = q + inward;
+            face(skin, previous - depth, left - depth, left, previous, -depth.z, 0,
+                 false, dot(previous - a, tangent));
+            face(skin, p, q, right, left, -lintel.z, 0, false, x);
+            face({steel}, p - drop, u - drop, u, p);
+            face({steel}, v - drop, q - drop, q, v);
+            face({steel}, u, v, q, p);
+            face({shutter, r.tone, y - x}, u - drop, v - drop, v, u, -drop.z, 0);
+            previous = right;
+        }
+        face(skin, previous - depth, b - depth, b, previous, -depth.z, 0, false, span - margin);
+        if (margin > 1.65 && opening > 3.1) {
+            // Separate personnel access under a projecting rain hood.
+            V3 p = a + tangent * (.5 * margin) - inward * .35;
+            p.z = height(p) + 2.13;
+            V3 u = tangent * .55, down = zenith * 2.37;
+            face({door, r.tone, 1.1}, p - u - down, p + u - down, p + u, p - u, -down.z, 0);
+            box({steel}, p - inward * 1.65 + zenith * .07, 1.35, .45, .087, tangent);
+        }
+    }
+
     // Extrude the footprint from a buried plinth to a level eave. Walk
     // all four edges, including intermediate terrain on long buildings.
     void building(Roof r) {
@@ -102,18 +142,21 @@ struct Site {
         bool industrial = r.across > 14. || r.along > 26. || r.eave > 5.6;
         for (int i = 0; i < 4; ++i) {
             V3 a = corner[i], b = corner[(i + 1) % 4];
+            if (industrial && i == int(r.door)) {
+                bays(a, b, depth, r);
+                continue;
+            }
             V3 tangent = unit(b - a), out = cross(tangent, zenith);
             double w = length(b - a);
-            face({industrial ? siding : wall, r.tone, w}, a - depth, b - depth, b, a, -depth.z, 0);
+            bool highWindows = industrial && i == (int(r.door) + 2) % 4 && w >= 22 && r.eave > 4;
+            Finish side = highWindows ? clerestory : industrial ? siding : wall;
+            face({side, r.tone, w}, a - depth, b - depth, b, a, -depth.z, 0);
             if (i == int(r.door)) {
-                double width = industrial ? w * .83 : 1.04;
-                double h = industrial ? std::min(r.eave * .89, 9.) : 2.06;
                 V3 mid = (a + b) * .5 + out * .05;
-                mid.z = std::min(top - .31, height(mid) + h);
-                V3 left = mid - tangent * (.5 * width), right = mid + tangent * (.5 * width);
+                mid.z = std::min(top - .31, height(mid) + 2.06);
+                V3 left = mid - tangent * .52, right = mid + tangent * .52;
                 V3 bottom = zenith * (mid.z - low + .4);
-                face({industrial ? shutter : door, r.tone, width}, left - bottom, right - bottom,
-                     right, left, -bottom.z, 0);
+                face({door, r.tone, 1.04}, left - bottom, right - bottom, right, left, -bottom.z, 0);
             }
         }
         if (r.rise > 0) {
@@ -135,6 +178,7 @@ struct Site {
         for (int i : {0, 2}) {
             V3 p = edge[i], q = edge[i + 1];
             V3 a = ridge + (i == 0 ? -longSide : longSide), b = ridge * 2 - a;
+            skin.span = industrial && r.rise > 0 ? length(a - p) : 0.;
             face(skin, p, q, b, a);
             V3 trim = zenith * .17;
             face({steel}, p - trim, q - trim, q, p);

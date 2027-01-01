@@ -33,22 +33,40 @@ void main(){
     float gloss=.10;
     float occlusion=1.;
     vec3 emit=vec3(0.);
-    if(part==0){
-        float rib=stripes(3.333*uv.x,.12,3.333*foot.x);
-        paint=mix(vec3(.30,.30,.29),vec3(.56,.59,.63),h);
-        paint*=.86+.19*grain+.11*rib;
+    if(part==0||part==13){
+        // Opposed folds on a sheet rib. Integrate both courses so a
+        // distant panel retains its mean radiance through motion.
+        float rate=1./.305;
+        float bright=stripes(uv.x*rate,.068,foot.x*rate);
+        float dark=stripes(uv.x*rate-.085,.080,foot.x*rate);
+        paint=mix(vec3(.148,.157,.16),vec3(.57,.58,.58),h*h);
+        paint*=.94+.10*grain+.27*bright-.33*dark;
+        if(part==13){
+            float strip=segment(uv.y,-1.51,-.72,foot.y)
+                       *segment(uv.x,1.04,extent-1.04,foot.x);
+            float mullion=stripes(uv.x/1.53,.042,foot.x/1.53);
+            float pane=strip*(1.-mullion);
+            paint=mix(paint,vec3(.069,.096,.11),pane);
+            gloss+=.30*pane;
+        }
     }else if(part==1){
-        float seam=stripes(1.7*uv.x,.060,1.7*foot.x);
+        float seam=stripes(uv.x/.61,.048,foot.x/.61);
+        float hem=stripes(uv.x/.61-.05,.033,foot.x/.61);
+        float ridge=extent>0.?segment(uv.y,extent-.16,extent,foot.y):0.;
         paint=mix(vec3(.105,.114,.128),vec3(.74,.75,.73),h*h);
-        paint*=(.88+.20*grain+.11*seam);
+        paint*=(.92+.14*grain+.20*seam-.36*hem-.28*ridge);
         gloss=.29;
     }else if(part==2){
-        float bayCount=max(1.,round(extent/21.));
-        float seams=stripes(uv.x*(bayCount/extent),.032,foot.x*(bayCount/extent));
-        float track=stripes(uv.y*2.7,.063,foot.y*2.7);
-        paint=mix(vec3(.17,.18,.18),vec3(.39,.42,.45),h);
-        paint*=(1.-.78*seams)*(1.-.29*track)*(.72+.2*grain);
-        occlusion=.81;
+        // A wide sliding door has tall ribbed leaves. Smaller openings
+        // take a horizontal roller shutter behind the same steel return.
+        float pitch=extent/max(1.,round(extent/2.95));
+        float seam=stripes(uv.x/pitch,.061/pitch,foot.x/pitch);
+        float track=segment(uv.y,-.115,0.,foot.y);
+        float rib=extent>11.5?stripes(uv.x/.305,.098,foot.x/.305)
+                             :stripes(uv.y/.118,.084,foot.y/.118);
+        paint=mix(vec3(.159,.174,.19),vec3(.431,.455,.46),h);
+        paint*=(1.-.72*seam)*(1.-.34*rib)*(1.-.67*track)*(.83+.12*grain);
+        occlusion=.82;
     }else if(part==5){
         if(h<.30){
             paint=vec3(.68,.375,.047);
@@ -77,7 +95,12 @@ void main(){
         paint*=.74+.44*grain-.16*tab;
         gloss=.036;
     }else if(part==8){
-        paint=vec3(.075,.066,.059);
+        float frame=segment(uv.x,.06,extent-.06,foot.x)*segment(uv.y,-2.14,-.066,foot.y);
+        float glass=segment(uv.x,.25,extent-.25,foot.x)*segment(uv.y,-.92,-.27,foot.y);
+        float handle=segment(uv.x,.77,.94,foot.x)*segment(uv.y,-1.16,-1.12,foot.y);
+        paint=mix(vec3(.051,.055,.063),vec3(.106,.133,.16)*(.75+h*.55),frame);
+        paint=mix(paint,vec3(.035,.056,.073),glass)+handle*.36;
+        gloss+=.29*glass;
     }else if(part==9){
         RoadFace street=roadFinish(worldPos,J,true);
         paint=mix(vec3(.28,.266,.245),street.base,street.coverage);
@@ -114,7 +137,7 @@ void main(){
             occlusion=.71+.29*smoothstep(-.1,1.3,uv.y);
         }
     }
-    if(part==0||part==2||part==6||part==8){
+    if(part==0||part==2||part==6||part==8||part==13){
         occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);
     }
     vec3 ambient=vec3(.43,.5,.61)*(.72+.28*n.z);
