@@ -1,6 +1,7 @@
 """Bake the single-shell cabin header from the staged survey."""
 
 import argparse
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -182,5 +183,19 @@ def emit(cache, step):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rig", type=Path)
+    parser.add_argument("--sections", type=Path, help="Stage the assembled cabin sections")
+    parser.add_argument("--track", type=Path, default=Path("assets/kerrville.track"))
     args = parser.parse_args()
+    if args.sections:
+        import screen
+
+        args.rig.mkdir(exist_ok=True, parents=True)
+        shapes = {}
+        for key in ("side", "trim", "seal", "flange"):
+            cabin = screen.section(key, args.sections)
+            shapes[key] = cabin[:, [0, 2, 1]] * [1, -1, 1]
+        np.savez(args.rig / "profiles.npz", **shapes)
+        dest = args.rig / "kerrville.track"
+        if dest.resolve() != args.track.resolve():
+            shutil.copyfile(args.track, dest)
     emit(args.rig, 34)

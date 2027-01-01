@@ -93,6 +93,48 @@ static void latch(const std::vector<traveler::Vertex> &mesh) {
     }
 }
 
+static void tabs(const std::vector<traveler::Vertex> &mesh) {
+    std::map<Edge, int> joined;
+    std::map<float, std::vector<Triangle>> clips;
+    std::vector<Triangle> rail;
+    for (size_t i = 0; i < mesh.size(); i += 3) {
+        if (mesh[i].point.w != Reveal) {
+            continue;
+        }
+        Triangle t{mesh[i].point.xyz(), mesh[i + 1].point.xyz(), mesh[i + 2].point.xyz()};
+        float width = mesh[i].coordinates.w;
+        if (width >= 0.) {
+            rail.push_back(t);
+            continue;
+        }
+        clips[width].push_back(t);
+        for (int j = 0; j < 3; ++j) {
+            auto a = key(mesh[i + j].point), b = key(mesh[i + (j + 1) % 3].point);
+            ++joined[{std::min(a, b), std::max(a, b)}];
+        }
+    }
+    if (clips.size() != 2) {
+        throw std::runtime_error("Missing retainer tab");
+    }
+    for (auto &[edge, n] : joined) {
+        if (n != 2) {
+            throw std::runtime_error("Open edge on the retainer tabs");
+        }
+    }
+    for (auto &[width, plate] : clips) {
+        int hits = 0;
+        for (auto a : plate) {
+            for (auto b : rail) {
+                hits += contact(a, b);
+            }
+        }
+        if (!hits) {
+            throw std::runtime_error("Retainer tab has left the rail");
+        }
+    }
+    std::printf("%zu closed edges on %zu seated retainer tabs.\n", joined.size(), clips.size());
+}
+
 int main() try {
     struct Count {
         int liner = 0, flange = 0, trim = 0, pad = 0, winding = 0;
@@ -111,6 +153,7 @@ int main() try {
                 geometry.vertices.size() * sizeof(traveler::Vertex) +
                     geometry.indices.size() * sizeof(uint16_t));
     latch(mesh);
+    tabs(mesh);
     size_t faces = 0;
     for (size_t i = 0; i < mesh.size(); i += 3) {
         int part = int(mesh[i].point.w);

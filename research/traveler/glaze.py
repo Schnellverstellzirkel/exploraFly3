@@ -1,8 +1,8 @@
 """Measure acrylic detail under motion at the same physical points on both aircraft."""
 
 import argparse
-from pathlib import Path
 import re
+from pathlib import Path
 
 import cv2 as cv
 import numpy as np
@@ -51,7 +51,8 @@ def retainer_error(coefficients, poses):
     """Reproject the curved lip onto the acrylic from each measured eye."""
     basis = np.column_stack((right, up, normal))
     local = 1000. * (rail() - bend) @ basis
-    local = local[(local[:, 1] > -14.) & (local[:, 1] < 24.)]
+    # Include the fading ends, through the beginning of the first tab.
+    local = local[(local[:, 1] > -25.) & (local[:, 1] < 5.)]
     matrix = Rotation.from_rotvec(poses[:, 6:9]).as_matrix()
     centre = -np.einsum("ni,nij->nj", poses[:, 9:12], matrix)
     eye = 1000. * (centre[:, [0, 2, 1]] * [1, 1, -1] - bend) @ basis
@@ -60,14 +61,14 @@ def retainer_error(coefficients, poses):
     point = local[:, :2] - slope * local[:, 2:]
 
     def evaluate(y):
-        s = np.clip(.10 * y + 2.5, 0., 6.)
+        s = np.clip(.20 * y + 5., 0., 6.)
         i = np.minimum(s.astype(int), 5)
         t = (s - i)[..., None]
         a, b = coefficients[i], coefficients[i + 1]
         c = 3. * (b[..., :2] - a[..., :2]) - 2. * a[..., 2:] - b[..., 2:]
         d = a[..., 2:] + b[..., 2:] - 2. * (b[..., :2] - a[..., :2])
         return (a[..., :2] + t * (a[..., 2:] + t * (c + t * d)),
-                .1 * (a[..., 2:] + t * (2. * c + 3. * d * t)))
+                .2 * (a[..., 2:] + t * (2. * c + 3. * d * t)))
 
     edge, derivative = evaluate(point[..., 1])
     v = slope[..., 1]
@@ -83,8 +84,8 @@ def retainer_error(coefficients, poses):
 def fit(poses):
     """Hermite coefficients for the upper retainer in millimetres."""
     x, y, depth = (1000. * (rail() - bend) @ np.column_stack((right, up, normal))).T
-    valid = (y >= -25.) & (y < 35.)
-    s = (y[valid] + 25.) * .1
+    valid = (y >= -25.) & (y < 5.)
+    s = (y[valid] + 25.) * .2
     i = s.astype(int)
     t = s - i
     matrix = np.zeros((len(i), 14))

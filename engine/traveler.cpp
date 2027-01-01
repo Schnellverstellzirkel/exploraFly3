@@ -1113,6 +1113,32 @@ struct Mesh : Geometry {
 
     static constexpr int railSteps = 12;
 
+    // Two short folded retainers overlap the acrylic at the turn into
+    // the roof rail. Measure the long exposed edge from the moving eye.
+    void retainingTab(V3 a, V3 b, double span, bool folded) {
+        V3 along = unit(a - b);
+        V3 outside = unit(cross(along, zenith));
+        V3 lift = unit(cross(outside, along) - .16 * outside);
+        V3 face = cross(along, lift);
+        // The corners have a wider bend radius in the plane of the
+        // stamping than across the 1.44 mm stock. Transform normals
+        // with the reciprocal stretch. The sign of the half-length
+        // marks the fold and negative width identifies the stamped
+        // stock on the same material. Local coordinates are in mm.
+        Fillet tab{(a + b) * .5 + lift * (.0005 * span - .0004), {face, along, lift},
+                   {.0018, .5 * length(a - b), .0005 * span}, .0013};
+        constexpr double scale = .00072 / .0018;
+        auto vert = [&](Fillet::Sample s) {
+            V3 pos = s.position + face * ((scale - 1.) * s.local.x);
+            V3 n = unit(s.normal + face * ((1. / scale - 1.) * dot(face, s.normal)));
+            return Vertex{pack(pos, Reveal), pack(n),
+                          {float(s.local.y * 1000.), float((s.local.z + tab.half.z) * 1000.),
+                           float(tab.half.y * (folded ? 1000. : -1000.)), float(-span)}};
+        };
+        tab.surface<2>(
+            [&](auto p, auto q, auto r, auto s) { quad(vert(p), vert(q), vert(r), vert(s)); });
+    }
+
     // A folded light-alloy lip over felt. The shoulder turns outward
     // below the canopy and its return flattens under the aft rail.
     template <Facing side> void rebate(Profile opening, Profile trim) {
@@ -1247,6 +1273,8 @@ struct Mesh : Geometry {
             lip[i] = side[i] + width * unit(cross(tangent, pane));
         }
         rebate<Facing::VU>(lip, Profile(trim).first(lip.size()));
+        retainingTab({-.20883, .36750, .07595}, {-.20580, .30891, .07995}, 5.5, true);
+        retainingTab({-.20520, .28180, .08195}, {-.20607, .25648, .08380}, 6.7, false);
         using survey::frame;
         using survey::pad;
         using survey::top;

@@ -585,6 +585,36 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return col*((1.-occlusion)*groove*seat);
     }
     if(part==Reveal){
+        if(fill.y<0.){
+            // Stamped tabs stand off the rolled retainer. Their ground
+            // edges and the upper seat see much less of the bright sky.
+            AnodizedWeather tab=anodizedFinish(local*2.,n);
+            vec3 ref=reflect(-v,normalize(n+tab.normalPerturb));
+            float opening=smoothstep(-.26,.32,ref.z)*smoothstep(.24,.90,ref.y);
+            float reflection=1./(1.+3.*max(0.,1.-dot(ref,light)));
+            float edge=min(tex.y,abs(fill.x)-abs(tex.x));
+            float face=smoothstep(.27,1.15,edge)*(1.-smoothstep(-fill.y-2.1,-fill.y,tex.y));
+            float ripple=.16*weatherNoise2(local.xy*785.)*weatherFilter(length(fwidth(local))*785.);
+            float score=tex.y-2.55+ripple;
+            float folded=fill.x>0.?1.:0.;
+            float rise=dot(light,portUp);
+            float exposure=smoothstep(.03,.18,rise)*(1.-smoothstep(.20,.36,rise));
+            float lightwell=.19+.18*opening+.21*reflection+(.31+.18*folded)*exposure;
+            float bevel=score+1.01;
+            vec3 d=light+v;
+            float backlight=1./(1.+46.*dot(d,d));
+            float response=backlight*(.75+folded*1.50*exp2(-2.2*bevel*bevel));
+            float riseEdge=smoothstep(1.,-fill.y,tex.y);
+            float line=face*lightwell*(1.+response)*(1.-folded*.78*exp2(-2.1*score*score));
+            line*=1.+(1.-folded)*(.34*riseEdge-.10);
+            // Thin rolled edge catches a sky line as its normal turns
+            // from the satin face to the shaded thickness of the stamp.
+            float rim=1.-abs(n.x);
+            float strip=exp2(-30.*(rim-.30)*(rim-.30));
+            vec3 metal=vec3(.187,.215,.23)+vec3(1.,1.02,.92)*(line+.05*face);
+            metal+=vec3(.90,.96,1.)*tab.cornerWrap*(.26*strip+.07*rim+.11*opening);
+            return metal*tab.toneMult;
+        }
         TrimGrain tg=moldedTrimGrain(local,n);
         // The window rebate has a dark seal, a thin rolled metal retainer
         // and a much broader moulded land. Both faces see the same edge.
@@ -636,6 +666,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // A folded edge presents two facing arcs separated by a shadowed
         // groove. The upper fold exposes a much broader second face.
         float flare=(.006+.152*approach+.55*smoothstep(.059,.066,fill.x))*max(0.,incidence)*scatter;
+        flare*=farSide?1.:1.-.97*smoothstep(.073,.080,fill.x);
         flare*=mix(.065+.935*exposed,.58+.42*exposed,rolled)*fill.y;
         float radius=.022+.011*turn+.005*shoulder;
         float width=sqrt(radius*radius+.16*projected*projected);
@@ -649,6 +680,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float returnLight=1./(1.+24.*grazing*grazing);
         vec3 glint=vec3(1.08,1.,.51)*bevel*flare*(4.4+19.*polish)
                   +vec3(1.06,1.,.61)*second*flare*returnLight*(4.+19.*polish);
+        if(!farSide)trim=mix(trim,vec3(.243,.284,.307)+.10*rim,smoothstep(.076,.082,fill.x));
         vec3 finish=mix(rubber,trim,land)*grime+vec3(.053,.046,.017)*bend;
         return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }

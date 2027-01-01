@@ -184,30 +184,30 @@ AirColumn frontVeil(float mu,float chord,float vertical,float escape) {
 }
 
 // Physical inner edge of the port retainer, in the plane's own basis.
-// The rail departs from that plane by up to 19 mm. Interpolate lateral
-// position, depth and both slopes at 10 mm stations along portUp.
+// Below the separate tabs the lip departs from that plane by up to
+// 16 mm. Interpolate position, depth and slopes at 5 mm stations.
 // Coefficients from research/traveler/glaze.py.
 vec4 retainer(float y){
     const vec4 station[7]=vec4[7](
-        vec4(.413,14.453,-.447,-5.012),
-        vec4(-1.755,6.339,-5.353,-11.703),
-        vec4(-9.045,-4.389,-9.976,-7.182),
-        vec4(-23.549,-14.788,-17.845,-3.813),
-        vec4(-41.337,-8.708,-20.022,17.314),
-        vec4(-60.339,10.350,-15.168,7.726),
-        vec4(-75.494,19.270,-14.156,5.118));
-    float s=clamp(.10*y+2.5,0.,6.);
+        vec4(.419,14.521,-.231,-2.955),
+        vec4(-.049,11.258,-.795,-3.772),
+        vec4(-1.749,6.319,-2.472,-5.777),
+        vec4(-4.832,.432,-3.322,-5.231),
+        vec4(-8.971,-4.469,-4.899,-4.578),
+        vec4(-15.011,-9.393,-5.654,-4.363),
+        vec4(-24.742,-15.500,-15.597,-9.483));
+    float s=clamp(.20*y+5.,0.,6.);
     int i=min(5,int(s));
     float t=s-float(i);
     vec4 a=station[i],b=station[i+1];
     vec2 c=3.*(b.xy-a.xy)-2.*a.zw-b.zw;
     vec2 d=a.zw+b.zw-2.*(b.xy-a.xy);
-    return vec4(a.xy+t*(a.zw+t*(c+t*d)),.10*(a.zw+t*(2.*c+t*3.*d)));
+    return vec4(a.xy+t*(a.zw+t*(c+t*d)),.20*(a.zw+t*(2.*c+t*3.*d)));
 }
 
 vec3 retainerReturn(Pane p,vec2 ray,float glare,vec3 passing){
     vec2 mm=p.uv*1000.;
-    if(mm.y< -52.||mm.y>61.||abs(mm.x)>110.||p.cosine<.61)return passing;
+    if(mm.y< -52.||mm.y>30.||abs(mm.x)>53.||p.cosine<.61)return passing;
     vec2 slope=ray/p.cosine;
     // Intersect a constant-height section and refine once for the eye
     // offset. Project onto the normal of the edge as seen from this eye.
@@ -217,18 +217,16 @@ vec3 retainerReturn(Pane p,vec2 ray,float glare,vec3 passing){
     vec2 normal=normalize(vec2(1.-slope.y*edge.w,slope.x*edge.w-edge.z));
     float gap=dot(vec2(edge.x,y)-edge.y*slope-mm,normal);
     float upper=smoothstep(-4.,12.,y);
-    // The lip screens the worn layer. A second image of the black backing
-    // moves inward with the round trip in the acrylic, 2 t tan(theta_t).
-    float shift=9.*dot(ray,normal)*inversesqrt(1.493*1.493-1.+p.cosine*p.cosine);
-    // The folded leg shows the broadest strip of dark backing as
-    // it turns through the eye ray. The exposed lip is about 1.5 mm.
-    float fold=smoothstep(-.20,.50,edge.w)*(1.-smoothstep(1.,1.9,edge.w));
-    float radius=.65+.23*fold;
+    // The lip screens the worn layer. The backing's second image
+    // moves by 2 t tan(theta_t) in the 1/8-inch acrylic. On the arch
+    // the two exposed tabs replace this folded return.
+    float shift=6.35*dot(ray,normal)*inversesqrt(1.493*1.493-1.+p.cosine*p.cosine);
+    const float radius=.65;
     float width2=radius*radius+.4e6*p.footprint*p.footprint;
-    float d=gap-(.45+upper*shift+.90*smoothstep(9.,16.,y));
+    float d=gap-(.45+upper*shift);
     float profile=exp2(-d*d/width2)*radius*inversesqrt(width2);
-    float clip=smoothstep(-25.,-14.,y)*(1.-smoothstep(24.,34.,y))*smoothstep(.61,.74,p.cosine);
-    float shade=clip*profile*(.076+glare*(.58-.18*upper+.29*fold))*(1.-.52*smoothstep(18.,26.,y));
+    float clip=smoothstep(-25.,-14.,y)*(1.-smoothstep(2.,5.,y))*smoothstep(.61,.74,p.cosine);
+    float shade=clip*profile*(.076+glare*(.58-.18*upper));
     return mix(passing,vec3(.09,.11,.13),shade);
 }
 
