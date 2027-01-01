@@ -1,7 +1,7 @@
 # Shoreline stones, glacial debris, blockfields and dwarf shrubs. See research/shoreflora.
 SHORE_MESH := $(BUILD)/engine/shoreflora_mesh.o
 SHORE := $(BUILD)/engine/shoreflora_chart.o $(BUILD)/engine/shoreflora_bush.o $(SHORE_MESH) $(BUILD)/engine/shoreflora_pages.o $(BUILD)/engine/shoreflora.o
-SHORE_SHADERS := $(addprefix $(BUILD)/shaders/shoreflora,.comp.spv .vert.spv .frag.spv _contact.vert.spv _contact.frag.spv _bush.vert.spv _bush.frag.spv _mask.vert.spv _mask.frag.spv)
+SHORE_SHADERS := $(addprefix $(BUILD)/shaders/shoreflora,.comp.spv .vert.spv .frag.spv _contact.vert.spv _contact.frag.spv _bush.vert.spv _bush.frag.spv _leaf.vert.spv _leaf.frag.spv _mask.vert.spv _mask.frag.spv)
 ADDON_OBJECTS += $(SHORE)
 ADDON_SHADERS += $(SHORE_SHADERS)
 

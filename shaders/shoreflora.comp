@@ -107,6 +107,31 @@ uint shrubMotion(uint seed,vec2 p,float lee) {
 
 #include "shoreflora_bank.glsl"
 
+// Compact the resolved shoots of each visible dwarf stool with one
+// atomic reservation. Use chart distance, including for folded sites.
+// The fixed limit bounds list length independently of zoom or raster.
+uint issueShoots(uint i,uint noise,float d2,float diameter,vec2 rel) {
+    // Conservatively bound the full-resolution workload by a capsule
+    // around the projection of the sightline on the original cell grid.
+    vec2 ray=lens.forward.xy;
+    float t=clamp(dot(rel,ray)/max(1.e-6,dot(ray,ray)),0.,70.);
+    float d=length(rel-t*ray);
+    if(d>=16.)return 0u;
+    float scale=diameter*inversesqrt(max(d2,1.e-6));
+
+    float pixels=.5*scale/(limits.w*lens.up.w);
+    float blend=smoothstep(220.,555.,pixels)*(1.-smoothstep(12.,16.,d));
+    uint n=uint(30.*blend+float(noise&65535u)*(1./65536.));
+    if(n>0u) {
+        uint padded=(n+3u)&~3u;
+        uint base=atomicAdd(shootCount,padded);
+        for(uint k=0u;k<padded;k+=4u) {
+            shootBatches[(base+k)>>2u]=(i<<5u)|k;
+        }
+    }
+    return n;
+}
+
 void main() {
     uvec2 job=jobs[gl_WorkGroupID.x];
     if((job.y&0x80000000u)!=0u) {
@@ -124,12 +149,15 @@ void main() {
     // Inverse CDF for the corresponding truncated D^-2 cumulative count.
     float ratio=.2*inversesqrt(1.-.75*(float(b>>16)+.5)*(1./65536.));
     float diameter=ratio*float(stride)*(1./512.);
-    float reach=min(limits.x,min(110.,limits.y)*diameter);
+    float mineral=min(limits.x,min(110.,limits.y)*diameter);
+    float radius=level<=2u && shootIndices!=0u?min(min(limits.x,70.),(.65*.5/18.)/(limits.w*lens.up.w)):0.;
+    float reach=max(radius,mineral);
     float margin=.41*ratio;
     vec2 jitter=margin+(1.-2.*margin)*unpackUnorm2x16(a);
     uvec2 bin=coarse+uvec2(float(stride)*jitter);
     uint xy=(bin.x&65535u)|(bin.y<<16u);
     vec2 rel=pageRelative(ivec2(bin>>16u),xy,eye);
+    vec2 socket=rel;
     if(dot(rel,rel)>reach*reach)return;
     vec2 cell,grade;
     float variation;
@@ -241,8 +269,8 @@ void main() {
     if(!plant && (!stone || tilt>1.3*1.3))return;
     if(plant) {
         diameter*=growth;
-        reach=min(70.,reach);
-    }
+        reach=shoot>0.?min(radius,(diameter*.5/18.)/(limits.w*lens.up.w)):min(70.,mineral);
+    }else reach=mineral;
     if(d2>=reach*reach || outside(root,diameter*2.15))return;
     float clearance=diameter*.82+.22;
     if(laneClearance(region,p)<clearance)return;
@@ -281,10 +309,14 @@ void main() {
         uint span=level==2u?26u:13u;
         uvec2 cellID=(coarse/1024u)%span;
         uint tileID=cellID.x+cellID.y*span+(level==2u?0u:676u);
-        float radius=level==2u?24.8:11.96;
-        float weight=canGrow?1.-smoothstep(.72,1.,sqrt(d2)/radius):0.;
+        float shadowRadius=level==2u?24.8:11.96;
+        float weight=canGrow?1.-smoothstep(.72,1.,sqrt(d2)/shadowRadius):0.;
         data.z=shrubMotion(key,p,lee)|(tileID<<4u);
-        data.w=(data.w&65535u)|(uint(shoot*255.+.5)<<16u)|(uint(weight*255.+.5)<<24u);
+        uint n=0u;
+        if(shoot>0. && shootIndices!=0u && !outside(root,diameter*.95))
+            n=issueShoots(i,seed,d2,diameter*fade,socket);
+        // The red channel is stone reflectance only on mineral instances.
+        data.w=n|(data.w&65280u)|(uint(shoot*255.+.5)<<16u)|(uint(weight*255.+.5)<<24u);
     }else i=atomicAdd(count,1u);
     atomicAdd(contacts,1u);
     clasts[i]=Clast(vec4(root,diameter*fade),data);

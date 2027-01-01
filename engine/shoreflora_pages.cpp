@@ -12,8 +12,8 @@ constexpr double margin = 14;
 constexpr double maxRange = chartRange;
 static_assert(block == 160 && regionPages == 320 && pageMetres == 128);
 static_assert(2 * maxRange + 2 * pageMetres < cacheSide * pageMetres);
-static_assert(151 * levels <= maxGroups);
-static_assert(pi * 45.42 * 45.42 * levels < maxInstances - chartLimit);
+static_assert(1124 + 325 + 151 * (levels - 2) <= maxGroups);
+static_assert(62832 + 16032 + pi * 45.42 * 45.42 * (levels - 2) < maxInstances - chartLimit);
 
 inline double squared(double x) {
     return x * x;
@@ -47,7 +47,7 @@ PageBounds page(const Terrain &field, const Tiles &tiles, int x, int y, double e
 
 uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, VkExtent2D size,
                 double density, Parameters &params, std::span<Group, maxGroups> groups,
-                bool *nearby) {
+                bool *nearby, bool heath) {
     params = {};
     if (nearby) {
         *nearby = false;
@@ -63,6 +63,9 @@ uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, 
     double reach = std::min(maxRange, 1.75 * density);
     double scale = std::clamp(focal / 5., 48., 110.);
     reach = std::min(reach, 6.4 * scale);
+    // One mature 65 cm crown filling 18 pixels. The displacement
+    // chart and light masks share the same 70 metre outer support.
+    double branches = heath ? std::min({reach, 70., .65 * focal / 18.}) : 0.;
     if (!(reach > 0 && eye.z > -reach - margin && eye.z < 3968. + reach + margin)) {
         return 0;
     }
@@ -109,9 +112,10 @@ uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, 
         }
         for (int level = levels - 1; level >= 0; --level) {
             int span = 4 << level;
-            double radius = std::min(reach, span * .05 * scale) + .001;
+            double radius =
+                std::max(std::min(reach, span * .05 * scale), level <= 2 ? branches : 0.) + .001;
             if (nearest > squared(radius)) {
-                break;
+                continue;
             }
             int n = pageMetres / span;
             auto low = [&](int p, double v) {

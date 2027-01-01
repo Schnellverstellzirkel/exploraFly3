@@ -47,30 +47,32 @@ void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame, const cha
     if (words[6] > shore::maxInstances || words[1] + words[10] != words[6]) {
         throw std::runtime_error("bad indirect");
     }
+    constexpr auto offset=shore::firstInstanceByte/4;
+    if(words[17]>4*shore::shootBatches)throw std::runtime_error("overfull shoots");
     if (path) {
         auto *file = std::fopen(path, "wb");
         if (!file) {
             throw std::runtime_error("Cannot open instance capture");
         }
-        // Save the atomic stream as stored, without the unused gap.
+        // Keep the socket capture independent of the transient shoot worklist.
         size_t items = words[1] + words[10];
         size_t start = (shore::streamLength / 4) - 8 * words[10];
-        size_t written = std::fwrite(words, 1, shore::firstInstanceByte, file);
-        written += std::fwrite(words + 16, 1, 32 * words[1], file);
+        size_t written = std::fwrite(words, 1, 64, file);
+        written += std::fwrite(words + offset, 1, 32 * words[1], file);
         written += std::fwrite(words + start, 1, 32 * words[10], file);
-        if (std::fclose(file) || written != shore::firstInstanceByte + items * 32) {
+        if (std::fclose(file) || written != 64 + items * 32) {
             throw std::runtime_error("Incomplete instance capture");
         }
     }
     unsigned sizes[5]{};
     for (unsigned i = 0; i < words[1]; ++i) {
         float width;
-        memcpy(&width, &words[19 + i * 8], 4);
+        memcpy(&width, &words[offset + 3 + i * 8], 4);
         ++sizes[width < .2f ? 0 : width < .4f ? 1 : width < .8f ? 2 : width < 1.6f ? 3 : 4];
     }
     printf(
-        "%u groups %u stones %u shrubs. Final widths <.2 %u, <.4 %u, <.8 %u, <1.6 %u, larger %u\n",
-        groups, words[1], words[10], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);
+        "%u groups %u stones %u shrubs %u shoot lanes. Final widths <.2 %u, <.4 %u, <.8 %u, <1.6 %u, larger %u\n",
+        groups, words[1], words[10],words[17], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);
 }
 
 void save(const Gpu &gpu, Renderer &r, const char *prefix, const char *suffix) {

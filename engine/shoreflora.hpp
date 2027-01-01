@@ -9,20 +9,24 @@
 namespace fly {
 struct Outcrops;
 namespace shore {
-// R <= 5.5 tile spans. At each of the six scales the union of selected
-// tiles fits inside a disc of radius (5.5 + sqrt(2)) tile spans. Even
-// with every tile admitted, 6 * 151 workgroups fit this storage.
-inline constexpr uint32_t maxGroups = 928;
+// At 70 m the two smallest grids can cover 17.5 and 8.75 tile
+// spans. The rest retain the usual bound of 5.5. Enclose each
+// intersected tile in the disc enlarged by sqrt(2) tile spans.
+inline constexpr uint32_t maxGroups = 2080;
 inline constexpr uint32_t candidates = 64;
-// Every emitting point lies in the 44-pitch circle (.4 * 110).
-// Its complete cell lies in the 45.42-pitch circle, area < 6500.
-// Each lane writes either one stone, one plant, or nothing.
-// Each additional job reads at most 64 blocks from the immutable chart.
-inline constexpr uint32_t maxInstances = 6 * 6500 + chartLimit;
+// In cell pitches the corresponding radii are 140, 70 and 44.
+// Each cell emits at most one object. Include the static bank jobs.
+inline constexpr uint32_t maxInstances = 105216 + chartLimit;
 inline constexpr uint32_t jobLimit = (maxGroups + (chartLimit + 63) / 64 + 31) & ~31u;
-inline constexpr VkDeviceSize firstInstanceByte = 64;
+// All shoots lie within 16 m of the 70 m sightline projected onto XY.
+// Enlarge the capsule by the diagonal of each cell and count area in
+// cell pitches at .5, 1 and 2 m. At most eight groups of four shoots
+// per plant. No LOD cutoff by allocation order, even at full zoom.
+inline constexpr uint32_t shootBatches = 163840 - 5;
+static_assert(shootBatches >= (12865 + 3392 + 939) * 8);
+inline constexpr VkDeviceSize firstInstanceByte = 64 + 655360;
 inline constexpr VkDeviceSize streamLength = firstInstanceByte + maxInstances * 32;
-inline constexpr VkDeviceSize streamStride = 256 + maxInstances * 32;
+inline constexpr VkDeviceSize streamStride = 655360 + 256 + maxInstances * 32;
 static_assert(streamStride % 256 == 0 && streamLength <= streamStride);
 
 struct Group {
@@ -40,14 +44,14 @@ static_assert(sizeof(Parameters) == 32);
 
 uint32_t select(const Terrain &field, const Tiles &tiles, const Camera &camera, VkExtent2D size,
                 double density, Parameters &params, std::span<Group, maxGroups> groups,
-                bool *nearby = nullptr);
+                bool *nearby = nullptr, bool heath = false);
 } // namespace shore
 
 struct ShoreFlora {
     Buffer geometry, groups, stream, twigs, banks;
     std::shared_ptr<const shore::Chart> chart;
     Image canopy;
-    Pass place, contact, stone, shrub, mask;
+    Pass place, contact, stone, shrub, shoots, mask;
     bool hasPlots{}, hasBuildings{}, heath{};
     V3 slip{};
     std::array<shore::Parameters, framesInFlight> params{};

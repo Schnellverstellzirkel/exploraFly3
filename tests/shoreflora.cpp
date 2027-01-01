@@ -31,6 +31,8 @@ struct Header {
     VkDrawIndirectCommand shadows;
     VkDrawIndexedIndirectCommand shrubs;
     uint32_t flags, unused;
+    VkDrawIndexedIndirectCommand shoots;
+    uint32_t batches[shore::shootBatches];
 };
 
 static_assert(sizeof(Header) == shore::firstInstanceByte);

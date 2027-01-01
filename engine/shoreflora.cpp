@@ -21,6 +21,9 @@ static_assert(groupStride % 256 == 0 && bankStride % 256 == 0);
 constexpr VkDeviceSize contactOffset = sizeof(VkDrawIndexedIndirectCommand);
 constexpr VkDeviceSize indexOffset = offsetof(shore::Library, indices);
 constexpr VkDeviceSize twigIndexOffset = offsetof(shore::Shrubs, indices);
+constexpr VkDeviceSize shootOffset = 64;
+static_assert(offsetof(shore::Shrubs, terminals) ==
+              twigIndexOffset + shore::bushIndices * sizeof(uint16_t));
 constexpr VkDeviceSize shrubOffset = contactOffset + sizeof(VkDrawIndirectCommand);
 constexpr auto shaderAccess =
     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -112,12 +115,19 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
     if (branchAtlas && branchAtlas->view) {
         auto stems = shore::coppice();
         twigs.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                     &stems, twigIndexOffset, stems.indices.data(), sizeof stems.indices);
+                     &stems, sizeof stems);
         shrub.graphics(gpu, "shoreflora_bush.vert", "shoreflora_bush.frag", shade,
                        {scene, instances, storage(twigs), texture(scatter, gpu.linear),
                         texture(through, gpu.linear), sky, texture(*branchAtlas, gpu.linear),
                         layer},
                        sizeof(shore::Parameters));
+        if (heath) {
+            shoots.graphics(gpu, "shoreflora_leaf.vert", "shoreflora_leaf.frag", shade,
+                            {scene, instances, storage(twigs), texture(scatter, gpu.linear),
+                             texture(through, gpu.linear), sky, texture(*branchAtlas, gpu.linear),
+                             layer},
+                            sizeof(shore::Parameters));
+        }
     }
     shade.depth = VK_FORMAT_UNDEFINED;
     shade.writeDepth = false;
@@ -149,7 +159,7 @@ uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain 
     auto &count = counts[frame];
     count = shore::select(field, tiles, camera, size, density, params[frame],
                           std::span<shore::Group, shore::maxGroups>(jobs, shore::maxGroups),
-                          &nearby[frame]);
+                          &nearby[frame], shoots.pipeline != VK_NULL_HANDLE);
     if (chart && params[frame].limits.x > 0) {
         auto &p = params[frame];
         auto records = static_cast<shore::Block *>(banks.ptr) + frame * shore::chartLimit;
@@ -162,7 +172,7 @@ uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain 
     if (!count) {
         return 0;
     }
-    // Two indexed draws share an unindexed contact pass. All begin at
+    // Indexed draws share an unindexed contact pass. All begin at
     // instance zero, independent of optional indirect features.
     const uint32_t commands[] = {shore::shapeIndices,
                                  0,
@@ -179,8 +189,13 @@ uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain 
                                  0,
                                  0,
                                  uint32_t(hasPlots),
-                                 uint32_t(hasBuildings)};
-    static_assert(sizeof commands == shore::firstInstanceByte);
+                                 uint32_t(hasBuildings),
+                                 shoots.pipeline ? shore::shootIndices : 0u,
+                                 0,
+                                 shore::bushIndices,
+                                 0,
+                                 0};
+    static_assert(sizeof commands == shootOffset + sizeof(VkDrawIndexedIndirectCommand));
     static_assert(shrubOffset + sizeof(VkDrawIndexedIndirectCommand) == 56);
     const auto base = frame * shore::streamStride;
     bufferDependency(cmd, stream, base, shore::streamLength,
@@ -235,6 +250,10 @@ void ShoreFlora::draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &de
         shrub.bind(cmd, frame, &params[frame]);
         vkCmdBindIndexBuffer(cmd, twigs.handle, twigIndexOffset, VK_INDEX_TYPE_UINT16);
         vkCmdDrawIndexedIndirect(cmd, stream.handle, base + shrubOffset, 1, 0);
+        if (shoots.pipeline) {
+            shoots.bind(cmd, frame, &params[frame]);
+            vkCmdDrawIndexedIndirect(cmd, stream.handle, base + shootOffset, 1, 0);
+        }
         vkCmdEndRendering(cmd);
     }
 }

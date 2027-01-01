@@ -1,5 +1,6 @@
 #include "shoreflora_bush.hpp"
 #include "branches_private.hpp"
+#include "dwarf_birch.hpp"
 
 namespace fly::shore {
 namespace {
@@ -79,6 +80,56 @@ void fork(branches::Vertex *&next, V3 base, V3 run, V3 width, V3 out, Random &r)
             *next++ = v;
         }
     }
+}
+
+// A curved blade is small enough for its interpolated normal to carry
+// the arch. Its quad also covers the short stalk from the actual node.
+// All vertices are in the same mm coordinates as the atlas ray caster.
+void terminal(Shrubs &out) {
+    unsigned used = 0;
+    auto next = out.terminals.begin();
+    auto quad = [&](unsigned a, unsigned b, unsigned c, unsigned d) {
+        for (auto i : {a, b, c, c, b, d}) {
+            *next++ = uint16_t(i);
+        }
+    };
+    auto vertex = [&](V3 p, V3 n, double gain, double u = 0., double v = 0.) {
+        uint32_t xy = signedBits(p.x / 128., 32767) | (signedBits(p.y / 256., 32767) << 16);
+        uint32_t z = signedBits(p.z / 128., 32767);
+        uint32_t normal = signedBits(n.x, 127) | (signedBits(n.y, 127) << 8) |
+                          (signedBits(n.z, 127) << 16) | (signedBits(gain * .5, 127) << 24);
+        uint32_t uv = signedBits(u * .5, 32767) | (signedBits(v * .5, 32767) << 16);
+        out.shoot[used++] = {xy, z, normal, uv};
+    };
+    auto stem = [&](V3 a, V3 b, double w0, double w1) {
+        V3 axis = unit(b - a), x = unit(cross(axis, zenith), east), y = cross(axis, x);
+        unsigned first = used;
+        for (int i = 0; i < 3; i++) {
+            double phi = i * (2. * pi / 3.);
+            V3 n = x * std::cos(phi) + y * std::sin(phi);
+            vertex(a + n * w0, n, -.58);
+            vertex(b + n * w1, n, -.58);
+        }
+        for (unsigned i = 0; i < 6; i += 2) {
+            unsigned k = (i + 2) % 6;
+            quad(first + i, first + i + 1, first + k, first + k + 1);
+        }
+    };
+    auto leaf = [&](V3 parent, V3 base, V3 axis, V3 side, V3 normal, double r, double w,
+                    double arch, double gain) {
+        unsigned first = used;
+        double low = -1. - length(base - parent) / r;
+        for (double v : {low, 1.}) {
+            for (double u : {-1., 1.}) {
+                V3 p = (v < 0. ? parent : base + axis * (2. * r)) + side * (u * w);
+                V3 n = normal + axis * (.92 * v * arch) - side * (2. * arch * u);
+                vertex(p, n / std::sqrt(1. + 6. * arch * arch), gain, u, v);
+            }
+        }
+        quad(first, first + 1, first + 2, first + 3);
+    };
+    dwarfShoot(stem, leaf);
+    assert(used == shootVertices && next == out.terminals.end());
 }
 
 void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall, bool dwarf) {
@@ -162,6 +213,7 @@ void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall, bool dwarf
 
 Shrubs coppice() {
     Shrubs out{};
+    terminal(out);
     Random random{0x2d531a83u};
     for (int i = 0; i < forms; ++i) {
         shrub(out.vertices.data() + i * bushVertices, out.centres.data() + i * stems, random,

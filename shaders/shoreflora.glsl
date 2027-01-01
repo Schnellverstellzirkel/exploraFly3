@@ -22,6 +22,8 @@ layout(std430,binding=1) readonly buffer Stream {
     uint quadVertices,contacts,firstVertex,firstInstance;
     uint bushIndices,bushCount,bushFirst,bushOffset,bushBase;
     uint hasPlots,hasBuildings;
+    uint shootIndices,shootCount,shootFirst,shootOffset,shootBase;
+    uint shootBatches[163835];
     Clast clasts[];
 };
 
@@ -79,6 +81,16 @@ vec2 leafMask(uint index,vec3 p,vec3 light) {
     return (tile+.5+vec2(dot(p,u),dot(p,v))*(1./1.64))/vec2(26.,33.);
 }
 #ifdef SHORE_BUSH
+// 7 and 13 are multiplicative inverses modulo 30. Visit opposite
+// whorls in succession so a whole stem never changes representation.
+uint shootRank(uint number,uint seed) {
+    return ((number+30u-(seed&15u))*13u)%30u;
+}
+
+uint shootNumber(uint rank,uint seed) {
+    return (rank*7u+(seed&15u))%30u;
+}
+
 vec3 windBend(vec3 shoot,uint packed,mat3 axes) {
     vec3 local=axes*shoot;
     float height=max(0.,shoot.z);
