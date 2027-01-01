@@ -56,7 +56,7 @@ struct Source {
                                                                     : r.shadow.field,
                                          gpu.nearest))},
                        sizeof(cfg.samples));
-        sectors.compute(gpu, "hazesectors.comp",
+        sectors.compute(gpu, "air_sectors.comp",
                         {scene, map(r.sky.direct), map(ambient), output(skyIntegral)});
         build.compute(
             gpu, "hazesource.comp",

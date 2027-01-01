@@ -1,0 +1,23 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "air_field.glsl"
+#include "air_angular.glsl"
+
+void main(){
+    ivec3 id=ivec3(gl_GlobalInvocationID),size=imageSize(field);
+    if(any(greaterThanEqual(id,size)))return;
+    vec2 uv=(vec2(id.xy)+.5)/vec2(size.xy);
+    float v=float(id.z)/float(size.z-1);
+    float h=fieldHeight*v*v;
+    // Store the signed change from the infinite spherical atmosphere.
+    // The outer shell is zero, so edge clamping outside the mapped air
+    // recovers the normal sky table without branching in the camera march.
+    vec3 change=vec3(0.);
+    if(id.z<size.z-1&&all(greaterThan(id.xy,ivec2(0)))&&all(lessThan(id.xy,size.xy-1))){
+        change=localIncident(uv,h,11).rgb-indirect(bounceLut,h,sun.z);
+    }
+    imageStore(field,id,vec4(change,0.));
+}

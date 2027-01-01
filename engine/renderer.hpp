@@ -60,6 +60,14 @@ struct Renderer : CameraPipeline {
     water::Filters filters;
     water::Basins basins;
     std::array<F4, water::bands> waveInfo{};
+    struct TerrainAir {
+        static constexpr uint32_t layers = 7, bearings = 8;
+        using Flux = std::array<F4, 4>;
+        Image boundary, sectors, incident;
+        Pass surface, integrate, gather;
+        void create(const Gpu &gpu, const Renderer &renderer);
+        void update(VkCommandBuffer cmd, uint32_t frame, const Sky &sky, float sunZ);
+    } terrainAir;
     Image scatter, through, mirrorZ, mirror;
     Mip mirrorMips[4];
     Image panorama;

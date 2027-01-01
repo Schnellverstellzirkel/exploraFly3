@@ -3,7 +3,7 @@
 #include "scene.glsl"
 #include "air.glsl"
 #include "sky.glsl"
-#include "field.glsl"
+#include "air_field.glsl"
 
 // One workgroup computes the integral of radiance above each of 16
 // possible skyline elevations for one sector and gas height. Each

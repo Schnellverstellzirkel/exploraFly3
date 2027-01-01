@@ -7,6 +7,7 @@
 #define CLOUD_LIGHT_BINDING 6
 #include "cloudlight.glsl"
 #include "mist.glsl"
+#include "air_field.glsl"
 
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=1) uniform sampler2D transmittance;
@@ -14,6 +15,7 @@ layout(binding=2) uniform sampler2D multi;
 layout(binding=3) uniform sampler2D occlusion;
 layout(binding=4,rgba16f) uniform writeonly image3D scatter;
 layout(binding=5,rgba16f) uniform writeonly image3D through;
+layout(binding=7) uniform sampler3D terrainAir;
 
 // Evaluates exact airLight() solar visibility while also recovering local terrain
 // ground elevation and sunward valley/ridge shelter from the same single gather.
@@ -94,6 +96,7 @@ void main() {
     imageStore(scatter,ivec3(pixel,0),vec4(0));
     imageStore(through,ivec3(pixel,0),vec4(1));
     float start=0.;
+    float layers=float(textureSize(terrainAir,0).z);
     for(int i=1;i<size.z;i++){
         float f=float(i)/float(size.z-1);
         float end=volumeRange*.001*f*f;
@@ -117,10 +120,14 @@ void main() {
         float wet=marineExtinction*exp(-h/marineHeight)+basinMist(lateral,cell,z,ground,shelter);
         float betaWet=marineAlbedo*wet;
         vec3 sigma=betaR+mieLoss*m+wet+ozone*max(0.,1.-abs(h-25.)/15.);
-        // Only the first scattering sees the solar disc. Part of the
-        // diffuse sky remains in ridge and cloud shadows.
+        // The local angular integral replaces the free-sky dry return.
+        // Its coarse terrain boundary includes shadows. Keep the existing
+        // shadow response for the forward scattering wet component.
+        vec3 uvw=vec3(gridUv(grid,cell),fieldLayer(h,layers));
+        vec3 local=max(vec3(0.),bounce+textureLod(terrainAir,uvw,0.).rgb);
         vec3 source=beam*(phase.x*betaR+phase.y*(mie*m)+phaseMist*betaWet)*visible
-                   +bounce*mix(.81,1.,visible)*(betaR+mie*m+betaWet);
+                   +local*mix(.81,1.,cloud)*(betaR+mie*m)
+                   +bounce*mix(.81,1.,visible)*betaWet;
         vec3 tau=dt*sigma;
         vec3 tr=exp(-tau);
         radiance+=T*source*pathWeight(tau,tr,sigma);

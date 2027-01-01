@@ -64,7 +64,7 @@ $(BUILD)/shaders/hazesurface.comp.spv: $(BUILD)/research/haze/landscape_surface.
 $(BUILD)/shaders/hazefield.comp.spv: research/haze/mistpack.comp
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -Iresearch/haze -DLOCAL_SOURCE=1 --depfile $@.d $< -o $@
-HAZE_SOURCE_SPV = $(addprefix $(BUILD)/shaders/haze,surface.comp.spv sectors.comp.spv source.comp.spv read.comp.spv field.comp.spv mistpack.comp.spv)
+HAZE_SOURCE_SPV = $(addprefix $(BUILD)/shaders/haze,surface.comp.spv source.comp.spv read.comp.spv field.comp.spv mistpack.comp.spv)
 $(BUILD)/shaders/hazereturn.comp.spv: research/haze/mistpack.comp
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -Iresearch/haze -DREFLECTED_VOLUME=1 --depfile $@.d $< -o $@

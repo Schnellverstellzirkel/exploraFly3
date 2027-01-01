@@ -33,6 +33,51 @@ void run(VkCommandBuffer cmd, VkExtent2D dims) {
 }
 } // namespace
 
+void Renderer::TerrainAir::create(const Gpu &gpu, const Renderer &r) {
+    auto dims = r.relief.heights.extent;
+    auto size = [&](uint32_t cells) {
+        auto extent = [&](uint32_t n) { return cells * ((n + gridSide - 1) / gridSide); };
+        return VkExtent2D{extent(dims.width), extent(dims.height)};
+    };
+    auto allocate = [&](Image &map, VkExtent2D extent, uint32_t slices = 1) {
+        map.create(gpu, extent, VK_FORMAT_R16G16B16A16_SFLOAT,
+                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 1, slices);
+    };
+    allocate(boundary, size(64));
+    allocate(sectors, {17, layers}, bearings);
+    allocate(incident, size(32), layers);
+    auto scene = uniform(r.uniforms, sceneStride);
+    auto map = [&](const Image &image) { return texture(image, gpu.linear); };
+    auto beam = map(r.sky.direct), bounce = map(r.sky.indirect);
+    surface.compute(gpu, "air_boundary.comp",
+                    {scene, map(r.relief.heights), texture(r.shadow.field, gpu.repeat),
+                     map(r.climate), map(r.lakeMask), beam, output(boundary),
+                     slot(14, map(r.vegetation))},
+                    sizeof(Flux));
+    integrate.compute(gpu, "air_sectors.comp", {scene, beam, bounce, output(sectors)});
+    gather.compute(gpu, "air_incident.comp",
+                   {scene, beam, bounce, map(boundary), map(sectors), output(incident)});
+}
+
+void Renderer::TerrainAir::update(VkCommandBuffer cmd, uint32_t frame, const Sky &sky, float sunZ) {
+    Flux skyFlux;
+    for (unsigned i = 0; i < skyFlux.size(); ++i) {
+        skyFlux[i] = pack(sky.irradiance.atHeight(i, sunZ));
+    }
+    boundary.transition(cmd, storeOnly);
+    surface.bind(cmd, frame, &skyFlux);
+    run(cmd, boundary.extent);
+    boundary.transition(cmd, sampled);
+    sectors.transition(cmd, storeOnly);
+    integrate.bind(cmd, frame);
+    vkCmdDispatch(cmd, bearings, layers, 1);
+    sectors.transition(cmd, sampled);
+    incident.transition(cmd, storeOnly);
+    gather.bind(cmd, frame);
+    vkCmdDispatch(cmd, incident.extent.width / 8, incident.extent.height / 8, layers);
+    incident.transition(cmd, sampled);
+}
+
 void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     sky.create(gpu);
     waterSky.create(gpu, sky);
@@ -96,10 +141,6 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         img->create(gpu, fogSize, VK_FORMAT_R16G16B16A16_SFLOAT,
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 1, 48);
     }
-    mist.compute(gpu, "mist.comp",
-                 {scene, texture(sky.direct, gpu.linear), texture(sky.indirect, gpu.linear),
-                  texture(shadow.field, gpu.repeat), output(scatter), output(through),
-                  slot(6, texture(clouds.shade, gpu.repeat))});
     VkExtent2D reflected = mirrorSize(size);
     mirrorZ.create(gpu, reflected, VK_FORMAT_D32_SFLOAT,
                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -109,6 +150,11 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     villages.settle(gpu, field, contactLakes, cover);
     shore.settle(field, contactLakes, cover);
     cover.upload(gpu, vegetation);
+    terrainAir.create(gpu, *this);
+    mist.compute(gpu, "mist.comp",
+                 {scene, texture(sky.direct, gpu.linear), texture(sky.indirect, gpu.linear),
+                  texture(shadow.field, gpu.repeat), output(scatter), output(through),
+                  texture(clouds.shade, gpu.repeat), texture(terrainAir.incident, gpu.linear)});
     strataCache.create(gpu, relief.heights, relief.grades, !field.grades.words.empty());
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
@@ -303,7 +349,11 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
                   state.aircraft.visible && state.aircraft.cockpit,
                   {.vision = !state.surfaceMask && !state.sensor.glasses &&
                              (state.sensor.automatic || state.sensor.lockedEye)});
-    if (shadow.update(cmd, state.light.sun)) {
+    // The local clear-sky field moves only with the solar sweep. The view,
+    // weather and lens size all change independently in the camera volume.
+    if (shadow.update(cmd, state.light.sun) ||
+        terrainAir.incident.use.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        terrainAir.update(cmd, frame, sky, source.sun.z);
         measure(timer, "shadow");
     }
     if (clouds.update(cmd, state.light.sun, state.weather.cover)) {

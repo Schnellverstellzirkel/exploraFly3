@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "scene.glsl"
+#include "air.glsl"
+#include "sky.glsl"
+#include "shadow.glsl"
+#include "geology_masks.glsl"
+#define MIRRORED
+#include "survey.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=1) uniform sampler2D heights;
+layout(binding=2) uniform sampler2D occlusion;
+layout(binding=3) uniform sampler2D climate;
+layout(binding=4) uniform sampler2D lakeMask;
+layout(binding=5) uniform sampler2D beamLut;
+layout(binding=6,rgba16f) uniform writeonly image2D result;
+// Horizontal E_sky/pi at 0,1,2,3 km. Like the sky tables this is
+// normalized against exterior irradiance, without tint or exposure.
+layout(push_constant) uniform Illumination { vec4 irradiance[4]; };
+
+float waterFresnel(float c){
+    float x=c*inversesqrt(7./9.+c*c);
+    vec2 u=x*vec2(1.,16./9.);
+    vec2 r=(1.-u)/(1.+u);
+    return .5*dot(r,r);
+}
+
+void main(){
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size=imageSize(result);
+    if(any(greaterThanEqual(id,size)))return;
+    vec2 uv=(vec2(id)+.5)/vec2(size);
+    vec2 cell=uv/grid.anchor.zw-.5;
+    float h=max(0.,filteredElevation(heights,grid,cell));
+    vec4 shape=textureLod(climate,uv,0.);
+    float z=.001*h;
+    int i=min(2,int(z));
+    vec3 sky=mix(irradiance[i],irradiance[i+1],min(1.,z-float(i))).rgb*shape.b;
+    vec3 beam=sunlight(beamLut,z,sun.z);
+    vec3 L;
+    if(h<=.001||textureLod(lakeMask,uv,0.).x>.448){
+        // For n=4/3, mean Fresnel over uniform solid angle is .1734,
+        // over projected solid angle .0665. Distribute the reflected
+        // solar delta over 2π in this coarse angular boundary.
+        vec3 lit=beam*airLight(occlusion,cell,h);
+        float s=max(0.,sun.z),f=waterFresnel(s);
+        vec3 body=vec3(.024,.061,.079)*(.9335*sky+(1.-f)*s*lit/pi);
+        L=mix(body,sky,.1734)+lit*(f/(2.*pi));
+    }else{
+        vec2 m=(shape.rg*255.-128.)/127.;
+        float up=1.-dot(m,m);
+        vec3 n=vec3(m*sqrt(1.+up),up);
+        // Same broad Lambertian classes as slopeFlux. Keep the sky
+        // table's boundary reflectance outside the optical surveys.
+        int region=regionAt(cell);
+        vec3 rho=vec3(.18);
+        if(region<=OLDEN){
+            vec4 survey=landSurvey(cell,region);
+            float snow=geologySurvival(h,survey)*smoothstep(-.05,.26,up);
+            rho=mix(vec3(.129,.123,.11),vec3(.062,.076,.034),survey.r);
+            rho=mix(rho,vec3(.545,.592,.633),snow);
+        }
+        float lit=groundLight(occlusion,cell)*max(0.,dot(n,sun.xyz));
+        L=rho*(sky+beam*(lit/pi));
+    }
+    imageStore(result,id,vec4(L,z));
+}
