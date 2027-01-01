@@ -20,6 +20,17 @@ struct VeilPush {
 };
 static_assert(sizeof(VeilPush) == 48);
 
+// Each guide site samples four bilinear quads. They occupy integral
+// texel pairs within a single 16-wide history tile at these pitches.
+float guidePitch(uint32_t pixels, uint32_t sites) {
+    for (unsigned pitch : {1u, 2u, 4u}) {
+        if (pixels == sites * 4 * pitch) {
+            return float(pitch);
+        }
+    }
+    return 0.f;
+}
+
 VeilPush projectBeam(const Sampling &sampling, VkExtent2D size, float stepX,
                      Projection projection) {
     const V3 sun = sampling.solarDirection();
@@ -75,7 +86,6 @@ void CameraPipeline::allocateSensor(const Gpu &gpu, VkExtent2D size) {
 void CameraPipeline::createOptics(const Gpu &gpu) {
     auto size = hdr.extent;
     optics.create(gpu, hdr, final);
-    glareSampler = gpu.linear;
     constexpr auto glareUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     // Fixed optical PSF grids persist across renderer resizes without reallocating.
     constexpr VkExtent2D quarter{480, 270}, wide{120, 68};
@@ -95,12 +105,14 @@ void CameraPipeline::createOptics(const Gpu &gpu) {
                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     for (unsigned i = 0; i < 2; ++i) {
+        sensorHistory[i].compute(
+            gpu, "sensor_history.comp",
+            {texture(hdr, gpu.linear), texture(optics.history[i ^ 1], gpu.linear),
+             output(optics.history[i]), output(glareTight)},
+            sizeof(ResolveFrame));
         glareExtract[i].compute(gpu, "optics_bloom.comp",
                                 {texture(optics.history[i], gpu.linear), output(glareTight)},
                                 sizeof(GlarePush));
-        for (uint32_t f = 0; f < framesInFlight; ++f) {
-            boundHistory[i][f] = optics.history[i].view;
-        }
         footage[i].compute(
             gpu, gpu.nativeBgra ? "glasses.native.comp" : "glasses.comp",
             {texture(optics.history[i], gpu.linear), output(recording[i]),
@@ -129,28 +141,28 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
                        timer);
     }
     if (temporal) {
-        const auto index = optics.write;
-        optics.draw(cmd, frame, capture);
         if (capture) {
-            // Lens, shutter and codec artifacts belong after temporal resolve.
-            // Reuse the resolved history without ever feeding artifacts back.
-            if (boundHistory[index][frame] != optics.history[index].view) {
-                VkDescriptorImageInfo info{glareSampler, optics.history[index].view,
-                                           sampled.layout};
-                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                write.dstSet = glareExtract[index].sets[frame];
-                write.dstBinding = 0;
-                write.descriptorCount = 1;
-                write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                write.pImageInfo = &info;
-                vkUpdateDescriptorSets(glareExtract[index].device, 1, &write, 0, nullptr);
-                boundHistory[index][frame] = optics.history[index].view;
-            }
+            // Share only the linear history with the unaided lens. When
+            // the guide quads line up, collect them in the same dispatch.
+            const auto index = optics.write;
+            const float wide = projection == Projection::wide ? 1.f : 0.f;
+            const float focusD = projection == Projection::wide ? optics.focusDiopter() : 0.f;
+            const float pitchX = guidePitch(size.width, glareTight.extent.width);
+            const float pitchY = guidePitch(size.height, glareTight.extent.height);
+            const bool aligned = pitchX > 0.f && pitchY > 0.f;
+            auto history = optics.sampling.data;
+            history.sensor = {wide, focusD, pitchX, pitchY};
+            batchBarriers(cmd, {imageBarrier(optics.history[index ^ 1], sampled),
+                                imageBarrier(optics.history[index], storeOnly),
+                                imageBarrier(glareTight, storeOnly)});
+            sensorHistory[index].bind(cmd, frame, &history);
+            vkCmdDispatch(cmd, (size.width + 15) / 16, (size.height + 15) / 16, 1);
+            optics.write ^= 1;
+
             auto parameters = optics.sampling.data;
             // Resolve has already consumed the jitter. These two components
             // describe the delivered lens for the subsequent recording pass.
-            parameters.filter.x = projection == Projection::wide ? 1.f : 0.f;
-            const float focusD = projection == Projection::wide ? optics.focusDiopter() : 0.f;
+            parameters.filter.x = wide;
             parameters.filter.y = focusD;
             // A zero sensor height invalidates both prediction and scan
             // motion at a cut. Otherwise it converts image UV to ray slopes.
@@ -165,16 +177,18 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             GlarePush push{parameters.filter.w, parameters.filter.x, scaleY,
                            aspectCorr / float(glareTight.extent.width), 0, focusD, 0, 0};
             batchBarriers(cmd, {imageBarrier(optics.history[index], sampled),
-                                imageBarrier(glareTight, storeOnly),
+                                imageBarrier(glareTight, aligned ? sampled : storeOnly),
                                 imageBarrier(detailGuide, storeOnly),
                                 imageBarrier(glareWide, storeOnly),
                                 imageBarrier(recording[index ^ 1], sampled),
                                 imageBarrier(recording[index], storeOnly)});
-            glareExtract[index].bind(cmd, frame, &push);
-            run(cmd, glareTight.extent);
+            if (!aligned) {
+                glareExtract[index].bind(cmd, frame, &push);
+                run(cmd, glareTight.extent);
+                glareTight.transition(cmd, sampled);
+            }
 
             push.mode = 1;
-            glareTight.transition(cmd, sampled);
             filterDetail.bind(cmd, frame, &push);
             run(cmd, detailGuide.extent);
 
@@ -212,6 +226,8 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
                 playback[index].bind(cmd, frame);
                 run(cmd, size);
             }
+        } else {
+            optics.draw(cmd, frame);
         }
     } else {
         display.bind(cmd, frame);

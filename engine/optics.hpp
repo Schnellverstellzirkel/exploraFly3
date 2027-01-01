@@ -115,7 +115,7 @@ static_assert(sizeof(MeterRequest) == 12);
 struct Optics {
     Sampling sampling;
     Image history[2];
-    Pass pass[2], resolved[2], sensorHistory[2];
+    Pass pass[2], resolved[2];
     unsigned write{};
     void create(const Gpu &gpu, const Image &hdr, const Image &final);
 
@@ -145,7 +145,7 @@ struct Optics {
     void expose(uint32_t frame, SkyFrame &source, Sensor sensor, double time, bool pilot = false,
                 MeterProfile profile = {});
     bool measure(VkCommandBuffer cmd, uint32_t frame);
-    void draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly = false);
+    void draw(VkCommandBuffer cmd, uint32_t frame);
 
   private:
     Buffer readings, dofTiles, dofParams, dofHalf;

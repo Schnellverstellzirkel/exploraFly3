@@ -25,10 +25,8 @@ struct CameraPipeline {
 
     Image recording[2];
     Image glareTight, detailGuide, glareWide;
-    Pass glareExtract[2], filterDetail, filterHalo, glareWidePass;
+    Pass sensorHistory[2], glareExtract[2], filterDetail, filterHalo, glareWidePass;
     Pass footage[2], playback[2];
-    VkSampler glareSampler{};
-    VkImageView boundHistory[2][framesInFlight]{};
     bool predicting{};
     void allocateSensor(const Gpu &gpu, VkExtent2D size);
     void createOptics(const Gpu &gpu);

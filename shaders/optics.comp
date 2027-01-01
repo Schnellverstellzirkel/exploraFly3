@@ -31,6 +31,9 @@ layout(push_constant) uniform Reprojection {
     vec4 bodyX,bodyY,bodyZ;
     vec4 taps,sensor;
 };
+#ifdef SENSOR_HISTORY
+#include "optics_guide.glsl"
+#endif
 
 // Reversible compression keeps sun glints from dominating a whole pixel.
 // Only reconstruction, rejection and accumulation use this space. Store
@@ -155,6 +158,10 @@ void main(){
 #endif
         }
     }
+#ifdef SENSOR_HISTORY
+    // The F4 history pass receives lens and guide pitch in sensor.
+    if(sensor.z>0.&&sensor.w>0.)extractGuide(outLinear,outDepth);
+#endif
 #ifdef DEFOCUS_TILES
     // Direct view also needs the light moments on targets too large
     // for the gather scratch. Only active bokeh can write halfPlanes.

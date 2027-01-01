@@ -551,10 +551,6 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
                        slot(5, uniform(dofParams, dofParamStride)), slot(6, storage(dofHalf))});
 
     for (unsigned i = 0; i < 2; ++i) {
-        sensorHistory[i].compute(
-            gpu, "sensor_history.comp",
-            {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear), output(history[i])},
-            sizeof(ResolveFrame));
         resolved[i].compute(gpu, "resolved.comp",
                             {texture(hdr, gpu.linear), texture(history[i ^ 1], gpu.linear),
                              output(history[i]), slot(4, storage(dofTiles, dofTileStride)),
@@ -569,22 +565,13 @@ void Optics::create(const Gpu &gpu, const Image &hdr, const Image &final) {
     }
 }
 
-void Optics::draw(VkCommandBuffer cmd, uint32_t frame, bool historyOnly) {
+void Optics::draw(VkCommandBuffer cmd, uint32_t frame) {
     auto size = history[write].extent;
     VkImageMemoryBarrier2 preResolveImages[2]{imageBarrier(history[write ^ 1], sampled),
                                               imageBarrier(history[write], storeOnly)};
     VkDependencyInfo preResolveDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     preResolveDep.imageMemoryBarrierCount = 2;
     preResolveDep.pImageMemoryBarriers = preResolveImages;
-    if (historyOnly) {
-        // Fixed-focus footage has its own lens response. It shares the
-        // linear history but touches none of the split-focus scratch.
-        vkCmdPipelineBarrier2(cmd, &preResolveDep);
-        sensorHistory[write].bind(cmd, frame, &sampling.data);
-        vkCmdDispatch(cmd, (size.width + 15) / 16, (size.height + 15) / 16, 1);
-        write ^= 1;
-        return;
-    }
     const uint32_t tilesX = std::min((size.width + 15) / 16, dofMaxTileSide);
     const uint32_t tilesY = std::min((size.height + 15) / 16, dofMaxTileSide);
     uint32_t halfScale = 2;
