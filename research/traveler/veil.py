@@ -22,8 +22,8 @@ PLANE = glaze.numbers(WIND.split("plane{")[1].split("};")[0])
 BENDS = glaze.numbers(WIND.split("profile[]{")[1].split("};")[0]).reshape(-1, 4)
 
 
-def quadrature(poses, labels, size=48):
-    """Estimate the diffuse return if the clipped halo is redistributed."""
+def quadrature(poses, labels, size=48, scale=27.):
+    """Estimate the diffuse return. Pass scale=None for the original lobe."""
     azimuth, z = np.meshgrid((np.arange(2 * size) + .5) * np.pi / size,
                              -1 + (np.arange(size) + .5) * 2 / size)
     r = np.sqrt(1 - z * z)
@@ -60,8 +60,19 @@ def quadrature(poses, labels, size=48):
             tangent = [0., 0., 1.] - normal * normal[:, 2:]
             tangent /= np.sqrt(np.maximum(.05, 1. - normal[:, 2:] ** 2))
             vertical = (lamp - d) @ tangent.T
-            window = 1. / (1. + 64. * (1. - mu[:, None]) * vertical ** 6)
             weight = np.maximum(0., d @ normal.T)
+            if scale is None:
+                penalty = (2. * vertical) ** 6
+            else:
+                # RMS of a two-term secant of asin(sin(theta) / n).
+                # Average the squared meridional projection of the chord.
+                c2 = weight ** 2
+                k = 1.493 ** 2 - 1.
+                slope2 = c2 / (k + c2)
+                bend2 = k * k * (1. - c2) / (k + c2) ** 3
+                width = slope2 + .25 * (1. - mu[:, None]) * bend2
+                penalty = (scale * vertical ** 2 * width) ** 3
+            window = 1. / (1. + (1. - mu[:, None]) * penalty)
             # Equal solid angle, divide by the cosine integral pi.
             returned.append(4. * (weight * cone[:, None] * (1. - window)).mean(0))
     return np.percentile(np.concatenate(returned), (5, 50, 95))

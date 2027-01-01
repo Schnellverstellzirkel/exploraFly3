@@ -169,15 +169,21 @@ float archScatter(ScreenHit hit,vec3 ray,vec3 lamp,float mu,float pitch){
     return 1.16*exposed*angle*alignment*roll;
 }
 
-// Limit the halo where both the angular separation and the deflection
-// across the local scores are large. The cosine integral of the removed
-// lobe divided by pi is about .027 (research/traveler/veil.py). Return
-// that share diffusely with the projected area and the sheet transmission.
-AirColumn frontVeil(float mu,float chord,float vertical,float escape) {
+// A fixed scatter angle in acrylic spans more external directions
+// at grazing exits. Use the mean square of a two-term secant of
+// Snell's law across the sun-to-eye chord. The curvature term keeps
+// a finite width for the broad wear lobe near grazing.
+AirColumn frontVeil(float mu,float chord,float vertical,float cosine,float escape) {
     float q=1./(1.+11.28*chord);
     float cone=1.88*q*q;
-    float rise=vertical*vertical*vertical;
-    float beam=cone/(1.+64.*(1.-mu)*rise*rise)+.027*escape;
+    const float k=1.493*1.493-1.;
+    float c2=cosine*cosine,inv=1./(k+c2);
+    float roll=k*inv;
+    float scale2=inv*(c2+.25*(1.-mu)*(1.-c2)*roll*roll);
+    float slope2=27.*vertical*vertical*scale2;
+    // Return the lost cosine integral diffusely through the sheet.
+    // See research/traveler/veil.py for the hemispherical estimate.
+    float beam=cone/(1.+(1.-mu)*slope2*slope2*slope2)+.052*escape;
     vec3 scatter=vec3(.059,.078,.106)+beam*vec3(.209,.296,.289);
     scatter+=forwardLobe(mu,190.)*vec3(.125,.222,.224);
     return AirColumn(scatter,1.-.4*cone);

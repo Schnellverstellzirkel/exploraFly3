@@ -81,7 +81,7 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     float through=sheetThrough(p.cosine);
     float incidence=dot(hit.normal,lamp);
     float escape=through*max(0.,incidence);
-    AirColumn veil=frontVeil(mu,chord,vertical,escape);
+    AirColumn veil=frontVeil(mu,chord,vertical,p.cosine,escape);
     vec3 passing=transmit(veil,radiance*through);
     float edge=archScatter(hit,cabinRay,lamp,mu,p.footprint);
 
