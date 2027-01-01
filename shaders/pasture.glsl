@@ -73,10 +73,14 @@ float grassClumps(vec2 p,vec3 footprint,float spacing,vec2 light){
 // Optical response of a short porous layer above a lit soil boundary.
 // Integrate the first direct scatter over simultaneous viewing and
 // illumination paths. The view and sun see the same cut-blade lean.
-vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
+vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,float grade,
                   vec3 V,float v,float l,float visible,vec3 sky,vec3 beam){
     vec3 L=sunlight.xyz;
-    float height=mix(.19,.084,managed);
+    // Graded fields retain a short cut. Drainage banks and steep
+    // verges retain taller shoots and less cut litter on the soil.
+    float rough=managed*smoothstep(.05,.17,grade);
+    float cut=managed-rough;
+    float height=mix(.19,.084,cut);
     vec2 shift=V.xy*(height/max(.018,v));
     vec2 root=p+.5*shift;
     // Residual spread around the mean cut height is 6.5% RMS.
@@ -86,7 +90,7 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
     if(span<80.){
         float resolved=1.-smoothstep(3.,80.,span);
         patchiness=(vnoise(rot37*root*.097+vec2(8.7,9.3))-.5)*resolved;
-        if(managed>0.){
+        if(cut>0.){
             vec2 q=strip.local+.5*shift*strip.axes;
             float warp=vnoise(q*vec2(.055,.014))-.5;
             const float rate=3.14159265/2.85;
@@ -94,7 +98,7 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
             float across=dot(outer2(axis)*vec3(1.,1.,2.),footprint);
             // Alternating mower passes bend stems, changing projected
             // leaf area. Filter their fundamental before evaluating it.
-            lean=.018*resolved*managed*sin(rate*(q.x+1.6*warp))*exp(-.5*rate*rate*across);
+            lean=.018*resolved*cut*sin(rate*(q.x+1.6*warp))*exp(-.5*rate*rate*across);
         }
         vec2 sun=L.xy*visible;
         tufts=.31*grassClumps(root,footprint,1.45,sun)+.51*grassClumps(root,footprint,.51,sun);
@@ -116,31 +120,45 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
     vec2 along=strip.axes[1];
     // An RMS local slope of 0.10 limits the path at grazing angles.
     vec2 oblique=inversesqrt(vec2(.01)+.99*vec2(v*v,l*l));
-    // A cut sward contains upright stems among randomly lying litter.
-    // The projected area of vertical blades of uniform azimuth is
-    // 2 sin(theta)/pi. Integrate both populations over the same layer.
-    float upright=.26+.36*live;
+    // Keep upright cut blades above the flattened litter. As the mowing
+    // influence falls, both populations share the same layer again.
     vec2 side=sqrt(max(vec2(0.),1.-vec2(v*v,l*l)));
-    vec2 projection=mix(vec2(.5),.63661977*side,upright);
-    float kv=(projection.x+lean*dot(V.xy,along))*oblique.x;
-    float kl=(projection.y+lean*dot(L.xy,along))*oblique.y;
+    float upright=.26+.36*live;
     float area=.42+.52*live+.29*patchiness;
-    vec2 through=exp(-area*vec2(kv,kl));
-    float hit=kv/(kv+kl)*(1.-through.x*through.y);
-    // For upright leaves the same phase integral acts on the azimuthal
-    // cosine. Its weight is 3/4 sin(view) sin(sun) before normalization.
+    float stalk=managed*upright;
+    float mixed=(upright-stalk)/(1.-stalk);
+    vec2 alongLean=vec2(dot(V.xy,along),dot(L.xy,along))*lean;
+    vec2 upper=oblique*max(vec2(0.),.63661977*side+alongLean);
+    vec2 projection=mix(vec2(.5),.63661977*side,mixed);
+    vec2 lower=projection*oblique;
+    vec2 top=exp(-(area*stalk)*upper);
+    vec2 mat=exp(-(area*(1.-stalk))*lower);
+    vec2 through=top*mat;
+    float upperHit=upper.x/max(1.e-5,upper.x+upper.y)*(1.-top.x*top.y);
+    float lowerHit=lower.x/(lower.x+lower.y)*(1.-mat.x*mat.y)*top.x*top.y;
+    // The azimuthal integral for upright blades is 3 sin(view) sin(sun)
+    // / 4. Divide by the projected blade area 2 sin(view) / pi.
     float c=clamp(dot(V,L),-1.,1.);
     float product=side.x*side.y;
     float horizontal=clamp((c-v*l)/max(1.e-5,product),-1.,1.);
-    vec2 phase=mix(.5*botanicalPhase(c),.75*product*botanicalPhase(horizontal),upright)/projection.x;
-    vec3 passing=vec3(.360,.301,.181)*(1.-.22*live);
-    vec3 scattering=phase.x+passing*phase.y;
-    vec3 first=vec3(1.91,1.95,1.44)*(visible*hit*scattering);
-    vec3 fill=sky*(vec3(1.65,1.63,1.32)*(1.-through.x));
-    vec3 under=vec3(.89,.81,.67)*through.x*(sky*exp(-.83*area)+through.y*beam);
+    vec2 azimuth=botanicalPhase(horizontal);
+    vec2 blades=azimuth*(1.17809725*side.y*upperHit);
+    vec2 litter=mix(.5*botanicalPhase(c),.75*product*azimuth,mixed)*(lowerHit/projection.x);
+    vec3 passing=mix(vec3(.360,.301,.181),vec3(.385,.310,.158),managed)*(1.-.22*live-.18*rough);
+    vec3 reflected=vec3(1.13,1.35,1.36)*blades.x
+                  +(1.+vec3(.24,.59,.58)*managed)*litter.x;
+    vec3 first=vec3(1.91,1.95,1.44)*(visible*(reflected+passing*(blades.y+litter.y)));
+    // Diffuse sky integrates a shorter path than the low solar beam.
+    // The dark organic boundary is only visible through both strata.
+    float upperSky=exp(-.83*area*stalk);
+    vec3 bottom=mix(vec3(1.65,1.63,1.32),vec3(1.86,1.71,1.47),managed);
+    vec3 fill=sky*(vec3(1.67,1.63,1.40)*(1.-top.x)
+                  +bottom*(top.x*upperSky*(1.-mat.x)));
+    vec3 boundary=mix(vec3(.89,.81,.67),vec3(.44,.36,.28),managed);
+    vec3 under=boundary*through.x*(sky*exp(-.83*area)+through.y*beam);
     // Interreflection from exposed straw under cut stems. Sum diffuse
     // returns with a mean escape probability for the cut litter layer.
-    vec3 recollision=managed*vec3(.094,.108,.038);
+    vec3 recollision=cut*vec3(.094,.108,.038);
     vec3 tint=(vec3(1.)+vec3(.21,.12,-.07)*patchiness)/(1.-recollision);
     return (first+fill+under)*tint*max(.28,1.+tufts);
 }

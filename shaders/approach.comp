@@ -164,7 +164,8 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         vec3 light=beamLight*ndl*sunWeight;
         vec3 illumination=sky+light;
         if(grass>.004){
-            vec3 vegetation=pastureLight(strip,p,J,managed,live,-dir,ndv,ndl,sunWeight,sky,light);
+            vec3 vegetation=pastureLight(strip,p,J,managed,live,length(n.xy),-dir,
+                                         ndv,ndl,sunWeight,sky,light);
             illumination=mix(illumination,vegetation,grass);
         }
         base*=illumination;
