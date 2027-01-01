@@ -62,3 +62,7 @@ $(BUILD)/survey-load: $(BUILD)/research/traveler/load.o $(BUILD)/engine/approach
 $(BUILD)/survey-order: $(BUILD)/research/traveler/order.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/traveler/order.d
+
+$(BUILD)/survey-receivers: $(BUILD)/research/traveler/receivers.o $(BUILD)/engine/traveler.o
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+-include $(BUILD)/research/traveler/receivers.d

@@ -1,0 +1,190 @@
+"""Estimate a stationary distant light from moving blade shadows at native 30 Hz.
+
+Run as python3 -m research.traveler.sunlight pilot.mp4 [render.mp4 ...].
+Build survey-receivers first. Input movies stay local. The calibration uses
+the pilot movie alone. Check the rendered movies on withheld seconds.
+"""
+
+import argparse
+import subprocess
+from io import BytesIO
+from itertools import product
+from pathlib import Path
+
+import numpy as np
+from scipy.optimize import minimize
+from scipy.spatial.transform import Rotation
+
+from research.optics.chromatic import frames
+from research.traveler import cabin, compare
+
+
+class Survey:
+    def __init__(self, tool):
+        stream = BytesIO(subprocess.check_output([tool]))
+        hub, self.axis, self.right, self.shape = (
+            np.fromstring(stream.readline(), sep=" ") for _ in range(4)
+        )
+        self.up = np.cross(self.right, self.axis)
+        data = np.loadtxt(stream)
+        self.enamel = data[:, 0].astype(bool)
+        p = data[:, 1:]
+        self.local = (p - hub) @ np.column_stack((self.right, self.up, -self.axis))
+
+        t = (
+            np.fromfile("assets/kerrville.track", dtype="<f4")
+            .astype(float)
+            .reshape(cabin.N, 16)
+        )
+        # Camera right/down/forward, then cabin right/forward/up to world.
+        pose = Rotation.from_rotvec(t[:, 6:9]).as_matrix()
+        view = Rotation.from_euler("ZXY", t[:, 3:6] * [-1, 1, 1])
+        rel = Rotation.from_rotvec(t[:, [6, 8, 7]] * [1, 1, -1])
+        self.to_cabin = (view * rel).inv().as_matrix()
+        self.travel = 0.00031 * t[:, 15]
+        self.phase = np.empty((len(t), len(p)))
+        self.lookup = np.empty((len(t), len(p)), np.int32)
+        camera = p[:, [0, 2, 1]] * [1, -1, 1]
+        f = cabin.K[0, 0]
+        dims = [compare.WIDTH, compare.HEIGHT]
+        masks = [compare.support(135), compare.support(0)]
+        for i, key in enumerate(t):
+            c = camera @ pose[i].T + key[9:12]
+            slopes = c[:, :2] / c[:, 2:]
+            uv = slopes * f + cabin.K[:2, 2]
+            x, y = np.floor(uv + cabin.rolling_offset(uv)).astype(int).T
+            valid = (x > 8) & (x < dims[0] - 8) & (y > 8) & (y < dims[1] - 8)
+            valid[valid] &= masks[i < 135][y[valid], x[valid]] != 0
+            self.lookup[i] = np.where(valid, y * compare.WIDTH + x, -1)
+            sensor = slopes / np.sqrt(
+                1.0 + (2.0 / 3.0) * np.sum(slopes**2, axis=1, keepdims=True)
+            )
+            self.phase[i] = key[12] + sensor @ (key[13:15] * f / dims)
+
+    def sample(self, path, start):
+        y = np.empty_like(self.phase, dtype=np.float32)
+        for i, (luma, _, _) in enumerate(frames(path, start, cabin.N)):
+            y[i] = luma.ravel()[self.lookup[i]]
+        y[self.lookup < 0] = 0
+        return y
+
+    def coverage(self, light, t, j):
+        # Geometry and projected pitched chord from blade.glsl. Soften
+        # footprint and tip tests for uncertainty in the survey and solve.
+        radius, root, lead, knee, wide, taper, tip, slope, bend = self.shape
+        lamp = self.to_cabin @ light
+        dx = (lamp @ self.right) / (lamp @ self.axis)
+        dy = (lamp @ self.up) / (lamp @ self.axis)
+        x, y, d = self.local[j].T
+        x, y = x + d * dx[t], y + d * dy[t]
+        r = np.hypot(x, y)
+        si, co = np.sin(self.phase[t, j]), np.cos(self.phase[t, j])
+        hand = np.sign(x * si + y * co)
+        offset = hand * (x * co - y * si) - (r - 0.72) * (slope + bend * (r - 0.72))
+        pitch = lead / np.maximum(root, r)
+        projected = (dx[t] * co - dy[t] * si) * hand
+        s = np.maximum(0, (r - knee) / (radius - knee))
+        z = np.maximum(0, (r - tip) / (radius - tip))
+        chord = (
+            (wide - taper * s * np.sqrt(s))
+            * (1 - pitch * projected)
+            * np.sqrt(np.maximum(0, 1 - z * z))
+        )
+        width = np.hypot(0.020, r * self.travel[t])
+        return np.clip(0.5 + (0.5 * chord - np.abs(offset)) / width, 0, 1) * np.clip(
+            0.5 + (radius - r) / 0.025, 0, 1
+        )
+
+
+def pulse(y):
+    return 0.5 * (np.roll(y, 1, axis=0) + np.roll(y, -1, axis=0)) - y
+
+
+def samples(survey, source):
+    adjacent = np.minimum(np.roll(source, 1, 0), np.roll(source, -1, 0))
+    enamel = (adjacent > 178) & (source > 90)
+    cloth = (adjacent > 52) & (source > 20) & (source < 165)
+    t, j = np.nonzero(np.where(survey.enamel, enamel, cloth))
+    # Keep both neighbours on the same side of each 1 s holdout boundary.
+    same = (t % 30 > 0) & (t % 30 < 29)
+    t, j = t[same], j[same]
+    return t, j, (t // 30) % 3 == 1
+
+
+def fit(survey, t, j, dark):
+    # Profile out a non-negative contrast per material. One direction must
+    # explain both shadow timing and disappearance beyond the blade tips.
+    groups = []
+    for enamel in [True, False]:
+        q = np.flatnonzero(survey.enamel[j] == enamel)
+        weight = np.count_nonzero(dark[q] > 20)
+        if not weight:
+            raise ValueError("No blade crossings on one of the receivers")
+        q = q[::8]
+        y = dark[q].clip(0, 70)
+        groups.append((t[q], j[q], y, weight))
+
+    def loss(v):
+        total = 0.0
+        for indices, points, y, weight in groups:
+            cover = survey.coverage([v[0], 0.9, v[1]], indices, points)
+            total += weight * (
+                1 - (cover @ y) ** 2 / max(1e-8, (cover @ cover) * (y @ y))
+            )
+        return total
+
+    # A blade has two lobes and a finite extent. Search the forward
+    # quadrant before local refinement to avoid a secondary optimum.
+    seeds = product(np.arange(-7, 0) * 0.10, np.arange(1, 8) * 0.10)
+    result = minimize(
+        loss,
+        min(seeds, key=loss),
+        method="Nelder-Mead",
+        bounds=[(-0.8, 0.0), (0.08, 0.85)],
+        options={"xatol": 0.0003},
+    )
+    if not result.success:
+        raise RuntimeError(result.message)
+    return np.array([result.x[0], 0.9, result.x[1]])
+
+
+def run(survey, reference, movies):
+    source = survey.sample(reference, 118)
+    t, j, check = samples(survey, source)
+    dark = pulse(source)[t, j]
+    for label, q in [
+        ("train", ~check),
+        ("early", (~check) & (t < 310)),
+        ("middle", (~check) & (t >= 310) & (t < 620)),
+        ("late", (~check) & (t >= 620)),
+    ]:
+        light = fit(survey, t[q], j[q], dark[q])
+        az = np.degrees(np.arctan2(light[0], light[1]))
+        elevation = np.degrees(np.arctan2(light[2], np.hypot(*light[:2])))
+        print(
+            f"{label}  {light.round(4)}  azimuth {az:.2f}°  elevation {elevation:.2f}°"
+        )
+    t, j, dark = t[check], j[check], dark[check]
+    for path in movies:
+        movie = survey.sample(path, 0)
+        rendered = pulse(movie)[t, j]
+        for label, enamel in [("cowling", True), ("felt", False)]:
+            use = survey.enamel[j] == enamel
+            delta = np.abs(movie[t[use], j[use]] - source[t[use], j[use]])
+            events = use & (dark > 20)
+            error = np.abs(rendered[use] - dark[use])
+            corr = np.corrcoef(rendered[use], dark[use])[0, 1]
+            print(
+                f"{path} {label}  n {use.sum()}  Y MAE {delta.mean():.2f}  "
+                f"pulse MAE {error.mean():.2f}  r {corr:.3f}  "
+                f"pilot events {events.sum()}  recovered >15 {np.mean(rendered[events] > 15):.1%}"
+            )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("movies", type=Path, nargs="*")
+    parser.add_argument("--probe", type=Path, default=Path("build/survey-receivers"))
+    args = parser.parse_args()
+    run(Survey(args.probe), args.reference, args.movies)
