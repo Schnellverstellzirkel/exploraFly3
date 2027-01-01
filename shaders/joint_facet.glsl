@@ -46,6 +46,36 @@ vec2 slipChart(vec3 point,float h,float radius,float gain,out vec3 du,out vec3 d
     return gridPoint(grid,point.xy-dualU*a.x-dualV*b.x);
 }
 
+// The survey lives in horizontal coordinates. Pull a display pixel back
+// through the tangent plane and restrict its covariance to east/north.
+// Filter the surveyed slope difference in both directions.
+vec4 gradeEstimate(vec2 index,vec3 n,vec3 ray,vec3 forward,float pitch) {
+    if(pitch>=15.)return vec4(n,0.);
+    vec4 fine=subfacet(index,n,0.);
+    if(pitch<=.5||fine.w==0.)return fine;
+    float c=dot(n,ray);
+    float axial=dot(forward,ray);
+    vec2 l=c*forward.xy-dot(forward,n)*ray.xy;
+    vec2 v=ray.xy;
+    vec2 diag=vec2(c*c)+v*(v-2.*c*n.xy)-l*l;
+    float off=v.x*v.y-c*dot(v,n.yx)-l.x*l.y;
+    // Invert I + C / 120 + max(0, trace(C) / 480 - 1/40) I.
+    // C is the projected covariance above a half-pixel support in metres.
+    float scale=(pitch*pitch-.25)*axial*axial*(1./120.)/max(.18*.18,c*c);
+    float iso=1.+max(0.,scale*(diag.x+diag.y)*.25-1./40.);
+    vec2 a=iso+diag*scale;
+    float b=off*scale;
+    float w=(1.-smoothstep(8.,15.,pitch))/(a.x*a.y-b*b);
+    vec2 stepXY=fine.xy*n.z-n.xy*fine.z;
+    vec2 correction=w*(a.yx*stepXY-b*stepXY.yx);
+    // Homogeneous gradient coordinates avoid dividing by either rise.
+    // A vertical, quantized normal has no finite slope in this chart.
+    float retain=.5*w*(a.x+a.y);
+    vec3 estimate=n*fine.z+vec3(correction,0.);
+    if(min(n.z,fine.z)<.02)estimate=mix(n,fine.xyz,retain);
+    return vec4(normalize(estimate),fine.w*retain);
+}
+
 float jointFacet(RockSample s,vec3 point,vec2 cell,float h,float pitch,vec3 broad,
                  out vec4 host,out vec3 plane) {
     // All passes carry the actual patch selection from the depth draw.
@@ -61,7 +91,7 @@ float jointFacet(RockSample s,vec3 point,vec2 cell,float h,float pitch,vec3 broa
             index=slipChart(point,h,radius,gain,du,dv);
         }
     }
-    host=subfacet(index,broad,pitch);
+    host=gradeEstimate(index,broad,s.ray,s.camera.forward.xyz,pitch);
     plane=host.xyz;
     if(gain<=0.)return 0.;
     vec3 geometric=measuredPlane(depthTex,s.pixel,s.size,s.camera,s.z,s.ray);
