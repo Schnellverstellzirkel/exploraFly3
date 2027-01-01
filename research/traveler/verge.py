@@ -36,7 +36,7 @@ def reflectance(live, value, count):
     direct = np.array([1.45, 2.34, 2.12]) * leaves + np.array([1.57, 2.49, 2.21]) * ground
     direct += np.array([.364, .224, .081]) * ((1 - .22 * live) * through)
     direct *= np.array([1.91, 1.95, 1.44]) / (np.array([1.07, .979, .847]) * 1.04 * l)
-    direct += np.array([.44, .36, .28]) * boundary
+    direct += np.array([.89, .81, .67]) * boundary
     tint = (1 - live) * np.array([1.13, .99, .704]) + live * np.array([.890, 1.01, .580])
     return (.13 + .39 * value) * tint * direct / (1 - np.array([.094, .108, .038]))
 
