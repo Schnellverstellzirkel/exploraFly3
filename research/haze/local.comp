@@ -18,9 +18,9 @@ struct Site {
     vec4 blocked;  // ambient light obscured behind terrain, unsurveyed downward solid angle
     vec4 feedback; // obscured multiple scattering feedback coefficient
 };
-layout(std430,binding=28) writeonly buffer Data { Site rows[]; };
+layout(std430,binding=8) writeonly buffer Data { Site rows[]; };
 layout(std430,binding=29) readonly buffer Rays { vec4 paths[]; };
-layout(std430,binding=30) writeonly buffer Directions { float incident[]; };
+layout(std430,binding=9) writeonly buffer Directions { float incident[]; };
 layout(push_constant) uniform Params {
     int azimuths,points,probes,diffuseMode;
     float horizontalStep,limit;

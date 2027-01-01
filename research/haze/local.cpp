@@ -253,6 +253,7 @@ int main(int argc, char **argv) try {
                    slot(5, texture(r.shadow.field, gpu.repeat)),
                    slot(6, texture(r.climate, gpu.linear)),
                    slot(7, texture(r.rock, gpu.repeat)),
+                   slot(13, texture(r.strata, gpu.repeat)),
                    slot(14, texture(r.vegetation, gpu.linear)),
                    slot(17, texture(r.clouds.shade, gpu.repeat)),
                    slot(19, texture(r.regionalCover, gpu.linear)),
@@ -264,9 +265,13 @@ int main(int argc, char **argv) try {
                    slot(24, texture(r.basins.optics, gpu.linear)),
                    slot(26, texture(r.sky.direct, gpu.linear)),
                    slot(27, texture(fluxMap, gpu.linear)),
-                   slot(28, storage(results)),
+                   slot(28, storage(r.villages.cover)),
+                   slot(30, storage(r.relief.grades)),
+                   slot(38, texture(r.relief.ridge.depth.view ? r.relief.ridge.depth : r.shadow.field,
+                                    gpu.nearest)),
+                   slot(8, storage(results)),
                    slot(29, storage(coordinates)),
-                   slot(30, storage(directional))},
+                   slot(9, storage(directional))},
                   sizeof(p));
     std::vector<Row> direct(entries);
     auto &scene = *static_cast<Uniforms *>(r.uniforms.ptr);
