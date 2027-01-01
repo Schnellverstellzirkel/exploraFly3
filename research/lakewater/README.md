@@ -6,6 +6,9 @@ in the validation frames is adapted from [© Kartverket](https://www.kartverket.
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 [Survey and transformation notes](../../assets/SOURCES.md).
 
+[Fjord reflections, windrows and shallow water](fjords.md) compares
+Geiranger flight sequences with photographs and a handheld pan.
+
 ## 1. Oldevatnet, water leaving the surface
 
 I separated sky, reflected light, body light and air with half-float GPU
