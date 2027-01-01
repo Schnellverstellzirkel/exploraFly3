@@ -64,6 +64,46 @@ struct Wall {
     }
 };
 
+void chartBounds(const joint::Charts &charts) {
+    auto limits = std::make_unique<cliff::Limits>(charts);
+    uint32_t seed = 1987331u;
+    auto random = [&] {
+        seed = 1664525u * seed + 1013904223u;
+        return (seed + .5) / 4294967296.;
+    };
+    constexpr V3 origin{.5 * regionWidth, .5 * regionWidth};
+    V3 gain = joint::Exposure{}.gain;
+    for (int k = 0; k < 4096; ++k) {
+        double x = 1.e6 * (random() - .5), y = 1.e6 * (random() - .5);
+        double length = std::ldexp(1., k % 16 - 4);
+        double w = length * random(), h = length * random();
+        auto interval = limits->sample(k & 1, {x, x + w}, {y, y + h});
+        for (auto u : {x, x + w * random(), x + w}) {
+            for (auto v : {y, y + h * random(), y + h}) {
+                double code = charts.sample(u, v, k & 1);
+                require(code >= interval.lo - 1.e-10 && code <= interval.hi + 1.e-10,
+                        "bilinear range across wrapped chart boundaries");
+            }
+        }
+
+        // Test a varying mask across both dependent shears, including
+        // samples snapped to a wholly pinned boundary.
+        cliff::Node a{{random() * regionWidth, random() * regionWidth, 3500. * random()},
+                      k & 1 ? 0. : random()};
+        cliff::Node b{a.p + V3{2.5, 0., 2.5 * random()}, k & 1 ? 0. : random()};
+        cliff::Node c{a.p + V3{2.5, 2.5, 2.5 * random()}, random()};
+        cliff::Strip s{a, b, c};
+        auto box = s.bound(*limits, origin, gain);
+        for (int i = 0; i <= s.n; ++i) {
+            for (int j : {0, int((s.n - i + 1) * random()), s.n - i}) {
+                auto p = s.at(i, j);
+                auto q = origin + joint::move(charts, p.p - origin, gain * p.w);
+                require(cliff::overlaps(box, {q, q}), "conservative chained slip bounds");
+            }
+        }
+    }
+}
+
 void finite() {
     // All vertices miss the opposite footprint. Only two long edges
     // meet. Then repeat with a coplanar sweep past a vertical wall.
@@ -191,6 +231,7 @@ void pocket(Wall &wall) {
 int main() {
     finite();
     Wall wall;
+    chartBounds(wall.charts);
     planeShift(wall);
     pocket(wall);
 }

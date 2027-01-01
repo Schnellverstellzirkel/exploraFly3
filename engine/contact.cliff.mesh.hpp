@@ -73,6 +73,35 @@ struct Limits {
     Range sample(int k, Range u, Range v) const {
         int x = int(std::floor(u.lo)), y = int(std::floor(v.lo));
         int a = int(std::floor(u.hi)) + 1, b = int(std::floor(v.hi)) + 1;
+        // Near a contact the two lowest octaves often span only one
+        // or two texel intervals. Include their exact cut positions
+        // and any intervening integer break in each direction.
+        if (a - x <= 2 && b - y <= 2) {
+            auto line = [](double l, double m, double h, double from, double to, bool two) {
+                double left = l + from * (m - l);
+                double right = two ? m + (to - 1.) * (h - m) : l + to * (m - l);
+                return range(left, two ? m : left, right);
+            };
+            auto at = [&](int j) {
+                auto p = pyramid[k].data() + (j & (n - 1)) * n;
+                return line(p[x & (n - 1)].lo, p[(x + 1) & (n - 1)].lo, p[a & (n - 1)].lo,
+                            u.lo - x, u.hi - x, a - x == 2);
+            };
+            auto l = at(y), m = at(y + 1), h = b - y == 2 ? at(b) : m;
+            auto low = line(l.lo, m.lo, h.lo, v.lo - y, v.hi - y, b - y == 2);
+            auto high = line(l.hi, m.hi, h.hi, v.lo - y, v.hi - y, b - y == 2);
+            return Range{low.lo, high.hi} * (4. / 32767.);
+        }
+        if (a - x <= 3 && b - y <= 3) {
+            auto line = [&](int j) {
+                auto p = pyramid[k].data() + (j & (n - 1)) * n;
+                auto l = p[x & (n - 1)].combine(p[(x + 1) & (n - 1)]);
+                auto r = p[(a - 1) & (n - 1)].combine(p[a & (n - 1)]);
+                return l.combine(r);
+            };
+            auto r = line(y).combine(line(y + 1)).combine(line(b - 1)).combine(line(b));
+            return {r.lo * (4. / 32767.), r.hi * (4. / 32767.)};
+        }
         int level = std::min(8, int(std::bit_width(unsigned(std::max(a - x, b - y)))));
         int width = n >> level;
         auto p = pyramid[k].data() + 4 * (n * n - width * width) / 3;
