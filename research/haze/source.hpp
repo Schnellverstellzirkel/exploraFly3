@@ -49,7 +49,12 @@ struct Source {
                         slot(20, repeat(r.grass)), slot(21, storage(r.laneTable)),
                         slot(22, map(r.basins.coast)), slot(23, map(r.plots)),
                         slot(24, map(r.basins.optics)), slot(25, map(r.lakeMask)),
-                        slot(26, map(r.sky.direct)), slot(27, map(flux))},
+                        slot(26, map(r.sky.direct)), slot(27, map(flux)),
+                        slot(13, repeat(r.strata)), slot(28, storage(r.villages.cover)),
+                        slot(30, storage(r.relief.grades)),
+                        slot(38, texture(r.relief.ridge.depth.view ? r.relief.ridge.depth
+                                                                    : r.shadow.field,
+                                         gpu.nearest))},
                        sizeof(cfg.samples));
         sectors.compute(gpu, "hazesectors.comp",
                         {scene, map(r.sky.direct), map(ambient), output(skyIntegral)});

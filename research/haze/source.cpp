@@ -1,5 +1,5 @@
 #include "source.hpp"
-#include "views.hpp"
+#include "sites.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -172,7 +172,7 @@ int main(int argc, char **argv) try {
     if (frames < 0 || frames > 256 || rho < 0. || rho > 1. || quality < 0 || quality > 5) {
         throw std::runtime_error("Input out of range");
     }
-    auto view = reference(argc > 5 ? argv[5] : "olden");
+    auto view = hazeView(argc > 5 ? argv[5] : "olden");
     view.scene.temporal = false;
     view.scene.weather.cover = 0.;
     view.scene.light.sun = sites.front().sun;

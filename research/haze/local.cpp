@@ -1,4 +1,4 @@
-#include "views.hpp"
+#include "sites.hpp"
 #include "scene.hpp"
 #include "../skycheck/irradiance.hpp"
 #include <array>
@@ -180,8 +180,17 @@ int main(int argc, char **argv) try {
     }
     size_t entries = size_t(count) * p.azimuths * p.points;
     std::string sceneName = argc > 6 ? argv[6] : "olden";
-    View view = reference(sceneName);
-    if (sceneName == "vatn") {
+    View view = hazeView(sceneName);
+    if (sceneName == "hoven") {
+        rays = {{{"low", 50, 550},
+                 {"knee", 350, 350},
+                 {"lip", 350, 50},
+                 {"far", 650, 50},
+                 {"crest", 550, 250},
+                 {"cut", 450, 450},
+                 {"spine", 150, 150},
+                 {"foot", 650, 550}}};
+    } else if (sceneName == "vatn") {
         rays = {{{"cliff", 190, 942},
                  {"cove", 296, 506},
                  {"water", 514, 639},
