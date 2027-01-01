@@ -50,10 +50,12 @@ mat3 support(uvec4 data) {
     x=normalize(x-n*dot(n,x));
     return mat3(x,cross(n,x),n);
 }
-mat3 growth(mat3 ground) {
-    // Gravitropism rotates the leader toward vertical, with some
-    // outward lean to the downhill side.
-    vec3 n=normalize(mix(ground[2],vec3(0.,0.,1.),.66));
+// A mat of dwarf shrubs follows the ledge. Tall shoots turn toward
+// the sky. Use the same basis for geometry and its sun projection.
+mat3 growth(mat3 ground,uvec4 plant) {
+    float vigor=unpackUnorm4x8(plant.w).z;
+    float turn=vigor>0.?.08+.26*vigor:.66;
+    vec3 n=normalize(mix(ground[2],vec3(0.,0.,1.),turn));
     vec3 x=normalize(ground[0]-n*dot(n,ground[0]));
     return mat3(x,cross(n,x),n);
 }

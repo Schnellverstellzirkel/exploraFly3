@@ -22,7 +22,7 @@ void main() {
     vec4 lower=plant?vec4(-.61,-.61,0.,.32):bounds[variant*2u];
     vec4 upper=plant?vec4(.61,.61,2.*crown+.07,crown):bounds[variant*2u+1u];
     mat3 ground=support(rock.data);
-    mat3 axes=plant?growth(ground):ground;
+    mat3 axes=plant?growth(ground,rock.data):ground;
     float width=max(.00001,rock.root.w);
     centre=vec4(rock.root.xyz,1./width);
     axisU=vec4(axes[0],plant?-float(((rock.data.z>>4u)&2047u)+1u):float(variant*14u));

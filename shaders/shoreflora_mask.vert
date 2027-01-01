@@ -15,7 +15,7 @@ void main() {
     }
     uint variant=plant.data.z&15u;
     BranchVertex bud=unpackBranch(twigs[variant*234u+uint(gl_VertexIndex)]);
-    mat3 axes=growth(support(plant.data));
+    mat3 axes=growth(support(plant.data),plant.data);
     vec3 point=windBend(bud.point,plant.data.z,axes)*axes;
     point.z-=variant>=8u?.34:.24;
     vec2 uv=leafMask((plant.data.z>>4u)&2047u,point,sun.xyz*axes);
