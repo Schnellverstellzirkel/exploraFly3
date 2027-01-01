@@ -270,6 +270,11 @@ def clear_equipment(crowns):
         (213.35, 824.30, 9.91, 1.20),
         (182.02, 846.10, 9.45, 1.20),
         (264.30, 870.45, 10.20, 1.20),
+        # Short, planar transverse arms along the retail road.
+        (198.65, 252.93, 8.45, 1.20),
+        (221.12, 258.04, 8.39, 1.20),
+        (204.10, 410.24, 8.21, 1.20),
+        (196.80, 548.83, 7.93, 1.20),
         # Uniform circular roofs. Ridge steps distinguish two shell
         # heights despite several crown candidates on the same roof.
         (312.01, 820.50, 7.41, 2.94),
