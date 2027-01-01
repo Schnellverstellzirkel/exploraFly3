@@ -110,6 +110,9 @@ These checks use the same forest in both camera modes.
 
 ## GPU cost
 
+For later measurements on the denser coastal survey, see the
+[current-frame occlusion checks](occlusion.md).
+
 The extra lateral sample and back-to-front overdraw increase cost. The
 table pools three 48-frame pairs for the quarry and dense flights and
 two for the gully on the shared Radeon 780M with Vulkan validation.

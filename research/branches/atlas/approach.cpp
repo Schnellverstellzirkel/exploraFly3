@@ -1,5 +1,6 @@
 #include "renderer.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,8 @@ using namespace fly;
 
 int main(int argc, char **argv) try {
     if (argc < 3 || argc > 5) {
-        throw std::runtime_error("crown-flight FILE.rgba bank|dense|gully|quarry|rim|slope|zoom "
+        throw std::runtime_error("crown-flight FILE.rgba bank|dense|gully|quarry|rim|slope|zoom|"
+                                 "coast|fjord|inlet "
                                  "[FRAMES [raw|grid2|grid4|glasses]]");
     }
     std::string_view mode = argv[2];
@@ -25,7 +27,9 @@ int main(int argc, char **argv) try {
     scene.sensor.glasses = capture == "glasses";
     scene.temporal = capture.empty() || scene.sensor.glasses;
     scene.light.sun = orientation(rad(193.1), rad(51.4)).forward;
+    const char *map = "assets/olden.efh";
     VkExtent2D size{};
+    V3 velocity{};
     if (mode == "quarry") {
         size = {940, 553};
         scene.light.exposure = 8.6;
@@ -49,20 +53,44 @@ int main(int argc, char **argv) try {
         scene.camera = {{4750., 4920., 535.},
                         orientation(rad(mode == "zoom" ? 4. : -12.55), rad(-17.78)),
                         rad(40.)};
+    } else if (mode == "coast") {
+        map = "assets/fjord.efh";
+        size = {2194, 758};
+        scene.light.exposure = 9.35;
+        scene.camera = {{290.91720133, -18738.34363692, 25.61335617},
+                        orientation(rad(83.70240541), rad(1.54055008), rad(-.77655756)),
+                        rad(35.30100320)};
+        velocity = {18., 36., 1.};
+    } else if (mode == "fjord") {
+        map = "assets/fjord.efh";
+        size = {1920, 1080};
+        scene.light.exposure = 9.35;
+        scene.camera = {{1630., -18030., 176.}, orientation(rad(50.), rad(-11.)), rad(40.)};
+        velocity = {34., 27., 2.};
+    } else if (mode == "inlet") {
+        size = {1920, 1080};
+        scene.light.exposure = 9.35;
+        scene.camera = {{18200., -11500., 54.}, orientation(rad(-83.), rad(-4.)), rad(40.)};
+        velocity = {-15., 32., 2.};
     } else {
         throw std::runtime_error("Unknown view");
     }
     auto base = scene.camera;
-    const char *map = "assets/olden.efh";
     Terrain field;
     field.load({&map, 1}, 1);
     Gpu gpu;
     gpu.open();
     Renderer renderer;
+    using Clock = std::chrono::steady_clock;
+    auto start = Clock::now();
     renderer.create(gpu, field, size);
+    auto ready = Clock::now();
+    printf("# renderer create %.2f ms\n",
+           std::chrono::duration<double, std::milli>(ready - start).count());
     Frames queue;
     queue.create(gpu);
     Buffer copy[framesInFlight];
+    bool projected[framesInFlight]{};
     size_t bytes = size.width * size.height * 4ull;
     for (auto &b : copy) {
         b.create(gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
@@ -81,15 +109,16 @@ int main(int argc, char **argv) try {
         slot.wait();
         if (i >= int(framesInFlight)) {
             double forest{}, canopy{};
-            // The final forest timestamp is the atlas pass on these views.
+            // The atlas writes the last forest timestamp when present.
+            // Near the end of the zoom there can be only branches.
             for (unsigned k = 0; k < slot.report.count; ++k) {
                 if (std::string_view(slot.report.names[k]) == "forest") {
                     canopy = slot.report.ms[k];
                     forest += canopy;
                 }
             }
-            printf("time %u %.3f %.3f %.3f\n", i - unsigned(framesInFlight), canopy, forest,
-                   slot.report.total);
+            printf("time %u %.3f %.3f %.3f\n", i - unsigned(framesInFlight),
+                   projected[index] ? canopy : 0., forest, slot.report.total);
             auto *source = static_cast<const uint8_t *>(copy[index].ptr);
             if (samples > 1) {
                 for (size_t j = 0; j < bytes; ++j) {
@@ -118,6 +147,8 @@ int main(int argc, char **argv) try {
             double u = .5 - .5 * std::cos(pi * frame / std::max(1, total - 1));
             double scale = std::pow(6., u);
             scene.camera.verticalFov = 2. * std::atan(std::tan(.5 * base.verticalFov) / scale);
+        } else if (norm2(velocity) > 0.) {
+            scene.camera.eye = base.eye + velocity * scene.time;
         } else {
             scene.camera.eye = base.eye + base.axes.forward * (36. * scene.time) +
                                base.axes.right * (10. * scene.time);
@@ -131,6 +162,12 @@ int main(int argc, char **argv) try {
         }
         auto cmd = slot.begin();
         renderer.record(cmd, slot.index, field, scene, &slot);
+        projected[index] = renderer.forest.stats.groups != 0;
+        if (i == 0) {
+            const auto &s = renderer.forest.stats;
+            printf("# initial candidates %u groups %u meshes %u\n", s.candidates, s.groups,
+                   s.meshes);
+        }
         renderer.final.readback(cmd, copy[index]);
         slot.submit();
     }
