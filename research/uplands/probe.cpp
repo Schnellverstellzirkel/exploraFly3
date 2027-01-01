@@ -3,6 +3,7 @@
 #include "png.hpp"
 #include "renderer.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -12,9 +13,9 @@
 
 int main(int argc, char **argv) try {
     using namespace fly;
-    if (argc != 14) {
+    if (argc != 14 && argc != 16) {
         throw std::invalid_argument("uplands-probe out-dir region x y z heading pitch sunHeading "
-                                    "sunPitch width frames speed save-interval");
+                                    "sunPitch width frames speed save-interval [windEast windNorth]");
     }
     const auto number = [argv](int i) { return std::stod(argv[i]); };
     const int width = std::stoi(argv[10]);
@@ -40,6 +41,13 @@ int main(int argc, char **argv) try {
     std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
     Scene state;
+    if (argc == 16) {
+        V3 wind{number(14), number(15), 0};
+        state.wind.speed = std::hypot(wind.x, wind.y);
+        if (state.wind.speed > 0) {
+            state.wind.direction = unit(wind);
+        }
+    }
     state.weather.cover = 0.;
     state.sensor.automatic = true;
     state.light.sun = orientation(rad(number(8)), rad(number(9))).forward;
