@@ -222,12 +222,70 @@ struct Mesh : Geometry {
     }
 
     // Rounded stamped and moulded parts, with millimetres on their faces.
-    void stock(int part, const Fillet &piece) {
+    // The stamped plates carry reflectance instead of the local depth.
+    void stock(int part, const Fillet &piece, float reflectance = 0.f) {
         auto vert = [&](Fillet::Sample s) {
-            return Vertex{pack(s.position, part), pack(s.normal), pack(1000. * s.local)};
+            auto uv = pack(1000. * s.local);
+            if (reflectance > 0.f) {
+                uv.z = reflectance;
+            }
+            return Vertex{pack(s.position, part), pack(s.normal), uv};
         };
         piece.surface(
             [&](auto a, auto b, auto c, auto d) { quad(vert(a), vert(b), vert(c), vert(d)); });
+    }
+
+    // The moulding necks down to leave a slot for the thumb release.
+    // Sweep the rolled edge around the outline, including the inside
+    // corner of that slot. Work in millimetres in the face of the part.
+    void latchCover(V3 base, Axes lid) {
+        // The last coordinate is the rise into the roof trim, which
+        // sits higher to starboard and falls away aft of the header.
+        constexpr V3 outline[]{{-64, -93, 49}, {57, -93, 53}, {57, -16, 60},
+                               {31, 5, 58},    {31, 42, 59},  {-64, 78, 47}};
+        struct Roll {
+            double inset, height, side, up;
+        };
+        // Heights on the upper turn are offsets from the roof seat.
+        constexpr Roll profile[]{{5.6, 0., 0., -1.},     {1.64, 1.64, .707, -.707},
+                                 {0., 5.6, 1., 0.},      {0., -2., 1., 0.},
+                                 {.59, -.59, .71, .71}, {2., 0., 0., 1.}};
+        constexpr size_t corners = std::size(outline), steps = 5, count = corners * steps;
+        constexpr size_t levels = std::size(profile);
+        auto first = startOfBlock(count * levels + 2);
+        auto emit = [&](V3 p, V3 n) {
+            vertices.push_back(
+                {pack(base + lid.world(p * .001), TopCover), pack(lid.world(n)), pack(p)});
+        };
+        for (size_t i = 0; i < corners; ++i) {
+            auto p = outline[i];
+            V3 a = unit(cross(p - outline[(i + corners - 1) % corners], zenith));
+            V3 b = unit(cross(outline[(i + 1) % corners] - p, zenith));
+            double radius = cross(a, b).z < 0. ? -8. : 9.;
+            V3 pivot = p - (a + b) * (radius / (1. + dot(a, b)));
+            pivot.z = 0.;
+            for (size_t j = 0; j < steps; ++j) {
+                V3 n = unit(a + (b - a) * (double(j) / (steps - 1)));
+                for (size_t k = 0; k < levels; ++k) {
+                    Roll r = profile[k];
+                    double rise = r.height + (k < levels / 2 ? 0. : p.z);
+                    emit(pivot + n * (radius - r.inset) + zenith * rise,
+                         unit(n * r.side + zenith * r.up));
+                }
+            }
+        }
+        auto centre = first + count * levels;
+        emit({-8., -15., 0.}, -zenith);
+        emit({-8., -15., 54.}, zenith);
+        for (size_t i = 0; i < count; ++i) {
+            auto a = first + i * levels, b = first + ((i + 1) % count) * levels;
+            for (size_t j = 1; j < levels; ++j) {
+                face(a + j - 1, b + j - 1, b + j, a + j);
+            }
+            indices.insert(indices.end(), {uint16_t(centre), uint16_t(b), uint16_t(a),
+                                           uint16_t(centre + 1), uint16_t(a + levels - 1),
+                                           uint16_t(b + levels - 1)});
+        }
     }
 
     void latch() {
@@ -235,24 +293,38 @@ struct Mesh : Geometry {
             V3 z = unit(normal), y = unit(cross(z, along));
             return Axes{cross(y, z), y, z};
         };
-        const Axes lid = basis({1., .092, .056}, {-.058, .297, .953});
+        const Axes lid = basis({1., .061, .082}, {-.096, .297, .953});
         const V3 base{.185, .465, .216};
         // Broad housing. Its screw, release decal and over-centre catch
         // all follow the actual underside of the cover.
-        stock(TopCover, {base + .018 * lid.up, lid, {.063, .073, .018}, .0068});
-        V3 head = base + lid.world({-.034, .001, -.00015});
-        button(head, .0035, -lid.up);
+        latchCover(base, lid);
+        V3 head = base + lid.world({-.035, .001, 0.});
+        auto screw = vertices.size();
+        button(head, .0033, -lid.up);
+        for (size_t i = screw; i < vertices.size(); ++i) {
+            auto &v = vertices[i];
+            v.point.w = Fastener;
+            v.coordinates = {.32f, .88f};
+        }
 
-        const Axes bracket = basis({1., -.056, .155}, {-.079, .23, 1.});
-        stock(Backing, {{.180, .523, .198}, bracket, {.064, .006, .0177}, .002});
-        stock(Backing, {{.197, .511, .191}, bracket, {.035, .014, .0068}, .0034});
-        stock(Catch, {{.197, .519, .179}, bracket, {.0365, .009, .0031}, .002});
-        stock(Catch, {{.191, .502, .190}, bracket, {.014, .0038, .0016}, .0012});
-        // Rotated lever with a dark thumb piece and red indicator.
-        const Axes lever = basis({.32, -.88, .17}, {.03, .14, 1.});
-        stock(Indicator, {{.230, .484, .210}, lever, {.016, .010, .008}, .002});
-        stock(Lever, {{.242, .488, .198}, lever, {.023, .010, .015}, .0021});
-        stock(Lever, {{.231, .503, .192}, lever, {.010, .012, .003}, .0018});
+        // The fixed strike follows the canopy bow. A second, skewed
+        // channel projects back towards the lever. Keep its two bright
+        // folds separate from the recessed guide between them.
+        const Axes strike = basis({1., .125, .19}, {-.22, .24, .96});
+        const Axes guide = basis({.94, -.29, .19}, {-.1184, .2464, .9619});
+        stock(Backing, {{.181, .542, .206}, strike, {.061, .005, .020}, .0013}, .102f);
+        stock(Backing, {{.176, .525, .214}, strike, {.053, .014, .009}, .0024}, .060f);
+        stock(Backing, {{.1944, .525, .194}, guide, {.034, .006, .0076}, .0043}, .037f);
+        stock(Catch, {{.1954, .527, .1841}, guide, {.035, .0032, .0031}, .0016}, .111f);
+        stock(Catch, {{.1884, .519, .1986}, guide, {.012, .003, .001}, .0007}, .082f);
+        // Turned lip of the lower channel and the steel link to the grip.
+        stock(Catch, {{.1944, .5235, .1861}, guide, {.033, .0009, .0007}, .0005}, .128f);
+        stock(Backing, {{.228, .514, .210}, guide, {.009, .007, .008}, .0024}, .042f);
+        stock(Backing, {{.233, .519, .202}, guide, {.0105, .004, .0021}, .0014}, .026f);
+        const Axes lever = basis({.095, -.983, .12}, {.093, .130, .987});
+        stock(Indicator, {{.229, .494, .219}, lever, {.014, .0072, .007}, .0026});
+        stock(Lever, {{.243, .501, .207}, lever, {.0215, .0047, .012}, .002});
+        stock(Lever, {{.235, .506, .207}, lever, {.013, .006, .005}, .0018});
     }
 
     void panel(Profile lip);
