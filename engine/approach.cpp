@@ -32,8 +32,7 @@ struct Instruments {
 
 void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     {
-        auto raw = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
-        AirfieldSurvey survey(raw);
+        auto survey = AirfieldSurvey::load();
         elevation = survey.header.originElevation;
         auto local = survey.local(), wide = survey.wide();
         nearBounds = survey.nearDomain();
@@ -58,11 +57,14 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                            packed.indices.size() * sizeof(uint16_t));
         nearDem.upload(gpu, {AirfieldSurvey::localSide, AirfieldSurvey::localSide},
                        VK_FORMAT_R16_UNORM, local.data.data(), local.data.size(), 1);
-        farDem.upload(gpu, {AirfieldSurvey::farSide, AirfieldSurvey::farSide}, VK_FORMAT_R16_UNORM,
+        farDem.upload(gpu, {survey.header.farSize, survey.header.farSize}, VK_FORMAT_R16_UNORM,
                       wide.data.data(), wide.data.size(), 1);
         airfield.upload(gpu, {AirfieldSurvey::coverSide, AirfieldSurvey::coverSide},
                         VK_FORMAT_R8G8B8A8_UNORM, survey.materials.data(), survey.materials.size(),
                         AirfieldSurvey::levels);
+        valley.upload(gpu, {AirfieldSurvey::valleySide, AirfieldSurvey::valleySide},
+                      VK_FORMAT_R8G8B8A8_UNORM, survey.valley.data(), survey.valley.size(),
+                      AirfieldSurvey::valleyLevels);
     }
 
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
@@ -118,7 +120,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                     texture(airfield, gpu.linear), film, texture(depth, gpu.nearest), shadow,
                     slot(8, texture(sun.directory, gpu.nearest)),
                     slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads)),
-                    slot(11, texture(screen, gpu.linear)), slot(12, storage(markings))});
+                    slot(11, texture(screen, gpu.linear)), slot(12, storage(markings)),
+                    slot(13, texture(valley, gpu.linear))});
 }
 
 void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &view,

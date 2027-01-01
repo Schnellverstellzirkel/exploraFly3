@@ -14,8 +14,7 @@
 using namespace fly;
 
 int main(int argc, char **argv) try {
-    auto raw = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
-    AirfieldSurvey survey(raw);
+    auto survey = AirfieldSurvey::load();
     RoadNetwork road(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
     HeightMesh ground;
     ground.build(survey.wide(), survey.local(), 220.f, .075f, road.contacts());

@@ -276,6 +276,15 @@ aligned to Runway 12 at Kerrville Municipal Airport (KERV):
 
 Processed by `research/traveler/pack_ground.py`. Unsuitable for navigation.
 
+`kerrville.valley.zst` extends the survey with public US Government data
+retrieved on 1 January 2027 from the [USGS 3DEP Elevation ImageServer](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer)
+and the [USDA NAIP four-band mosaic served by USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer).
+The [valley processor](../research/traveler/valley.py) projects the elevations
+onto the runway grid, recovers the earlier survey footprint and classifies
+woody cover, hard surfaces, open water and live grass in UTM zone 14N.
+Dry ground fills the remaining area. Classification is approximate.
+The game stores fractional areas and generates its own surface lighting.
+
 The [Kerrville study](../research/traveler/README.md) describes the
 measurements used to reconstruct `kerrville.track` from the approach in
 [Kick Ass Adventure’s Grumman Traveler flight](https://youtu.be/SvJ_o_QdmI0?t=118).

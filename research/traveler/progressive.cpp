@@ -119,8 +119,7 @@ void verify(const HeightMesh &m, std::span<const uint32_t> idx) {
 } // namespace
 
 int main() try {
-    auto data = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
-    AirfieldSurvey survey(data);
+    auto survey = AirfieldSurvey::load();
     RoadNetwork road(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
     HeightMesh mesh;
     std::vector<uint32_t> render;

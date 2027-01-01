@@ -19,9 +19,23 @@ static void check(bool result, const char *detail) {
 }
 
 int main(int argc, char **argv) try {
-    auto data = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
-    AirfieldSurvey survey(data);
+    auto survey = AirfieldSurvey::load();
     auto local = survey.local(), wide = survey.wide();
+    check(wide.x0 == -30720 && wide.y0 == -26480 && wide.pitch == 40 && wide.side == 1536,
+          "Valley footprint");
+    size_t cursor = 0;
+    for (unsigned side = AirfieldSurvey::valleySide; side; side >>= 1) {
+        size_t end = cursor + 4 * side * side;
+        check(end <= survey.valley.size(), "Missing material level");
+        unsigned maximum = 0;
+        for (; cursor < end; cursor += 4) {
+            auto row = survey.valley.data() + cursor;
+            maximum = std::max(maximum, unsigned(row[0] + row[1] + row[2] + row[3]));
+        }
+        // At most one extra code from independently rounded mip averages.
+        check(maximum <= (side == AirfieldSurvey::valleySide ? 255u : 256u), "Valley area");
+    }
+    check(cursor == survey.valley.size(), "Extra material levels");
     auto bounds = survey.nearDomain();
     RoadNetwork roads(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
     HeightMesh mesh;
