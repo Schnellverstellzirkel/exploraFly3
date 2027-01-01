@@ -6,6 +6,13 @@
 vec2 sensorPosition(vec2 t) {
     return t*inversesqrt(1.+(2./3.)*dot(t,t));
 }
+// Model the Traveler scan before rectification. An equisolid
+// projection gives radius 2 sin(theta/2) in focal lengths. Compute
+// sin(theta) / cos(theta/2) directly from a rectilinear slope.
+vec2 equisolidPosition(vec2 t) {
+    float z=inversesqrt(1.+dot(t,t));
+    return t*(z*inversesqrt(.5+.5*z));
+}
 // The unnormalized form also works at the limiting grazing ray.
 // Pass the components along the optical axis and sensor X and the
 // squared length of the vector. The denominator is a scaled norm.

@@ -20,9 +20,8 @@ void recordingMotion(vec2 uv,float depth,vec2 size,vec2 delivery,
     vec3 last=depth<0.?vec3(dot(bodyX,p),dot(bodyY,p),dot(bodyZ,p)):
                        vec3(dot(worldX,p),dot(worldY,p),dot(worldZ,p));
     vec2 slope=(uv-.5)*size*(recordingLens.z/size.y);
-    float scanTime=sensorPosition(slope).x*sensor.z;
     if(recordingLens.x==0.) {
-        // Kerrville's rigid track was fitted with this residual readout.
+        float scanTime=equisolidPosition(slope).x*sensor.z;
         if(last.z<=.01)return;
         v=(last.xy/last.z-centre)*delivery/size;
         row=limitedShift(v*scanTime,5.);
@@ -30,6 +29,7 @@ void recordingMotion(vec2 uv,float depth,vec2 size,vec2 delivery,
         return;
     }
 
+    float scanTime=sensorPosition(slope).x*sensor.z;
     // The wide rig receives homogeneous *changes* at the current focal
     // length. Differentiate before dividing. For pure yaw the result is
     // proportional to sin(deltaAngle), even at a grazing edge of the frame.

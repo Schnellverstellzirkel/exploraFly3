@@ -145,7 +145,7 @@ float indicatorPower(){
     if(lens.offset.w<0.)return duty;
     vec2 t=2.*scan*vec2(lens.right.w,lens.up.w);
     float shutter=lens.offset.z;
-    float delay=dot(sensorPosition(t),rotor.yz)*shutter/max(.0001,rotor.w);
+    float delay=dot(equisolidPosition(t),rotor.yz)*shutter/max(.0001,rotor.w);
     // Drop whole turns before adding the small oscillator offset.
     float turns=carrier*fract(observer.w)-offset*observer.w+frequency*delay+.1882;
     float span=max(.0001,frequency*shutter);

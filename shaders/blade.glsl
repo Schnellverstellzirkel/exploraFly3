@@ -40,7 +40,7 @@ float blade(vec3 origin,vec3 ray,vec2 scan,float spread,out vec3 point) {
     if(depth<=0.||r2>=radius*radius)return 0.;
     float r=sqrt(r2);
     vec2 t=2.*scan*vec2(lens.right.w,lens.up.w);
-    float phase=rotor.x+dot(sensorPosition(t),rotor.yz);
+    float phase=rotor.x+dot(equisolidPosition(t),rotor.yz);
     vec2 radial=vec2(sin(phase),cos(phase));
     vec2 xy=vec2(dot(point,right),dot(point,up));
     float a=dot(xy,radial.yx*vec2(1.,-1.));

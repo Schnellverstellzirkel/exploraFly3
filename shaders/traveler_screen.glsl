@@ -63,7 +63,7 @@ void depositRay(inout Pane p,inout vec2 q,inout vec3 point,vec3 lamp,inout float
                 inout vec2 scan,float depth,float pitch){
     vec2 centre=(scan+.5)*plate.lattice.xy;
     vec2 slope=2.*scan*vec2(lens.right.w,lens.up.w);
-    float dt=sensorPosition(slope).x*plate.sensor.z;
+    float dt=equisolidPosition(slope).x*plate.sensor.z;
     vec2 scene=rayTravel(depth,centre,dt);
     float glass=-dot(point-pilot(),lens.forward.xyz*cabinAxes());
     slope+=pitch*(rayTravel(glass,centre,dt)-scene);

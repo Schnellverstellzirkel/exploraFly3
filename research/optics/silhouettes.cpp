@@ -44,6 +44,11 @@ double shift(const Pose &old, bool wide, double f, int x, int y, double z) {
         m = m - ray * m.y;
     }
     double scan = ray.x / std::sqrt((1. + 2. * norm2(ray)) / 3.);
+    if (!wide) {
+        double r = std::hypot(ray.x, ray.z);
+        if (r > 0.)
+            scan = (ray.x / r) * (2. * std::sin(.5 * std::atan(r)));
+    }
     auto delta = m * (-f * scan * Sensor::scanSeconds * 30.);
     return delta.x / std::sqrt(1. + norm2(delta) / 25.);
 }
