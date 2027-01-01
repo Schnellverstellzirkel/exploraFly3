@@ -17,27 +17,31 @@ def reflection(alpha, light, view, h2):
     return 0.5 * a * fresnel / (np.pi * d**2 * (light * nv + view * nl))
 
 
-def sky_reflectance(view, order):
+def sky_reflectance(view, order, alpha=0.512):
     """Integrate the rough dielectric over a unit-radiance upper hemisphere."""
     x, w = np.polynomial.legendre.leggauss(order)
     light = 0.5 * (x[:, None] + 1)
     view = view[:, None, None]
     tangent = np.sqrt((1 - light**2) * (1 - view**2))
-    h2 = 2 * (1 + light * view + tangent * np.cos(np.pi * (1 + x)))
-    sample = reflection(0.512, light, view, h2)
+    # Fold the symmetric azimuth integral at pi. This puts quadrature
+    # nodes near the narrow forward peak even at grazing incidence.
+    h2 = 2 * (1 + light * view + tangent * np.cos(0.5 * np.pi * (1 + x)))
+    sample = reflection(alpha, light, view, h2)
     return 0.5 * np.pi * np.sum(sample * light * w[:, None] * w, axis=(1, 2))
 
 
 def sky_fit():
-    # The quartic needs only two products per pixel. Reserve intermediate
-    # directions and increase quadrature order for an independent error test.
+    # Match the powers of squared grazing angle in roadway.glsl. Reserve
+    # intermediate directions and increase order for the error check.
     view = np.linspace(0, 1, 81)
-    basis = np.column_stack([np.ones_like(view), (1 - view) ** 4])
-    coeff = np.linalg.lstsq(basis, sky_reflectance(view, 128), rcond=None)[0].round(4)
     check = 0.5 * (view[1:] + view[:-1])
-    estimate = coeff[0] + coeff[1] * (1 - check) ** 4
-    error = np.max(np.abs(estimate - sky_reflectance(check, 192)))
-    print("Sky reflection", coeff, "max midpoint error", round(error, 6))
+    for alpha, powers in ((0.512, [0, 4]), (0.185, [0, 2, 4, 6])):
+        basis = (1 - view[:, None]) ** powers
+        target = sky_reflectance(view, 128, alpha)
+        coeff = np.linalg.lstsq(basis, target, rcond=None)[0].round(5)
+        estimate = (1 - check[:, None]) ** powers @ coeff
+        error = np.max(np.abs(estimate - sky_reflectance(check, 192, alpha)))
+        print("Sky reflection", alpha, coeff, "max midpoint error", round(error, 6))
 
 
 def fit(path):

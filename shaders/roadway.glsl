@@ -15,19 +15,23 @@ struct RoadFace {
     float coverage;
     float gravel;
     float under;
+    uint kind;
 };
 
-// Directional reflection by dry aggregate binder. Fit the sky integral
-// of the same height-correlated GGX model used for the sun at alpha=.512.
-// The interface attenuates the diffuse exit as well as reflecting the sky.
-vec3 roadReflection(vec3 ray,vec3 diffuse,vec3 sky,vec3 direct,float L,float V){
+// The local streets have a narrow solar return from a smaller fraction of
+// the surface. Integrate the same GGX interface over the upper hemisphere
+// for the sky term and attenuate the outgoing diffuse light accordingly.
+vec3 roadReflection(RoadFace street,vec3 ray,vec3 diffuse,vec3 sky,vec3 direct,float L,float V){
     float angle=1.-V;
     angle*=angle;
-    float reflected=.0294+.0963*angle*angle;
+    bool local=street.kind==1u;
+    float alpha=local?.185:.512;
+    float reflected=local?.03772+angle*(.01770+angle*(.36636-.14202*angle))
+                         :.02933+.09693*angle*angle;
     vec3 h=sunlight.xyz-ray;
-    float lobe=binderGGX(L,V,dot(h,h),.512*.512);
+    float lobe=binderGGX(L,V,dot(h,h),alpha*alpha);
     // Exposed stone interrupts the continuous binder between wheel paths.
-    return .60*(reflected*(sky-diffuse)+3.14159265*direct*lobe);
+    return (local?.195:.60)*(reflected*(sky-diffuse)+3.14159265*direct*lobe);
 }
 
 float lineStroke(float x,float halfWidth,vec2 span){
@@ -43,7 +47,7 @@ float lineStroke(float x,float halfWidth,vec2 span){
 }
 
 RoadFace roadFinish(vec3 point,mat2 J,bool onDeck){
-    RoadFace result=RoadFace(vec3(0.),0.,0.,0.);
+    RoadFace result=RoadFace(vec3(0.),0.,0.,0.,0u);
     vec2 p=point.xy;
     vec2 uv=(p-coverBounds.xy)/coverBounds.zw;
     if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.))))return result;
@@ -108,6 +112,7 @@ RoadFace roadFinish(vec3 point,mat2 J,bool onDeck){
     if(result.coverage<=0.)return result;
 
     uint kind=route&3u;
+    result.kind=kind;
     float side=abs(axisDistance);
     float lanes=kind==2u?2.:1.;
     float spacing=clamp((width-.36)/lanes,2.4,3.64);
@@ -117,9 +122,9 @@ RoadFace roadFinish(vec3 point,mat2 J,bool onDeck){
     float track=abs(stripe-.78+.08*grain);
     float wear=exp2(-9.*track*track)*(1.-smoothstep(.22,1.5,acrossSize));
     float patches=vnoise(p*.053+3.1)-.5;
-    // Weathered binder is substantially lighter on the surveyed streets.
-    // The local routes retain more pale aggregate than the arterial.
-    float albedo=(kind==0u?.240:kind==1u?.239:.233)
+    // The surveyed arterial contains more light aggregate than the
+    // narrower approach road. Keep unclassified service areas separate.
+    float albedo=(kind==0u?.240:kind==1u?.155:.261)
                  *(1.+.25*patches+.16*grain+.24*grit-.118*wear);
     vec3 asphalt=vec3(1.,1.02,1.04)*albedo;
     if(kind!=0u){

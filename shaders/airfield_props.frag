@@ -109,7 +109,7 @@ void main(){
         vec3 direct=vec3(1.07,.979,.847)*(1.04*ndl*visibility);
         vec3 diffuse=paint*(sky+direct);
         float ndv=clamp(dot(n,v),0.,1.);
-        diffuse+=street.coverage*roadReflection(dir,diffuse,sky,direct,ndl,ndv);
+        diffuse+=street.coverage*roadReflection(street,dir,diffuse,sky,direct,ndl,ndv);
         hdr=vec4(aerialPerspective(diffuse,dir,dist),1.);
         return;
     }else if(part==10){
