@@ -146,8 +146,10 @@ struct MaskRaster {
         // per focal length before applying the curved scan, as in Approach.
         double sweepX = v.sweepX * (1575. / 1920.);
         double sweepY = v.sweepY * (1575. / 1080.);
-        double angle = v.phase + (sweepX * slope.x - sweepY * slope.z) /
-                                     std::sqrt(1. + (2. / 3.) * (norm2(slope) - 1.));
+        // Equisolid radius 2 sin(theta / 2) divided by tan(theta).
+        double secant = std::sqrt(norm2(slope));
+        double gain = std::sqrt(2. / (secant * (secant + 1.)));
+        double angle = v.phase + (sweepX * slope.x - sweepY * slope.z) * gain;
         auto up = cross(right, axis);
         V3 tangent = right * std::cos(angle) - up * std::sin(angle);
         if (dot(p, cross(tangent, axis)) < 0.)

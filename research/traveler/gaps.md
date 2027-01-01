@@ -161,3 +161,9 @@ pixels, 2.02% of squared RGB error and 5.18% of temporal absolute
 error. Including a blade at either end of the difference covers
 9.65% of temporal error. The whole export retains RGB MAE 6.990 and
 temporal Y′ MAE 3.532. Use a single corrected mask across a new pair.
+
+The [two-arm test](rotor.md) freezes those labels from `880c077`.
+After changing both taper and sensor projection, regenerating with
+`survey-gaps` identifies 3,095,058 cells. The old and new sets share
+3,080,817, agree outside their union and admit the same 53,115 strip
+centres. Keep the specific label file with each experiment.
