@@ -11,8 +11,7 @@ struct Site {
     double elevation;
 
     Site() {
-        auto raw = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
-        AirfieldSurvey survey(raw);
+        auto survey = AirfieldSurvey::load();
         RoadNetwork roads(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
         ground.build(survey.wide(), survey.local(), 220.f, .075f, roads.contacts());
         decks = std::move(roads.decks);

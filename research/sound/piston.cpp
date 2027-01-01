@@ -22,8 +22,7 @@ int main(int argc, char **argv) try {
     HeightMesh ground;
     double elevation = 479.52;
     if (landing) {
-        auto raw = readPack("assets/kerrville.ground.zst", AirfieldSurvey::bytes, true);
-        AirfieldSurvey survey(raw);
+        auto survey = AirfieldSurvey::load();
         RoadNetwork road(readPack("assets/kerrville.roads.zst", 1u << 20), survey.coverDomain());
         ground.build(survey.wide(), survey.local(), 220.f, .075f, road.contacts());
         elevation = survey.header.originElevation;
