@@ -273,6 +273,10 @@ lighting. Tree species, branches and stem counts are inferred.
 `kerrville.paint.zst` contains [vector marking estimates](../research/traveler/markings.md)
 from the intensity of the same public USGS laser returns. The numeral
 shapes use [FAA AC 150/5340-1M, figure A-6](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=124).
+For the near ends of the eight Runway 12 threshold stripes use the
+repainting gap in [§2.5.3](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=45).
+The [TxDOT maintenance scope](https://www.dot.state.tx.us/avn/avninfo/addendum/construct/ntb4222avsami00000rbad1.pdf#page=27)
+and the above flight support updating this dimension since the survey.
 
 ## Stock pilot
 

@@ -48,6 +48,32 @@ counts follow an eight-byte `EFINK001` magic. Each stroke stores two
 stations, then left and right X at the first and last station, all little
 endian binary32.
 
+## Displaced threshold after repainting
+
+The 2018 survey places a 6.15 m gap between the transverse bar and the
+eight Runway 12 stripes. The [USDA NAIP orthoimage via USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer)
+(`m_2909908_nw_14_060_20220606`, 60 cm) also shows the wide gap.
+[TxDOT's December 2024 maintenance scope, p. 23](https://www.dot.state.tx.us/avn/avninfo/addendum/construct/ntb4222avsami00000rbad1.pdf#page=27)
+includes resealing and remarking 12/30. [FAA AC 150/5340-1M §2.5.3](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=45)
+specifies 10 feet clear when repainting a displaced threshold.
+
+Project lines through the stripe cores using the [camera track](README.md)
+and [grade](grade.md). Locate the falling and rising luma edges on each.
+At 16.4, 16.6, 16.8 and 17.0 s into the approach, median gaps in the
+flight are 2.81, 2.90, 3.03 and 3.04 m. At 17.4–18.2 s the distal ends
+still project within half a metre of station 265.65. Adopt 3.048 m clear
+and retain that station. The inferred length is approximate. Camera pose,
+motion blur and lens distortion all limit the measurement.
+
+Check intervening views at frames 459 through 549 in steps of six. Use
+1920×1080 glasses output before encoding, six frames of history, against
+FFmpeg-decoded footage. Sample every other row and column of the visible
+runway inside the windscreen, excluding the propeller and titles.
+Mean absolute RGB error in 8-bit levels for stations 208–222 m falls from
+14.67 to 12.11. Moving both ends to keep 150 ft long stripes raises
+error at 260–270 m from 7.09 to 12.24. Extending just the near ends
+keeps 7.09. All 16 views together improve from 8.17 to 7.88 on pavement.
+
 ## Projected filter
 
 The two columns of the local ground derivative J define the pixel square

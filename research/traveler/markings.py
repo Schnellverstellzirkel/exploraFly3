@@ -102,13 +102,18 @@ def main_strip():
         design.stripe(0.0, tip - 35.96, 0.4572, 23.768)
     for x in (-11.43, -3.81, 3.81, 11.43):
         design.arrow(x, 207.74)
-    design.stripe(0.0, 210.73, 30.48, 3.048)
+    bar, ten_feet = 210.73, 3.048
+    design.stripe(0.0, bar, 30.48, ten_feet)
+    # The approach shows a ten-foot gap beyond the ten-foot bar after
+    # remarking. Keep the surveyed far ends of the stripes (markings.md).
+    start = bar + 2 * ten_feet
     for sign in (-1, 1):
         for k in range(4):
-            for start in [219.93, 1776.99]:
-                design.stripe((2.633 + 3.51 * k) * sign, start, 1.755, 45.72)
-        for start in [525.05, 1472.54]:
-            design.stripe(sign * 10.4, start, 6.096, 45.72)
+            centre = (2.633 + 3.51 * k) * sign
+            design.stripe(centre, start, 1.755, 265.65 - start)
+            design.stripe(centre, 1776.99, 1.755, 45.72)
+        for aim in [525.05, 1472.54]:
+            design.stripe(sign * 10.4, aim, 6.096, 45.72)
     design.digit(1, -5.88, 278.07)
     design.digit(2, 0.20, 278.07)
     design.digit(3, 8.382, 1764.80, -1)
