@@ -10,7 +10,8 @@ namespace fly {
 struct Outcrops {
     using Command = VkDrawIndexedIndirectCommand;
     static constexpr int bins = 6;
-    static constexpr uint32_t capacity = 262144;
+    static constexpr VkDeviceSize header = 160;
+    static constexpr VkDeviceSize payloadBytes = 18u << 20;
     Image charts;
     Buffer stream, indices, pages;
     std::shared_ptr<joint::Exposure> exposure;

@@ -16,7 +16,7 @@ vec2 ledge(vec4 p) {
 
 void main(){
     int k=gl_VertexIndex>>16;
-    Triangle t=strips[address[maxStrips*k+gl_InstanceIndex]];
+    Triangle t=loadStrip(k,gl_InstanceIndex);
     int i=gl_VertexIndex&255, j=(gl_VertexIndex>>8)&255;
     // Only the two edge endpoints set its resolution. Turn redundant
     // boundary samples into degenerate triangles at a transition.

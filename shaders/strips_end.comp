@@ -5,9 +5,29 @@
 #include "strips.glsl"
 layout(local_size_x=1) in;
 void main(){
-    uint triangles=0;
-    for(int i=0;i<6;i++)triangles+=command[i].instances<<(2*i);
-    bool spill=allocated>maxStrips || triangles>4000000u;
+    uint triangles=0,links=allocated;
+    bool spill;
+    if(shadowLevel!=0u){
+        int level=int(shadowLevel-1u);
+        command[level].instances=links;
+        triangles=links<<(2*level);
+        spill=links>shadowLimit;
+    }else{
+        // 'allocated' counts both low bins during generation. Publish
+        // the total count for the existing counters, even on overflow.
+        beginOne=pointOffset(289u*command[6].instances);
+        spill=beginOne+allocated>uint(payload.length());
+        for(int i=0;i<6;i++){
+            uint count=command[i].instances;
+            if(i>1){
+                links+=count;
+                spill=spill||count>binStart[i+1]-binStart[i];
+            }
+            triangles+=count<<(2*i);
+        }
+        allocated=links;
+    }
+    spill=spill||triangles>4000000u;
     if(spill) {
         for(int i=0;i<6;i++)command[i].instances=0;
     }else{

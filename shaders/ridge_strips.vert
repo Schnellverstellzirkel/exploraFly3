@@ -13,8 +13,8 @@ layout(push_constant) uniform View { Lens lens; GridFrame grid; vec4 limits; vec
 // All active triangles share the same light-space subdivision level.
 // No observer-dependent edge birth or distance morph.
 void main(){
-    int k=gl_VertexIndex>>16;
-    Triangle t=strips[address[maxStrips*k+gl_InstanceIndex]];
+    uint k=6u*gl_InstanceIndex;
+    Triangle t=Triangle(readPoint(k),readPoint(k+2u),readPoint(k+4u));
     int i=gl_VertexIndex&255, j=(gl_VertexIndex>>8)&255;
     precise vec4 q=(float(32-i-j)*t.a+float(i)*t.b+float(j)*t.c)*(1./32.);
     gl_Position=projectRidge(q);

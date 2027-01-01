@@ -68,7 +68,9 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
     indices.upload(gpu, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, table.data(),
                    table.size() * sizeof(uint16_t));
     static_assert(sizeof(commands) == 140);
-    stream.create(gpu, 144 + (48u + 4u * bins) * capacity,
+    // Keep the 7 indirect packets and the link count at their original offsets.
+    static_assert(header == sizeof(commands) + 5 * sizeof(uint32_t));
+    stream.create(gpu, header + payloadBytes,
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                   false);
@@ -85,11 +87,11 @@ void Outcrops::prepare(VkCommandBuffer cmd, uint32_t frame, const void *params, 
                      write | transfer, updateStages | produce, transfer | read | write);
     commands.back() = {indexCount, count, 0, 0, offset};
     vkCmdUpdateBuffer(cmd, stream.handle, 0, sizeof(commands), commands.data());
-    vkCmdFillBuffer(cmd, stream.handle, 140, 4, 0);
-    bufferDependency(cmd, stream, 0, 144, updateStages, transfer, produce, write | read);
+    vkCmdFillBuffer(cmd, stream.handle, sizeof(commands), 2 * sizeof(uint32_t), 0);
+    bufferDependency(cmd, stream, 0, header, updateStages, transfer, produce, write | read);
     cut.bind(cmd, frame, params);
     vkCmdDispatch(cmd, count, 1, 1);
-    bufferDependency(cmd, stream, 0, 144, produce, write, produce, read | write);
+    bufferDependency(cmd, stream, 0, header, produce, write, produce, read | write);
     finish.bind(cmd, frame);
     vkCmdDispatch(cmd, 1, 1, 1);
     bufferDependency(cmd, stream, 0, stream.size, produce | updateStages, write | transfer, consume,
