@@ -38,7 +38,7 @@ along = np.arange(0.166, 0.701, 0.002)
 across = np.arange(-40, 80)
 
 
-def subdivision():
+def subdivision(rail=rail, along=along):
     # Match the six chords per Catmull–Rom segment in the original loft.
     t = np.arange(6 * (len(rail) - 1) + 1) / 6
     i = np.minimum(t.astype(int), len(rail) - 2)
@@ -50,9 +50,11 @@ def subdivision():
     return np.column_stack([np.interp(along, t / t[-1], q) for q in mesh.T])
 
 
-def project():
+def project(points=None):
+    if points is None:
+        points = subdivision()
     poses = np.fromfile("assets/kerrville.track", dtype="<f4").reshape(cabin.N, 16)
-    p = subdivision()[:, [0, 2, 1]] * [1, -1, 1]
+    p = points[:, [0, 2, 1]] * [1, -1, 1]
     uv = np.stack([cabin.projected(p, r[6:12]) for r in poses])
     uv += cabin.rolling_offset(uv) - 0.5
     normal = np.gradient(uv, axis=1)[:, :, ::-1] * [-1, 1]
@@ -60,8 +62,8 @@ def project():
     return uv, normal
 
 
-def sample(path, start, uv, normal):
-    strips = np.empty((cabin.N, len(along), len(across)), np.uint8)
+def sample(path, start, uv, normal, across=across):
+    strips = np.empty((cabin.N, uv.shape[1], len(across)), np.uint8)
     masks = [compare.support(135), compare.support(0)]
     for i, (y, _, _) in enumerate(frames(path, start, cabin.N)):
         xy = (uv[i, :, None] + normal[i, :, None, :] * across[:, None]).astype("f")
