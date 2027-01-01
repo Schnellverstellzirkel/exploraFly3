@@ -70,12 +70,15 @@ std::optional<Vehicle> Traffic::sample(const Lane &lane, int driver, double seco
     // at a survey boundary after driving the unmodelled connecting leg.
     constexpr double phase[perLane] = {0, .118, .293, .502, .708, .844};
     double extent = lane.path.back().station, cycle = extent + 360.;
-    // Rotate vehicles between slots only while outside the survey. Keep
-    // station in double precision even after running for many hours.
+    // One extra vehicle waits off the survey. On crossing the boundary
+    // a slot gets the next vehicle in the stream. With six slots, a
+    // seven-car rotation keeps each visible identity unique even when
+    // different parts of the stream are on opposite sides of the wrap.
+    constexpr int rotation = perLane + 1;
     double run =
-        std::fmod(lane.start + lane.speed * seconds + phase[driver] * cycle, cycle * perLane);
+        std::fmod(lane.start + lane.speed * seconds + phase[driver] * cycle, cycle * rotation);
     if (run < 0.)
-        run += cycle * perLane;
+        run += cycle * rotation;
     int trip = int(run / cycle);
     double s = run - trip * cycle;
     if (s < 4. || s > extent - 4.)
@@ -90,7 +93,7 @@ std::optional<Vehicle> Traffic::sample(const Lane &lane, int driver, double seco
     V3 tangent = (b.centre - a.centre) * (6. * t * u / ds) + a.tangent * (u * (1. - 3. * t)) +
                  b.tangent * (t * (3. * t - 2.));
     V3 f = unit(tangent) * std::copysign(1., lane.speed), r = cross(f, zenith);
-    int car = (driver + trip) % perLane;
+    int car = (driver + trip) % rotation;
     auto type = car ? Vehicle::Body((lane.fleet + car) % Vehicle::types) : lane.lead;
     auto &body = Vehicle::size[type];
     double track = body.halfWidth - .115;
@@ -110,7 +113,8 @@ std::optional<Vehicle> Traffic::sample(const Lane &lane, int driver, double seco
     r.z = (rf + rb - lf - lb) * .25 / track;
     V3 up = unit(cross(r, f));
     f = unit(f);
-    int finish = car ? 1 + (2 * car + lane.fleet) % (std::size(paint) - 1) : 0;
+    int finish =
+        car ? 1 + (2 * car + lane.fleet + car / Vehicle::types) % (std::size(paint) - 1) : 0;
     bool crew = type == Vehicle::van && (lane.fleet + car) % 3 == 0;
     return Vehicle{type,
                    crew,

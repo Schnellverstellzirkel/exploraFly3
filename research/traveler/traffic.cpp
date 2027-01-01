@@ -46,12 +46,22 @@ int main() {
                     acceleration = std::max(acceleration, std::hypot(delta.x, delta.y) * 20 *
                                                               std::abs(lane.speed));
                 }
-                if (i % 20 == 0)
-                    for (int d = 1; d < traffic.perLane; ++d) {
-                        auto other = traffic.sample(lane, d, time, ground, roads.decks);
-                        if (other)
-                            spacing = std::min(spacing, length(other->origin - car->origin));
+            }
+            if (i % 20 == 0) {
+                std::array<Vehicle, Traffic::perLane> fleet;
+                int n = 0;
+                for (int d = 0; d < traffic.perLane; ++d) {
+                    auto other = traffic.sample(lane, d, time, ground, roads.decks);
+                    if (!other)
+                        continue;
+                    for (int j = 0; j < n; ++j) {
+                        spacing = std::min(spacing, length(other->origin - fleet[j].origin));
+                        if (other->type == fleet[j].type &&
+                            norm2(other->paint - fleet[j].paint) == 0.)
+                            throw std::runtime_error("Repeated vehicle at a stream boundary");
                     }
+                    fleet[n++] = *other;
+                }
             }
             last = car;
         }
