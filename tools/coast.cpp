@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -58,9 +59,49 @@ double mainland(double x, double y, double h) {
     double a = ease((d - 800) / 5900);
     return std::lerp(-112., h, a);
 }
+
+// Apply exactly the island adjustment used for the base DEM to finer
+// surveys. Rows are native floats, west to east, starting in the south.
+// Preserve sub-centimetre values here. The consumer quantises residuals.
+void window(char **args) {
+    auto number = [](const char *s) {
+        char *end{};
+        double v = std::strtod(s, &end);
+        if (end == s || *end != '\0' || !std::isfinite(v)) {
+            throw std::invalid_argument("Invalid coast window argument");
+        }
+        return v;
+    };
+    double x = number(args[0]), y = number(args[1]), pitch = number(args[2]);
+    double width = number(args[3]), height = number(args[4]);
+    if (pitch <= 0 || width < 1 || height < 1 || width > 65536 || height > 65536 ||
+        width != std::trunc(width) || height != std::trunc(height) || x < -20480 || y < -20480 ||
+        x + (width - 1) * pitch >= 20480 || y + (height - 1) * pitch >= 20480) {
+        throw std::invalid_argument("Survey outside the island grid");
+    }
+    std::vector<float> row(static_cast<size_t>(width));
+    for (int j = 0; j < int(height); ++j) {
+        if (std::fread(row.data(), sizeof(float), row.size(), stdin) != row.size()) {
+            throw std::runtime_error("Incomplete survey");
+        }
+        for (int i = 0; i < int(width); ++i) {
+            row[i] = float(mainland(x + pitch * i, y + pitch * j, row[i]));
+        }
+        if (std::fwrite(row.data(), sizeof(float), row.size(), stdout) != row.size()) {
+            throw std::runtime_error("Cannot export survey");
+        }
+    }
+    if (std::fgetc(stdin) != EOF || std::ferror(stdin) || std::fflush(stdout) != 0) {
+        throw std::runtime_error("Bad survey size or stream");
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) try {
+    if (argc == 7 && std::string_view(argv[1]) == "--window") {
+        window(argv + 2);
+        return 0;
+    }
     if (argc != 3 && argc != 4) {
         return 2;
     }
