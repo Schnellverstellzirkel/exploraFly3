@@ -20,3 +20,6 @@ $(BUILD)/forest-orbit: $(BUILD)/research/forest/orbit.o $(RENDER) | $(SHADERS)
 
 $(BUILD)/forest-sprays: $(BUILD)/research/forest/sprays.o $(BUILD)/engine/branches.o $(BUILD)/engine/branches_atlas.o
 	$(CXX) $(LDFLAGS) $^ -o $@
+
+$(BUILD)/forest-branch-sun: $(BUILD)/research/forest/branch_sun.o $(RENDER) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@

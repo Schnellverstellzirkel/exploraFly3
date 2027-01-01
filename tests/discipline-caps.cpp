@@ -65,12 +65,29 @@ void layout() {
     scene("weather", offsetof(Uniforms, weather));
     scene("regions", offsetof(Uniforms, regions));
     scene("breeze", offsetof(Uniforms, breeze));
+    scene("cloudBeam", offsetof(Uniforms, cloudBeam));
+    scene("cloudDiffuse", offsetof(Uniforms, cloudDiffuse));
+    scene("groveCentre", offsetof(Uniforms, groveCentre));
+    scene("groveX", offsetof(Uniforms, groveX));
+    scene("groveY", offsetof(Uniforms, groveY));
+    scene("standBeam", offsetof(Uniforms, standBeam));
+    constexpr auto tilt = offsetof(Uniforms, tilt);
+    scene("tiltHorizon", tilt + offsetof(SkyTilt, horizon));
+    scene("tiltFirst", tilt + offsetof(SkyTilt, first));
+    scene("tiltSlope", tilt + offsetof(SkyTilt, slope));
+    scene("tiltSecond", tilt + offsetof(SkyTilt, second));
+    scene("tiltRadial", tilt + offsetof(SkyTilt, radial));
+    scene("tiltBend", tilt + offsetof(SkyTilt, bend));
+    scene("tiltQuad", tilt + offsetof(SkyTilt, quad));
     constexpr auto pilot = offsetof(Uniforms, pilot);
     scene("pilotHead", pilot + offsetof(PilotFrame, cranium));
     scene("pilotHeadShift", pilot + offsetof(PilotFrame, headShift));
     scene("pilotChest", pilot + offsetof(PilotFrame, chest));
     scene("pilotTrunkShift", pilot + offsetof(PilotFrame, trunkShift));
     scene("pilotEyes", pilot + offsetof(PilotFrame, eyes));
+    scene("forestBed", offsetof(Uniforms, forestBed));
+    scene("bedX", offsetof(Uniforms, bedX));
+    scene("bedY", offsetof(Uniforms, bedY));
     std::printf("Lens right %zu\nLens forward %zu\nLens up %zu\nLens offset %zu\n",
                 offsetof(Lens, right), offsetof(Lens, forward), offsetof(Lens, up),
                 offsetof(Lens, offset));
@@ -153,7 +170,7 @@ bool capabilities() {
     // Largest known workgroups are 128x1 and 16x16, wave and cloud reduction
     // use five storage images. Compare the sampled-image threshold with the
     // live descriptor peak printed by discipline-scene after renderer changes.
-    constexpr unsigned landSamplers = 23;
+    constexpr unsigned landSamplers = 30;
     bool ok = limits.maxComputeWorkGroupInvocations >= 256 &&
               limits.maxComputeWorkGroupSize[0] >= 128 &&
               limits.maxPerStageDescriptorStorageImages >= 5 &&
