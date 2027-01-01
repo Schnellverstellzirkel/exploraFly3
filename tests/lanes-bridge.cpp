@@ -1,4 +1,5 @@
 #include "lanes_bridge.hpp"
+#include "lanes_profiles.hpp"
 #include "erosion.hpp"
 #include "patches.hpp"
 #include <algorithm>
@@ -16,12 +17,19 @@ void require(bool condition, const char *error) {
     }
 }
 
-void verify(const Terrain &field, const village::Structure &site, bool slab) {
+void verify(const Terrain &field, const village::Structure &site,
+            const lanes::profile::Span *crossing) {
+    bool slab = crossing && !crossing->steel;
     auto block = site.deck;
     require(std::isfinite(block.angle) && block.halfLength > (slab ? 2.5 : 4.) &&
                 block.halfLength < 31.875 && block.halfWidth > 1.5 && block.halfWidth < 31.875 &&
                 block.thickness > 0. && block.thickness < 15.94 && std::abs(block.centre.z) < 1.,
             "Span shadow envelope");
+    if (crossing) {
+        double lift = site.origin.z - crossing->centre.z;
+        require(lift >= 0. && lift < .7, "Excessive deck displacement");
+        std::printf("Short span lift %.3f m. ", lift);
+    }
     require(site.vertices.size() >= 4 && site.vertices.size() < 65536, "Invalid span vertex count");
     require(site.indices.size() % 3 == 0 && !site.indices.empty(), "Invalid span triangles");
     double low = 1e9, high = -1e9;
@@ -53,7 +61,7 @@ void verify(const Terrain &field, const village::Structure &site, bool slab) {
         if (a.material == village::Surface::asphalt && a.normal.z > 0.) {
             require(a.normal.z > .92, "Unphysical approach grade");
             surface += .5 * n.z;
-            if (slab) {
+            if (crossing) {
                 V3 axis{std::cos(block.angle), std::sin(block.angle), 0.};
                 for (auto v : {a, b, c}) {
                     if (std::abs(dot(v.position, axis)) > block.halfLength + 1.e-5) {
@@ -62,21 +70,48 @@ void verify(const Terrain &field, const village::Structure &site, bool slab) {
                     Point p = site.origin + v.position;
                     double ground = erosion::ground(field, p.x, p.y, {},
                                                     double(patchSide) / patchCells).height;
-                    require(p.z > ground + .025 && p.z < ground + 1., "Slab clearance");
+                    double maxGap = crossing->spacing < 10. ? 2.8 : 1.;
+                    require(p.z > ground + .025 && p.z < ground + maxGap, "Deck clearance");
                     deckChecks++;
                 }
             }
         }
     }
-    if (slab) {
-        require(deckChecks >= 12 && block.thickness > .25 && block.thickness < .5,
-                "Missing solid slab");
+    if (crossing) {
+        require(deckChecks >= 12, "Unverified deck");
+        require(slab ? (block.thickness > .25 && block.thickness < .5)
+                     : block.thickness == .87,
+                "Deck construction");
     }
-    require(surface > 110. && surface < 560., "Roadway or approaches absent");
+    double minArea = crossing && crossing->spacing < 10. ? 78. : 110.;
+    require(surface > minArea && surface < 560., "Roadway or approaches absent");
     std::printf("Span %.1f %.1f, %zu vertices %zu triangles %zu GPU bytes, %.2f ≤ ground gap ≤ "
                 "%.2f m, road %.1f m²\n",
                 site.origin.x, site.origin.y, site.vertices.size(), site.indices.size() / 3,
                 16 * site.vertices.size() + 2 * site.indices.size(), low, high, surface);
+}
+
+void connector(const std::vector<village::Structure> &sites) {
+    // At the two adjacent Briksdal spans the visible surfaces need
+    // identical seam vertices on both edges of the asphalt and markings.
+    std::vector<Point> matched;
+    for (auto v : sites[6].vertices) {
+        if (v.material != village::Surface::asphalt) {
+            continue;
+        }
+        Point a = sites[6].origin + v.position;
+        for (auto w : sites[7].vertices) {
+            Point b = sites[7].origin + w.position;
+            if (w.material == v.material && length(a - b) < 1.e-5) {
+                if (std::none_of(matched.begin(), matched.end(),
+                                 [&](Point p) { return length(p - a) < 1.e-5; })) {
+                    matched.push_back(a);
+                }
+                break;
+            }
+        }
+    }
+    require(matched.size() == 6, "Separated road link between adjacent spans");
 }
 } // namespace
 
@@ -85,10 +120,12 @@ int main() try {
     Terrain field;
     field.load({&path, 1}, 1);
     auto sites = lanes::bridges(field);
-    require(sites.size() == 5, "Missing measured spans");
+    constexpr size_t beams = std::size(lanes::profile::spans);
+    require(sites.size() == 8, "Missing measured spans");
     for (size_t i = 0; i < sites.size(); i++) {
-        verify(field, sites[i], i >= 3);
+        verify(field, sites[i], i < beams ? nullptr : lanes::profile::crossings + i - beams);
     }
+    connector(sites);
     auto start = std::chrono::steady_clock::now();
     uint64_t count = 0;
     for (int repeat = 0; repeat < 256; repeat++) {

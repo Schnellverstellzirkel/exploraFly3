@@ -13,7 +13,7 @@ in fictional islands and are unsuitable for navigation.
 
 ## Current release
 
-The [short slab survey](SLABS.md) restores two off-ground crossings near Olden.
+The [short span survey](SLABS.md) restores five off-ground crossings near Olden.
 The current build includes [surveyed markings](v02/README.md), 101 inferred
 property approaches and 5 gate approaches. These supersede the historical
 baseline timings, dimensions and paint assumptions below. Final file SHA256

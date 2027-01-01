@@ -561,7 +561,7 @@ std::vector<uint32_t> clipSubmerged(std::span<const uint32_t> words, const Terra
                                         cellSegs, stats);
                         }
                         if (region == unsigned(Region::olden) && field.surveyPath.empty()) {
-                            for (auto &slab : profile::slabs) {
+                            for (auto &slab : profile::crossings) {
                                 // Endpoints may overhang the 32 m cells by up to 16 m.
                                 double x = cx * 32. + 16. - .5 * regionWidth - slab.centre.x;
                                 double y = cy * 32. + 16. - .5 * regionWidth - slab.centre.y;

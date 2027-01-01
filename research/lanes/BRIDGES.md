@@ -7,7 +7,7 @@ and the [©Kartverket](https://www.kartverket.no/) DOM and DTM under
 curves follow the survey. Supports, approaches, parapets, materials and
 railings are visual approximations. Accessed 2026-12-26.
 
-The short concrete decks in `engine/lanes_slabs.inc` additionally use
+The short concrete and steel spans in `engine/lanes_slabs.inc` additionally use
 [©Kartverket DOM](https://hoydedata.no/arcgis/rest/services/DOM/ImageServer)
 and [DTM](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer) at 0.5 m
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), accessed

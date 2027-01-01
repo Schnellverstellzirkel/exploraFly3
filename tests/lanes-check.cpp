@@ -66,7 +66,7 @@ double area(double a, double b, double d, double r) {
     return .5 * sum;
 }
 
-void checkSlabs(std::span<const uint32_t> words) {
+void checkCrossings(std::span<const uint32_t> words) {
     // An entirely dry synthetic slope isolates the bridge trim from water.
     Terrain field;
     field.width = field.height = gridSide;
@@ -76,7 +76,7 @@ void checkSlabs(std::span<const uint32_t> words) {
         field.values[i] = uint16_t(2300 + i % gridSide);
     }
     auto packet = lanes::clipSubmerged(words, field);
-    for (auto &deck : lanes::profile::slabs) {
+    for (auto &deck : lanes::profile::crossings) {
         auto clearance = [&](double along, double lateral) {
             Point p = deck.centre + deck.axis * along + cross(zenith, deck.axis) * lateral;
             return lanes::clearance(packet, int(Region::olden), p.x + .5 * regionWidth,
@@ -84,9 +84,11 @@ void checkSlabs(std::span<const uint32_t> words) {
         };
         for (int end : {-1, 1}) {
             double x = end * deck.metres * .5;
-            if (clearance(x, 0.) > -.5 || clearance(x + end * 8., 0.) > -1.5 ||
+            // The approaches curve. Probe on the fitted road axis.
+            double centre = deck.section(end, 8.).offset;
+            if (clearance(x, 0.) > -.5 || clearance(x + end * 8., centre) > -1.5 ||
                 clearance(x, .5 * deck.width) < .35 || clearance(x, -.5 * deck.width) < .35) {
-                throw std::runtime_error("Slab setback or pavement clearance");
+                throw std::runtime_error("Bridge setback or pavement clearance");
             }
         }
     }
@@ -142,7 +144,7 @@ int main(int argc, char **argv) try {
     malformed();
     auto words = lanes::read(argc > 1 ? argv[1] : "assets/lanes.efl");
     if (argc == 1) {
-        checkSlabs(words);
+        checkCrossings(words);
     }
     Gpu gpu;
     gpu.open();
