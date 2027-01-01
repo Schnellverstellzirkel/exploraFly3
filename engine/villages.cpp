@@ -3,6 +3,7 @@
 #include "field_edges.hpp"
 #include "survey.hpp"
 #include "villages_footing.hpp"
+#include "villages_land.hpp"
 #include "villages_clearance.hpp"
 #include "plots_enclosures.hpp"
 #include "crowns.hpp"
@@ -77,13 +78,15 @@ uint8_t styleFor(Region id) {
 }
 
 Villages::Building placeRoof(const Terrain &field, Point centre, Roof r, const ContactLakes *lakes,
-                             std::vector<village::TreadCurve> &stairs, uint8_t style = styleNorway) {
+                             std::vector<village::TreadCurve> &stairs, uint8_t style = styleNorway,
+                             const village::Footing *checked = nullptr) {
     Point p = centre + V3{r.east / 64., r.north / 64., 0};
     double angle = r.turn * (pi / 32768);
     uint32_t axis = snorm(std::cos(angle)) | (snorm(std::sin(angle)) << 16);
     V3 u{int16_t(axis) / 32767., int16_t(axis >> 16) / 32767., 0}, v = cross(zenith, u);
     double a = r.length * .125, b = r.width * .125, eave = r.eave / 16., rise = r.rise / 16.;
-    auto foundation = village::footing(field, lakes, p, u, v, a, b, eave, r.use);
+    auto foundation =
+        checked ? *checked : village::footing(field, lakes, p, u, v, a, b, eave, r.use);
     p.z = foundation.anchor;
     auto support = foundation.pack();
     double skirt = village::Footing::unpack(support).skirt;
@@ -333,12 +336,17 @@ std::vector<RoadSeg> extractRoads(const LaneData &lanes, int region) {
     return result;
 }
 
-// Self-contained Sentinel-2 vegetation/canopy/snow/reflectance loader for Norwegian islands.
+// Read the renderer's survey in place. Standalone layout tests have
+// no survey and can fall back to the same compressed tiles.
 struct VegGrid {
-    std::vector<uint16_t> cells;
+    std::span<const uint16_t> cells;
+    std::vector<uint16_t> storage;
 
-    bool load(Region id) {
-        cells.clear();
+    bool load(Region id, const Survey *survey) {
+        if (survey && survey->cells[unsigned(id)].size() == gridArea) {
+            cells = survey->cells[unsigned(id)];
+            return true;
+        }
         const char *path = id == Region::fjord   ? "assets/fjord.veg"
                            : id == Region::olden ? "assets/olden.veg"
                                                  : nullptr;
@@ -356,12 +364,12 @@ struct VegGrid {
             return false;
         }
         std::vector<uint8_t> in(static_cast<size_t>(bytes));
-        std::vector<uint16_t> out(gridArea);
+        storage.resize(gridArea);
         if (std::fread(in.data(), 1, in.size(), f.get()) != in.size() ||
-            ZSTD_decompress(out.data(), gridArea * 2, in.data(), in.size()) != gridArea * 2) {
+            ZSTD_decompress(storage.data(), gridArea * 2, in.data(), in.size()) != gridArea * 2) {
             return false;
         }
-        cells = std::move(out);
+        cells = storage;
         return true;
     }
 
@@ -382,12 +390,6 @@ struct VegGrid {
 
     unsigned snowAt(int tx, int ty) const { return (atCell(tx, ty) >> 8) & 15u; }
 
-    unsigned reflAt(double ex, double ny) const {
-        int tx = int(std::floor((ex + 20480.) * .1));
-        int ty = int(std::floor((ny + 20480.) * .1));
-        return atCell(tx, ty) & 15u;
-    }
-
     bool pointTreeFree(double ex, double ny, double margin = 4.0) const {
         if (cells.empty()) {
             return true;
@@ -396,27 +398,6 @@ struct VegGrid {
         int x1 = int(std::floor((ex + 20480. + margin) * .1));
         int y0 = int(std::floor((ny + 20480. - margin) * .1));
         int y1 = int(std::floor((ny + 20480. + margin) * .1));
-        for (int ty = y0; ty <= y1; ++ty) {
-            for (int tx = x0; tx <= x1; ++tx) {
-                if (cellHasTrees(tx, ty) || snowAt(tx, ty) > 2u) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    bool footprintTreeFree(double ex, double ny, double ux, double uy, double a, double b,
-                           double margin = 4.2) const {
-        if (cells.empty()) {
-            return true;
-        }
-        double rx = std::abs(ux) * a + std::abs(uy) * b + margin;
-        double ry = std::abs(uy) * a + std::abs(ux) * b + margin;
-        int x0 = int(std::floor((ex + 20480. - rx) * .1));
-        int x1 = int(std::floor((ex + 20480. + rx) * .1));
-        int y0 = int(std::floor((ny + 20480. - ry) * .1));
-        int y1 = int(std::floor((ny + 20480. + ry) * .1));
         for (int ty = y0; ty <= y1; ++ty) {
             for (int tx = x0; tx <= x1; ++tx) {
                 if (cellHasTrees(tx, ty) || snowAt(tx, ty) > 2u) {
@@ -435,9 +416,10 @@ struct SurveyedCrowns {
     std::vector<uint32_t> offsets;
     std::vector<Crown> items;
 
-    bool load() {
-        offsets.clear();
-        items.clear();
+    bool load(const Survey *survey) {
+        if (survey && !survey->observed.empty()) {
+            return index(survey->observed);
+        }
         auto close = [](FILE *f) { std::fclose(f); };
         std::unique_ptr<FILE, decltype(close)> f(std::fopen("assets/olden.efc", "rb"), close);
         if (!f) {
@@ -452,6 +434,10 @@ struct SurveyedCrowns {
         if (std::fread(raw.data(), sizeof(Crown), raw.size(), f.get()) != raw.size()) {
             return false;
         }
+        return index(raw);
+    }
+
+    bool index(std::span<const Crown> raw) {
         offsets.assign(grid * grid + 1, 0);
         for (auto c : raw) {
             int bx = std::min(grid - 1, int(c.x) >> 9);
@@ -672,6 +658,12 @@ struct SiteValidator {
     std::vector<village::Enclosure> *boxes;
     std::vector<village::TreadCurve> &stairs;
 
+    const village::District *district{};
+
+    bool reserved(double x, double y, double radius = 0.) const {
+        return district && district->land(x, y, radius) >= village::District::reserved;
+    }
+
     bool inOldenSurveyCore(double ex, double ny) const {
         return region == Region::olden && ex >= 3840. && ex <= 6690. && ny >= 1990. && ny <= 5110.;
     }
@@ -743,16 +735,18 @@ struct SiteValidator {
         if (!checkPt(ex, ny, minRoadGap)) {
             return false;
         }
-        // Sample perimeter corners and mid-edges.
-        for (double sx : {-1., 0., 1.}) {
-            for (double sy : {-1., 0., 1.}) {
-                if (sx == 0. && sy == 0.) {
-                    continue;
-                }
-                double px = ex + ux * (sx * a) + vx * (sy * b);
-                double py = ny + uy * (sx * a) + vy * (sy * b);
-                if (!checkPt(px, py, minRoadGap)) {
-                    return false;
+        // Probe the boundary with <= 2 m gaps. This includes long
+        // surveyed sheds where a narrow trail can fit between corners.
+        for (int along = 0; along < 2; ++along) {
+            double size = along ? b : a;
+            int steps = int(std::ceil(size));
+            for (int i = 0; i <= steps; ++i) {
+                double offset = size * (2. * i / steps - 1.);
+                for (double side : {-1., 1.}) {
+                    double s = along ? side * a : offset, t = along ? offset : side * b;
+                    if (!checkPt(ex + ux * s + vx * t, ny + uy * s + vy * t, minRoadGap)) {
+                        return false;
+                    }
                 }
             }
         }
@@ -780,9 +774,6 @@ struct SiteValidator {
         if (std::abs(ex) > 20050. || std::abs(ny) > 20050.) {
             return false;
         }
-        if (inOldenSurveyCore(ex, ny)) {
-            return false;
-        }
         Roof r{};
         r.east = int32_t(std::lround(ex * 64.));
         r.north = int32_t(std::lround(ny * 64.));
@@ -797,9 +788,14 @@ struct SiteValidator {
         r.rise = uint8_t(std::clamp(int(std::lround(riseM * 16.)), 6, int(r.width) * 2));
         r.use = use;
         r.variant = variant;
+        return approve(r, minNeighborGap, minRoadGap);
+    }
+
+    bool approve(Roof r, double minNeighborGap, double minRoadGap) {
         if (!r.valid()) {
             return false;
         }
+        Use use = r.use;
         double qx = r.east / 64., qy = r.north / 64.;
         double qa = r.turn * (pi / 32768.);
         double ux = std::cos(qa), uy = std::sin(qa);
@@ -807,17 +803,24 @@ struct SiteValidator {
         double a = r.length * .125, b = r.width * .125;
         double eave = r.eave / 16.;
         bool isBoat = use == Use::boat;
+        if (inOldenSurveyCore(qx, qy) || reserved(qx, qy, std::hypot(a, b) + 2.5)) {
+            return false;
+        }
 
-        PlacedBox cand{qx, qy, ux, uy, a + (use == Use::home ? 0.5 : 0.), b + (use == Use::home ? 1.5 : 0.), isBoat};
-        if (occupied.overlaps(cand, minNeighborGap)) {
+        bool hasLanding = (use == Use::home || use == Use::cabin) && a >= 2.64 && eave >= 1.97;
+        PlacedBox cand{qx, qy, ux, uy, a + (use == Use::home ? .5 : 0.),
+                       b + (use == Use::home ? 1.5 : 0.), isBoat};
+        PlacedBox landing{qx - vx * (b + 1.225), qy - vy * (b + 1.225), ux, uy, 1.43, 1.225};
+        if (occupied.overlaps(cand, minNeighborGap) ||
+            (district && hasLanding && occupied.overlaps(landing, .55))) {
             return false;
         }
         if (!roadAndStreamClear(qx, qy, ux, uy, a, b, use, minRoadGap)) {
             return false;
         }
-        if (veg && !veg->footprintTreeFree(qx, qy, ux, uy, a, b, 2.4)) {
-            return false;
-        }
+        // Registered locations take priority over potential procedural
+        // trees. The crown streamer tests each real root against the
+        // resulting enclosures. Surveyed crowns retain their veto here.
         if (crowns && !crowns->footprintClear(qx, qy, std::hypot(a, b))) {
             return false;
         }
@@ -834,7 +837,7 @@ struct SiteValidator {
             if (elev(qx, qy) < 0.50 || elev(backX, backY) < 0.70) {
                 return false;
             }
-            if (isWetPoint(backX, backY, 3.5)) {
+            if (elev(qx, qy) > 5. && isWetPoint(backX, backY, 3.5)) {
                 return false;
             }
         }
@@ -852,7 +855,7 @@ struct SiteValidator {
                 zMax = std::max(zMax, z);
             }
         }
-        if (zMin < (isBoat ? 0.25 : 0.70)) {
+        if (zMin < (isBoat ? 0.12 : 0.70)) {
             return false;
         }
         double maxRelief = isBoat ? 1.8 : (use == Use::cabin ? 2.7 : 3.4);
@@ -881,7 +884,8 @@ struct SiteValidator {
         // Exact footing verification: guarantee zero floating foundations, zero buried upper walls,
         // and stair descent well within 8-bit quantization limits.
         Point p = centre + V3{qx, qy, 0.};
-        V3 uVec{ux, uy, 0.}, vVec{vx, vy, 0.};
+        V3 uVec{int16_t(snorm(ux)) / 32767., int16_t(snorm(uy)) / 32767., 0.};
+        V3 vVec = cross(zenith, uVec);
         auto foundation = village::footing(field, lakes, p, uVec, vVec, a, b, eave, use);
         double maxSkirt = isBoat ? 3.0 : (use == Use::cabin ? 4.6 : 5.6);
         if (foundation.skirt > maxSkirt || std::abs(foundation.sill) > 2.6) {
@@ -890,7 +894,6 @@ struct SiteValidator {
         if (foundation.anchor - field.ground(p) > 2.1) {
             return false;
         }
-        bool hasLanding = (use == Use::home || use == Use::cabin) && a >= 2.64 && eave >= 1.97;
         if (hasLanding) {
             if (eave - foundation.sill < 1.94) {
                 return false;
@@ -903,7 +906,8 @@ struct SiteValidator {
         }
 
         occupied.add({qx, qy, ux, uy, a, b, isBoat});
-        roofs.push_back(placeRoof(field, centre, r, lakes, stairs, style));
+        if (district && hasLanding) occupied.add(landing);
+        roofs.push_back(placeRoof(field, centre, r, lakes, stairs, style, &foundation));
         if (boxes) {
             village::enclose(*boxes, r, int(region));
         }
@@ -911,204 +915,118 @@ struct SiteValidator {
     }
 };
 
-// A residential court is constrained by its access, usable slope and
-// programme. The house faces the gate. The service gable turns back
-// towards the shared yard. Failure to fit a building leaves open land.
-int placeFarmstead(SiteValidator &sv, double roadX, double roadY, double tx, double ty,
-                   double sideSign, double roadRadius, Rng &rng,
-                   std::vector<Villages::Prop> *propsOut, PointSpacing *fenceSpacing,
-                   double requestedSetback = 0., bool croft = false, bool compact = false) {
-    double ux = tx * sideSign, uy = ty * sideSign;
-    double nx = -uy, ny = ux;
-    double baseAngle = std::atan2(uy, ux);
-    double setback = requestedSetback > 0. ? requestedSetback : roadRadius + rng.range(14., 32.);
-    double hx = roadX + nx * setback, hy = roadY + ny * setback;
-    auto gradient = sv.field.gradient(sv.centre.x + hx, sv.centre.y + hy, 11.);
-    double contour = std::atan2(gradient.x, -gradient.y);
-    double influence = std::clamp(std::hypot(gradient.x, gradient.y) * 4., 0., .75);
-    double yaw = baseAngle +
-                 influence * std::clamp(std::remainder(contour - baseAngle, pi), -.72, .72) +
-                 rng.range(-.16, .16);
-    double houseL = croft ? rng.range(6.7, 10.8) : rng.range(9.4, 15.6);
-    double houseW = croft ? rng.range(4.5, 6.6) : rng.range(6.7, 9.6);
-    double houseE = croft ? rng.range(2.2, 3.3) : rng.range(3.2, 5.4);
-    double houseR = houseW * rng.range(.26, .39);
-    if (!sv.tryPlace(hx, hy, yaw, houseL, houseW, houseE, houseR, croft ? Use::cabin : Use::home,
-                     uint8_t(rng.next()), 6., 3.)) {
-        return 0;
+// The register's point may land just seaward of the 10 m terrain
+// coast. Try only small retreats up the bank. Project a landing along
+// the door axis only if it reaches sustained open water.
+void boatSite(SiteValidator &sv, Roof r, bool measured, std::vector<Villages::Prop> *props,
+              PointSpacing &landings) {
+    double x = r.east / 64., y = r.north / 64.;
+    double angle = r.turn * (pi / 32768.);
+    double ux = std::cos(angle), uy = std::sin(angle);
+    if (sv.elev(x + 12. * ux, y + 12. * uy) > sv.elev(x - 12. * ux, y - 12. * uy)) {
+        ux = -ux;
+        uy = -uy;
+        r.turn ^= 32768u;
     }
-    int placed = 1;
-    double side = rng.next() & 1u ? 1. : -1.;
-    bool working = !compact && !croft;
-    if (rng.uniform() < (working ? .91 : .58)) {
-        double length = working ? rng.range(13., 22.) : rng.range(5.5, 9.);
-        double width = working ? rng.range(8., 11.5) : rng.range(4.3, 6.5);
-        double eave = working ? rng.range(3.4, 5.7) : rng.range(2.2, 3.1);
-        double rise = width * rng.range(.24, .37);
-        // A narrow plot favours a transverse wing. A broad one can open its
-        // service gable across the yard. Keep a truck turning circle clear.
-        bool endOn = rng.uniform() < (setback > 24. ? .54 : .24);
-        double lateral = .5 * (houseL + (endOn ? width : length)) + rng.range(5.6, 14.);
-        double along = rng.range(-.17, .17);
-        double advance =
-            std::min(setback - roadRadius - .5 * (endOn ? length : width) - 3., rng.range(3., 11.));
-        for (int attempt = 0; attempt < 3; attempt++) {
-            double back = attempt == 1 ? -rng.range(4., 11.) : advance;
-            double offset = lateral * side;
-            double angle = endOn ? yaw - .5 * pi + along : baseAngle + (side > 0 ? pi : 0.) + along;
-            if (sv.tryPlace(hx + offset * ux - back * nx, hy + offset * uy - back * ny, angle,
-                            length, width, eave, rise, working ? Use::barn : Use::store,
-                            uint8_t(rng.next()), 4.8, 3.)) {
-                ++placed;
+    // The local sea and Oldevatnet are represented at z=0. Other lakes
+    // retain the default dry-ground test and no artificial landing.
+    if (sv.elev(x, y) > 5.) {
+        sv.approve(r, 1.5, 1.);
+        return;
+    }
+    double front = r.length * .125;
+    for (double d = 0.; d <= (measured ? 3. : 6.); d += 1.5) {
+        double cx = x - d * ux, cy = y - d * uy;
+        r.east = int32_t(std::lround(64. * cx));
+        r.north = int32_t(std::lround(64. * cy));
+        if (sv.elev(cx + 24. * ux, cy + 24. * uy) > .1 || !sv.approve(r, 1.5, 1.)) continue;
+        if (!props || landings.near(cx, cy, 36.)) return;
+        for (double t = front + .5; t < 18.; t += .5) {
+            double px = cx + t * ux, py = cy + t * uy;
+            if (sv.elev(px, py) <= .1 && sv.elev(px + ux * 3.5, py + uy * 3.5) < -.05 &&
+                sv.elev(px + ux * 7., py + uy * 7.) < -.2 && !sv.reserved(px, py, 7.)) {
+                uint32_t axis = snorm(ux) | (snorm(uy) << 16);
+                props->push_back({sv.centre + V3{px, py, .54}, axis, 4u, 0.f, 2200.f * 2200.f});
+                landings.add(cx, cy);
                 break;
             }
-            if (attempt == 1) {
-                side = -side;
-            }
         }
+        return;
     }
-    if (working && rng.uniform() < .61) {
-        double width = rng.range(4.1, 6.4);
-        double shift = -side * rng.range(15., 22.);
-        double depth = rng.range(4., 13.);
-        double turn = rng.uniform() < .55 ? -.5 * pi : (side < 0. ? pi : 0.);
-        double angle = yaw + turn + rng.range(-.1, .1);
-        double length = rng.range(5.6, 9.2);
-        double eave = rng.range(2.2, 3.1);
-        double rise = width * rng.range(.24, .35);
-        if (sv.tryPlace(hx + ux * shift + nx * depth, hy + uy * shift + ny * depth, angle, length,
-                        width, eave, rise, Use::store, uint8_t(rng.next()), 4.2, 2.8)) {
-            ++placed;
-        }
-    }
-
-    // Add a short roadside timber pasture fence bordering the farmstead meadow.
-    if (placed > 0 && propsOut && fenceSpacing && !fenceSpacing->near(roadX, roadY, 55.)) {
-        double fenceOff = roadRadius + 3.1;
-        uint32_t fAxis = snorm(tx) | (snorm(ty) << 16);
-        Rng fence(rng.s ^ 0x8741b358u);
-        int segs = fence.randint(3, 5);
-        bool addedAny = false;
-        for (int s = -segs / 2; s <= segs / 2; ++s) {
-            if (s == 0) {
-                continue; // six-metre gate centred on the drive
-            }
-            double fx = roadX + nx * fenceOff + tx * (s * 6.0);
-            double fy = roadY + ny * fenceOff + ty * (s * 6.0);
-            if (sv.inOldenSurveyCore(fx, fy) || sv.isWetPoint(fx, fy, 4.0) ||
-                sv.slopeMag(fx, fy, 8.) > 0.20) {
-                continue;
-            }
-            if (sv.lanes &&
-                sv.lanes->clearance(int(sv.region), fx + 20480., fy + 20480.) < 1.3) {
-                continue;
-            }
-            if (sv.occupied.overlaps({fx, fy, tx, ty, 3.0, 0.5, false}, 1.5)) {
-                continue;
-            }
-            double z0 = sv.exactGround(fx - tx * 3.0, fy - ty * 3.0);
-            double z1 = sv.exactGround(fx + tx * 3.0, fy + ty * 3.0);
-            double zm = sv.exactGround(fx, fy);
-            if (z0 < 0.6 || z1 < 0.6 || std::abs(z1 - z0) > 1.35) {
-                continue;
-            }
-            Point anchor = sv.centre + V3{fx, fy, std::min(zm, 0.5 * (z0 + z1))};
-            propsOut->push_back({anchor, fAxis, 3u, float((z1 - z0) / 6.0), 820.f * 820.f});
-            addedAny = true;
-        }
-        if (addedAny) {
-            fenceSpacing->add(roadX, roadY);
-        }
-    }
-    return placed;
 }
 
-// Candidate sites belong to the land, not to the road tessellation. Resolve
-// their nearest continuous access and rank by slope, climb and neighbourhood.
-// The same parcel can be considered by two hubs. Its seed and programme
-// stay fixed, and the shared spacing index prevents duplicate occupancy.
-struct Frontage {
-    double x, y, gateX, gateY, radius, distance, priority;
-    uint32_t seed;
-};
-
-int growNeighbourhood(SiteValidator &sv, const std::vector<RoadSeg> &segments,
-                      const std::vector<uint32_t> &local, double cx, double cy, double reach,
-                      PointSpacing &occupied) {
-    if (local.empty()) {
-        return 0;
-    }
-    constexpr double pitch = 31.;
-    std::vector<Frontage> sites;
-    double roadLength = 0.;
-    for (auto id : local) {
-        roadLength += segments[id].length;
-    }
-    auto density = std::clamp((roadLength / reach - 4.) / 7., 0., 1.);
-    for (int y = int(std::floor((cy - reach) / pitch)); y <= int(std::floor((cy + reach) / pitch));
-         ++y) {
-        for (int x = int(std::floor((cx - reach) / pitch));
-             x <= int(std::floor((cx + reach) / pitch)); ++x) {
-            uint32_t seed = hash2(x, y, unsigned(sv.region) + 1743);
-            Rng rng(seed);
-            double px = pitch * (x + rng.uniform()), py = pitch * (y + rng.uniform());
-            double inner = std::hypot(px - cx, py - cy) / reach;
-            if (inner > 1. || sv.inOldenSurveyCore(px, py)) {
-                continue;
+// Occupied points outside measured windows support a location and use.
+// Preserve the observed correlation of eave, pitch, span and length by
+// sampling whole local gable shapes. A point cannot produce a compound.
+template <class Roads>
+void registeredSites(SiteValidator &sv, Roads roads, std::vector<Villages::Prop> *props) {
+    PointSpacing landings(36.);
+    std::array<std::vector<Roof>, unsigned(Use::boat) + 1> shapes;
+    for (auto r : sv.district->sites) {
+        if (r.length) {
+            shapes[unsigned(r.use)].push_back(r);
+            if (r.use == Use::boat) {
+                boatSite(sv, r, true, props, landings);
+            } else {
+                sv.approve(r, 1.55, 1.);
             }
-            double best = 46. * 46., gx = 0., gy = 0., width = 0.;
-            for (auto id : local) {
-                const auto &s = segments[id];
-                double dx = s.bx - s.ax, dy = s.by - s.ay;
-                double t = std::clamp(((px - s.ax) * dx + (py - s.ay) * dy) / (s.length * s.length),
-                                      0., 1.);
-                double kx = s.ax + t * dx, ky = s.ay + t * dy;
-                double q = (kx - px) * (kx - px) + (ky - py) * (ky - py);
-                if (q < best) {
-                    best = q;
-                    gx = kx;
-                    gy = ky;
-                    width = s.radius;
-                }
-            }
-            double d = std::sqrt(best);
-            if (!width || d < width + 10. || sv.isWetPoint(px, py, 9.)) {
-                continue;
-            }
-            double slope = sv.slopeMag(px, py, 14.);
-            if (slope > .29 || (sv.veg && !sv.veg->pointTreeFree(px, py, 6.))) {
-                continue;
-            }
-            double grade = std::abs(sv.elev(px, py) - sv.elev(gx, gy)) / d;
-            if (grade > .23 || sv.isWetPoint((px + gx) * .5, (py + gy) * .5, 1.)) {
-                continue;
-            }
-            double cost = 1.25 * inner + 2.4 * slope + 3.5 * grade + .006 * d + rng.uniform();
-            sites.push_back({px, py, gx, gy, width, d, cost, seed});
         }
     }
-    std::sort(sites.begin(), sites.end(), [](auto &a, auto &b) {
-        return a.priority != b.priority ? a.priority < b.priority : a.seed < b.seed;
-    });
-    int total = 0;
-    for (const auto &s : sites) {
-        Rng rng(s.seed ^ 0x9533b271u);
-        double d = s.distance;
-        double spacing = rng.range(58., 101.) * (1. - .39 * density);
-        if (occupied.near(s.x, s.y, spacing) || occupied.near(s.gateX, s.gateY, .62 * spacing)) {
-            continue;
-        }
-        double tx = (s.y - s.gateY) / d, ty = (s.gateX - s.x) / d;
-        bool croft = rng.uniform() < .22;
-        bool compact = rng.uniform() < .28 + .47 * density;
-        int n = placeFarmstead(sv, s.gateX, s.gateY, tx, ty, 1., s.radius, rng, nullptr, nullptr, d,
-                               croft, compact);
-        if (n) {
-            occupied.add(s.x, s.y);
-            total += n;
+    for (Use use : {Use::home, Use::barn, Use::cabin, Use::boat, Use::store}) {
+        const auto &examples = shapes[unsigned(use)];
+        if (examples.empty()) continue;
+        for (auto site : sv.district->sites) {
+            if (site.length || site.use != use) continue;
+            double x = site.east / 64., y = site.north / 64.;
+            if (sv.inOldenSurveyCore(x, y) || sv.reserved(x, y)) continue;
+            // Reject dense stands and snow at unmeasured sites.
+            // A little fractional cover can include garden trees.
+            if (sv.veg) {
+                auto cell = sv.veg->atCell(int((x + 20480.) * .1), int((y + 20480.) * .1));
+                if ((cell >> 12) > 3 || ((cell >> 8) & 15u) > 2) continue;
+            }
+            V3 slope = sv.field.gradient(sv.centre.x + x, sv.centre.y + y, 14.);
+            if (length(slope) > .36) continue;
+            auto hash = hash2(site.east, site.north);
+            Roof r = examples[hash % examples.size()];
+            r.east = site.east;
+            r.north = site.north;
+            r.variant = site.variant;
+            bool dwelling = use == Use::home || use == Use::cabin;
+            // Homes open on the long wall, sheds on the gable. Infer
+            // frontage from the nearest lane, ridge direction from the
+            // contour where the slope is pronounced.
+            V3 front = slope * -1.;
+            double contour = std::atan2(slope.x, -slope.y);
+            double angle = contour;
+            if (use == Use::boat) {
+                angle = std::atan2(front.y, front.x);
+            } else {
+                double best = 72. * 72.;
+                double grade = std::clamp(length(slope) * 4., .1, .95);
+                roads({x, y}, [&](const RoadSeg &s) {
+                    V3 a{s.ax - x, s.ay - y}, d{s.bx - s.ax, s.by - s.ay};
+                    V3 nearest = a + d * std::clamp(-dot(a, d) / norm2(d), 0., 1.);
+                    double cost = norm2(nearest) + (s.kind == 0 ? 24. * 24. : 0.);
+                    if (cost < best) {
+                        best = cost;
+                        front = nearest;
+                        auto alignment = std::atan2(d.y, d.x);
+                        if (!dwelling) alignment += pi * .5;
+                        angle = alignment + std::remainder(contour - alignment, pi) * grade;
+                    }
+                });
+                V3 u{std::cos(angle), std::sin(angle)};
+                if (dot(dwelling ? cross(u, zenith) : u, front) < 0.) angle += pi;
+            }
+            r.turn = uint16_t(std::lround(angle * (32768. / pi)));
+            if (use == Use::boat) {
+                boatSite(sv, r, false, props, landings);
+            } else {
+                sv.approve(r, 2.4, 1.4);
+            }
         }
     }
-    return total;
 }
 
 // Create plausible field nuclei on open land accessible from the house.
@@ -1131,6 +1049,8 @@ void growFields(const SiteValidator &sv, std::vector<village::Meadow> &out) {
         return (c >> 12) <= 2 && ((c >> 8) & 15) < 3 && ((c >> 4) & 15) >= 6;
     };
     auto sow = [&](V3 p, double angle, double a, double b, double cut, Rng &rng) {
+        // Include the feathered margin at the edge of a managed field.
+        if (sv.reserved(p.x, p.y, std::hypot(a, b) + 12.)) return;
         // Fresh growth, heading grass, and cut stubble. The phase controls
         // changes in both reflectance and the strength of the mowing grain.
         V3 green{.035, .064, .013}, ripe{.069, .086, .021}, hay{.092, .081, .033};
@@ -1164,7 +1084,8 @@ void growFields(const SiteValidator &sv, std::vector<village::Meadow> &out) {
             double up = side == 0 ? rng.range(43., 97.) : rng.range(-28., 90.);
             V3 delta = offset * u + up * v;
             V3 p = root + delta;
-            if (fields.near(p.x, p.y, 44.) || !usable(p)) {
+            if (fields.near(p.x, p.y, 44.) || !usable(p) ||
+                sv.district->land(p.x, p.y) != village::District::agriculture) {
                 continue;
             }
             int votes = 0;
@@ -1217,7 +1138,7 @@ void plantFields(SiteValidator &sv, std::span<const village::Meadow> fields, Sur
             (sv.region == Region::olden && p.x >= 2790. && p.x <= 6906. && p.y >= 990. &&
              p.y <= 5106.) ||
             roots.near(p.x, p.y, std::max(2.9, r * 1.41)) || sv.isWetPoint(p.x, p.y, r) ||
-            sv.slopeMag(p.x, p.y, 5.) > .48 ||
+            sv.slopeMag(p.x, p.y, 5.) > .48 || sv.reserved(p.x, p.y, r) ||
             sv.lanes->clearance(region, p.x + 20480., p.y + 20480.) < std::max(1.7, r * .82) ||
             (sv.veg && !sv.veg->pointTreeFree(p.x, p.y, r + .86)) ||
             sv.occupied.overlaps({p.x, p.y, 1., 0., r, r}, .63)) {
@@ -1372,7 +1293,7 @@ void connectSites(SiteValidator &sv, PublicRoads publicRoads, std::vector<Villag
             V3 p = a + (b - a) * (double(i) / n);
             if ((withinYard && sv.lanes->clearance(region, p.x + 20480., p.y + 20480.,
                                                    LaneData::Feature::roads) < .3) ||
-                sv.isWetPoint(p.x, p.y, radius) ||
+                sv.isWetPoint(p.x, p.y, radius) || sv.reserved(p.x, p.y, radius + 1.25) ||
                 sv.lanes->clearance(region, p.x + 20480., p.y + 20480.,
                                     LaneData::Feature::streams) < radius ||
                 (sv.crowns && !sv.crowns->footprintClear(p.x, p.y, radius))) {
@@ -1475,15 +1396,12 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
         return;
     }
 
-    // 1. Reconstruct road graph topology (2.5 m quantized node clustering) to detect
-    // true road junctions (roadDeg >= 3), road termini (roadDeg == 1, even when a hiking
-    // trail continues from behind the farm!), and pure footpath landings (roadDeg == 0, trailDeg == 1).
+    // Approximate paved junctions from endpoint clusters. They may
+    // support a bus shelter only where buildings have been accepted.
     struct NodeInfo {
         double sumX{}, sumY{};
-        uint32_t deg{}, roadDeg{}, trailDeg{};
+        uint32_t deg{};
         uint8_t maxKind{};
-        uint32_t firstSeg{}, firstRoadSeg{};
-        double sumTx{}, sumTy{}, roadTx{}, roadTy{};
     };
     std::unordered_map<uint64_t, uint32_t> nodeMap;
     nodeMap.reserve(segs.size());
@@ -1514,7 +1432,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
         return id;
     };
 
-    // Also bin road segments into 256 m spatial cells for hub expansion and density scoring.
+    // The same local road set drives frontage and connections.
     std::unordered_map<uint64_t, std::vector<uint32_t>> segGrid;
     segGrid.reserve(4096);
     auto cellKey256 = [](int cx, int cy) {
@@ -1523,547 +1441,67 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
 
     for (uint32_t i = 0; i < segs.size(); ++i) {
         const auto &s = segs[i];
-        double dx = (s.bx - s.ax) / s.length, dy = (s.by - s.ay) / s.length;
-        uint32_t na = getNode(s.ax, s.ay);
-        uint32_t nb = getNode(s.bx, s.by);
-        if (na != nb) {
-            auto addEnd = [&](uint32_t id, double px, double py, double tx, double ty) {
-                auto &n = nodes[id];
-                if (n.deg == 0) {
-                    n.firstSeg = i;
-                }
-                n.sumX += px;
-                n.sumY += py;
-                n.sumTx += tx;
-                n.sumTy += ty;
-                n.deg++;
-                if (s.kind >= 1) {
-                    if (n.roadDeg == 0) {
-                        n.firstRoadSeg = i;
-                    }
-                    n.roadTx += tx;
-                    n.roadTy += ty;
-                    n.roadDeg++;
-                } else {
-                    n.trailDeg++;
-                }
+        if (propsOut && s.kind) {
+            auto addEnd = [&](double x, double y) {
+                auto &n = nodes[getNode(x, y)];
+                n.sumX += x;
+                n.sumY += y;
+                ++n.deg;
                 n.maxKind = std::max(n.maxKind, s.kind);
             };
-            addEnd(na, s.ax, s.ay, dx, dy);
-            addEnd(nb, s.bx, s.by, -dx, -dy);
+            addEnd(s.ax, s.ay);
+            addEnd(s.bx, s.by);
         }
         int cx = int(std::floor((0.5 * (s.ax + s.bx) + 20480.) / 256.));
         int cy = int(std::floor((0.5 * (s.ay + s.by) + 20480.) / 256.));
         segGrid[cellKey256(cx, cy)].push_back(i);
     }
 
-    // 2. Score road junctions with Emilien-style sociability & terrain suitability.
-    struct Hub {
-        double x, y, score;
-        uint8_t maxKind;
-        uint32_t deg;
+    auto nearby = [&](V3 p, auto visit) {
+        int x = int((p.x + 20480.) / 256.);
+        int y = int((p.y + 20480.) / 256.);
+        for (int j = y - 1; j <= y + 1; ++j) {
+            for (int i = x - 1; i <= x + 1; ++i) {
+                auto it = segGrid.find(cellKey256(i, j));
+                if (it != segGrid.end()) {
+                    for (auto id : it->second) visit(segs[id]);
+                }
+            }
+        }
     };
-    std::vector<Hub> hubs;
-    hubs.reserve(1024);
-    std::vector<uint32_t> deadEnds;
-    deadEnds.reserve(2048);
-
-    for (uint32_t i = 0; i < nodes.size(); ++i) {
-        const auto &n = nodes[i];
-        if (n.deg == 0) {
-            continue;
-        }
-        double x = n.sumX / n.deg, y = n.sumY / n.deg;
-        if (std::abs(x) > 19600. || std::abs(y) > 19600. || sv.inOldenSurveyCore(x, y)) {
-            continue;
-        }
-        double z = sv.elev(x, y);
-        if (z < 1.0 || z > 1050.) {
-            continue;
-        }
-        if (n.roadDeg == 1 || (n.roadDeg == 0 && n.trailDeg == 1)) {
-            deadEnds.push_back(i);
-            continue;
-        }
-        if (n.roadDeg >= 3 && n.maxKind >= 2 && z < 280. && sv.slopeMag(x, y, 16.) < 0.32) {
-            int cx = int(std::floor((x + 20480.) / 256.));
-            int cy = int(std::floor((y + 20480.) / 256.));
-            double roadLength = 0.;
-            for (int oy = -1; oy <= 1; ++oy) {
-                for (int ox = -1; ox <= 1; ++ox) {
-                    auto it = segGrid.find(cellKey256(cx + ox, cy + oy));
-                    if (it != segGrid.end()) {
-                        for (uint32_t si : it->second) {
-                            if (segs[si].kind >= 1) {
-                                roadLength += segs[si].length;
-                            }
-                        }
-                    }
-                }
-            }
-            bool cleared = sv.veg ? sv.veg->pointTreeFree(x, y, 10.) : true;
-            bool nearWater = z < 45. && sv.isWetPoint(x, y, 180.);
-            double score = double(n.deg) * 1.4 + std::min(70., roadLength / 120.) +
-                           (nearWater ? 4.5 : 0.) + (cleared ? 3.5 : 0.) +
-                           (n.maxKind >= 4 ? 2.5 : 0.) + (z < 90. ? 2.0 : 0.);
-            hubs.push_back({x, y, score, n.maxKind, n.deg});
-        }
-    }
-
-    std::sort(hubs.begin(), hubs.end(), [](const Hub &a, const Hub &b) {
-        return a.score != b.score ? a.score > b.score : (a.x != b.x ? a.x < b.x : a.y < b.y);
-    });
-
-    PointSpacing hubSpacing(120.), parcels(96.);
+    registeredSites(sv, nearby, propsOut);
+    if (!propsOut) return;
     PointSpacing shelterSpacing(180.);
-    PointSpacing fenceSpacing(48.);
-    int totalPlaced = 0;
-    const int budgetMax = sv.region == Region::fjord ? 1650 : 1250;
-
-    // PASS 1: Villages & Hamlets clustered around road junctions and fjord deltas.
-    for (const auto &hub : hubs) {
-        if (totalPlaced >= budgetMax * 50 / 100) {
-            break;
-        }
-        bool major = hub.score >= 15.0;
-        double minHubDist = major ? 170. : 115.;
-        if (hubSpacing.near(hub.x, hub.y, minHubDist)) {
-            continue;
-        }
-        hubSpacing.add(hub.x, hub.y);
-        double radius = major ? 235. : 147.;
-        int cx = int(std::floor((hub.x + 20480.) / 256.));
-        int cy = int(std::floor((hub.y + 20480.) / 256.));
-        std::vector<uint32_t> local;
-        for (int oy = -1; oy <= 1; ++oy) {
-            for (int ox = -1; ox <= 1; ++ox) {
-                auto it = segGrid.find(cellKey256(cx + ox, cy + oy));
-                if (it == segGrid.end()) {
-                    continue;
-                }
-                for (uint32_t si : it->second) {
-                    const auto &s = segs[si];
-                    if (s.kind < 1) {
-                        continue;
-                    }
-                    double mx = .5 * (s.ax + s.bx), my = .5 * (s.ay + s.by);
-                    if ((mx - hub.x) * (mx - hub.x) + (my - hub.y) * (my - hub.y) <=
-                        radius * radius) {
-                        local.push_back(si);
-                    }
-                }
-            }
-        }
-        totalPlaced += growNeighbourhood(sv, segs, local, hub.x, hub.y, radius, parcels);
-        bool shelterPlaced = false;
-        for (uint32_t si : local) {
-            if (!propsOut || shelterPlaced) {
-                break;
-            }
-            const auto &s = segs[si];
-            if (s.length < 4.5) {
-                continue;
-            }
-            double tx = (s.bx - s.ax) / s.length, ty = (s.by - s.ay) / s.length;
+    for (auto &node : nodes) {
+        if (node.deg < 3 || node.maxKind < 4) continue;
+        double x = node.sumX / node.deg, y = node.sumY / node.deg;
+        if (!sv.occupied.overlaps({x, y, 1., 0., 50., 50.}, 0.)) continue;
+        nearby({x, y}, [&](const RoadSeg &s) {
             double mx = .5 * (s.ax + s.bx), my = .5 * (s.ay + s.by);
-
-            // Place a traditional Norwegian roadside bus shelter near the paved junction.
-            if (!shelterPlaced && propsOut && s.kind >= 4 && !shelterSpacing.near(mx, my, 240.)) {
-                for (double side : {-1., 1.}) {
-                    double nx = -ty * side, ny = tx * side;
-                    double sx = mx + nx * (s.radius + 2.4);
-                    double sy = my + ny * (s.radius + 2.4);
-                    if (!sv.inOldenSurveyCore(sx, sy) && !sv.isWetPoint(sx, sy, 5.0) &&
-                        sv.slopeMag(sx, sy, 8.) < 0.22 &&
-                        sv.lanes->clearance(reg, sx + 20480., sy + 20480.) >= 1.3 &&
-                        (!sv.veg || sv.veg->pointTreeFree(sx, sy, 3.0))) {
-                        double z = sv.exactGround(sx, sy);
-                        if (z > 0.9) {
-                            double ang = std::atan2(ty * side, tx * side);
-                            uint32_t ax = snorm(std::cos(ang)) | (snorm(std::sin(ang)) << 16);
-                            propsOut->push_back(
-                                {sv.centre + V3{sx, sy, z}, ax, 2u, 0.f, 1850.f * 1850.f});
-                            shelterSpacing.add(sx, sy);
-                            shelterPlaced = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // PASS 2: Waterfront Naust Boathouse Rows + Wooden Fjord Jetties!
-    PointSpacing boatSpacing(75.);
-    int boatsPlaced = 0;
-    const int boatCap = 220;
-    for (uint32_t i = 0; i < segs.size() && boatsPlaced < boatCap; i += 2) {
-        const auto &s = segs[i];
-        if (s.kind < 1 || s.length < 4.) {
-            continue;
-        }
-        double mx = .5 * (s.ax + s.bx), my = .5 * (s.ay + s.by);
-        if (sv.inOldenSurveyCore(mx, my) || boatSpacing.near(mx, my, 80.)) {
-            continue;
-        }
-        double zRoad = sv.elev(mx, my);
-        if (zRoad < 0.9 || zRoad > 15.0) {
-            continue;
-        }
-        double tx = (s.bx - s.ax) / s.length, ty = (s.by - s.ay) / s.length;
-
-        // March perpendicular to road to locate a gentle fjord or lake shoreline,
-        // then compute the true shortest shoreline normal directly into open water.
-        for (double side : {-1., 1.}) {
-            double rnx = -ty * side, rny = tx * side;
-            double shoreDist = -1.;
-            double waterZ = 0.;
-            for (double d = 10.; d <= 92.; d += 4.) {
-                double wx = mx + rnx * d, wy = my + rny * d;
-                double wz = sv.elev(wx, wy);
-                int gx = int(std::floor((wx + 20480.) / gridStep));
-                int gy = int(std::floor((wy + 20480.) / gridStep));
-                if (wz <= 0.15 || sv.isWaterVertex(gx, gy)) {
-                    shoreDist = d;
-                    waterZ = std::max(0., wz);
+            if (s.kind < 4 || s.length < 4.5 || std::hypot(mx - x, my - y) > 38. ||
+                shelterSpacing.near(mx, my, 240.)) return;
+            double tx = (s.bx - s.ax) / s.length, ty = (s.by - s.ay) / s.length;
+            for (double side : {-1., 1.}) {
+                double sx = mx - ty * side * (s.radius + 2.4);
+                double sy = my + tx * side * (s.radius + 2.4);
+                if (sv.inOldenSurveyCore(sx, sy) || sv.reserved(sx, sy, 3.) ||
+                    sv.isWetPoint(sx, sy, 5.) || sv.slopeMag(sx, sy, 8.) > .22 ||
+                    sv.occupied.overlaps({sx, sy, tx, ty, 2., 1.5}, 1.) ||
+                    sv.lanes->clearance(reg, sx + 20480., sy + 20480.) < 1.3 ||
+                    (sv.veg && !sv.veg->pointTreeFree(sx, sy, 3.))) continue;
+                double z = sv.exactGround(sx, sy);
+                if (z > .9) {
+                    uint32_t axis = snorm(tx * side) | (snorm(ty * side) << 16);
+                    propsOut->push_back(
+                        {sv.centre + V3{sx, sy, z}, axis, 2u, 0.f, 1850.f * 1850.f});
+                    shelterSpacing.add(sx, sy);
                     break;
                 }
             }
-            if (shoreDist < 12.) {
-                continue;
-            }
-            double bankDist = shoreDist - 8.0;
-            if (bankDist < s.radius + 6.5) {
-                continue;
-            }
-            double bx = mx + rnx * bankDist, by = my + rny * bankDist;
-            if (sv.elev(bx, by) < 0.7 || sv.elev(bx, by) > 4.2 || sv.slopeMag(bx, by, 10.) > 0.22) {
-                continue;
-            }
-
-            // Compute the true outward shoreline normal from the smooth terrain gradient
-            // (always perpendicular to coastal contours), verified to reach open water.
-            V3 shGrad = sv.field.gradient(sv.centre.x + bx, sv.centre.y + by, 18.);
-            double gLen = std::hypot(shGrad.x, shGrad.y);
-            if (gLen < 0.012) {
-                continue;
-            }
-            double nx = -shGrad.x / gLen, ny = -shGrad.y / gLen;
-            double bestWaterDist = 999.;
-            for (double d = 4.; d <= 36.; d += 2.) {
-                double wx = bx + nx * d, wy = by + ny * d;
-                double wz = sv.elev(wx, wy);
-                int gx = int(std::lround((wx + 20480.) / gridStep));
-                int gy = int(std::lround((wy + 20480.) / gridStep));
-                if (wz <= waterZ + 0.06 || sv.isWaterVertex(gx, gy)) {
-                    bestWaterDist = d;
-                    break;
-                }
-            }
-            if (bestWaterDist > 26.) {
-                continue;
-            }
-
-            Rng rng(hash2(int32_t(bx), int32_t(by), uint32_t(sv.region) + 303u));
-            int rowLen = rng.randint(2, 5);
-            // Point +u directly toward the water so boathouse double doors face the fjord/lake!
-            double boatAngle = std::atan2(ny, nx);
-            double alongX = -ny, alongY = nx;
-            int placedRow = 0;
-            double jettyBaseX = 0., jettyBaseY = 0.;
-            bool haveJettySpot = false;
-
-            for (int k = 0; k < rowLen && boatsPlaced < boatCap; ++k) {
-                double offset = (k - 0.5 * (rowLen - 1)) * rng.range(6.8, 8.2);
-                double px = bx + alongX * offset;
-                double py = by + alongY * offset;
-                // Adjust slightly forward/back to hug the 1.0..2.6 m shoreline contour.
-                for (double tweak : {0., -3., 3., -6., 6.}) {
-                    double qx = px + nx * tweak, qy = py + ny * tweak;
-                    double qz = sv.elev(qx, qy);
-                    if (qz < 0.75 || qz > 3.6) {
-                        continue;
-                    }
-                    double bL = rng.range(6.4, 9.6);
-                    double bW = rng.range(3.9, 5.2);
-                    double bE = rng.range(1.8, 2.5);
-                    double bR = bW * rng.range(0.26, 0.36);
-                    if (sv.tryPlace(qx, qy, boatAngle + rng.range(-.04, .04), bL, bW, bE, bR,
-                                    Use::boat, uint8_t(rng.next() & 255u), 2.1, 2.6)) {
-                        ++placedRow;
-                        ++boatsPlaced;
-                        ++totalPlaced;
-                        if (!haveJettySpot || k == rowLen / 2) {
-                            jettyBaseX = qx + nx * (0.5 * bL + 0.5);
-                            jettyBaseY = qy + ny * (0.5 * bL + 0.5);
-                            haveJettySpot = true;
-                        }
-                        break;
-                    }
-                }
-            }
-            if (placedRow > 0) {
-                boatSpacing.add(mx, my);
-                // March forward from the boathouse front door to the exact waterline (z <= waterZ + 0.08)
-                // so the wooden jetty starts right at the bank edge and extends cleanly out over open water!
-                if (propsOut && haveJettySpot) {
-                    double wlDist = -1.;
-                    for (double d = 0.; d <= 26.; d += 0.5) {
-                        double wx = jettyBaseX + nx * d, wy = jettyBaseY + ny * d;
-                        if (sv.elev(wx, wy) <= waterZ + 0.08) {
-                            wlDist = d;
-                            break;
-                        }
-                    }
-                    if (wlDist >= 0.) {
-                        double jx = jettyBaseX + nx * std::max(0., wlDist - 0.5);
-                        double jy = jettyBaseY + ny * std::max(0., wlDist - 0.5);
-                        double midZ = sv.elev(jx + nx * 3.5, jy + ny * 3.5);
-                        double tipZ = sv.elev(jx + nx * 7.0, jy + ny * 7.0);
-                        bool openWater = waterZ <= 0.1 ? (midZ <= -0.05 && tipZ <= -0.20)
-                                                       : (midZ <= waterZ + 0.02 && tipZ <= waterZ + 0.02);
-                        if (openWater) {
-                            double jz = waterZ + 0.54;
-                            uint32_t jAxis = snorm(nx) | (snorm(ny) << 16);
-                            propsOut->push_back({sv.centre + V3{jx, jy, jz}, jAxis, 4u, 0.f,
-                                                 2200.f * 2200.f});
-                        }
-                    }
-                }
-                break;
-            }
-        }
+        });
     }
 
-    // PASS 3: Road & Historic Fjord-Trail Dead-End Destinations!
-    // Every rural spur, mountain track, and fjord footpath (e.g. Skageflå/Knivsflå) leads to a destination.
-    PointSpacing deadEndSpacing(48.);
-    int deadEndCap = budgetMax * 28 / 100;
-    int deadEndPlaced = 0;
-    for (uint32_t ni : deadEnds) {
-        if (deadEndPlaced >= deadEndCap || totalPlaced >= budgetMax) {
-            break;
-        }
-        const auto &n = nodes[ni];
-        double x = n.sumX / n.deg, y = n.sumY / n.deg;
-        if (deadEndSpacing.near(x, y, n.maxKind == 0 ? 110. : 48.)) {
-            continue;
-        }
-        double z = sv.elev(x, y);
-        if (z < 1.2 || z > 1000.) {
-            continue;
-        }
-        const bool trailOnly = n.roadDeg == 0;
-        const auto &s = segs[trailOnly ? n.firstSeg : n.firstRoadSeg];
-        double rawTx = trailOnly ? n.sumTx : n.roadTx;
-        double rawTy = trailOnly ? n.sumTy : n.roadTy;
-        double dirLen = std::hypot(rawTx, rawTy);
-        if (dirLen < 1e-4) {
-            continue;
-        }
-        // Outward direction past the road/trail terminus.
-        double ox = -rawTx / dirLen, oy = -rawTy / dirLen;
-        double px = -oy, py = ox;
-        Rng rng(hash2(int32_t(x), int32_t(y), uint32_t(sv.region) + 509u));
-
-        if (trailOnly) {
-            // Historic footpath terminus: either fjord boat landing (low elev) or ledge farm/seter!
-            if (z < 18.) {
-                // Search toward water for a shoreline naust boathouse + jetty!
-                double bestDx = 0., bestDy = 0., bestD = 999.;
-                for (int d = 0; d < 8; ++d) {
-                    double a = d * (pi * .25);
-                    for (double r = 8.; r <= 48.; r += 4.) {
-                        if (sv.elev(x + std::cos(a) * r, y + std::sin(a) * r) <= 0.15) {
-                            if (r < bestD) {
-                                bestD = r;
-                                bestDx = std::cos(a);
-                                bestDy = std::sin(a);
-                            }
-                            break;
-                        }
-                    }
-                }
-                if (bestD < 48.) {
-                    double bx = x + bestDx * std::max(0., bestD - 7.);
-                    double by = y + bestDy * std::max(0., bestD - 7.);
-                    double ang = std::atan2(bestDy, bestDx);
-                    if (sv.tryPlace(bx, by, ang, rng.range(6.4, 8.8), rng.range(4.0, 5.0), 2.1,
-                                    1.4, Use::boat, uint8_t(rng.next() & 255u), 2.2, 2.2)) {
-                        deadEndSpacing.add(x, y);
-                        ++deadEndPlaced;
-                        ++totalPlaced;
-                        if (propsOut) {
-                            double wlDist = -1.;
-                            for (double d = 4.; d <= 26.; d += 0.5) {
-                                if (sv.elev(bx + bestDx * d, by + bestDy * d) <= 0.08) {
-                                    wlDist = d;
-                                    break;
-                                }
-                            }
-                            if (wlDist >= 4.) {
-                                double jx = bx + bestDx * (wlDist - 0.5);
-                                double jy = by + bestDy * (wlDist - 0.5);
-                                if (sv.elev(jx + bestDx * 3.5, jy + bestDy * 3.5) <= -0.05 &&
-                                    sv.elev(jx + bestDx * 7.0, jy + bestDy * 7.0) <= -0.20) {
-                                    uint32_t jAxis = snorm(bestDx) | (snorm(bestDy) << 16);
-                                    propsOut->push_back({sv.centre + V3{jx, jy, 0.54}, jAxis, 4u,
-                                                         0.f, 2200.f * 2200.f});
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (z >= 55.) {
-                // Historic fjord-ledge farmstead or mountain seter cabin (Skageflå / Knivsflå style).
-                int got = 0;
-                double ang = std::atan2(py, px);
-                for (int c = 0; c < 2; ++c) {
-                    double cx = x + ox * (7. + c * 11.) + px * (c ? 8. : 0.);
-                    double cy = y + oy * (7. + c * 11.) + py * (c ? 8. : 0.);
-                    Use use = c == 0 ? Use::cabin : Use::store;
-                    if (sv.tryPlace(cx, cy, ang + rng.range(-.2, .2),
-                                    use == Use::cabin ? rng.range(7.0, 10.2) : rng.range(5.0, 7.2),
-                                    use == Use::cabin ? rng.range(5.0, 6.8) : rng.range(4.0, 5.2),
-                                    rng.range(2.2, 3.0), rng.range(1.4, 2.2), use,
-                                    uint8_t(rng.next() & 255u), 4.0, 2.2)) {
-                        ++got;
-                    }
-                }
-                if (got > 0) {
-                    deadEndSpacing.add(x, y);
-                    deadEndPlaced += got;
-                    totalPlaced += got;
-                }
-            }
-            continue;
-        }
-
-        if (z < 270.) {
-            // Valley / driveway dead-end: full farmstead or residence right at the driveway end!
-            int got = 0;
-            for (double side : {1., -1.}) {
-                got = placeFarmstead(sv, x + ox * 4., y + oy * 4., ox, oy, side, s.radius, rng,
-                                     propsOut, &fenceSpacing);
-                if (got > 0) {
-                    break;
-                }
-            }
-            if (!got) {
-                // Try placing a house or hillside cottage directly ahead or beside the cul-de-sac.
-                double ang = std::atan2(py, px);
-                bool croft = rng.uniform() < .46;
-                double length = croft ? rng.range(6.,9.) : rng.range(9.,13.);
-                double width = croft ? rng.range(4.5,6.3) : rng.range(6.6,8.8);
-                double eave = croft ? rng.range(2.3,3.) : rng.range(3.,4.3);
-                double rise = width * rng.range(.26,.39);
-                uint8_t variant = uint8_t(rng.next());
-                for (double dist : {9.5, 14.5, 20.}) {
-                    for (double lat : {0., 9., -9.}) {
-                        double cx = x + ox * dist + px * lat;
-                        double cy = y + oy * dist + py * lat;
-                        if (sv.tryPlace(cx, cy, ang, length, width, eave, rise,
-                                        croft ? Use::cabin : Use::home, variant, 4.5, 2.6)) {
-                            got = 1;
-                            break;
-                        }
-                    }
-                    if (got) {
-                        break;
-                    }
-                }
-            }
-            if (got > 0) {
-                deadEndSpacing.add(x, y);
-                deadEndPlaced += got;
-                totalPlaced += got;
-            }
-        } else {
-            // High mountain / alpine track dead-end: cozy Norwegian seter / hytte outpost!
-            int cabins = rng.randint(1, 3);
-            int got = 0;
-            double ang = std::atan2(py, px);
-            for (int c = 0; c < cabins; ++c) {
-                double along = rng.range(7., 18.) + c * 9.;
-                double lat = (c == 0 ? 0. : (c == 1 ? 10. : -10.)) + rng.range(-3., 3.);
-                double cx = x + ox * along + px * lat;
-                double cy = y + oy * along + py * lat;
-                Use use = c == 2 ? Use::store : Use::cabin;
-                double l = use == Use::store ? rng.range(4.8, 7.0) : rng.range(6.4, 9.8);
-                double w = use == Use::store ? rng.range(3.8, 5.2) : rng.range(4.6, 6.8);
-                double eave = rng.range(2.0, 2.9);
-                double rise = w * rng.range(0.24, 0.34);
-                double yaw = ang + rng.range(-.25, .25);
-                if (sv.tryPlace(cx, cy, yaw, l, w, eave, rise, use,
-                                uint8_t(rng.next() & 255u), 4.5, 2.6)) {
-                    ++got;
-                }
-            }
-            if (got > 0) {
-                deadEndSpacing.add(x, y);
-                deadEndPlaced += got;
-                totalPlaced += got;
-            }
-        }
-    }
-
-    // PASS 4: Organic Roadside Valley Farmsteads (Gårdsbruk) along open meadows!
-    auto &farmSpacing = parcels;
-    for (uint32_t i = 0; i < segs.size() && totalPlaced < budgetMax; ++i) {
-        const auto &s = segs[i];
-        if (s.kind < 2 || s.length < 5.0) {
-            continue;
-        }
-        double mx = .5 * (s.ax + s.bx), my = .5 * (s.ay + s.by);
-        if (sv.inOldenSurveyCore(mx, my)) {
-            continue;
-        }
-        double z = sv.elev(mx, my);
-        if (z < 1.5 || z > 250.) {
-            continue;
-        }
-        Rng rng(hash2(int32_t(mx), int32_t(my), uint32_t(sv.region) + 733u));
-        double spacing = rng.range(115., 185.);
-        if (farmSpacing.near(mx, my, spacing)) {
-            continue;
-        }
-        double tx = (s.bx - s.ax) / s.length, ty = (s.by - s.ay) / s.length;
-        // Evaluate both sides and choose the flatter, clearer meadow side.
-        double bestSide = 0., bestScore = -1e9;
-        for (double side : {-1., 1.}) {
-            double nx = -ty * side, ny = tx * side;
-            double sx = mx + nx * (s.radius + 16.), sy = my + ny * (s.radius + 16.);
-            if (sv.isWetPoint(sx, sy, 12.) || sv.elev(sx, sy) < 1.2) {
-                continue;
-            }
-            if (sv.veg && !sv.veg->pointTreeFree(sx, sy, 10.)) {
-                continue;
-            }
-            double sl = sv.slopeMag(sx, sy, 12.);
-            if (sl > 0.24) {
-                continue;
-            }
-            double sc = (0.26 - sl) * 10. + (sv.veg ? double(sv.veg->reflAt(sx, sy)) * 0.25 : 0.);
-            if (sc > bestScore) {
-                bestScore = sc;
-                bestSide = side;
-            }
-        }
-        if (bestSide != 0.) {
-            int got = placeFarmstead(sv, mx, my, tx, ty, bestSide, s.radius, rng, propsOut,
-                                     &fenceSpacing);
-            if (got > 0) {
-                farmSpacing.add(mx, my);
-                totalPlaced += got;
-            }
-        }
-    }
-
-    // PASS 5: Roadside Civil Infrastructure Props (Utility Poles, Snow Poles, Granite Guard Stones,
-    // Pasture Fences) — only built when rendering props (Villages::create).
-    if (!propsOut) {
-        return;
-    }
+    PointSpacing fenceSpacing(48.);
     PointSpacing poleSpacing(48.);
     PointSpacing snowSpacing(26.);
     PointSpacing stoneSpacing(5.2);
@@ -2083,10 +1521,12 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
             double mx = .5 * (s.ax + s.bx), my = .5 * (s.ay + s.by);
             if (!sv.inOldenSurveyCore(mx, my) && !poleSpacing.near(mx, my, 54.)) {
                 double zRoad = sv.elev(mx, my);
-                if (zRoad >= 1.2 && zRoad <= 340.) {
+                if (zRoad >= 1.2 && zRoad <= 340. &&
+                    sv.occupied.overlaps({mx, my, tx, ty, 72., 72.}, 0.)) {
                     double px = mx + lx * (s.radius + 2.3);
                     double py = my + ly * (s.radius + 2.3);
-                    if (!sv.isWetPoint(px, py, 3.5) && sv.slopeMag(px, py, 8.) < 0.42 &&
+                    if (!sv.reserved(px, py, 1.) && !sv.isWetPoint(px, py, 3.5) &&
+                        sv.slopeMag(px, py, 8.) < 0.42 &&
                         sv.lanes->clearance(reg, px + 20480., py + 20480.) >= 1.6 &&
                         !sv.occupied.overlaps({px, py, tx, ty, 0.8, 0.8, false}, 2.0)) {
                         double z = sv.exactGround(px, py);
@@ -2190,7 +1630,8 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                             double dAlong = (k - 0.5 * (nSec - 1)) * 6.0;
                             double fx = mx + tx * dAlong + nx * (s.radius + 3.0);
                             double fy = my + ty * dAlong + ny * (s.radius + 3.0);
-                            if (sv.isWetPoint(fx, fy, 3.0) ||
+                            if (sv.district->land(fx, fy, 3.) != village::District::agriculture ||
+                                sv.isWetPoint(fx, fy, 3.0) ||
                                 sv.lanes->clearance(reg, fx + 20480., fy + 20480.) < 1.3 ||
                                 sv.occupied.overlaps({fx, fy, tx, ty, 3.0, 0.5, false}, 1.5)) {
                                 continue;
@@ -2216,20 +1657,9 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
     }
     if (sv.boxes) {
         auto localRoads = [&](village::Driveway &plan) {
-            int x = int((plan.start.x + 20480.) / 256.);
-            int y = int((plan.start.y + 20480.) / 256.);
-            for (int j = y - 1; j <= y + 1; ++j) {
-                for (int i = x - 1; i <= x + 1; ++i) {
-                    auto it = segGrid.find(cellKey256(i, j));
-                    if (it == segGrid.end()) {
-                        continue;
-                    }
-                    for (auto id : it->second) {
-                        const auto &s = segs[id];
-                        plan.offer({s.ax, s.ay, 0.}, {s.bx, s.by, 0.}, false, s.kind == 0);
-                    }
-                }
-            }
+            nearby(plan.start, [&](const RoadSeg &s) {
+                plan.offer({s.ax, s.ay, 0.}, {s.bx, s.by, 0.}, false, s.kind == 0);
+            });
         };
         connectSites(sv, localRoads, *propsOut, firstProp, access);
         // Dress completed drives only. Work on a private occupancy map so
@@ -2246,6 +1676,7 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
                          double b, double range) {
             PlacedBox box{x, y, u, v, a, b};
             if (sv.occupied.overlaps(box, .25) || details.overlaps(box, .28) ||
+                sv.reserved(x, y, std::hypot(a, b)) ||
                 sv.isWetPoint(x, y, a) || (sv.crowns && !sv.crowns->footprintClear(x, y, a)) ||
                 sv.lanes->clearance(reg, x + 20480., y + 20480.) < std::hypot(a, b)) {
                 return false;
@@ -2662,6 +2093,10 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
     }
     LaneData lanes;
     bool hasLanes = needLanes && lanes.load();
+    std::array<village::District, 2> districts;
+    if (hasLanes) {
+        village::readDistricts(districts);
+    }
 
     // Load surveyed buildings first so they keep index 0..N-1 deterministically.
     std::vector<Occupancy> tileOcc(size_t((field.height / gridSide) * (field.width / gridSide)));
@@ -2703,9 +2138,9 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
             Point centre = field.origin + V3{(x + .5) * regionWidth, (y + .5) * regionWidth, 0.};
 
             VegGrid veg;
-            bool hasVeg = (id == Region::fjord || id == Region::olden) && veg.load(id);
+            bool hasVeg = (id == Region::fjord || id == Region::olden) && veg.load(id, land);
             SurveyedCrowns crowns;
-            bool hasCrowns = id == Region::olden && crowns.load();
+            bool hasCrowns = id == Region::olden && crowns.load(land);
 
             SiteValidator sv{field,
                              lakes,
@@ -2723,6 +2158,7 @@ void populate(const Terrain &field, std::vector<Villages::Building> &roofs,
                              stairs};
 
             if (id == Region::fjord || id == Region::olden) {
+                sv.district = &districts[unsigned(id)];
                 generateNorwegianRegion(sv, propsOut, access);
                 if (fields && sv.boxes && sv.lanes) {
                     size_t first = fields->size();
@@ -3392,8 +2828,7 @@ struct Pattern {
 };
 } // namespace
 
-void Villages::settle(const Gpu &gpu, const Terrain &field, const ContactLakes &lakes,
-                      Survey &land) {
+void Villages::layout(const Terrain &field, const ContactLakes &lakes, Survey &land) {
     std::vector<village::Enclosure> boxes;
     std::vector<village::Meadow> fields;
     land.planted.clear();
@@ -3403,10 +2838,15 @@ void Villages::settle(const Gpu &gpu, const Terrain &field, const ContactLakes &
     land.clearance = village::makeClearance(boxes, fields);
     access.parcels = uint32_t(fields.size());
     access.bytes = uint32_t(land.clearance.size() * sizeof(uint32_t));
-    cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, land.clearance.data(), access.bytes);
     std::stable_sort(land.planted.begin(), land.planted.end(),
                      [](auto &a, auto &b) { return a.key < b.key; });
     access.planted = uint32_t(land.planted.size());
+}
+
+void Villages::settle(const Gpu &gpu, const Terrain &field, const ContactLakes &lakes,
+                      Survey &land) {
+    layout(field, lakes, land);
+    cover.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, land.clearance.data(), access.bytes);
 }
 
 void Villages::create(const Gpu &gpu, Binding scene, const Image &shadow, const Image &cloudShade,

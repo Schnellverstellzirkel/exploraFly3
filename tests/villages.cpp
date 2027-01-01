@@ -1,6 +1,7 @@
 #include "villages.hpp"
 #include "driveway.hpp"
 #include "villages_footing.hpp"
+#include "villages_land.hpp"
 #include "views.hpp"
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,58 @@ void require(bool ok, const char *why) {
     if (!ok) {
         throw std::runtime_error(why);
     }
+}
+
+using Districts = std::array<village::District, 2>;
+
+void landUse(Districts &maps) {
+    for (auto path : {"assets/missing-holdings", "assets/olden.efb"}) {
+        bool caught = false;
+        try {
+            village::readDistricts(maps, path);
+        } catch (const std::runtime_error &) {
+            caught = true;
+        }
+        require(caught, "Missing or malformed land-use asset accepted");
+    }
+    village::readDistricts(maps);
+    using D = village::District;
+    require(maps[1].land(6400, 7890) == D::quarry, "Sandnes pit absent");
+    for (const auto &d : maps) {
+        for (auto run : d.runs) {
+            auto metres = [](unsigned cell) { return cell * 8. + 4. - 20480.; };
+            double y = metres(run.row);
+            require(d.land(metres(run.west), y) == run.use &&
+                        d.land(metres(run.east - 1), y) == run.use,
+                    "Broken land run");
+        }
+    }
+}
+
+void evidence(const Villages &town, const village::District &district, unsigned prefix) {
+    unsigned measured = 0, inferred = 0;
+    for (auto &roof : town.roofs) {
+        double x = roof.anchor.x, y = roof.anchor.y;
+        double a = .125 * (roof.dimension & 255), b = .125 * ((roof.dimension >> 8) & 255);
+        require(district.land(x, y, std::hypot(a, b)) < village::District::reserved,
+                "Settlement in incompatible land use");
+        if (prefix) {
+            --prefix; // Oldedalen's earlier, independent survey
+            continue;
+        }
+        auto use = village::Use(roof.finish & 15);
+        const auto &sites = district.sites;
+        auto found = std::find_if(sites.begin(), sites.end(), [&](auto r) {
+            if (r.use != use) return false;
+            double tolerance = use == village::Use::boat ? 6.01 : .01;
+            return std::abs(r.east / 64. - x) <= tolerance &&
+                   std::abs(r.north / 64. - y) <= tolerance;
+        });
+        require(found != sites.end(), "Building lacks a registered site of its kind");
+        if (found->length) ++measured;
+        else ++inferred;
+    }
+    require(measured > 500 && inferred > 150, "Incomplete survey or missing rural holdings");
 }
 
 void lastMetres() {
@@ -183,11 +236,14 @@ void bench(Villages &town, const View &v) {
 
 int main(int argc, char **) try {
     lastMetres();
+    Districts maps;
+    landUse(maps);
     auto v = reference("olden");
     Terrain field;
     field.load({&v.map, 1}, 1);
     Villages town;
     ready(field, town);
+    evidence(town, maps[1], 120);
     envelopes(field, town);
     data.resize(town.roofs.size());
     cameraCheck(town, v.scene.camera, v.extent, argc > 1);
@@ -224,6 +280,7 @@ int main(int argc, char **) try {
         fjordField.loadFjord();
         Villages fjordTown;
         ready(fjordField, fjordTown);
+        evidence(fjordTown, maps[0], 0);
         require(fjordTown.roofs.size() >= 400, "Expected rich procedural fjord civilization");
         envelopes(fjordField, fjordTown);
         if (argc > 1) {

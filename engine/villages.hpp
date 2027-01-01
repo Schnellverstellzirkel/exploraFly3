@@ -94,6 +94,7 @@ struct Villages {
     bool useCloudLayer{};
 
     // Layout feeds the forest before we bind its light map to structures.
+    void layout(const Terrain &field, const ContactLakes &lakes, Survey &land);
     void settle(const Gpu &gpu, const Terrain &field, const ContactLakes &lakes, Survey &land);
     void create(const Gpu &gpu, Binding scene, const Image &shadow, const Image &cloudShade,
                 const Image &scatter, const Image &through, const Image &grove,
