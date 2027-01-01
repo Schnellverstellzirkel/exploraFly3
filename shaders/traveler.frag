@@ -411,25 +411,29 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float nl=max(0.,dot(np,light));
         float scatter=nl/(nl+facing+.17);
         float sky=.90+.10*max(0.,np.z);
-        vec3 pigment=vec3(.170,.308,.461)*sky+vec3(.373,.655,.597)*scatter*direct;
-        // The rough clear coat sees both sides of the horizon. Diffuse
-        // sky and ambient reflection survive the moving blade shadow.
-        vec3 field=vec3(.205,.233,.21);
+        // The rough coat sees both sides of the horizon. A grazing view
+        // takes part of the fill out of the paint and into the reflection.
+        vec3 ambient=vec3(.174,.323,.484)*sky;
+        vec3 haze=vec3(.40,.49,.48);
+        vec3 pigment=ambient*(1.-haze*fres)+vec3(.368,.673,.615)*scatter*direct;
         vec3 dome=skyLight(world);
-        vec3 reflected=mix(field,dome,smoothstep(-.18,.18,world.z));
-        vec3 coat=vec3(.172,.212,.227)+.096*reflected;
-        // The narrow lobe sees the dark back of the blade against
-        // the sky. Limit the loss to the available coat reflection.
-        // The mirror ray and the solar shadow share a shutter sample.
-        float opening=smoothstep(-.04,.085,world.z);
-        if(opening>0.){
-            vec3 back=vec3(.023,.037,.0567);
-            vec3 narrow=min(coat-back,.34*max(vec3(0.),dome-back));
-            coat-=narrow*opening*blade(local,r,scan,.054);
-        }
+        vec3 field=vec3(.177,.169,.132);
+        vec3 upper=vec3(.095,.092,.084)+.274*dome;
+        vec3 coat=mix(field,upper,smoothstep(-.18,.18,world.z))+haze*ambient;
+
+        // A narrow reflection trades sky for the dark blade back. For
+        // the wider sunward lobe, use the guaranteed common fraction of
+        // shutter coverage at the mirror and direct rays as a proxy for
+        // the blade spanning the directions between them.
+        vec3 back=vec3(.023,.037,.0567);
+        float mirror=blade(local,r,scan,.054);
+        float opening=smoothstep(-.075,.115,world.z);
+        vec3 narrow=min(coat-back,.725*max(vec3(0.),dome-back))*opening;
+        float covered=max(0.,mirror-direct);
+        coat-=narrow*mirror+(coat-back-narrow)*covered;
         float width=clamp(.035+ew.roughDelta,.016,.095);
         vec3 glint=vec3(1.,.98,.96)*metalSun(np,r,light,width)*direct;
-        return pigment*ew.albedoMult+fres*coat+.16*glint;
+        return pigment*ew.albedoMult+fres*coat+.62*glint;
     }
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
