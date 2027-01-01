@@ -248,7 +248,54 @@ def optics(view, training):
         print(label, v[-6:].round(3))
 
 
-def fit(view, data, training):
+def compatibility(view, pose, blade_rows, data):
+    """Minimum first-order RMS change elsewhere to match the joint."""
+    joint = view.labels == "joint"
+    n = data["joint_edge"].shape[1]
+    station = view.point[joint] - view.point[joint].min()
+    centre = (station >= n // 3) & (station < 2 * n // 3)
+    e = data["joint_edge"] - np.nanmedian(data["joint_edge"], axis=0)
+
+    # Give each family unit mass regardless of spatial sampling density.
+    # A time with no visible members supplies no constraint from that family.
+    def information(j, t):
+        count = np.bincount(t, minlength=cabin.N)
+        H = np.zeros((cabin.N, 6, 6))
+        np.add.at(H, t, j[:, :, None] * j[:, None, :])
+        return H / np.maximum(count, 1)[:, None, None], count > 0
+
+    groups = []
+    for names in [("fastener", "rail"), ("seal", "flange"), ("compass",), ("crest",)]:
+        use = np.isin(view.labels, names)
+        groups.append(information(pose[use], view.t[use]))
+    groups.append(information(blade_rows, data["blade"]))
+    t = view.t[joint][centre]
+    rows = np.zeros((cabin.N, 6))
+    np.add.at(rows, t, pose[joint][centre])
+    count = np.bincount(t, minlength=cabin.N)
+    ok = count >= 6
+    g = rows[ok] / count[ok, None]
+    d = np.nanmedian(e[ok, n // 3 : 2 * n // 3], axis=1)
+    for name, subset in [
+        ("overhead", groups[:3]),
+        ("including nose and blade", groups),
+    ]:
+        matrices, visible = zip(*subset, strict=True)
+        H = np.sum(matrices, axis=0)[ok] / np.sum(visible, axis=0)[ok, None, None]
+        # Minimize x'Hx with g'x = d. This gives a sensitivity in
+        # measured pixels, independent of the fit and its robust weights.
+        u = np.linalg.solve(H, g[:, :, None])[..., 0]
+        cost = abs(d) / np.sqrt(np.sum(u * g, axis=1))
+        first = np.flatnonzero(ok) < 30
+        print(
+            name,
+            "first second joint drift, minimum RMS displacement",
+            np.median(d[first]).round(2),
+            np.median(cost[first]).round(2),
+        )
+
+
+def fit(view, data, training, check=False):
     seed = view.seed
     n = len(seed)
     P, S = view.geometry(seed)
@@ -259,6 +306,8 @@ def fit(view, data, training):
     for v in np.eye(6):
         displaced = change(seed, np.tile(v * 0.001, (n, 1)))
         J.append((error - blade(data, displaced)) * 1000)
+    if check:
+        compatibility(view, P, np.column_stack(J)[: len(data["blade"])], data)
     k = np.r_[view.t, data["blade"], data["tips"]]
     scene = blocks(np.vstack((P, np.column_stack(J))), k, n)
     part = sparse.vstack((S, sparse.csr_matrix((len(error), S.shape[1]))))
@@ -322,7 +371,7 @@ def solve(args):
     # last steep glance each face the same interpolation test.
     for fold in [-1] if args.export else [0, 1, 2]:
         training = blocks != fold
-        answer = fit(view, data, training).astype("<f4")
+        answer = fit(view, data, training, check=fold == 0).astype("<f4")
         if not np.all(np.isfinite(answer)) or np.max(abs(answer[:, 9:12])) > 0.09:
             raise ValueError("Invalid cabin correction")
         original = view.seed.astype("<f4")
