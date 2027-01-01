@@ -16,7 +16,7 @@ using namespace fly;
 using Clock = std::chrono::steady_clock;
 
 namespace {
-void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame) {
+void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame, const char *path) {
     auto groups = shore.counts[frame];
     if (!groups) {
         puts("No groups");
@@ -47,8 +47,8 @@ void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame) {
     if (words[6] > shore::maxInstances || words[1] + words[10] != words[6]) {
         throw std::runtime_error("bad indirect");
     }
-    if (const char *name = std::getenv("SHORE_SAMPLES")) {
-        auto *file = std::fopen(name, "wb");
+    if (path) {
+        auto *file = std::fopen(path, "wb");
         if (!file) {
             throw std::runtime_error("Cannot open instance capture");
         }
@@ -135,7 +135,15 @@ int main(int argc, char **argv) try {
         warmup = std::clamp(atoi(value), 0, 120);
     }
     bool paired = std::getenv("SHORE_PAIR") != nullptr;
-    bool series = std::getenv("SHORE_SERIES") != nullptr;
+    const char *series = std::getenv("SHORE_SERIES");
+    const bool every = series && std::string_view(series) == "all";
+    const char *samplePath = std::getenv("SHORE_SAMPLES");
+    const char *sweep = std::getenv("SHORE_TRAVEL");
+    const bool motion = sweep || std::getenv("SHORE_MOTION");
+    const double travel = sweep ? std::stod(sweep) : motion ? 16. : 0.;
+    if (!std::isfinite(travel)) {
+        throw std::invalid_argument("SHORE_TRAVEL requires a finite lateral distance in metres");
+    }
     if (n < 0 || n > 1000 || v.extent.width < 32 || v.extent.height < 16 || v.extent.width > 4096 ||
         v.extent.height > 4096) {
         throw std::runtime_error("out of range");
@@ -173,11 +181,10 @@ int main(int argc, char **argv) try {
             if (i >= int(framesInFlight)) {
                 readings[i - framesInFlight] = frame.report;
             }
-            double t = std::getenv("SHORE_MOTION") && n > 0 ? double(std::max(i, 0)) / n : 0.;
+            double t = motion && n > 0 ? double(std::max(i, 0)) / n : 0.;
             scene.time = t;
             camera = base;
-            camera.eye +=
-                base.axes.right * ((t - .5) * 16. * (std::getenv("SHORE_MOTION") != nullptr));
+            camera.eye += base.axes.right * ((t - .5) * travel);
             auto start = Clock::now();
             auto cmd = frame.begin();
             renderer.record(cmd, frame.index, field, scene, &frame);
@@ -186,11 +193,16 @@ int main(int argc, char **argv) try {
             if (i >= 0) {
                 prepare.push_back(labCPU);
                 work.push_back(elapsed);
-                if (series && enabled && n >= 4 &&
-                    (i == 0 || i == n / 4 || i == n / 2 || i == 3 * n / 4 || i == n - 1)) {
+                if (series && enabled &&
+                    (every || (n >= 4 && (i == 0 || i == n / 4 || i == n / 2 || i == 3 * n / 4 ||
+                                          i == n - 1)))) {
                     queue.drain();
                     auto suffix = "-f" + std::to_string(i);
                     save(gpu, renderer, argv[2], suffix.c_str());
+                    if (samplePath) {
+                        auto path = std::string(samplePath) + suffix;
+                        snapshot(gpu, shore, frame.index, path.c_str());
+                    }
                 }
             }
         }
@@ -225,7 +237,7 @@ int main(int argc, char **argv) try {
             report(readings[0].names[j], false);
         }
         if (labEnabled) {
-            snapshot(gpu, shore, (readings.size() - 1 + warmup) % framesInFlight);
+            snapshot(gpu, shore, (readings.size() - 1 + warmup) % framesInFlight, samplePath);
         }
         save(gpu, renderer, argv[2], enabled ? "" : "-before");
     }
