@@ -49,7 +49,7 @@ constexpr size_t closeScratchCap = Forest::liveLimit + Forest::liveLimit / 4;
 void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                     const Image &cloudShade, const Image &scatter, const Image &through,
                     const Image &cloudLayer, Survey &&cover, const Image &ground,
-                    const Image &vegetation) {
+                    const Image &vegetation, const Image &depth) {
     if (!field.surveyPath.empty() || (cover.cells[0].empty() && cover.cells[1].empty())) {
         return;
     }
@@ -101,6 +101,10 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     vertices.buffer.range = indexOffset;
     Raster raster{format, VK_FORMAT_D32_SFLOAT, VK_CULL_MODE_NONE};
     crowns.create(gpu, library, geometry, atlas);
+    depthTiles.create(gpu, {(depth.extent.width + 15) / 16, (depth.extent.height + 15) / 16},
+                      VK_FORMAT_R32_SFLOAT,
+                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    reduceDepth.compute(gpu, "forest_depth.comp", {texture(depth, gpu.nearest), output(depthTiles)});
     grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     sprigs.create(gpu, library, scene, storage(stems), storage(groups, stride), vertices);
@@ -119,7 +123,8 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  storage(sprigs.links),
                  storage(sprigs.stream),
                  texture(grove, gpu.repeatNearest),
-                 slot(17, texture(vegetation, gpu.linear))};
+                 slot(17, texture(vegetation, gpu.linear)),
+                 slot(18, texture(depthTiles, gpu.nearest))};
     blendCrowns = gpu.dualSource;
     auto filtered = raster;
     filtered.dualSource = blendCrowns;
@@ -910,6 +915,23 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     // Only the canopy pass uses this copy. Jittered observations integrate
     // across frames, so each uses a narrower silhouette filter.
     projection.meshLod.x = jittered ? .5f : 1.f;
+    // Opaque terrain and aircraft depth is still sampled here. Reuse it before
+    // the first branch draw, even when only the atlas is visible. Skip the
+    // full-screen read for small lists (one 32-tree group per eight tiles).
+    auto tiles = depthTiles.extent;
+    if (8 * stats.groups >= tiles.width * tiles.height) {
+        depthTiles.transition(cmd, storeOnly);
+        reduceDepth.bind(cmd, frame);
+        vkCmdDispatch(cmd, tiles.width, tiles.height, 1);
+        depthTiles.transition(cmd, sampled);
+        projection.meshLod.y = 1.f / tiles.width;
+        projection.meshLod.z = 1.f / tiles.height;
+    } else {
+        projection.meshLod.y = 0.f;
+        if (!depthTiles.use.stage) {
+            depthTiles.transition(cmd, sampled);
+        }
+    }
     if (!stats.meshes) {
         return false;
     }

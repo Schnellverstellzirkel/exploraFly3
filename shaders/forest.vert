@@ -11,11 +11,44 @@
 layout(binding=3) uniform sampler2D occlusion;
 layout(binding=5) uniform sampler3D scatter;
 layout(binding=6) uniform sampler3D through;
+layout(binding=18) uniform sampler2D depthTiles;
 
 #define BOUGH_ATLAS_VERTEX
 #include "bough_atlas.glsl"
 
 layout(location=3) flat out uvec4 treeEnv;
+
+bool hiddenCrown(vec3 mid,vec4 clip,float radius,float halfHeight) {
+    // The oriented quad lies within a unit sphere stretched by the two
+    // crown radii and half-height, then scaled by its padded corner length.
+    // Include the 1.02 multi-view expansion and a little roundoff margin.
+    vec3 axis=vec3(lens.right.z,lens.up.z,lens.forward.z);
+    vec3 extent2=mix(vec3(radius*radius),vec3(halfHeight*halfHeight),axis*axis);
+    vec3 spread=(1.025*length(boughSpan))*sqrt(max(vec3(.0001),extent2));
+    // Any visible NDC point n has |n| <= 1 on each axis. Bound
+    // |delta_clip_xy - n * delta_w|, including lens shift and jitter.
+    vec2 lateral=spread.xy/vec2(lens.right.w,lens.up.w)+(1.+abs(lens.offset.xy))*spread.z;
+    vec2 toTile=1./(32.*clip.w*pixel.xy);
+    vec2 centre=(clip.xy+clip.w)*toTile;
+    vec2 margin=lateral*toTile+.01;
+    vec2 lo=floor(centre-margin),hi=floor(centre+margin);
+    vec2 span=hi-lo;
+    // Gather all touched 16x16 tiles. For larger trees leave occlusion
+    // to the rasterizer. Extra neighbours can only weaken the test.
+    if(any(greaterThan(span,vec2(3.))))return false;
+    vec4 z=textureGather(depthTiles,(lo+1.)*meshLod.yz);
+    if(span.x>1.)z=min(z,textureGather(depthTiles,vec2(hi.x,lo.y+1.)*meshLod.yz));
+    if(span.y>1.) {
+        z=min(z,textureGather(depthTiles,vec2(lo.x+1.,hi.y)*meshLod.yz));
+        if(span.x>1.)z=min(z,textureGather(depthTiles,hi*meshLod.yz));
+    }
+    float back=min(min(z.x,z.y),min(z.z,z.w));
+    // The billboard pulls depth forward for parallax. Use its most
+    // aggressive pull at any LOD. The fragment may only move farther.
+    vec3 e=mid/vec3(radius,radius,halfHeight);
+    float nearFactor=boughNearFactor(1.,1.004*inversesqrt(dot(e,e)));
+    return back*(clip.w-spread.z-.10)*nearFactor>lens.forward.w;
+}
 
 void main(){
     uvec2 group=groups[gl_InstanceIndex];
@@ -51,6 +84,10 @@ void main(){
     float padX=pad*(1./lens.right.w+1.05);
     float padY=pad*(1./lens.up.w+1.05);
     if(abs(midClip.x)>midClip.w+padX||abs(midClip.y)>midClip.w+padY){
+        gl_Position=vec4(0.,0.,-1.,1.);
+        return;
+    }
+    if(meshLod.y>0. && midClip.w>pad+.1 && hiddenCrown(mid,midClip,t.extent,.5*t.height)){
         gl_Position=vec4(0.,0.,-1.,1.);
         return;
     }

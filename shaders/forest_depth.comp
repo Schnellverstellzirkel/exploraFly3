@@ -1,0 +1,19 @@
+#version 460
+// One workgroup reads a 16x16 tile including all four pixels of each
+// gather. The nearest sampler clamps any partial tile to the image edge.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D opaqueDepth;
+layout(binding=1,r32f) uniform writeonly image2D depthTiles;
+shared uint back;
+
+void main() {
+    uint i=gl_LocalInvocationIndex;
+    if(i==0u)back=floatBitsToUint(1.);
+    barrier();
+    vec2 sampleAt=(vec2(gl_GlobalInvocationID.xy)*2.+1.)/vec2(textureSize(opaqueDepth,0));
+    vec4 z=textureGather(opaqueDepth,sampleAt);
+    // Positive reversed Z has monotonic float bits. Any sky (0) wins.
+    atomicMin(back,floatBitsToUint(min(min(z.x,z.y),min(z.z,z.w))));
+    barrier();
+    if(i==0u)imageStore(depthTiles,ivec2(gl_WorkGroupID.xy),vec4(uintBitsToFloat(back)));
+}

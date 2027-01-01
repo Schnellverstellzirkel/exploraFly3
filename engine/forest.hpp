@@ -67,6 +67,8 @@ struct Forest {
     Pass canopy, boughs, projectShade, rooted;
     Sprigs sprigs;
     Image grove;
+    Image depthTiles;
+    Pass reduceDepth;
     ForestFloor substrate;
     Buffer casters;
 
@@ -115,7 +117,7 @@ struct Forest {
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
                 const Image &cloudLayer, Survey &&cover, const Image &ground,
-                const Image &vegetation);
+                const Image &vegetation, const Image &depth);
     bool drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth);
     bool drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
                       Image &depth, const ContactLakes &lakes, bool clear);

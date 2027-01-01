@@ -4,6 +4,7 @@ ADDON_SHADERS += $(addprefix $(BUILD)/shaders/,forest.vert.spv forest.frag.spv f
 
 ADDON_SHADERS += $(addprefix $(BUILD)/shaders/,branch_shadow.vert.spv branch_shadow.frag.spv)
 ADDON_SHADERS += $(BUILD)/shaders/forest_coverage.frag.spv
+ADDON_SHADERS += $(BUILD)/shaders/forest_depth.comp.spv
 $(BUILD)/shaders/forest_coverage.frag.spv: shaders/forest.frag
 	@mkdir -p $(@D)
 	@$(GLSL) -V --target-env vulkan1.2 -DCROWN_COVERAGE=1 -Ishaders --depfile $@.d $< -o $@
