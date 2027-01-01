@@ -510,14 +510,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==Gasket){
         TrimGrain tg=moldedTrimGrain(local*1.4,n);
         vec3 np=normalize(n+tg.normalPerturb*.85);
+        // Polished leading bead and recessed flange. The section carries
+        // the hemispherical visibility of the two rolls in tex.x.
         float seam=smoothstep(0.,.07,1.-tex.y);
-        float ridge=exp2(-abs(tex.y-.31)*34.);
+        float bead=1.-smoothstep(.028,.145,abs(tex.y-.27));
         float sheen=cabinGGX(np,v,skyBounce,.44)*.0003;
-        vec3 rubber=vec3(.00127,.00324,.00492)*(.60+.40*seam);
-        // The gasket catches a warmer return within the solar aureole.
-        float warmth=smoothstep(.835,.943,-dot(v,light));
-        vec3 response=vec3(.850,.852,.922)+warmth*vec3(.290,-.041,-.040);
-        return (rubber+fill*response)*(1.+.23*ridge)*tg.toneMult+sheen;
+        vec3 rubber=vec3(.00028,.00127,.0018)*(.60+.40*seam);
+        rubber+=vec3(.00255,.0044,.0053)*bead;
+        return ((rubber+fill)*tg.toneMult+sheen)*tex.x;
     }
     if(part==FrameLiner){
         // Matte thermoformed shell. Diffuse fill from the opposite window

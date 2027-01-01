@@ -999,17 +999,69 @@ struct Mesh : Geometry {
         }
     }
 
-    // The gasket can see daylight scattered through the adjacent clear
-    // sheet. Keep each vertex tied to the same station on that edge.
-    void arch(Profile a, Profile b) {
+    // Two rounded sealing beads, separated by the web pressed to the
+    // windshield bow. Fraction of the seat width and lift in metres.
+    template <Facing side = Facing::UV> void arch(Profile a, Profile b) {
+        constexpr V3 section[]{{0., 0.},      {.067, .0008}, {.15, .0024},  {.235, .00335},
+                               {.31, .00310}, {.39, .00165}, {.45, .0011},  {.54, .0020},
+                               {.66, .00365}, {.79, .00345}, {.90, .00205}, {.97, .00055},
+                               {1., 0.}};
+        constexpr int steps = std::size(section) - 1;
+        const int segments = int(a.size()) - 1, width = 5 * segments;
+        // The socket turns from a horizontal bow to nearly vertical
+        // uprights. Lift along its normal, including on the far post
+        // where the socket itself faces roughly across the aircraft.
+        std::vector<V3> lift(a.size());
+        for (int i = 0; i <= segments; ++i) {
+            int j = std::max(0, i - 1), k = std::min(segments, i + 1);
+            V3 along = (a[k] - a[j]) + (b[k] - b[j]);
+            lift[i] = unit(cross(along, b[i] - a[i]));
+            if constexpr (side == Facing::VU) {
+                lift[i] = -lift[i];
+            }
+        }
+        if constexpr (side == Facing::VU) {
+            // Both pieces terminate on the last survey section.
+            constexpr int end = std::size(survey::seal) - 1;
+            V3 along = (survey::seal[end] - survey::seal[end - 1]) +
+                       (survey::flange[end] - survey::flange[end - 1]);
+            lift.back() = unit(cross(along, b.back() - a.back()));
+        }
         size_t first = vertices.size();
-        loft(Gasket, a, b, 5, .004);
-        for (size_t index = first; index < vertices.size(); ++index) {
-            auto &v = vertices[index];
-            auto edge = spline(a, v.coordinates.x * (a.size() - 1));
-            v.normal.w = float(edge.x);
-            v.coordinates.z = float(edge.y);
-            v.coordinates.w = float(edge.z);
+        auto surface = [&](double u, double v) {
+            auto p = spline(a, u * segments), q = spline(b, u * segments);
+            auto h = spline(section, v * steps);
+            // The feather edge of the bond just covers the glass seat.
+            p -= unit(q - p) * .00013;
+            return p + h.x * (q - p) + unit(spline(lift, u * segments)) * h.y;
+        };
+        parametric<side>(Gasket, width, steps, surface);
+        for (int i = 0; i <= width; ++i) {
+            auto at = [&](int j) -> Vertex & { return vertices[first + j * (width + 1) + i]; };
+            auto edge = at(0).point.xyz();
+            for (int j = 0; j <= steps; ++j) {
+                auto &v = at(j);
+                // Locally extrude the section along the tangent. In the
+                // normal plane each half of the diffuse hemisphere admits
+                // cos(horizon) of its projected area.
+                double u = double(i) / width, t = double(j) / steps;
+                auto along =
+                    unit(surface(std::min(1., u + .0001), t) - surface(std::max(0., u - .0001), t));
+                double horizon[2]{};
+                for (int k = 0; k <= steps; ++k) {
+                    if (k == j) {
+                        continue;
+                    }
+                    auto d = at(k).point.xyz() - v.point.xyz();
+                    auto r = unit(d - along * dot(d, along));
+                    horizon[k > j] = std::max(horizon[k > j], dot(v.normal.xyz(), r));
+                }
+                auto visible = [](double s) { return std::sqrt(std::max(0., 1. - s * s)); };
+                v.normal.w = float(edge.x);
+                v.coordinates =
+                    pack({.5 * (visible(horizon[0]) + visible(horizon[1])), section[j].x, edge.y},
+                         edge.z);
+            }
         }
     }
 

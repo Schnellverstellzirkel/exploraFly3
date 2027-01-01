@@ -12,17 +12,31 @@ layout(location=2) out vec2 tex;
 layout(location=3) flat out int part;
 layout(location=4) noperspective out vec2 scan;
 layout(location=5) out vec3 fill;
-// Directional fill from the clear region beside a bonded edge. Integrate
-// the clipped lobe before sampling the sky at its visible centroid.
+// The clear sheet and the abraded area beside the bond feed a narrow
+// and a broad cone. Add the visible moments to sample the sky once.
 vec3 borderFill(vec3 boundary) {
     vec3 clear=normalize(boundary-pilot());
     vec3 incident=normalize(local-pilot());
     vec3 sampleDir=cabinAxes()*normalize(mix(incident,clear,2.38));
-    vec2 lobe=clippedCone(sampleDir.z,.038,.117);
-    vec3 source=skyLight(normalize(sampleDir+vec3(0.,0.,lobe.y)));
+    vec2 core=clippedCone(sampleDir.z,.046,.132);
+    vec2 halo=clippedCone(sampleDir.z,.046,.373);
+    vec2 mass=vec2(.80*core.x,.20*halo.x);
+    float visible=mass.x+mass.y;
+    float height=dot(mass,vec2(core.y,halo.y))/max(.0001,visible);
+    vec3 source=skyLight(normalize(sampleDir+vec3(0.,0.,height)));
     float flux=dot(source,vec3(.2126,.7152,.0722));
+    // Effective extinction from the clear edge to each seat ring.
     float path=length(local-boundary);
-    return vec3(.110,.166,.227)*mix(source,vec3(flux),.782)*lobe.x*exp2(-72.94*path);
+    vec3 transfer=vec3(.164,.190,.256)*exp2(-vec3(100.,59.,66.)*path);
+    float warmth=smoothstep(.845,.948,dot(sampleDir,sunlight.xyz));
+    transfer*=vec3(.785,.996,1.122)+warmth*vec3(.37,-.074,-.218);
+    // Less of the opening is available low on the posts. The upper
+    // bead screens the directional return as the lamp dips behind it.
+    float opening=.25+.75*smoothstep(-.17,.09,boundary.z);
+    float vertical=dot(sunlight.xyz-sampleDir,cabinAxes()[2]);
+    float upper=clippedCone(vertical,.060,.090).x;
+    float spill=.29+.71*upper*smoothstep(.04,.72,dot(sampleDir,sunlight.xyz));
+    return transfer*mix(source,vec3(flux),.815)*(visible*opening*spill);
 }
 
 void main(){

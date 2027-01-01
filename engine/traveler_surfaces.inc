@@ -79,7 +79,7 @@ void Mesh::starboard() {
     seal.back() = std::end(survey::seal)[-1];
     flange.back() = std::end(survey::flange)[-1];
     trim.back() = std::end(survey::trim)[-1];
-    arch(seal, flange);
+    arch<Facing::VU>(seal, flange);
     loft(CanopyPost, flange, trim, 5);
     constexpr size_t stations = std::size(opening) - 1;
     loft(Reveal, Profile(side).first(stations), Profile(trim).first(stations), 5, .001);
