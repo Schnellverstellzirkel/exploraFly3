@@ -126,10 +126,12 @@ void main(){
     vec3 tr=textureLod(through,fogPtr,0.).rgb*gain;
     vec3 inscatter=textureLod(scatter,fogPtr,0.).rgb;
     vec3 ambTr=cloudAmbient(mid.xy,midH)*tr;
-    // Both fades use the same noise comparison. Store the tighter one,
-    // leaving a byte for survey cover. The top 7 bits of x hold H/Hstand.
+    // Retain the shared mesh/atlas decision through the near transition.
+    // The high bit of the stand byte marks the outer fade once no mesh
+    // remains. The top seven bits of x hold H/Hstand.
     boughPack.x|=uint(64.*relativeHeight+.5)<<25;
-    boughPack.y=(boughPack.y&0x00ffffffu)|(uint(255.*survey.b+.5)<<24);
+    boughPack.y=(boughPack.y&0x00ffffffu)|(uint(127.*survey.b+.5)<<24)
+               |(fadeIn>=1.?0x80000000u:0u);
     treeEnv=uvec4(packUnorm4x8(vec4(stemScale*tr,min(fadeIn,fadeOut))),
                   packHalf2x16(ambTr.rg),
                   packHalf2x16(vec2(ambTr.b,inscatter.r)),

@@ -17,7 +17,14 @@ layout(depth_less) out float gl_FragDepth;
 void main(){
     vec4 trFade=unpackUnorm4x8(treeEnv.x);
     vec4 wcf=unpackUnorm4x8(boughPack.y);
-    if(trFade.w<1.&&forestDither(gl_FragCoord.xy)>=trFade.w)discard;
+    float fade=trFade.w;
+#ifdef CROWN_COVERAGE
+    // Past the mesh transition the background is a continuous stand.
+    // Fade against its radiance instead of screening a perforated image.
+    bool outer=(boughPack.y&0x80000000u)!=0u;
+    if(outer)fade=min(1.,trFade.w*8.);
+#endif
+    if(fade<1.&&forestDither(gl_FragCoord.xy)>=fade)discard;
     float viewNoise=(boughPack.x&(1u<<20))==0u?forestDither(gl_FragCoord.xy+vec2(19.,31.)):0.;
     BoughHit hit=boughRead(boughSurface,boughDetail,viewNoise,true);
     gl_FragDepth=gl_FragCoord.z*min(1.,boughEye.w/hit.factor);
@@ -40,7 +47,8 @@ void main(){
     vec3 dirTr=direct.rgb*((.318309886/stemScale)*boughCrown.w)*trFade.rgb;
     vec3 pos=vec3(yaw*localPos.xy,localPos.z)*hit.factor;
     float relativeHeight=float(boughPack.x>>25)*(1./64.);
-    crownLight(b,pos,rh,hit,wcf.w,relativeHeight,vec3(sun.xy*yaw,sun.z),V);
+    float cover=float((boughPack.y>>24)&127u)*(1./127.);
+    crownLight(b,pos,rh,hit,cover,relativeHeight,vec3(sun.xy*yaw,sun.z),V);
     vec3 light=inscatter+dirTr*b.beam+ambTr*b.sky;
     float axial=dot(lens.forward.xyz,pos);
     if(weather.w>0.){
@@ -53,7 +61,9 @@ void main(){
         }
     }
 #ifdef CROWN_COVERAGE
-    coverage=vec4(hit.surface.a);
+    // Bound the weight winning depth to at least 1/8 of the silhouette.
+    // For f<1/8 keep 8*f of the samples at weight 1/8, preserving the mean.
+    coverage=vec4(hit.surface.a*(outer?max(.125,trFade.w):1.));
 #endif
     color=vec4(light,min(65000.,axial));
 }
