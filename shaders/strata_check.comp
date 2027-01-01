@@ -1,0 +1,31 @@
+#version 460
+#define GRADE_BINDING 1
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "erosion.glsl"
+layout(local_size_x=64) in;
+layout(binding=0) uniform sampler2D heights;
+layout(binding=2,r32ui) uniform readonly uimage2D recent;
+layout(std430,binding=3) writeonly buffer Answers { uvec4 checks[]; };
+layout(push_constant) uniform Source { GridFrame grid; };
+
+void main(){
+    uint k=gl_GlobalInvocationID.x;
+    int side=imageSize(recent).x;
+    uint mask=uint(side-1);
+    // Walk the inside of all four seams first. Follow with a sparse sweep
+    // of the interior, including the 40 m and tile boundaries.
+    uvec2 offset=uvec2(k*747796405u+2891336453u,(k^(k>>13u))*1597334677u);
+    offset=(offset^(offset>>16u))&mask;
+    if(k<4u*uint(side)){
+        uint edge=k/uint(side);
+        offset=uvec2(k&mask,(edge&1u)!=0u?mask:0u);
+        if(edge>=2u)offset=offset.yx;
+    }
+    ivec2 p=ivec2(grid.anchor.xy)*4+ivec2(offset)-side/2;
+    uint cached=imageLoad(recent,p&(side-1)).x;
+    uint grade=gradePoint(gradePage(uvec2(p)),uvec2(p));
+    float z=filteredElevation(heights,grid,vec2(p)*.25)+float(bitfieldExtract(int(grade),4,12))*(1./128.);
+    uint direct=(uint(int(roundEven(z*32768.)))<<4u)|(grade&15u);
+    checks[k]=uvec4(cached,direct,p);
+}
