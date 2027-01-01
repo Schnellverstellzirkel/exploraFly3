@@ -92,7 +92,8 @@ float cardinalGlyph(int textValue,vec2 uv){
 
 float card(vec2 p){
     const float stepAngle=3.14159265/6.;
-    vec3 shaft=cabinAxes()*vec3(-.09731,.99525,.00316);
+    // The card and panel rose use the same measured aircraft datum.
+    vec3 shaft=(cabinAxes()*airframe())[1];
     float heading=2.256+atan(shaft.x,shaft.y);
     float angle=atan(p.x,p.y)+heading;
     float r=length(p);
