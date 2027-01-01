@@ -12,7 +12,58 @@ int main() {
     HeightMesh ground;
     ground.build(survey.wide(), survey.local(), 220.f, .075f, roads.contacts());
     Traffic traffic;
-    traffic.build(roads);
+    traffic.build(roads, ground);
+    if (traffic.parked().size() != Traffic::parkedCapacity)
+        throw std::runtime_error("Missing parking contacts");
+    // Check the signed mineral boundary at the material grid's native pitch.
+    auto pavement = [&](Point p) {
+        auto [x, y, w, h] = survey.coverDomain();
+        constexpr int n = AirfieldSurvey::coverSide;
+        double u = (p.x - x) * n / w - .5, v = (p.y - y) * n / h - .5;
+        if (!(u >= 0 && u < n - 1 && v >= 0 && v < n - 1))
+            return false;
+        int i = 4 * (int(v) * n + int(u)) + 2;
+        auto *b = survey.materials.data() + i;
+        double a = std::lerp(b[0], b[4], u - int(u));
+        double c = std::lerp(b[4 * n], b[4 * n + 4], u - int(u));
+        return std::lerp(a, c, v - int(v)) >= 127.5;
+    };
+    double bayGap = 1e5, error = 0;
+    for (auto &car : traffic.parked()) {
+        auto body = Vehicle::size[car.type];
+        for (int x : {-1, 1})
+            for (int y : {-1, 1}) {
+                Point p = car.origin + car.axes.world({x * (body.halfWidth - .115),
+                                                       y * body.halfBase, x * y * car.twist});
+                if (!pavement(p))
+                    throw std::runtime_error("Parked wheel off the lot");
+                error = std::max(error, std::abs(p.z - ground.height(p.x, p.y)));
+            }
+        // Test conservative full body rectangles in plan.
+        auto halfSpan = [](const Vehicle &v, V3 axis) {
+            auto s = Vehicle::size[v.type];
+            return s.halfWidth * std::abs(dot(v.axes.right, axis))
+                   + s.halfLength * std::abs(dot(v.axes.forward, axis));
+        };
+        for (auto &other : traffic.parked()) {
+            if (&other == &car)
+                break;
+            double gap = -1.e5;
+            for (V3 axis : {car.axes.right, car.axes.forward, other.axes.right, other.axes.forward}) {
+                axis.z = 0;
+                axis = unit(axis);
+                double clear = std::abs(dot(other.origin - car.origin, axis))
+                               - halfSpan(car, axis) - halfSpan(other, axis);
+                gap = std::max(gap, clear);
+            }
+            bayGap = std::min(bayGap, gap);
+        }
+    }
+    std::printf("parked %zu min clearance %.3f m wheel error %.3f mm\n",
+                traffic.parked().size(), bayGap, 1000 * error);
+    if (bayGap < .12 || error > .01)
+        throw std::runtime_error("Cars outside their bays or off the ground");
+
     double slip = 0, acceleration = 0, stroke = 0, clearance = 0, spacing = 1e5;
     int total = 0, elevated = 0;
     for (auto &lane : traffic.lanes) {

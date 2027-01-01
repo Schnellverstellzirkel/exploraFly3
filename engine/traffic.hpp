@@ -37,11 +37,16 @@ struct Traffic {
         Vehicle::Body lead;
         int fleet;
     };
-    static constexpr int laneCount = 4, perLane = 6, capacity = laneCount * perLane;
+    static constexpr int laneCount = 4, perLane = 6, parkedCapacity = 215;
+    static constexpr int capacity = laneCount * perLane + parkedCapacity;
     std::array<Lane, laneCount> lanes{};
+    std::span<const Vehicle> parked() const { return stationary; }
 
-    void build(const RoadNetwork &roads);
+    void build(const RoadNetwork &roads, const HeightMesh &ground);
     std::optional<Vehicle> sample(const Lane &lane, int driver, double seconds,
                                   const HeightMesh &ground, std::span<const RoadSpan> decks) const;
+
+  private:
+    std::vector<Vehicle> stationary;
 };
 } // namespace fly

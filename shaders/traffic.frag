@@ -133,6 +133,6 @@ void main() {
     vec3 env=mix(vec3(.108,.105,.093),skyLight(r),smoothstep(-.075,.095,r.z));
     vec3 ambient=vec3(.43,.5,.61)*(.72+.28*n.z);
     vec3 beam=vec3(1.8,1.62,1.39)*visibility;
-    vec3 color=emit+paint*(ambient*ao+beam*ndl)*(1.-fresnel)+env*fresnel*ao+beam*ndl*coat;
+    vec3 color=emit*(1.-p.cabin.w)+paint*(ambient*ao+beam*ndl)*(1.-fresnel)+env*fresnel*ao+beam*ndl*coat;
     hdr=vec4(aerialPerspective(color,-v,dist),1.);
 }

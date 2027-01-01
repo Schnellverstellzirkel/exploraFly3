@@ -44,7 +44,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         auto grid = network.grid();
         roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
                      grid.size() * sizeof(uint32_t));
-        vehicles.traffic.build(network);
+        vehicles.traffic.build(network, ground);
         decks = std::move(network.decks);
         auto strokes = prepareMarkings(readPack("assets/kerrville.paint.zst", 1u << 16));
         markings.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, strokes.data(),

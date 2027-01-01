@@ -94,3 +94,53 @@ On the Radeon 780M with Vulkan validation disabled for timing, alternating
 4.796 ms with traffic off, on, on and off. Vehicle and contact timestamps
 summed to 0.009 ms per frame. A separate 10,000-frame CPU run took
 0.018 ms per frame to sample all slots.
+
+## Stationary vehicles
+
+The three parking areas east of the highway use the
+[20 August 2024 USDA NAIP survey](https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/tx_m_2909908_nw_14_060_20240820).
+Use the [2022 survey served by USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer),
+tile `m_2909908_nw_14_060_20220606`, for an independent spacing check.
+Both are public US government surveys at 60 cm. Like
+[the DLR parking inventory](https://elib.dlr.de/217186/1/isprs-archives-XLVIII-4-W16-2025-83-2025.pdf#page=3),
+estimate parking direction separately from capacity. Here the straight
+rows facing one another make a periodic measurement practical.
+
+Resolve the visible aisles in metres along their long axes. Interpolate
+brightness at 0.125 m intervals. Subtract a Gaussian mean with 3.5 m
+standard deviation. Average the absolute residual over 4.2 m across
+each row. Subtract six codes, clip to [0,42], and maximize the magnitude
+of the first harmonic over periods 2.56 to 3.12 m. The six main hall
+rows give 2.859–2.910 m in 2024 and 2.886–2.911 m in 2022. The shorter
+mill rows are less certain at 2.750–2.911 m. Their paved lot appeared
+between surveys. Use 2.90 m at the hall and annex and 2.83 m at the mill.
+Recover first stalls from the phase and estimate occupancy by counting
+stalls with mean absolute residual over 20 codes within 0.76 m of centre.
+Shadows and paint can bias these counts. Move row ends inward to clear
+the low outbuilding and outer wheel tracks onto the surveyed hard surface.
+
+Store row origins, pitch, facing and counts. Generate individual positions,
+headings, bodies and colours once on the collision triangles and keep
+their running lights off. All 215 parked vehicles use the road fleet's
+existing optics and shadows. Aircraft contact still uses terrain and
+bridge decks. Like the moving vehicles and buildings, parked cars have
+no separate collision bodies. `build/survey-traffic` tests all 860 contacts,
+including the interpolated pavement boundary. The largest height error
+was 0.009 mm and the minimum body clearance was 0.611 m. For two
+independent views use `build/traveler-probe` with these arguments.
+
+```sh
+build/traveler-probe overview.png 13 3 1920 0 1 357 432 120 58 -49 63
+build/traveler-probe mill.png 13 3 1920 0 1 235 882 8 -5 -12 47
+```
+
+On the Radeon 780M, four alternating 170-frame 1080p tests from the
+start of the landing gave mean vehicle times of 0.0065, 0.0400,
+0.0406 and 0.0061 ms. The closest of six free looks cost 0.677 ms.
+In 930 frames compared to the pilot, the projected hall lot's RMS
+within 4 × 4 pixel luma patches increased from 5.18 to 5.62 against
+5.94 observed. Occupancy changes between visits. Local RGB absolute
+error rose from 14.37 to 14.83 over the lot, whole-frame from 7.133
+to 7.134 per `compare.py`. The absolute error of frame-to-frame luma
+change rounded to 3.605 in both. These comparisons used the same airframe,
+camera and lighting and the same projected lot mask on both runs.

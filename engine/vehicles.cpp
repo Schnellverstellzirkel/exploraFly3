@@ -134,20 +134,22 @@ void Vehicles::draw(VkCommandBuffer cmd, uint32_t frame, Point eye, const Lens &
                     double seconds, const HeightMesh &ground, std::span<const RoadSpan> decks) {
     std::array<Vehicle, Traffic::capacity> visible;
     size_t n = 0;
-    for (auto &lane : traffic.lanes) {
-        for (int i = 0; i < traffic.perLane; ++i) {
-            auto car = traffic.sample(lane, i, seconds, ground, decks);
-            if (!car)
-                continue;
-            V3 r = car->origin - eye;
-            double z = dot(r, lens.forward.xyz());
-            // Pad the frustum for the furthest projected corner of the roof.
-            if (z < -12. || std::abs(dot(r, lens.right.xyz())) > (z + 12.) * lens.right.w + 13. ||
-                std::abs(dot(r, lens.up.xyz())) > (z + 12.) * lens.up.w + 13.)
-                continue;
-            visible[n++] = *car;
-        }
-    }
+    auto consider = [&](const Vehicle &car) {
+        V3 r = car.origin - eye;
+        double z = dot(r, lens.forward.xyz());
+        // Pad the frustum for the furthest projected corner of the roof.
+        if (z < -12. || std::abs(dot(r, lens.right.xyz())) > (z + 12.) * lens.right.w + 13. ||
+            std::abs(dot(r, lens.up.xyz())) > (z + 12.) * lens.up.w + 13.)
+            return;
+        visible[n++] = car;
+    };
+    for (auto &lane : traffic.lanes)
+        for (int i = 0; i < traffic.perLane; ++i)
+            if (auto car = traffic.sample(lane, i, seconds, ground, decks))
+                consider(*car);
+    size_t moving = n;
+    for (const auto &car : traffic.parked())
+        consider(car);
     count = 0;
     if (!n)
         return;
@@ -166,7 +168,7 @@ void Vehicles::draw(VkCommandBuffer cmd, uint32_t frame, Point eye, const Lens &
                                     pack(v.axes.up, s.height),
                                     pack(v.paint, type),
                                     pack({s.halfBase, s.radius, v.roll}, s.belt),
-                                    pack({s.cabinBack, s.cabinFront, double(v.crewCab)})};
+                                    pack({s.cabinBack, s.cabinFront, double(v.crewCab)}, j >= moving)};
         }
         if (count > base)
             vkCmdDraw(cmd, first[type + 1] - first[type], count - base, first[type], base);
