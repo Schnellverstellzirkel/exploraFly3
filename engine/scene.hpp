@@ -23,7 +23,7 @@ struct Uniforms {
     SkyTilt tilt;
     PilotFrame pilot;
     F4 forestBed, bedX, bedY;
-    std::array<uint32_t,16> jointPages{};
+    std::array<uint32_t, 16> jointPages{};
 };
 
 constexpr VkDeviceSize sceneStride = 1024;

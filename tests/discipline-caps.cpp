@@ -88,6 +88,7 @@ void layout() {
     scene("forestBed", offsetof(Uniforms, forestBed));
     scene("bedX", offsetof(Uniforms, bedX));
     scene("bedY", offsetof(Uniforms, bedY));
+    scene("jointPages", offsetof(Uniforms, jointPages));
     std::printf("Lens right %zu\nLens forward %zu\nLens up %zu\nLens offset %zu\n",
                 offsetof(Lens, right), offsetof(Lens, forward), offsetof(Lens, up),
                 offsetof(Lens, offset));
