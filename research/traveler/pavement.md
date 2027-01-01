@@ -158,3 +158,41 @@ on the same GPU gave 0.394–0.397 ms for the original airport pass and
 0.336–0.337 ms for the textured one. Overall GPU rates were 613–617
 and 630–646 frames/s. Power and host load differ across runs. Compare
 within a session, not across the two experiments.
+
+## Compacted approaches and turning traffic
+
+The low sun picks out a bright curve through the paved taxiway into the
+runway. Away from the grey binder the pasture stays much darker. For a
+roughness prior use the weathered asphalt sample in [Schläger et al.,
+v2, 2026, CC BY 4.0](https://doi.org/10.25835/aq5cdmx7). Run
+`python3 research/traveler/asphalt.py brdf_data_am15g.csv` with that
+dataset. Fit a diffuse term with backscatter, then add a separate
+dielectric Smith-GGX reflection. Withhold the entire highest incidence
+ring (143 of 1,259 measurements). The RMS error there drops from
+0.00538 to 0.00239 sr⁻¹. Use the all-sample roughness 0.512 for compacted
+taxiways. The sample comes from reclaimed material. Neither the absolute
+strength nor the response at the even lower sun in the flight is known.
+
+For the runway itself, distinguish low-speed turns, centreline traffic
+and loaded main wheels. Follow each possible circular turn to a point
+seven metres beyond the verge. Look up both endpoints in the filtered
+survey of compacted surfaces. Concentrate the turning pressure near the
+strip ends. This estimates a traffic distribution. It cannot identify
+individual wheel paths or distinguish every driveway from an entrance.
+Fit separate azimuth widths for aggregate and worn lanes using the six
+calibration views above. Estimate the local display response from the
+difference of two renders at ±25% pavement radiance. Suppress diffuse
+light under deposited rubber while retaining the directional reflection.
+This keeps the broad shimmer through a turn without carrying closely
+spaced, heavily worn tyre lines all the way to the start of the strip.
+
+With the [repainted threshold](markings.md), compare to the prior
+material and paint in the same scene. Use native pre-encode glasses
+output and the visible-runway sampling described there. Across every
+whole second from 0 to 30 the mean absolute RGB error falls from 6.31
+to 5.69 levels. It falls from 9.21 to 5.03 on the first 38 m of
+pavement and from 6.10 to 4.48 within 1.5 m of centre beyond station
+270. A second set of 15 views over the threshold and rollout gives
+6.79 to 6.38, with little change on the rollout alone (5.82 to 5.79).
+The sunward tyre tracks still lack the extreme brightness variations
+visible in the film.

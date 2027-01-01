@@ -84,7 +84,32 @@ float stoneVariation(vec2 p,float width){
         float w=1.-smoothstep(.018,.24,width);
         grit=w*bandAtten(22.*width)*(vnoise(rotN41*p*22.)-.5);
     }
-    return wide*.216+medium*.142+grit*.24;
+    return wide*.15+medium*.09+grit*.22;
+}
+
+// A wheel turning onto the runway sweeps a circular path. Trace it out
+// to the sensed pavement beyond the verge, where the survey distinguishes
+// a taxiway from the runway itself. Consider both directions of travel.
+float turnPressure(Pavement strip){
+    float side=abs(strip.local.x);
+    float shoulder=strip.halfWidth+7.;
+    float radius=1.35*shoulder;
+    float lead=sqrt(shoulder*(2.*radius-shoulder))
+              -sqrt(max(.01,side*(2.*radius-side)));
+    vec2 axis=strip.axes[1];
+    vec2 origin=strip.strip==0?runway12.xy:runway03.xy;
+    vec2 hit=origin+strip.axes*vec2(sign(strip.local.x)*shoulder,strip.local.y);
+    vec2 uv=(hit-airMin)/airSpan;
+    vec2 offset=axis*lead/airSpan;
+    float lod=clamp(log2(max(1.,.5*strip.span.y)),1.,2.5);
+    float incoming=textureLod(airfield,uv-offset,lod).b;
+    float outgoing=textureLod(airfield,uv+offset,lod).b;
+    // Departures tend to use the whole length, arrivals have several
+    // turnoffs. Concentrate the turning pressure near the physical ends.
+    float remaining=min(strip.local.y,strip.extent-strip.local.y);
+    float lineup=1.-smoothstep(0.,3.*shoulder,remaining);
+    float paved=smoothstep(.16,1.,max(incoming,outgoing));
+    return paved*smoothstep(0.,6.,side)*mix(.2,1.,lineup);
 }
 
 vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
@@ -96,36 +121,41 @@ vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
     float beam=L*sunWeight;
     vec2 p=strip.local;
     float load=touchdown(strip);
-    // Long-run lateral wheel density. As the main wheels load up, the
-    // highly polished zones straddle the axis and spread across the strip.
-    vec2 track=exp2(-p.x*p.x*vec2(1./(4.15*4.15),1./(1.76*1.76)));
-    float contact=dot(track,vec2(.156,.52)+load*vec2(1.37,-.80));
+
+    // Low-speed traffic follows the strip axis and smooths the curved
+    // entrances. The main gear carries most of the load after touchdown.
+    float ax=abs(p.x);
+    float taxi=exp2(-p.x*p.x/(2.45*2.45));
+    float gear=exp2(-(ax-1.9)*(ax-1.9)/(1.75*1.75));
+    float apron=turnPressure(strip);
+    float contact=mix(.26*taxi,.185*exp2(-p.x*p.x/(6.45*6.45))+.26*gear,load)
+                  +.39*apron;
 
     float footprint=length(strip.span);
     float grain=stoneVariation(p,footprint);
     float tire=tread(p,strip.J,vec2(.59,26.),.0022,vec2(.37,5.62))
               +tread(p,strip.J,vec2(.41,18.),-.0013,vec2(13.71,.24));
     float rolling=exp2(-p.x*p.x/(3.8*3.8));
-    float heavy=tire*(.60+.40*load);
     float traffic=(vnoise(p*vec2(2.55,.026))-.5)*bandAtten(2.55*strip.span.x);
     float lanes=(vnoise(p*vec2(6.6,.059)+.5)-.5)*bandAtten(6.6*strip.span.x);
-    float deposit=clamp(heavy+.55*traffic+.38*lanes,-.85,.85);
+    float deposit=clamp(tire+.55*traffic+.38*lanes,-.85,.85);
 
-    // Each radiance term is in the same relative linear space as skyLight.
-    // Material/illumination coefficients are effective for this lighting rig.
-    float stone=azimuthDiffuse(L,V,sum2,.921);
-    float polished=azimuthDiffuse(L,V,sum2,.986);
-    vec3 body=vec3(.088,.103,.124);
-    vec3 direct=vec3(.240,.263,.297);
-    // Rubber occludes diffuse stone, while the smooth top of a track
-    // returns more light near mirror alignment. Keep the two lobes
-    // non-negative even under grazing illumination.
-    float variance=1.+grain+traffic*.082;
-    float polish=max(0.,contact*variance+rolling*(1.34+.95*track.y)*deposit);
-    vec3 road=body*(variance-rolling*deposit*.32)
-             +direct*(beam*(stone*variance+polished*polish));
+    // Broad aggregate scatter and a separate forward lobe for wear.
+    float stone=azimuthDiffuse(L,V,sum2,.68);
+    float polished=azimuthDiffuse(L,V,sum2,.99);
+    vec3 body=vec3(.066,.081,.093);
+    vec3 direct=vec3(.356,.344,.392);
+    vec3 worn=vec3(.82,1.08,1.05);
+    float variance=1.+grain+traffic*.06;
+    float pressure=mix(.14*rolling,.52*gear+.18*rolling,load);
+    float polish=max(0.,contact*variance+pressure*.46*deposit);
+    // Rubber and soot absorb the aggregate return underneath a smoothed
+    // track. They do not extinguish its reflection of the sun.
+    float exposed=variance-load*(.16*rolling+.08*gear);
+    vec3 road=body*(exposed-.32*pressure*deposit)
+             +beam*(direct*(stone*exposed)+worn*(polished*polish));
     if(tape>0.){
-        float covered=clamp(rolling*(.38+.35*load+.63*deposit)+.25*grain,0.,.94);
+        float covered=clamp(rolling*(.30+.43*load)+pressure*.65*deposit+.25*grain,0.,.94);
         road=mix(road,roadMarking(L,V,sum2,sunWeight)*(1.+.82*grain),tape*(1.-covered));
     }
     return road;
