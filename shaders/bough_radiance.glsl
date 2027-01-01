@@ -1,3 +1,4 @@
+#include "stem.glsl"
 // Blend seamlessly across the far-atlas / near-octahedral shading transition and
 // across the leaf/bark boundary for zero mid-range luminance or color pops.
 Botanical boughShadeSmooth(BoughHit hit,vec3 V,mat2 yaw,vec2 rh,float w,vec3 solar,int barkKind){
@@ -23,6 +24,8 @@ Botanical boughShadeSmooth(BoughHit hit,vec3 V,mat2 yaw,vec2 rh,float w,vec3 sol
         vec3 bark=branchBark(barkKind,relH,-.4);
         if(wood>=.54){
             vec3 barkStem=branchBark(barkKind,relH,-.8);
+            float radius=stemVariantRadius(rh.x,(boughPack.x>>21)&3u);
+            barkStem*=stemBark(uint(barkKind),radius,relH);
             float stem=smoothstep(.54,.91,wood);
             bark=mix(bark,barkStem,stem);
             vec3 woodN=mix(n,vec3(2.*g.xy,0.),stem);

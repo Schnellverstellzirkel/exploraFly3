@@ -71,6 +71,7 @@ void main() {
         domeTerm=n;
         details=trunkTransfer(v,t.kind,beam);
         details.x=mix(details.x,1.,resolved);
+        details.xy*=stemBark(t.kind,stemRadius(t.extent,t.seed),details.w);
     }else if(v.tint<0.) {
         vec3 bark=branchBark(int(t.kind),v.point.z,v.tint);
         sunlightTerm=bark*(mix(beam,1.,resolved)*max(0.,dot(sun.xyz,n)));

@@ -4,6 +4,7 @@
 #include "bough_atlas.glsl"
 #include "branches.glsl"
 #include "botanics.glsl"
+#include "stem.glsl"
 struct Tree { vec4 base; vec4 shape; };
 layout(std430,binding=0) readonly buffer Mesh { uvec4 vertices[]; };
 layout(std430,binding=1) readonly buffer Grove { Tree trees[]; };
@@ -31,6 +32,7 @@ void main(){
         vec3 direct=vec3(1.95,1.9,1.8),ambient=vec3(.375,.445,.55);
         if(v.tint<0.) {
             vec3 bark=branchBark(int(s),v.point.z,v.tint);
+            if(v.tint<-.5)bark*=stemBark(s,stemRadius(r,seed),v.point.z);
             bright=bark*(direct*(beam*max(0.,dot(sun.xyz,n)))+ambient*v.sky*(.54+.43*n.z));
         }else{
             Botanical b=botanicsBranch(n,normalize(V),sun.xyz,s,v.sky,beam,v.slope);

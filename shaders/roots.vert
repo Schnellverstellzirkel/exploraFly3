@@ -65,6 +65,7 @@ void main(){
             gl_ClipDistance[0]=mix(1.,height+.055,amount);
         }
     }
+    details.xy*=stemBark(t.kind,size,details.w);
     vec3 relative=t.base+offset;
     relative.z-=dropAt(relative.xy);
     gl_Position=project(lens,relative);

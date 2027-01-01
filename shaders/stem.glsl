@@ -9,8 +9,19 @@ uint stemSeed(uint xy){
     z*=0x846ca68bu;
     return z^(z>>16);
 }
+float stemVariantRadius(float extent,uint variant){
+    return extent*(.052-.0032*float(variant));
+}
 float stemRadius(float extent,uint seed){
-    return extent*(.052-.0032*float((seed>>12)&3u));
+    return stemVariantRadius(extent,(seed>>12)&3u);
+}
+// A birch carries brown juvenile bark at its thin extremities. The
+// trunk builder tapers the radius by sqrt(1-z) above the root flare.
+// The measured limb/stem green reflectance ratio is .0916/.4066.
+float stemBark(uint kind,float radius,float relativeHeight){
+    if(kind!=2u)return 1.;
+    float r2=radius*radius*(1.-max(relativeHeight,0.));
+    return mix(.225,1.,smoothstep(.030*.030,.095*.095,r2));
 }
 // Gain fits in [0, 8/3] for both packed transmission and resolved shoots.
 const float stemScale=.375;
