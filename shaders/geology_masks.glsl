@@ -64,6 +64,21 @@ float rootedGround(vec4 survey,float up,float landform) {
     return green*support*(1.-.53*woody)*smoothstep(-.16,0.,up);
 }
 
+// The root lives on a soil pocket. Growth spills into unoccupied
+// neighbouring area and tapers toward both grassland and bare walls.
+float heathBelt(float up) {
+    return smoothstep(.22,.62,up)*(1.-smoothstep(.76,.97,up));
+}
+
+float heathExtent(float roots,float growth,float belt) {
+    return roots+.96*growth*belt*roots*(1.-roots);
+}
+
+void heathBed(float height,float fill,inout float deposit,inout float rise) {
+    deposit=mix(deposit,.5-.62*(height-.49),fill);
+    rise*=1.-fill;
+}
+
 // On a flat slab the 177 m bed has mean .5 and RMS .126 after removal
 // of the mean. Compare relative elevation in that bed and local tilt to
 // a uniformly ranked area. Lower surfaces and upward returns fill first.
@@ -116,14 +131,17 @@ float geologyMargin(float fraction,float deposit,float vertical,vec3 macro,float
 }
 
 // Estimate snow and sheltered plant cover for a fixed point on the ground.
-// Three texture reads give the warp and both phases of the strongest
-// projection. A wider margin allows for the omitted fine-scale terms.
-// The two outputs are independent. Exclude snow when placing shrubs.
-vec2 geologyPlacement(sampler2D strata,vec3 p,vec3 macro,vec4 shape,vec4 survey) {
+// Read the warp, both phases of the dominant projection and the field
+// shared with visible stand lighting. A wider margin allows for the
+// omitted fine-scale terms. Return snow, plant support and sqrt height
+// in metres^0.5. Exclude snow when placing stems.
+#if defined(SHORE_PLACE) || defined(TUFT_PLACEMENT)
+vec3 geologyPlacement(sampler2D strata,vec3 p,vec3 macro,vec4 shape,vec4 survey) {
     vec3 q=p*geologyFrame;
     vec3 N=macro*geologyFrame;
     vec4 drift;
-    vec3 bed=(q*geologyFrequency+geologyDeform(strata,q,drift)*68.)/177.;
+    vec3 deform=geologyDeform(strata,q,drift);
+    vec3 bed=(q*geologyFrequency+deform*68.)/177.;
     vec3 from,to;
     vec2 w=geologyBlend(bed,2.,from,to);
     vec3 a=N*N;
@@ -140,10 +158,19 @@ vec2 geologyPlacement(sampler2D strata,vec3 p,vec3 macro,vec4 shape,vec4 survey)
     float scale=.75*(1.-smoothstep(.72,.98,macro.z))+.64;
     float vertical=(g.z-macro.z*dot(macro,g))*scale;
     float F=rootedGround(survey,macro.z,shape.a);
-    float plants=rankCover(F,occupancyRank(chip.a,vertical,shape.a),.21);
+    float rise=vertical;
+    float deposit=chip.a;
+    float belt=heathBelt(macro.z);
+    float growth=geologyGreen(survey.r);
+    float vigor=belt*smoothstep(.22,.62,survey.r);
+    F=heathExtent(F,growth,belt);
+    vec4 heath=heathField(p.xy+deform.xy*27.,.125);
+    heathBed(heath.a,.76*growth*vigor,deposit,rise);
+    float plants=rankCover(F,occupancyRank(deposit,rise,shape.a),.21);
     float fraction=geologySurvival(p.z,survey);
     float edge=geologyMargin(fraction,chip.a,vertical,macro,shape.a);
-    return vec2(smoothstep(-.13,.13,edge),plants);
+    return vec3(smoothstep(-.13,.13,edge),plants,heath.a);
 }
+#endif
 
 #endif

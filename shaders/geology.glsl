@@ -262,9 +262,9 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // potential stand area, with neither gain on open rock nor
     // double occupancy under an already closed stand.
     float growth=geologyGreen(survey.r);
-    float belt=smoothstep(.22,.62,macro.z)*(1.-smoothstep(.76,.97,macro.z));
+    float belt=heathBelt(macro.z);
     float vigor=belt*smoothstep(.22,.62,survey.r);
-    F+=.96*growth*belt*F*(1.-F);
+    F=heathExtent(F,growth,belt);
     const vec4 standMean=vec4(0.,0.,.834,.49);
     vec4 heath=standMean;
 #if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
@@ -275,8 +275,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         float detail=1.-smoothstep(.82,1.6,footprint);
         heath=mix(standMean,heathField(p.xy+deform.xy*27.,width),detail);
         float fill=.76*growth*vigor*detail;
-        bedLevel=mix(bedLevel,.5-.62*(heath.a-.49),fill);
-        rise*=1.-fill;
+        heathBed(heath.a,fill,bedLevel,rise);
     }
 #endif
     float coverage=vegetationCover(F,bedLevel,rise,form,footprint);
