@@ -71,7 +71,15 @@ float jointFacet(RockSample s,vec3 point,vec2 cell,float h,float pitch,vec3 broa
     // Keep silhouettes and independently visible strata on the visible
     // side of the drawn surface. Interior lighting sees the smooth field.
     float reliable=smoothstep(-.075,.20,-dot(tangent,s.ray));
-    vec3 n=normalize(mix(geometric,tangent,.93*reliable));
+    // A unit normal can select a triplanar axis within 54.74 degrees.
+    // On fully displaced faces allow another 22.5 degrees to the triangle,
+    // so even the worst dominant projection has nonzero support.
+    float cosAngle=dot(geometric,tangent);
+    vec3 transverse=tangent-geometric*cosAngle;
+    float blend=.93*reliable;
+    float scale=blend/max(.02,1.-blend*(1.-cosAngle));
+    float cone=.41421356*inversesqrt(max(1.e-6,dot(transverse,transverse)));
+    vec3 n=normalize(geometric+min(scale,cone)*transverse);
     // Slip is already encoded in the drawn surface. Use exposure to
     // retire the smooth prior, without damping the physical angle twice.
     float w=smoothstep(.02,.48,gain);
