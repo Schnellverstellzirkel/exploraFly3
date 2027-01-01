@@ -174,7 +174,7 @@ def sky(pose, k, points):
     return angle * 1575.0, slope * 1575.0
 
 
-def sky_observations(pose, pairs):
+def sky_observations(pose, pairs, inverse_range=None):
     i, j = pairs[:, :2].astype(int).T
     r, first = sky(pose, i, pairs[:, 2:4])
     s, last = sky(pose, j, pairs[:, 4:6])
@@ -190,8 +190,11 @@ def sky_observations(pose, pairs):
         )
         * 1575.0
     )
-    range_prior = np.clip((pose[i, 2] - 10.0) / 26.0, 0.0, 1.0)
-    inverse = (1.0 - range_prior) / 920.0 + range_prior / 3200.0
+    if inverse_range is None:
+        range_prior = np.clip((pose[i, 2] - 10.0) / 26.0, 0.0, 1.0)
+        inverse = (1.0 - range_prior) / 920.0 + range_prior / 3200.0
+    else:
+        inverse = inverse_range(pose, i, a)
     depth = direction * inverse[:, None]
     error = s - r - depth
     sigma = 0.47 + 0.12 * (j - i) + 0.19 * pairs[:, 6] + 0.34 * pairs[:, 7]
@@ -210,12 +213,12 @@ def sky_observations(pose, pairs):
     return error, np.concatenate((-first, last), axis=2), weight
 
 
-def sky_terms(pose, samples):
+def sky_terms(pose, samples, inverse_range=None):
     n = len(pose)
     normal = sparse.csr_matrix((n * 6, n * 6))
     rhs = np.zeros(n * 6)
     for pairs in samples:
-        err, jac, w = sky_observations(pose, pairs)
+        err, jac, w = sky_observations(pose, pairs, inverse_range)
         h = jac.transpose(0, 2, 1) @ w
         lhs = h @ jac
         g = (h @ err[:, :, None])[:, :, 0]
@@ -237,9 +240,9 @@ def sky_terms(pose, samples):
     return normal, rhs
 
 
-def report(pose, obs):
+def report(pose, obs, inverse_range=None):
     """Report median drift per observed pair of frames on each axis."""
-    error, _, _ = sky_observations(pose, obs)
+    error, _, _ = sky_observations(pose, obs, inverse_range)
     cuts = np.searchsorted(obs[:, 0], np.arange(len(pose)))
     keep = np.flatnonzero(np.diff(cuts) >= 7)
     if not len(keep):
