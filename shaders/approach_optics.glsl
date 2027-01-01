@@ -50,11 +50,13 @@ vec2 windCoordinate(vec3 p,vec3 change,vec3 a,mat3 b,vec3 c) {
     return vec2(uv,dot(change,gradient));
 }
 
-Pane frontScreen(ScreenHit hit,vec3 d,vec3 lamp,float pitch,out vec2 q) {
+Pane frontScreen(ScreenHit hit,vec3 d,vec3 lamp,float pitch,out vec2 q,out float vertical) {
     vec3 p=hit.position-chartCentre;
     float cosine=abs(dot(hit.normal,d));
     vec3 change=lamp-d;
     change-=hit.normal*dot(hit.normal,change);
+    // The local meridian is cabin up projected onto the tangent plane.
+    vertical=change.z*inversesqrt(max(.05,1.-hit.normal.z*hit.normal.z));
     vec2 u=windCoordinate(p,change,linearU,bendU,cubicU);
     vec2 v=windCoordinate(p,change,linearV,bendV,cubicV);
     q=vec2(u.y,v.y);
@@ -69,13 +71,17 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     vec3 eye=pilot();
     ScreenHit hit=screenHit(windshieldShape,eye,cabinRay);
     vec2 q;
-    Pane p=frontScreen(hit,cabinRay,lamp,pixelWidth,q);
+    float vertical;
+    Pane p=frontScreen(hit,cabinRay,lamp,pixelWidth,q,vertical);
     // Horizontal wear broadens vertical scatter. The angular term
     // 1 - mu is half the squared chord. Scale its vertical part by .36.
     float dz=lamp.z-cabinRay.z;
     float chord=max(0.,1.-mu-.32*dz*dz);
-    AirColumn veil=frontVeil(mu,chord,dz);
-    vec3 passing=transmit(veil,radiance*paneTransmission(p.cosine));
+    float through=sheetThrough(p.cosine);
+    float incidence=dot(hit.normal,lamp);
+    float escape=through*max(0.,incidence);
+    AirColumn veil=frontVeil(mu,chord,vertical,escape);
+    vec3 passing=transmit(veil,radiance*through);
     float edge=archScatter(hit,cabinRay,lamp,mu,p.footprint);
 
     float joint=0.;
@@ -107,7 +113,7 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     // and account for light collected by the worn side returns.
     float exposed=smoothstep(.62,.8,mu)*(1.-4.*joint*(1.-joint));
     float beam=forwardLobe(1.-chord,18.)*(1.+.68*joint)*exposed;
-    if(joint<.5)passing=frontWear(p,q,beam,edge,dot(hit.normal,lamp),passing);
+    if(joint<.5)passing=frontWear(p,q,beam,edge,incidence,passing);
     if(mu>.62) {
         float cone=sqrt(p.footprint*p.footprint+1.4e-6+.64e-6*joint);
         Abrasion marks=abrasion(paneMarks,p.uv,cone,q);

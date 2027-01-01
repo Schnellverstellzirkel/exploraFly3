@@ -85,15 +85,16 @@ float archScatter(ScreenHit hit,vec3 ray,vec3 lamp,float mu,float pitch){
     return 1.16*exposed*angle*alignment*roll;
 }
 
-// The wide halo and sky share the unresolved scattering layer.
-// Limit the extended source at large deflections across the scores.
-// Retain the round solar core and the broad layer's extinction.
-AirColumn frontVeil(float mu,float chord,float dz) {
+// Limit the halo where both the angular separation and the deflection
+// across the local scores are large. The cosine integral of the removed
+// lobe divided by pi is about .027 (research/traveler/veil.py). Return
+// that share diffusely with the projected area and the sheet transmission.
+AirColumn frontVeil(float mu,float chord,float vertical,float escape) {
     float q=1./(1.+11.28*chord);
     float cone=1.88*q*q;
-    float rise=dz*dz*dz;
-    float beam=cone/(1.+4.8*rise*rise);
-    vec3 scatter=vec3(.055,.077,.102)+beam*vec3(.214,.293,.287);
+    float rise=vertical*vertical*vertical;
+    float beam=cone/(1.+64.*(1.-mu)*rise*rise)+.027*escape;
+    vec3 scatter=vec3(.059,.078,.106)+beam*vec3(.209,.296,.289);
     scatter+=forwardLobe(mu,190.)*vec3(.125,.222,.224);
     return AirColumn(scatter,1.-.4*cone);
 }
