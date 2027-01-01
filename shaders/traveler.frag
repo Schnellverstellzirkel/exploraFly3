@@ -123,7 +123,7 @@ float card(vec2 p){
     float tailF=segDist(vec2(ax,p.y),vec2(.048,-.24),vec2(.17,-.34));
     float tailB=segDist(vec2(ax,p.y),vec2(.17,-.34),vec2(.0,-.32));
     float planeD=min(min(nose,fuse),min(min(wingF,wingB),min(tailF,tailB)));
-    float plane=(1.-smoothstep(.014,.044,planeD))*.44;
+    float plane=(1.-smoothstep(.007,.032,planeD))*.54;
     return clamp(max(ink*.88,max(ticks*.82,plane)),0.,1.);
 }
 
@@ -314,26 +314,28 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 T,B;
         weatherBasis(n,T,B);
         vec3 domeN=normalize(n+T*(tex.x*.34)+B*(tex.y*.34));
-        float glassFres=pow(1.-clamp(abs(dot(v,domeN)),0.,1.),3.2);
+        float through=paneTransmission(abs(dot(v,domeN)));
         // Subtle aged plexiglass micro-haze & fine cover dust.
         Abrasion cover=abrasion(paneMarks,tex*.033,.033*length(fwidth(tex)),
                                   vec2(dot(v+light,T),dot(v+light,B)));
         float rimFilm=smoothstep(.95,1.,r);
         // Dial sits recessed inside housing -> soft vignette shadow on upper-right & outer rim.
-        float bezelAO=1.-smoothstep(.82,1.01,r)*.62;
-        float shadeDir=clamp(.78-.26*tex.x-.18*tex.y,.42,1.08);
-        // Vintage slightly aged off-white dial markings (not sterile sharp grey).
+        float bezelAO=1.-smoothstep(.87,1.01,r)*.42;
+        float shadeDir=clamp(.78-.20*tex.x-.14*tex.y,.42,1.08);
         float dialInk=card(tex);
         float inkAge=.88+.12*weatherNoise2(tex*18.);
         vec3 cardBase=vec3(.0065,.0098,.0145)*shadeDir*bezelAO;
-        vec3 cardPaint=vec3(.044,.058,.064)*dialInk*inkAge*shadeDir*bezelAO;
-        // Curved cover-glass reflection, subtle crazing & dust veil matching crop_0 REF.
-        float domeSpot=exp(-dot(tex-vec2(-.42,.26),tex-vec2(-.42,.26))*1.65);
-        float lowerGlaze=exp(-dot(tex-vec2(-.28,-.52),tex-vec2(-.28,-.52))*2.4);
-        vec3 glassVeil=vec3(.024,.034,.042)*(domeSpot*1.05+lowerGlaze*.60+glassFres*.65)
-                      +vec3(.013,.016,.019)*(cover.dust+.18*rimFilm)
-                      +cover.glint*vec3(.16,.19,.22);
-        return (cardBase+cardPaint)*(1.-glassFres*.14)+glassVeil;
+        vec3 cardPaint=vec3(.044,.055,.056)*dialInk*inkAge*shadeDir*bezelAO;
+        // The domed cover sees the roof and the side windows behind the
+        // pilot. Their reflections follow the eye across the turning card.
+        vec3 reflected=reflect(-v,domeN);
+        float roof=smoothstep(.12,.59,reflected.z);
+        float windows=smoothstep(.24,.83,abs(reflected.x))*(1.-roof);
+        vec3 cabin=vec3(.119,.181,.216)+roof*vec3(.063,.090,.105)
+                  +windows*vec3(.215,.284,.330);
+        vec3 haze=vec3(.013,.016,.019)*(cover.dust+.18*rimFilm)
+                 +cover.glint*vec3(.16,.19,.22);
+        return mix(cabin,cardBase+cardPaint,through)+haze;
     }
     if(part==ReceiverSide){
         AnodizedWeather an=anodizedFinish(local,n);
@@ -563,17 +565,20 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     vec3 h=normalize(v+light);
     if(part==Fastener){
-        // Blur the two dominant windows by the roughness of each finish.
+        // Integrate the bright openings with the roughness of each finish.
         // The flats on the nut and the rounded collar reflect them from
         // their own geometric normals, including when the eye moves.
         AnodizedWeather an=anodizedFinish(local*4.,n);
-        vec3 r=reflect(-v,normalize(n+an.normalPerturb*(1.-tex.y)));
+        vec3 metal=normalize(n+an.normalPerturb*(1.+.8*tex.y));
+        vec3 r=reflect(-v,metal);
         float width=mix(.72,.16,tex.y);
-        float screen=smoothstep(.33-width,.41+width,dot(r,normalize(vec3(.05,.81,-.58))));
-        float side=smoothstep(.62-width,.78+width,dot(r,normalize(vec3(-.84,.25,-.49))));
-        float lights=screen+side*.62;
-        vec3 reflected=vec3(.18,.19,.19)+tex.y*vec3(.57,.71,.85)*lights;
-        return tex.x*an.toneMult*reflected;
+        float screen=smoothstep(.47-width,.62+width,dot(r,normalize(vec3(.095,.93,.28))));
+        float side=smoothstep(.59-width,.78+width,dot(r,normalize(vec3(-.84,.39,-.21))));
+        float lights=.48*screen+.52*side+2.6*metalSun(metal,r,light,.048);
+        float starboard=smoothstep(.64,.94,dot(r,normalize(vec3(.75,-.34,-.53))));
+        lights+=.79*starboard*smoothstep(.59,.79,tex.y);
+        vec3 reflected=vec3(.194,.201,.198)+tex.y*vec3(.54,.56,.58)*lights;
+        return vec3(.024,.024,.022)+.84*tex.x*an.toneMult*reflected;
     }
     if(part==Polished){
         float r=tex.y;
