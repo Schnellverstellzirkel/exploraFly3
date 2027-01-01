@@ -149,9 +149,11 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
         }
     }
     if (r.clouds.rays.pipeline) {
+        const auto &mirrorDepth = r.clouds.hasMirrorDepth ? r.mirrorZ : r.clouds.slabs;
         rebind(r.clouds.rays,
                {slot(4, output(cloudView)), slot(5, output(cloudMirror)),
-                slot(6, texture(r.clouds.hasDepth ? depth : r.clouds.slabs, gpu.nearest))});
+                slot(6, texture(r.clouds.hasDepth ? depth : r.clouds.slabs, gpu.nearest)),
+                slot(7, texture(mirrorDepth, gpu.nearest))});
         rebind(r.landSky, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.landWater, {slot(21, texture(cloudView, gpu.linear))});
         rebind(r.landFoliage, {slot(21, texture(cloudView, gpu.linear))});

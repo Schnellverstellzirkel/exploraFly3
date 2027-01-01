@@ -13,9 +13,38 @@ layout(binding=3) uniform sampler3D eddies;
 layout(binding=4,rgba16f) uniform writeonly image2D visible;
 layout(binding=5,rgba16f) uniform writeonly image2D reflected;
 layout(binding=6) uniform sampler2D depthTex;
+layout(binding=7) uniform sampler2D mirrorZ;
 layout(push_constant) uniform CloudCull { uint flags; };
 
 float min4(vec4 v){return min(min(v.x,v.y),min(v.z,v.w));}
+
+// Each half-resolution texel can reach a 4x4 block of mirror pixels
+// through bilinear reconstruction. A single sky pixel keeps the ray.
+bool blockedReflection(ivec2 at,vec3 ray,float eye){
+    if(eye>=weather.z)return false;
+    vec2 pitch=1./vec2(textureSize(mirrorZ,0));
+    vec2 a=vec2(2*at)*pitch;
+    vec2 b=a+2.*pitch;
+    float z=min4(textureGather(mirrorZ,a,0));
+    if(z<=0.)return false;
+    z=min(z,min4(textureGather(mirrorZ,vec2(b.x,a.y),0)));
+    z=min(z,min4(textureGather(mirrorZ,vec2(a.x,b.y),0)));
+    z=min(z,min4(textureGather(mirrorZ,b,0)));
+    if(z<=0.)return false;
+
+    // At most 1.5 pixels along each axis separate the original rays
+    // from this centre. A unit-depth projection has length >= 1, so
+    // the same bound applies after normalization. Shore inpainting in
+    // mirror.comp can move the ray two more pixels along each axis but
+    // only accepts a nearer point and a fill no farther than the old hit.
+    float pixel=2.*mirrorLens.up.w*pitch.y;
+    float len=1./dot(ray,mirrorLens.forward.xyz)+2.13*pixel;
+    float farHit=mirrorLens.forward.w*len/z;
+    if(farHit>=64999.)return false;
+    float rise=max(0.,ray.z+5.*pixel);
+    // cloudView skips every segment ending below the convex cloud base.
+    return eye+farHit*rise+dropAt(vec2(farHit,0.))<weather.z-1.;
+}
 
 void main(){
     ivec2 at=ivec2(gl_GlobalInvocationID.xy);
@@ -26,7 +55,7 @@ void main(){
     vec3 ray=bounce?viewRay(mirrorLens,ndc):viewRay(lens,ndc);
     float h=bounce?2.*options.z-grid.eye.z:grid.eye.z;
     vec4 preSeg=cloudBand(h-weather.z,ray.z,cloudLimit);
-    if(preSeg.x>=preSeg.y){
+    if(preSeg.x>=preSeg.y || (bounce && (flags&1u)!=0u && blockedReflection(at,ray,h))){
         if(bounce)imageStore(reflected,at,vec4(0.));
         else imageStore(visible,at,vec4(0.));
         return;

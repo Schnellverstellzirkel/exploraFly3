@@ -179,6 +179,13 @@ void check(const Gpu &gpu, Renderer &r, const Terrain &field) {
         auto a = render(gpu, r, field, frames.slots[1], raw, true);
         auto b = render(gpu, r, field, frames.slots[1], raw, false);
         require(a == b, "Direct and fallback differ");
+        if (r.clouds.rays.pipeline) {
+            require(r.clouds.hasMirrorDepth, "Missing reflected cloud depth");
+            r.clouds.hasMirrorDepth = false;
+            auto unculled = render(gpu, r, field, frames.slots[1], raw);
+            r.clouds.hasMirrorDepth = true;
+            require(b == unculled, "Reflected cloud culling changed visible pixels");
+        }
         require(!r.predicting, "Stale footage prediction");
         ++i;
     }

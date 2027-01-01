@@ -35,7 +35,7 @@ struct Clouds {
     Image eddies, body, shade, flux, slabs, source;
     Image view, mirror;
     Pass rays;
-    bool hasDepth{};
+    bool hasDepth{}, hasMirrorDepth{};
     Mip levels[6];
     Pass shape, shadow, spread, distance, paths;
 
@@ -43,7 +43,7 @@ struct Clouds {
     static void allocateViews(const Gpu &gpu, VkExtent2D size, VkExtent2D reflected,
                               Image &mainView, Image &reflection);
     void createViews(const Gpu &gpu, Binding scene, VkExtent2D size, VkExtent2D reflected,
-                     const Image *depth = nullptr);
+                     const Image *depth = nullptr, const Image *mirrorDepth = nullptr);
     bool draw(VkCommandBuffer cmd, uint32_t frame, double cover, bool needMirror = true);
     static std::array<float, 2> saturation(double cover);
     void fill(VkCommandBuffer cmd, double cover, Frame *timer = nullptr);

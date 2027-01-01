@@ -337,13 +337,15 @@ void Clouds::allocateViews(const Gpu &gpu, VkExtent2D size, VkExtent2D reflected
 }
 
 void Clouds::createViews(const Gpu &gpu, Binding scene, VkExtent2D size, VkExtent2D reflected,
-                         const Image *depth) {
+                         const Image *depth, const Image *mirrorDepth) {
     hasDepth = depth != nullptr;
+    hasMirrorDepth = mirrorDepth != nullptr;
     allocateViews(gpu, size, reflected, view, mirror);
     rays.compute(gpu, "cloudray.comp",
                  {scene, texture(body, gpu.repeat), texture(source, gpu.linear),
                   texture(eddies, gpu.repeat), output(view), output(mirror),
-                  slot(6, texture(depth ? *depth : slabs, gpu.nearest))},
+                  slot(6, texture(depth ? *depth : slabs, gpu.nearest)),
+                  slot(7, texture(mirrorDepth ? *mirrorDepth : slabs, gpu.nearest))},
                  sizeof(uint32_t));
 }
 
@@ -358,20 +360,18 @@ bool Clouds::draw(VkCommandBuffer cmd, uint32_t frame, double cover, bool needMi
         return false;
     }
     view.transition(cmd, storeOnly);
-    if (needMirror) {
-        mirror.transition(cmd, storeOnly);
-    }
+    // Both storage descriptors are live in the main dispatch, even if a
+    // tie between water planes suppresses the reflected dispatch.
+    mirror.transition(cmd, storeOnly);
     uint32_t mainFlags = hasDepth ? 1u : 0u;
     rays.bind(cmd, frame, &mainFlags);
     vkCmdDispatch(cmd, (view.extent.width + 7) / 8, (view.extent.height + 7) / 8, 1);
     if (needMirror) {
-        uint32_t mirrorFlags = 2u;
+        uint32_t mirrorFlags = 2u | uint32_t(hasMirrorDepth);
         rays.bind(cmd, frame, &mirrorFlags);
         vkCmdDispatch(cmd, (mirror.extent.width + 7) / 8, (mirror.extent.height + 7) / 8, 1);
-        mirror.transition(cmd, sampled);
-    } else if (!mirror.use.stage) {
-        mirror.transition(cmd, sampled);
     }
+    mirror.transition(cmd, sampled);
     view.transition(cmd, sampled);
     return true;
 }

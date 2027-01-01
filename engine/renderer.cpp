@@ -105,7 +105,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     mirror.create(gpu, reflected, VK_FORMAT_R16G16B16A16_SFLOAT,
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 4);
-    clouds.createViews(gpu, scene, size, reflected, &depth);
+    clouds.createViews(gpu, scene, size, reflected, &depth, &mirrorZ);
     villages.settle(gpu, field, contactLakes, cover);
     shore.settle(field, contactLakes, cover);
     cover.upload(gpu, vegetation);
@@ -438,19 +438,23 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
                         viewDensity(camera, size.height, state.density), false, 0., &mesh, {},
                         !hasAircraft);
     strataCache.update(cmd, data.grid);
-    measure(timer, "depth");
-    depth.transition(cmd, sampled);
     const bool needMirror = plane.weight > 0.;
-    if (clouds.draw(cmd, frame, state.weather.cover, needMirror)) {
-        measure(timer, "clouds");
-    }
+    MeshLimits mirrorMesh{};
     if (needMirror) {
-        MeshLimits mirrorMesh{};
         relief.draw(
             cmd, frame, field, mirrorZ, reflected,
             viewDensity(reflected, mirrorZ.extent.height, state.density),
             true, plane.level, &mirrorMesh);
+    }
+    measure(timer, "depth");
+    depth.transition(cmd, sampled);
+    if (needMirror || !mirrorZ.use.stage) {
         mirrorZ.transition(cmd, sampled);
+    }
+    if (clouds.draw(cmd, frame, state.weather.cover, needMirror)) {
+        measure(timer, "clouds");
+    }
+    if (needMirror) {
         mirror.transition(cmd, storeOnly);
         reflection.bind(cmd, frame, &mirrorMesh.density);
         run(cmd, mirror.extent);
