@@ -41,7 +41,14 @@ float distantGround(vec3 dir){
     vec2 until=gap/max(abs(dir.xy),vec2(1.e-6));
     float edge=max(0.,min(until.x,until.y));
     vec3 at=observer.xyz+edge*dir;
-    float height=max(0.,at.z-groundHeight(at.xy));
+    // Estimate the distance beyond the grid with a flat continuation.
+    // Measured relief above the regional plane loses half its covariance
+    // over about 5 km. Otherwise a single ridge extends to the horizon.
+    float rim=groundHeight(at.xy);
+    float run=max(0.,at.z-rim)/max(-dir.z,1.e-6);
+    vec2 uv=clamp((at.xy-farMin)/farSpan,0.,1.);
+    float trend=46.43-dot(2.*uv-1.,vec2(17.36,100.52));
+    float height=max(0.,at.z-mix(trend,rim,exp2(-run/5000.)));
     float disc=dir.z*dir.z-2.*height/6371000.;
     if(disc<=0.)return 0.;
     return edge+2.*height/(sqrt(disc)-dir.z);
