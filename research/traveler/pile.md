@@ -1,5 +1,9 @@
 # The moving shadow on the glare shield
 
+The later [cut and binding study](fringe.md) tests the lower viewing
+angles, separates the optical response from fibre coverage, and reports
+the revised sunlight and stud measurements.
+
 Watch five frames of [the original arrival](https://youtu.be/SvJ_o_QdmI0?t=136)
 starting at 136.467 s. At native resolution, crop 302 × 176 from (1115,870).
 The edge binding varies in width and stays tied to the cloth. Tufts catch
