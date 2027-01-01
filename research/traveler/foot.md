@@ -82,3 +82,52 @@ from frame 410 in A–B–B–A order on a Radeon 780M, mean cabin time rose
 from .291 to .296 ms clean and .284 to .291 ms with glasses.
 Full-frame medians averaged 3.627 → 3.630 and 4.718 → 4.798 ms.
 The two baseline glasses medians span 4.604–4.832 ms.
+
+## Separating the sill from the bright forward roll
+
+The low trim shifted in opposite directions during early and late head
+turns in `8f30ae4`. Check the first five frames at 121 and 146 seconds
+of the pilot movie against 3 and 28 seconds in the F4 export. Reproject
+the same sixteen-station curve one percent farther along each survey
+ray. Its change along the image normal estimates the sensitivity of the
+bead position to depth. Fit each station on the outer two seconds of
+every three using a robust loss with a 1.1 px transition. A free image
+offset with a .8 px prior leaves 1.128 px mean absolute error on held
+crossings. Adding sine and cosine at twice shaft phase gives 1.130 px.
+Adding fractional depth with a .02 prior instead gives .757 px. This
+supports a static parallax correction. It provides little evidence of
+engine vibration.
+
+The unconstrained solve would displace much of the centre forward by
+150–180 mm, putting the bead into the engine compartment. The [station
+drawing](https://www.macmak.com/flying/AA5B/AA5_Maintenance-manual.pdf#page=50)
+puts the firewall at FS 50, 1.077 m behind the propeller in this datum.
+Use smooth displacements up to 78 mm forward and lower the roll along
+the measured bearings. Keep the 3 mm curl behind the firewall, turn
+the rubber down to the original sill and include the short leg under
+the raised fold. The deck and radio supports stay put. The exact
+glazing section remains uncertain. Even a nominal .250 inch
+[replacement windshield](https://lpaero.com/wp-content/uploads/2019/09/LP-Aero-Plastics-Catalog.pdf#page=79)
+can change the apparent shape by [refraction](https://isprs-annals.copernicus.org/articles/V-2-2022/9/2022/).
+The fitted dimensions include any remaining camera and optical errors.
+
+```sh
+python3 -m research.traveler.sill pilot.mp4 before.mp4 moved-roll.mp4
+```
+
+Compare `8f30ae4` to the moved roll on the same 930 poses. Keep the
+central span .12 to .68 of the original survey and score the eight
+native pixels straddling it. Of the 300 held frames, the paired edge
+sample counts are 126,704 and 126,669. Median and 90th-percentile
+absolute errors fall from .754 / 2.678 to .628 / 2.092 px. The eight
+pixels' Y′ MAE falls from 28.51 to 25.29 and RMS from 42.95 to 37.65.
+The exposed seal width gets worse, from .912 / 3.079 to 1.001 / 3.487 px.
+Another radial fit leaves .747 px mean residual. The geometry accounts
+for part of the parallax.
+
+The fixed [joint and joint-edge regions](gaps.md) together improve
+from 29.039 to 27.540 RGB MAE and from 23.130 to 22.374 temporal Y′
+over all frames. At 13–19 seconds RGB MAE rises from 26.568 to 26.814.
+The deck, orientation, seat, receiver and off-axis checks in
+[enamel.md](enamel.md) pass. Mean cabin cost over interleaved runs on
+a Radeon 780M was .411 → .406 ms clean and .382 → .390 ms with glasses.
