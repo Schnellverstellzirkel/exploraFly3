@@ -35,7 +35,7 @@ float facetFresnel(float c,vec2 variance) {
 // terrain leaking in front of the water crossing.
 vec3 mirrorLight(vec2 uv,float lod,float dist,vec3 fallback) {
     vec2 edge=min(uv,1.-uv);
-    float inside=smoothstep(0.,.015,min(edge.x,edge.y));
+    float inside=smoothstep(0.,.05,min(edge.x,edge.y));
     vec4 s=textureLod(mirror,uv,lod);
     float behind=smoothstep(.92*dist,1.02*dist,s.a);
     return mix(fallback,s.rgb,inside*behind);
@@ -54,9 +54,17 @@ vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,out float coverage,
     coverage=smoothstep(0.,.02,min(edge.x,edge.y));
     if(coverage<=0.)return vec3(0.);
 
-    vec4 object=textureLod(mirror,centre,.35);
+    // A neighbouring cliff can abruptly change the distance to the
+    // virtual image. Include nearby blockers in the same angular cone
+    // as the rough reflection. Keep the centre sharp in calm water.
+    vec2 size=vec2(textureSize(mirror,0));
+    vec2 sigma=sqrt(variance);
+    float radius=sigma.x*size.y/mirrorLens.up.w;
+    float depthLod=clamp(.5*log2(1.+.04*radius*radius),.35,3.);
+    vec4 object=textureLod(mirror,centre,depthLod);
     virtualDepth=mix(dist,max(dist,object.a),coverage);
     float freePath=clamp(1.-dist/max(1.,object.a),0.,1.);
+
     // Use the mirror projection's Jacobian so roll, zoom and aspect affect
     // both resolved and unresolved waves in exactly the same coordinates.
     float c=clamp(-ray.z,.0,1.);
@@ -68,8 +76,6 @@ vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,out float coverage,
     vec4 ru=project(mirrorLens,u);
     vec2 dv=(rv.xy-rc.xy*(rv.w*invW))*(.5*invW*freePath);
     vec2 du=(ru.xy-rc.xy*(ru.w*invW))*(.5*invW*freePath);
-    vec2 size=vec2(textureSize(mirror,0));
-    vec2 sigma=sqrt(variance);
     vec2 stepV=dv*(2.*sigma.x);
     vec2 stepH=du*(2.*c*sigma.y);
     float pxV=length(stepV*size);
@@ -87,34 +93,56 @@ vec3 sampleReflection(vec3 ray,vec3 reflected,vec2 variance,out float coverage,
     vec2 ratio=delta/bound;
     float scale=inversesqrt(1.+dot(ratio,ratio));
     vec2 base=centre+delta*scale;
-    // Looking along the surface exposes the slopes facing the eye. A
-    // negative reflected elevation cannot see sky below the horizon.
-    // Approximate the shift toward these visible slopes and shorten the
-    // kernel at the horizon, allowing for the mip under each outer tap.
-    float more=smoothstep(3.,7.,pxV);
-    float spacing=smoothstep(.5,1.5,pxV)*inversesqrt(.5+.5*more+pxV*pxV/100.);
+    // At grazing incidence the visible facets face the eye. Weight
+    // longitudinal slopes by projected area, Fresnel and masking of the
+    // source. Fit their conditional means as a quadratic in the sample
+    // index. The constant term moves the lobe up from the horizon.
+    // See research/lakewater/visible.py for the reference integral.
     float rise=c/max(h,.001)+tilt*scale;
-    float width=2.*sigma.x*spacing;
-    float meanRise=sqrt(rise*rise+2.25*width*width);
-    base+=max(0.,meanRise-rise)*dv;
-    width=min(width,meanRise/(1.65+more));
+    float s=min(.25,sigma.x);
+    float t=clamp(1.-rise/max(.001,5.5*s),0.,1.);
+    float a=s*h*h;
+    float shift=t*(1.342*t-.242+1.011*s)+a*(-2.057+c*(-4.866+8.206*c));
+    float width=1.-t*(.374+.358*s)+a*(-.324+.927*c);
+    float skew=t*(.229-.153*t)+a*(.071+.571*c);
 
-    // The texture has four levels. A trilinear footprint at the minor
-    // radius plus a binomial quadrature along elevation keeps the samples
-    // overlapping, including past the coarsest level. Continuously extend
-    // the three-point rule to five points without losing the central ray.
+    // Keep the lobe inside the available projection as a whole. A hard
+    // clamp would repeat a single cloud at the edge across the water.
+    vec2 cap=max(mix(base,1.-base,greaterThan(stepV,vec2(0.))),vec2(.01));
+    vec2 excursion=stepV*(shift+1.5*width+2.25*skew)/cap;
+    float r2=dot(excursion,excursion);
+    vec2 spread=stepV*(smoothstep(.5,2.,pxV)*inversesqrt(sqrt(1.+r2*r2)));
+    base+=dv*max(0.,-rise)+spread*shift;
+
+    // Four levels cover the narrow axis. Extend the three-point rule
+    // progressively along elevation as its projected extent grows.
     float lod=clamp(.5*log2(1.+max(3.*pxH*pxH,.68*pxV*pxV)),.56,3.);
     vec3 middle=mirrorLight(base,lod,dist,object.rgb);
     vec3 light=middle;
     if(pxV>.5) {
-        vec2 stepUV=dv*width;
-        vec3 pair=mirrorLight(base-stepUV,lod,dist,middle)
-                 +mirrorLight(base+stepUV,lod,dist,middle);
-        light=.5*middle+.25*pair;
+        float more=smoothstep(3.,7.,pxV);
+        float refine=smoothstep(10.,23.,pxV);
+        float spacing=mix(mix(1.2,.86,more),.55,refine);
+        vec2 d=spread*(width*spacing);
+        vec2 k=spread*(skew*spacing*spacing);
+        vec3 pair=mirrorLight(base+k-d,lod,dist,middle)
+                 +mirrorLight(base+k+d,lod,dist,middle);
+        light=.47*middle+.265*pair;
         if(more>0.) {
-            vec3 outer=mirrorLight(base-2.*stepUV,lod,dist,middle)
-                      +mirrorLight(base+2.*stepUV,lod,dist,middle);
-            light+=(.0625*more)*(outer-2.*middle);
+            vec3 outer=mirrorLight(base+4.*k-2.*d,lod,dist,middle)
+                      +mirrorLight(base+4.*k+2.*d,lod,dist,middle);
+            light=mix(light,.30*middle+.24*pair+.11*outer,more);
+            if(refine>0.) {
+                vec3 mid=mirrorLight(base+9.*k-3.*d,lod,dist,middle)
+                        +mirrorLight(base+9.*k+3.*d,lod,dist,middle);
+                // The last downward node can pass the horizon on a
+                // steep facet. Bound it at tan(half the elevation).
+                float limit=max(0.,c/(1.+h)+.5*tilt*scale)/max(.001,s);
+                float low=max(-limit-shift,4.*spacing*(4.*spacing*skew-width));
+                vec3 tail=mirrorLight(base+spread*low,lod,dist,middle)
+                         +mirrorLight(base+16.*k+4.*d,lod,dist,middle);
+                light=mix(light,.22*middle+.19*pair+.12*outer+.06*mid+.02*tail,refine);
+            }
         }
     }
     return light;
