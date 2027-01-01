@@ -52,29 +52,65 @@ vec3 incident(vec3 face) {
     return dome+substrate*(reflected+hills*(1.-g-opening));
 }
 
+// A single mip based on the long side of a grazing pixel erases
+// detail across the facet. Find the principal direction of the screen
+// Jacobian once in clast space. Both material charts share that line.
+vec3 filterSpan(vec3 dx,vec3 dy,float area,float pixel,inout float width) {
+    float detail=1.-smoothstep(.007,.027,pixel*tangent.w);
+    if(detail<=0. || width*width<=1.05*area)return vec3(0.);
+    float a=dot(dx,dx),b=dot(dx,dy),c=dot(dy,dy);
+    float gap=length(vec2(a-c,2.*b));
+    float major=sqrt(.5*(a+c+gap));
+    float minor=area/max(1.e-12,major);
+    vec2 v=a>c?vec2(gap+(a-c),2.*b):vec2(2.*b,gap+(c-a));
+    v*=inversesqrt(max(1.e-24,dot(v,v)));
+    // Two symmetric taps. Limit the aspect ratio to keep the trilinear
+    // reconstruction kernels overlapping at the narrowest mip.
+    float amount=detail*smoothstep(1.3,1.9,major/max(1.e-12,minor));
+    width=mix(width,max(minor,major/3.),amount);
+    return (dx*v.x+dy*v.y)*(.25*amount);
+}
+
+// Integrate encoded slopes, reflectance and relief together before
+// normalising or applying the nonlinear crust/reflectance response.
+Rock projectedRock(sampler2D source,vec3 q,vec3 n,vec3 span,float lod,
+                   float phaseY,vec2 neutral) {
+    vec3 a=n*n;
+    a*=a;
+    a/=dot(a,vec3(1.));
+    vec3 h=q+span;
+    vec2 shift=vec2(phaseY,0.);
+    vec4 x=textureLod(source,h.yz,lod);
+    vec4 y=textureLod(source,h.xz+shift,lod);
+    vec4 z=textureLod(source,h.xy,lod);
+    if(dot(span,span)>0.) {
+        h=q-span;
+        x=.5*(x+textureLod(source,h.yz,lod));
+        y=.5*(y+textureLod(source,h.xz+shift,lod));
+        z=.5*(z+textureLod(source,h.xy,lod));
+    }
+    vec3 slope=vec3(0.,x.rg-neutral)*a.x+vec3(y.r-neutral.x,0.,y.g-neutral.y)*a.y
+              +vec3(z.rg-neutral,0.)*a.z;
+    vec2 sampleBA=x.ba*a.x+y.ba*a.y+z.ba*a.z;
+    float ratio=sampleBA.x*(255./128.);
+    return Rock(2.*slope,ratio*ratio,sampleBA.y);
+}
+
 // Secondary fractures share the two steep regional joint directions.
 // Nearest 1/64 horizontal coefficients make the 6 m material wrap
 // exactly on the same 384 m chart as the triplanar bedrock. Oblique
 // gradients map by the transpose of the world-to-texture transform.
-Rock bedding(vec3 surface,vec3 n,float footprint) {
+Rock bedding(vec3 surface,vec3 n,float width,vec3 span) {
     const vec3 u=vec3(9./64.,63./64.,.052407779);
     const vec3 v=vec3(-60./64.,-23./64.,.140540835);
     const vec3 w=normalize(cross(u,v));
     const mat3 frame=mat3(u,v,vec3(12./64.,-5./64.,w.z));
     const mat3 normals=mat3(normalize(cross(v,frame[2])),normalize(cross(frame[2],u)),w);
-    vec3 a=n*normals;
-    a*=a;
-    a*=a;
-    a/=dot(a,vec3(1.));
     vec3 q=(surface*frame)/6.;
-    float lod=log2(max(.01,1024.*footprint/6.))+.16;
-    vec4 x=textureLod(strata,q.yz,lod);
-    vec4 y=textureLod(strata,q.xz+vec2(.73,0.),lod);
-    vec4 z=textureLod(strata,q.xy,lod);
-    vec3 slope=vec3(0.,x.rg-.5)*a.x+vec3(y.r-.5,0.,y.g-.5)*a.y+vec3(z.rg-.5,0.)*a.z;
-    vec2 sampleBA=x.ba*a.x+y.ba*a.y+z.ba*a.z;
-    float ratio=sampleBA.x*(255./128.);
-    return Rock(2.*(frame*slope),ratio*ratio,sampleBA.y);
+    float lod=log2(max(.01,1024.*width/6.))+.16;
+    Rock value=projectedRock(strata,q,n*normals,(span*frame)/6.,lod,.73,vec2(.5));
+    value.slope=frame*value.slope;
+    return value;
 }
 
 // The wear band starts where a sphere rolled around the ridge would
@@ -133,20 +169,27 @@ void main() {
     // through the foliation while preserving the original dip on banks.
     const vec3 fabric=vec3(1.,1.,1.85);
     Rock mineral;
+    float width=footprint;
+    vec3 span=vec3(0.);
     if(bank) {
         mineral=sampleRock(surface,base,4.8,footprint,false);
     } else {
-        mineral=bedding(surface*(1.9*fabric),localN/fabric,footprint*1.9);
+        span=filterSpan(dx,dy,area,pixel,width);
+        mineral=bedding(surface*(1.9*fabric),localN/fabric,width*1.9,span*(1.9*fabric));
         mineral.slope=axes*(fabric*mineral.slope);
         mineral.ratio=mix(1.,mineral.ratio,.57);
     }
     vec3 grad=mineral.slope*(bank?.91:.58);
     float rind=.45*(mineral.relief-.5)+.12*(mineral.ratio-1.);
-    float fine=1.-smoothstep(.004,bank?.095:.032,footprint);
+    float fine=1.-smoothstep(.004,bank?.095:.032,width);
     if(fine>0.) {
-        Rock grain=sampleRock(bank?surface:surface+phase.zxy,bank?base:localN,
-                              bank?.64:.68,footprint,false);
-        if(!bank) {
+        Rock grain;
+        if(bank) {
+            grain=sampleRock(surface,base,.64,footprint,false);
+        } else {
+            float lod=log2(max(.01,1024.*width/.68))-.12;
+            grain=projectedRock(stone,(surface+phase.zxy)/.68,localN,
+                                span/.68,lod,0.,vec2(130.,127.)/255.);
             grain.slope=axes*grain.slope;
             rind+=fine*(.45*(grain.relief-.57)+.22*(grain.ratio-1.));
         }
@@ -156,7 +199,7 @@ void main() {
         mineral.relief+=amount*(grain.relief-.57)*.5;
     }
     if(bank && footprint<.34) {
-        Rock joints=bedding(surface,base,footprint);
+        Rock joints=bedding(surface,base,footprint,vec3(0.));
         float resolved=1.-smoothstep(.055,.34,footprint);
         grad+=joints.slope*(.61*resolved);
         mineral.ratio*=mix(1.,joints.ratio,.66*resolved);
@@ -190,9 +233,9 @@ void main() {
         float age=smoothstep(.08,.84,phase.y);
         float fraction=age*(.19+.23*growth)*(1.-wet)*(1.-smoothstep(.5,.91,phase.w));
         float threshold=.36*(fraction-.5);
-        float edge=.041+min(.13,1.85*footprint);
+        float edge=.041+min(.13,1.85*width);
         float spot=1.-smoothstep(threshold-edge,threshold+edge,rind);
-        crust=mix(spot,fraction,smoothstep(.015,.095,footprint));
+        crust=mix(spot,fraction,smoothstep(.015,.095,width));
         crust*=smoothstep(0.,.065,fraction);
         vec3 patina=mix(vec3(.29,.33,.41),vec3(.68,.65,.39),growth*phase.x);
         gneiss*=mix(vec3(1.),patina,crust);
