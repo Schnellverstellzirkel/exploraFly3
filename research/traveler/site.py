@@ -235,6 +235,21 @@ def clear_equipment(crowns):
         (62.30, -111.45, 3.13, 3.55),
         (66.58, -124.78, 4.04, 1.16),
         (-213.24, 435.74, 6.61, 2.98),
+        # Five spar returns with short transverse arms on the yard side.
+        (184.15, 793.70, 9.72, 1.20),
+        (203.86, 799.70, 10.46, 1.20),
+        (213.35, 824.30, 9.91, 1.20),
+        (182.02, 846.10, 9.45, 1.20),
+        (264.30, 870.45, 10.20, 1.20),
+        # Uniform circular roofs. Ridge steps distinguish two shell
+        # heights despite several crown candidates on the same roof.
+        (312.01, 820.50, 7.41, 2.94),
+        (316.71, 824.26, 7.40, 2.94),
+        (330.68, 794.19, 4.95, 2.94),
+        (335.28, 798.18, 4.89, 2.94),
+        (339.74, 802.16, 5.07, 2.94),
+        (318.70, 836.89, 4.96, 2.94),
+        (323.32, 840.21, 4.96, 2.94),
     ]
     x, y = np.rint(crowns[:, [1, 0]].T * 16) / 16
     height, radius = np.rint(crowns[:, 2:].T * 256) / 256

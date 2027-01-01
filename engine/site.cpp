@@ -24,7 +24,7 @@ struct Barrier {
 static_assert(sizeof(Header) == 16 && sizeof(Roof) == 36 && sizeof(Barrier) == 20);
 
 enum Finish {
-    siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete, signal
+    siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete, signal, vessel
 };
 
 struct Surface {
@@ -45,7 +45,7 @@ struct Site {
     }
 
     void face(Surface s, V3 a, V3 b, V3 c, V3 d, double v0 = 0., double v1 = 0.,
-              bool triangle = false) {
+              bool triangle = false, double u0 = 0.) {
         V3 n = unit(cross(b - a, c - a));
         auto byte = [](double x) { return uint32_t(std::lround(127 * x)) & 255; };
         uint32_t code = byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (uint32_t(s.part) << 24);
@@ -54,7 +54,7 @@ struct Site {
             v1 = v0 + length(d - a);
         }
         auto point = [&](V3 p, double u, double v) {
-            mesh.push_back({float(p.x), float(p.y), float(p.z), code, _Float16(u), _Float16(v),
+            mesh.push_back({float(p.x), float(p.y), float(p.z), code, _Float16(u + u0), _Float16(v),
                             _Float16(s.tone), _Float16(s.span)});
         };
         point(a, 0, v0);
@@ -324,6 +324,76 @@ struct Site {
         }
     }
 
+    // Shop-welded plate courses with a shallow conical head. Keep the
+    // actual face normals for solar projection. The local coordinate
+    // across each chord recovers the round shell normal for lighting.
+    void tank(V3 base, double diameter, double h, double tone) {
+        base.z = height(base);
+        constexpr int sides = 16;
+        double r = .5 * diameter, chord = r * std::sin(pi / sides);
+        Surface shell{vessel, tone, r * std::cos(pi / sides)};
+        V3 top = base + zenith * h, crown = top + zenith * (.07 * r);
+        V3 depth = zenith * (h + .28);
+        V3 a = top + east * r;
+        for (int i = 1; i <= sides; ++i) {
+            double t = 2 * pi * i / sides;
+            V3 b = top + V3{std::cos(t), std::sin(t)} * r;
+            face(shell, a - depth, b - depth, b, a, -.28, h, false, -chord);
+            face({vessel, tone}, a, b, crown, crown, 0, r, true);
+            a = b;
+        }
+        // Low cleanout flange, cover and plate on the service side.
+        V3 service = base - north * r;
+        box({steel}, service - zenith * .09, .86, .16, 1.15);
+        box({vessel, tone}, service - north * .10 - zenith * .08, .81, .085, 1.11);
+        box({steel}, service + zenith * 1.31, .29, .046, .14);
+    }
+
+    void yard() {
+        // Two stacks ahead of the fabrication hall. The stock moves.
+        // The tall bank, lower front rank and gap between them use
+        // multi-view triangulation and the yard's API 12F sizes.
+        tank({224.80, 756.70}, 3.66, 6.10, .96);
+        tank({230.63, 759.32}, 3.66, 6.10, .94);
+        tank({231.45, 753.06}, 3.66, 6.10, .86);
+        tank({236.41, 757.29}, 3.66, 6.10, .88);
+        tank({237.94, 752.83}, 3.66, 6.10, .72);
+        tank({241.46, 803.89}, 3.66, 7.62, .32);
+        for (int i = 0; i < 5; ++i) {
+            tank({247.50, 802.0 - i * 4.65}, 3.66, 7.62, .30);
+            tank({253.10, 802.0 - i * 4.65}, 3.66, 7.62, .35);
+        }
+
+        // These seven circular plate tops were split into twelve trees
+        // by the crown extraction. The median returns above ground are
+        // 7.40 and 4.95 m, including the slight pitch of the heads.
+        for (V3 p : {V3{312.01, 820.50}, V3{316.71, 824.26}}) {
+            tank(p, 4.72, 7.32, .22);
+        }
+        for (V3 p : {V3{330.68, 794.19}, V3{335.28, 798.18}, V3{339.74, 802.16},
+                     V3{318.70, 836.89}, V3{323.32, 840.21}}) {
+            tank(p, 4.72, 4.88, .68);
+        }
+
+        // Isolated transverse support clusters at the roadside and
+        // beside the service entry. The sparse scan resolves no spans.
+        auto support = [&](V3 p, double h, double angle) {
+            p.z = height(p);
+            V3 axis{std::cos(angle), std::sin(angle)};
+            rim(p - zenith * .14, {steel}, h + .14, .164, .095);
+            V3 q = p + zenith * (h - .66);
+            box({steel}, q, 2.26, .12, .14, axis);
+            for (double offset : {-.93, .93}) {
+                box({siding, .58}, q + axis * offset + zenith * .14, .125, .125, .22, axis);
+            }
+        };
+        support({184.15, 793.70}, 9.72, 1.86);
+        support({203.86, 799.70}, 10.46, 2.33);
+        support({213.35, 824.30}, 9.91, 2.55);
+        support({182.02, 846.10}, 9.45, .05);
+        support({264.30, 870.45}, 10.20, 2.37);
+    }
+
     void lighting() {
         for (double x : {-17.4, 17.4}) {
             for (int i = 0; i < 30; ++i) {
@@ -379,7 +449,7 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
         throw std::runtime_error("Invalid site header");
     }
     Site site{ground, {}};
-    site.mesh.reserve(header.roofs * 92 + header.barriers * 512 + 12600);
+    site.mesh.reserve(header.roofs * 92 + header.barriers * 512 + 28000);
     for (uint32_t i = 0; i < header.roofs; ++i) {
         Roof r;
         take(r);
@@ -391,6 +461,7 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
     site.lighting();
     site.localizer();
     site.windCone();
+    site.yard();
     uint32_t firstThin = site.mesh.size();
     site.perimeter();
     for (uint32_t i = 0; i < header.barriers; ++i) {

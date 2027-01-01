@@ -21,6 +21,11 @@ void main(){
     mat2 J=mat2(dFdx(worldPos.xy),dFdy(worldPos.xy));
     vec2 uv=coords.xy,foot=fwidth(uv);
     float h=coords.z,extent=coords.w;
+    vec3 plane=n;
+    if(part==12&&extent>0.){
+        // The chord midpoint lies one apothem from the axis.
+        n=normalize(n+vec3(-n.y,n.x,0.)*(uv.x/extent));
+    }
     float ndl=max(0.,dot(n,l));
     float ndh=max(0.,dot(n,normalize(v+l)));
     float grain=vnoise(worldPos.xy*.31+worldPos.z*.4);
@@ -99,12 +104,31 @@ void main(){
         }
         paint*=.96+.07*grain;
         gloss=h==.5?.036:.14;
+    }else if(part==12){
+        paint=mix(vec3(.063,.067,.072),vec3(.76,.745,.68),h*h);
+        gloss=.62-.30*h;
+        if(extent>0.){
+            float weld=stripes(uv.y/1.524,.009,foot.y/1.524);
+            float skirt=segment(uv.y,-.1,.07,foot.y);
+            paint*=.975+.05*grain-.16*weld-.22*skirt;
+            occlusion=.71+.29*smoothstep(-.1,1.3,uv.y);
+        }
     }
     if(part==0||part==2||part==6||part==8){
         occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);
     }
     vec3 ambient=vec3(.43,.5,.61)*(.72+.28*n.z);
-    vec3 sun=vec3(1.8,1.62,1.39)*ndl*structureVisibility(worldPos,n);
+    vec3 sun=vec3(1.8,1.62,1.39)*ndl*structureVisibility(worldPos,plane);
     vec3 col=paint*(ambient*occlusion+sun)+sun*(gloss*pow(ndh,24.))+emit;
+    if(part==12){
+        // Broad sky and ground reflection in the rough finish. Keep
+        // the direct solar term separate from the environment.
+        vec3 r=reflect(-v,n);
+        float horizon=smoothstep(-.22,.22,r.z);
+        vec3 ground=vec3(.118,.101,.072);
+        vec3 environment=mix(ground,.5*(ambient+skyLight(r)),horizon);
+        float fresnel=.04+.24*pow(1.-clamp(dot(n,v),0.,1.),5.);
+        col+=fresnel*(environment-paint*ambient)*occlusion;
+    }
     hdr=vec4(aerialPerspective(col,dir,dist),1.);
 }
