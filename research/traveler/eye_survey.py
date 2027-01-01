@@ -49,7 +49,7 @@ CORNERS = {
     "stud": [(888, 1022, 1.04, 1), (1498, 916, 1.12, 1)],
     "third": [(1303, 137, 0.53, 0)],
 }
-EDGES = {"seal": 0.25, "flange": 0.22, "side": 0.09, "crest": 0.12, "joint": 0.2}
+EDGES = {"seal": 0.36, "flange": 0.30, "side": 0.15, "crest": 0.22, "joint": 0.38}
 
 
 def project(seed, xyz):
