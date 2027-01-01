@@ -244,6 +244,45 @@ struct Elevations {
     uint64_t interpolate(int s, int t) const { return sample(2 * s + 1, 2 * t + 1); }
 };
 
+// The cover model describes a 10 m footprint. A stem may land on the
+// face below its shelf, even inside a nominally shallow cell. Test the
+// actual SW–NE facet under each candidate in broken terrain. Full survey
+// corrections are exact in 1/256 m, the unit of a bilinear quarter step.
+struct Footing {
+    int dx, dy;
+
+    Footing(const Grades &grades, int east, int north, Elevations h, int s, int t) {
+        auto point = [&](int u, int v) {
+            int z = (4 - v) * ((4 - u) * h.a + u * h.b) + v * ((4 - u) * h.c + u * h.d);
+            unsigned q = grades.at(east * 4 + u, north * 4 + v);
+            // In unsurveyed ground use the host surface. Don't treat
+            // synthesized erosion noise as evidence of lost vegetation.
+            int delta = 2 * (int16_t(q) >> 4) * int(q & 15);
+            return z + (delta + (delta < 0 ? -7 : 7)) / 15;
+        };
+        int i = s / 40, j = t / 40;
+        bool lower = s % 40 >= t % 40;
+        int a = point(i, j), b = lower ? point(i + 1, j) : point(i, j + 1);
+        int c = point(i + 1, j + 1);
+        dx = lower ? b - a : c - b;
+        dy = lower ? c - b : b - a;
+    }
+
+    // At 2.5 m pitch, 640 vertical units give a 45 degree slope.
+    // Demand shallower ground on bright, weakly vegetated rock. Reserve
+    // the steepest slopes for short trees with a strong canopy signal.
+    bool supports(int signal, int height, int grade2) const {
+        int limit = 600 + 100 * signal - std::clamp(4 * (height - 42), -64, 96);
+        if (std::abs(dx) > limit || std::abs(dy) > limit) {
+            return false;
+        }
+        int local = dx * dx + dy * dy;
+        // A quarter of the area vote comes from the coarse neighbourhood
+        // (grade in 1/320 units). Keep small benches on larger slopes.
+        return local <= limit * limit && 3 * local + 4 * grade2 <= 4 * limit * limit;
+    }
+};
+
 // The largest possible trunk flare spans 22 half-bins per side. Even a
 // completely dry cell may straddle a wet neighbour. With all four codes
 // >= 2400, soil remains above 2048.5 even if every outside code is 0,
@@ -374,9 +413,12 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
     }
     const auto *cells = survey.cells[island].data();
     const uint16_t *base = nullptr;
+    int left = 0, bottom = 0;
     for (int j = 0; j < field.height / gridSide && !base; ++j) {
         for (int i = 0; i < field.width / gridSide; ++i) {
             if (field.regions.at(i, j) == region) {
+                left = i * gridSide;
+                bottom = j * gridSide;
                 base = field.values.data() + gridSide * (i + j * field.width);
                 break;
             }
@@ -479,6 +521,12 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                 throw std::length_error("Crowded mixed page");
             }
             bool wet = byWater(p, field.width, x, y, std::min({a, b, c, d}));
+            int grade2 = dx * dx + dy * dy;
+            bool broken = grade2 >= 192 * 192 || std::abs(a + d - b - c) >= 96;
+            int index = (texel >> 4) & 15, bright = texel & 15;
+            int signal = std::clamp(2 * (index - 10) + std::min(7, int(cover)) -
+                                        std::max(0, bright - 7),
+                                    0, 8);
             for (int i = 0; i < n; ++i) {
                 auto tree = tile.point(unsigned(i));
                 int s = tree.x, t = tree.y;
@@ -513,6 +561,10 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                 double r = tree.radius / 32.;
                 if (buildings && buildings.clearance((xx + .5) / 16., (yy + .5) / 16., .55 * r) <
                                      std::max(.56, .45 * r)) {
+                    continue;
+                }
+                if (broken && !Footing(field.grades, left + x, bottom + y, {a, b, c, d}, s, t)
+                                   .supports(signal, tree.height, grade2)) {
                     continue;
                 }
                 output.emit({uint16_t(xx), uint16_t(yy), tree.height, tree.radius}, {a, b, c, d}, s,

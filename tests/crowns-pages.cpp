@@ -18,6 +18,42 @@ void check(bool valid, const char *message) {
     }
 }
 
+void shelves() {
+    // Alternate 2.5:1 faces with reverse 0.5:1 shelves, leaving every
+    // 10 m control on the original 45 degree plane. A centre-only slope
+    // test cannot distinguish the two, even with no position jitter.
+    Terrain slope;
+    slope.width = slope.height = gridSide;
+    slope.values.resize(gridArea);
+    for (int j = -2; j < 17; ++j) {
+        for (int i = -2; i < 17; ++i) {
+            slope.values[2048 + i + gridSide * (2048 + j)] = 2048 + 160 * (18 + i);
+        }
+    }
+    Survey survey;
+    survey.cells[0].assign(gridArea, 0xe0d5);
+    constexpr unsigned page = 160 * 321;
+    std::array<Crown, crownCapacity> plane, ledges;
+    auto n = fillCrowns(plane, slope, survey, Region::fjord, page);
+    auto &words = slope.grades.words;
+    constexpr unsigned offset = Grades::header + Grades::directory;
+    words.resize(offset + Grades::block);
+    words[0] = Grades::header;
+    std::fill_n(words.begin() + Grades::header, Grades::directory, offset);
+    // Even columns are unmodified. Odd columns rise 3.75 m.
+    std::fill_n(words.begin() + offset, Grades::block, 15u | ((480u * 16 + 15) << 16));
+    auto count = fillCrowns(ledges, slope, survey, Region::fjord, page);
+    size_t kept = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if ((plane[i].x / 40) & 1) {
+            check(kept < count && !std::memcmp(&ledges[kept], &plane[i], sizeof(Crown)),
+                  "Lost a supported shelf tree");
+            ++kept;
+        }
+    }
+    check(count && count < n && count == kept, "Tree on an unsupported cliff");
+}
+
 struct RegionTest {
     Terrain atlas;
     Survey coverage;
@@ -181,6 +217,7 @@ struct RegionTest {
 } // namespace
 
 int main(int argc, char **argv) try {
+    shelves();
     RegionTest data;
     data.unsupported();
     data.planted();
