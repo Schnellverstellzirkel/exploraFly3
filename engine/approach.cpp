@@ -123,7 +123,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                     slot(8, texture(sun.directory, gpu.nearest)),
                     slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads)),
                     slot(11, texture(screen, gpu.linear)), slot(12, storage(markings)),
-                    slot(13, texture(valley, gpu.linear))});
+                    slot(13, texture(valley, gpu.linear))},
+                   sizeof(ResolveFrame));
 }
 
 void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &view,
@@ -215,7 +216,17 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     imager.hdr.transition(
         cmd, {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
               VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
-    runway.bind(cmd, slot);
+    // The thin glass layer and its background reach the same sensor
+    // row from different positions. Share the two rigid transforms
+    // without changing the survey's uniform layout.
+    auto plate = sensor.sampling.data;
+    if (!recording || !imager.predicting || plate.filter.z >= 1.f) {
+        plate.sensor.z = 0.f;
+    }
+    const auto delivery = CameraPipeline::captureExtent(size);
+    float width = float(size.width), height = float(size.height);
+    plate.filter = {width, height, float(delivery.width) / width, float(delivery.height) / height};
+    runway.bind(cmd, slot, &plate);
     vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
     frame.mark("airport");
     imager.resolve(cmd, slot, true, recording, {}, &frame, Projection::rectified);

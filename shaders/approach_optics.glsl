@@ -65,7 +65,8 @@ Pane frontScreen(ScreenHit hit,vec3 d,vec3 lamp,float pitch,out vec2 q,out float
 
 #include "traveler_screen.glsl"
 
-vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidth,vec2 scan) {
+vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidth,vec2 scan,
+                       float depth) {
     float mu=clamp(dot(worldRay,sunlight.xyz),-1.,1.);
     vec3 lamp=sunlight.xyz*cabinAxes();
     vec3 eye=pilot();
@@ -116,7 +117,7 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     if(joint<.5){
         passing=frontWear(p,q,beam,edge,incidence,passing);
         if(p.uv.y<-.13&&p.uv.x>.02)
-            passing=lowerWear(p,q,hit.position,lamp,incidence,scan,passing);
+            passing=lowerWear(p,q,hit.position,lamp,incidence,scan,passing,depth,pixelWidth);
     }
     if(mu>.62) {
         float cone=sqrt(p.footprint*p.footprint+1.4e-6+.64e-6*joint);
@@ -144,6 +145,7 @@ vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth)
         radiance=mix(radiance,back,coverage);
         if(lens.offset.w>=0.||coverage>=.5)z=0.;
     }
-    return vec4(sceneScale*windshieldScatter(dir,cr,radiance,pixelWidth,scan),z);
+    vec3 passing=windshieldScatter(dir,cr,radiance,pixelWidth,scan,z);
+    return vec4(sceneScale*passing,z);
 }
 #endif

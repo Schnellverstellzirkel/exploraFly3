@@ -39,13 +39,60 @@ vec2 inclusion(vec2 d,vec2 q,vec2 radii,float fraction,vec2 slope,vec2 width,flo
     return vec2(cover,phase);
 }
 
+// The recording pass reads the composited image at the background's
+// row offset. Evaluate fine glass features along the ray reaching the
+// same sensor row. Both displacements use recordingMotion's rectified
+// projection and the five-pixel bound on the delivered lattice.
+layout(push_constant) uniform PaneCapture {
+    mat3x4 world,body;
+    vec4 lattice; // source size and delivery/source scale
+    vec4 sensor;
+} plate;
+
+vec2 rayTravel(float depth,vec2 centre,float dt){
+    if(depth==0.||depth<=-65500.)return vec2(0.);
+    vec4 p=vec4(centre,1.,abs(depth)>=64960.?0.:1./max(.001,abs(depth)));
+    vec3 last=depth<0.?p*plate.body:p*plate.world;
+    if(last.z<=.01)return vec2(0.);
+    vec2 shift=(last.xy/last.z-centre)*dt;
+    vec2 delivered=shift*plate.lattice.zw;
+    return shift*inversesqrt(1.+.04*dot(delivered,delivered));
+}
+
+void depositRay(inout Pane p,inout vec2 q,inout vec3 point,vec3 lamp,inout float incidence,
+                inout vec2 scan,float depth,float pitch){
+    vec2 centre=(scan+.5)*plate.lattice.xy;
+    vec2 slope=2.*scan*vec2(lens.right.w,lens.up.w);
+    float dt=sensorPosition(slope).x*plate.sensor.z;
+    vec2 scene=rayTravel(depth,centre,dt);
+    float glass=-dot(point-pilot(),lens.forward.xyz*cabinAxes());
+    slope+=pitch*(rayTravel(glass,centre,dt)-scene);
+    scan-=scene/plate.lattice.xy;
+    vec3 ray=normalize(lens.forward.xyz+slope.x*lens.right.xyz-slope.y*lens.up.xyz)*cabinAxes();
+    ScreenHit hit=screenHit(windshieldShape,pilot(),ray);
+    float vertical;
+    p=frontScreen(hit,ray,lamp,pitch,q,vertical);
+    point=hit.position;
+    incidence=dot(lamp,hit.normal);
+}
+
 // Three persistent glints identified from their parallax across the
 // moving exterior. Both the incident and exit angles can change.
-vec3 lowerWear(Pane p,vec2 q,vec3 point,vec3 lamp,float incidence,vec2 scan,vec3 passing){
+vec3 lowerWear(Pane p,vec2 q,vec3 point,vec3 lamp,float incidence,vec2 scan,vec3 passing,
+               float depth,float pitch){
     vec2 mm=p.uv*1000.;
     vec2 delta=mm-vec2(64.5,-172.3);
     vec2 bead=mm-vec2(467.5,-319.3);
     vec2 tip=mm-vec2(514.3,-262.8);
+    if(plate.sensor.z!=0.){
+        float margin=12.+15000.*p.footprint/plate.lattice.w;
+        if(min(dot(delta,delta),min(dot(bead,bead),dot(tip,tip)))>margin*margin)return passing;
+        depositRay(p,q,point,lamp,incidence,scan,depth,pitch);
+        vec2 shift=p.uv*1000.-mm;
+        delta+=shift;
+        bead+=shift;
+        tip+=shift;
+    }
     float aperture=.18e6*p.footprint*p.footprint;
     float margin=144.+18.*aperture;
     vec2 mark;
