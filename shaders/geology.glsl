@@ -59,6 +59,9 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
 #include "geology_specular.glsl"
 #ifndef GEOLOGY_INPUT
 #include "grass.glsl"
+#ifndef MIRRORED
+#include "heath.glsl"
+#endif
 #include "cascades.glsl"
 #include "runup.glsl"
 #endif
@@ -255,6 +258,27 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         form=mix(form,.5,.68*wallMix);
     }
 #endif
+    // Rooted stems spread foliage over adjacent rock. Weight by
+    // potential stand area, with neither gain on open rock nor
+    // double occupancy under an already closed stand.
+    float growth=geologyGreen(survey.r);
+    float belt=smoothstep(.22,.62,macro.z)*(1.-smoothstep(.76,.97,macro.z));
+    float vigor=belt*smoothstep(.22,.62,survey.r);
+    F+=.96*growth*belt*F*(1.-F);
+    const vec4 standMean=vec4(0.,0.,.834,.49);
+    vec4 heath=standMean;
+#if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
+    if(footprint<1.6 && F>0. && vigor>0.) {
+        // Mean of the two tangent footprint radii projected onto the
+        // horizontal chart. Its area per unit surface is macro.z.
+        float width=.5*cone*sqrt(max(.09,1.-V.z*V.z+2.*cosine*macro.z*(1.+V.z)));
+        float detail=1.-smoothstep(.82,1.6,footprint);
+        heath=mix(standMean,heathField(p.xy+deform.xy*27.,width),detail);
+        float fill=.76*growth*vigor*detail;
+        bedLevel=mix(bedLevel,.5-.62*(heath.a-.49),fill);
+        rise*=1.-fill;
+    }
+#endif
     float coverage=vegetationCover(F,bedLevel,rise,form,footprint);
     float lichen=1.-smoothstep(.24,.8,survey.r+.28*(deform.z-.5*deform.x));
     vec3 grass=mix(vec3(.059,.102,.039),vec3(.148,.136,.049),lichen);
@@ -267,13 +291,14 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // Infer a second population of weathered, absorptive surfaces.
     float expected=mix(.13,.056,F);
     float relative=clamp(reflectance/expected,.29,1.68);
-    float growth=geologyGreen(survey.r);
     float moisture=smoothstep(.15,.80,growth)*(1.-smoothstep(.59,.91,macro.z));
     // Account for loss either as exposed crust or as a weak change in
     // the background, without applying both to the same loss.
     float loss=max(0.,1.-relative);
     float crust=moisture*(loss/.78);
-    float correction=max(.46,relative+moisture*loss);
+    // A bright mixed observation includes the sun-facing crown.
+    // Discount this part of the excess in the underlying mineral.
+    float correction=max(.46,relative+moisture*loss-.8*growth*belt*max(0.,relative-1.));
     float absorb=crust;
     // Reserve the standing sward's area for the separate grass shader.
     // Mixing it in here too would count it twice on the same fragment.
@@ -319,11 +344,19 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     vec3 stoneColor=mix(outcrop,rock*pigment,retain);
     stoneColor*=mix(vec3(1.),vec3(.21,.23,.27),absorb);
     vec3 color=mix(stoneColor,grass*mineral,mat)*mix(1.,correction,.5);
+    float clump=vigor*mat;
+    if(clump>0.) {
+        vec3 wood=mix(vec3(.080,.074,.025),vec3(.053,.102,.030),min(1.,heath.a));
+        vec3 leaves=wood*(.42+1.04*heath.a)*(.82+.18*min(1.5,mineral));
+        color=mix(color,leaves,clump);
+        vec3 b=vec3(heath.xy,0.);
+        n=normalize(mix(n,macro+1.95*(b-macro*dot(b,macro)),clump));
+    }
     color=clamp(color,vec3(.008),vec3(.70));
 #if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
     // The highest meadow plants give way to a short alpine sward.
-    if(coverage>.001 && footprint<.85 && p.z>490.) {
-        float amount=coverage*smoothstep(490.,960.,p.z)*(1.-smoothstep(.2,.85,footprint));
+    if(coverage>.001 && footprint<.42 && p.z>490.) {
+        float amount=coverage*smoothstep(490.,960.,p.z)*(1.-smoothstep(.14,.42,footprint));
         float level=log2(max(.01,512.*footprint/2.5))+.08;
         vec4 blades=grassField((p.xy-20480.)/2.5,level,0.);
         float leaf=max(.18,1.+blades.b*(255./96.));
@@ -412,14 +445,15 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     float concaveGully=1.-smoothstep(.26,.44,shape.a);
     float bareRock=(1.-coverage)*(1.-snow);
 #ifndef MIRRORED
-    float accessibility=mix(jointSky,blockSky,talus);
+    float accessibility=mix(mix(jointSky,blockSky,talus),heath.b,clump);
     float incidence=max(.0,dot(n,sun.xyz));
     float light=jointBeam(incidence,accessibility,aperture);
     // Talus already carries relative hemispherical occlusion in pigment.
     // A mat inside a fissure does not remove its occluding lip.
     float escape=mix(.25,1.,smoothstep(.32,.89,macro.z));
-    float recessed=(1.-snow)*(1.-coverage*escape);
-    response=mix(vec2(1.),vec2(light,mix(jointSky,talusMean,talus)),recessed);
+    float recessed=(1.-snow)*(1.-(1.-clump)*coverage*escape);
+    float sky=mix(mix(jointSky,talusMean,talus),heath.b,clump);
+    response=mix(vec2(1.),vec2(light,sky),recessed);
 #else
     response=vec2(mix(1.,jointMean,bareRock));
 #endif
