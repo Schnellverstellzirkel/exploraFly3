@@ -428,8 +428,11 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 r=reflect(-v,np);
         float sky=smoothstep(-.25,.78,r.z);
         float nl=max(0.,dot(np,light));
-        float diffuse=.105+.18*sky;
-        float beam=.94*nl+1.35*metalSun(np,r,light,.107);
+        // The upper return sees a large sky aperture. The recessed
+        // socket and the narrow wall see more of the directional light.
+        float roof=smoothstep(-.07,.6,dot(np,radioUp));
+        float diffuse=.105+.18*sky+.093*roof;
+        float beam=(.94-.14*roof)*nl+1.3*metalSun(np,r,light,.107);
         vec3 shell=vec3(.69,.85,1.08)*(diffuse+direct*beam)*an.toneMult;
         if(part==ReceiverTop){
             // Clearance in the lid for the folded aerial. The exposed
@@ -444,7 +447,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
             return shell*(1.-.085*recess+(.44*glaze-.28)*groove);
         }
         float side=max(0.,dot(np,-radioRight));
-        shell+=vec3(.078,.096,.135)*side*side;
+        float aperture=direct*smoothstep(0.,.16,dot(-radioRight,light));
+        shell+=vec3(.078,.096,.135)*side*side*mix(.32+.68*aperture,1.,roof);
         shell*=1.-.79*smoothstep(.34,.9,tex.x);
         // Rolled edges of the two openings in the aluminium side plate.
         vec2 uv=tex.yx*(1000.*radioSize.yz);
@@ -452,7 +456,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec2 box=abs(port)-vec2(23.,1.);
         float opening=length(max(box,0.))+min(0.,max(box.x,box.y))-3.65;
         float lip=1.-smoothstep(.0,1.35,abs(opening));
-        shell=mix(shell,vec3(.194,.223,.275)*(.69+direct*.52),1.-smoothstep(-.6,.6,opening));
+        shell=mix(shell,vec3(.194,.223,.275)*(.43+aperture*.78),1.-smoothstep(-.6,.6,opening));
         shell*=1.-.62*lip;
         shell+=vec3(.24,.28,.37)*lip*(.28+direct*1.32)*smoothstep(2.,4.,port.y);
         vec2 vent=abs(uv-vec2(61.,27.))-vec2(3.2,.48);
