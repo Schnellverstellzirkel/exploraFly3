@@ -1,5 +1,8 @@
 # The crossing road and taxiway shoulders
 
+The [later taxiway and drainage study](fillets.md) revisits aggregate
+exposure and wheel wear after the [fence shadows](wire_light.md).
+
 The road crossing the Runway 12 approach is nearly dark across the middle
 of the [pilot's view](https://youtu.be/SvJ_o_QdmI0?t=118) and sends a
 narrow reflection back from the sunward bend. The simulation instead had
