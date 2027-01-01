@@ -513,7 +513,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // Polished leading bead and recessed flange. The section carries
         // the hemispherical visibility of the two rolls in tex.x.
         float seam=smoothstep(0.,.07,1.-tex.y);
-        float bead=1.-smoothstep(.028,.145,abs(tex.y-.27));
+        float bead=1.-smoothstep(.028,.155,abs(tex.y-.32));
         float sheen=cabinGGX(np,v,skyBounce,.44)*.0003;
         vec3 rubber=vec3(.00028,.00127,.0018)*(.60+.40*seam);
         rubber+=vec3(.00255,.0044,.0053)*bead;

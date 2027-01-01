@@ -1002,9 +1002,9 @@ struct Mesh : Geometry {
     // Two rounded sealing beads, separated by the web pressed to the
     // windshield bow. Fraction of the seat width and lift in metres.
     template <Facing side = Facing::UV> void arch(Profile a, Profile b) {
-        constexpr V3 section[]{{0., 0.},      {.067, .0008}, {.15, .0024},  {.235, .00335},
-                               {.31, .00310}, {.39, .00165}, {.45, .0011},  {.54, .0020},
-                               {.66, .00365}, {.79, .00345}, {.90, .00205}, {.97, .00055},
+        constexpr V3 section[]{{0., 0.},      {.067, .0008}, {.18, .0024},  {.30, .00335},
+                               {.38, .00310}, {.46, .00165}, {.53, .0011},  {.61, .0020},
+                               {.73, .00365}, {.82, .00345}, {.91, .00205}, {.97, .00055},
                                {1., 0.}};
         constexpr int steps = std::size(section) - 1;
         const int segments = int(a.size()) - 1, width = 5 * segments;
@@ -1041,9 +1041,10 @@ struct Mesh : Geometry {
             auto edge = at(0).point.xyz();
             for (int j = 0; j <= steps; ++j) {
                 auto &v = at(j);
-                // Locally extrude the section along the tangent. In the
-                // normal plane each half of the diffuse hemisphere admits
-                // cos(horizon) of its projected area.
+                // Locally extrude the section along the tangent. On the
+                // projected hemisphere each half admits c = cos(horizon)
+                // of a uniform source and c^3 of one weighted by squared
+                // transverse direction (daylight crossing the seat).
                 double u = double(i) / width, t = double(j) / steps;
                 auto along =
                     unit(surface(std::min(1., u + .0001), t) - surface(std::max(0., u - .0001), t));
@@ -1056,7 +1057,10 @@ struct Mesh : Geometry {
                     auto r = unit(d - along * dot(d, along));
                     horizon[k > j] = std::max(horizon[k > j], dot(v.normal.xyz(), r));
                 }
-                auto visible = [](double s) { return std::sqrt(std::max(0., 1. - s * s)); };
+                auto visible = [](double s) {
+                    double c2 = std::max(0., 1. - s * s);
+                    return std::sqrt(c2) * (.55 + .45 * c2);
+                };
                 v.normal.w = float(edge.x);
                 v.coordinates =
                     pack({.5 * (visible(horizon[0]) + visible(horizon[1])), section[j].x, edge.y},
