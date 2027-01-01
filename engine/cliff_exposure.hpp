@@ -25,7 +25,13 @@ struct Window {
 };
 static_assert(sizeof(Window) == 12);
 
+struct Charts;
+
 struct Exposure {
+    // Shared by rendering and swept contact. The atlas has static storage.
+    const Charts *charts{};
+    V3 gain{1.04f, .214f, .061f};
+
     static constexpr int side = gridSide / 2;
     static constexpr int stride = side + 1;
     std::array<std::vector<uint8_t>, 16> grid;

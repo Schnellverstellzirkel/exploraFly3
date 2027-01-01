@@ -98,7 +98,7 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
             }
             ++i;
         }
-        params.detail = {1.04f, .214f, .061f, outcrop.pitch};
+        params.detail = pack(outcrop.exposure->gain, outcrop.pitch);
         params.detail.w *= float(2. * std::tan(.5 * camera.verticalFov) / extent.height);
     }
     if (primary < count) {
