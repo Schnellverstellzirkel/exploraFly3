@@ -62,3 +62,43 @@ Use matching terrain depth when comparing with the renderer. The
 contact mesh stays at full resolution while the visible mesh changes
 with distance and zoom. This difference is especially relevant to
 gully and quarry.
+
+## Matching visible triangles
+
+For direct pixel comparisons, append an outcrop pixel pitch after the
+three sampling arguments. The [projected mesh](projected.hpp) uses
+the specified density, selected patch spacing, displacement fade,
+strip level, shared-edge rounding and parent-edge morph. It extends
+the same geometry beyond the frustum to catch off-screen blockers.
+It uses double precision for the chart samples and intersections.
+Raster sample quantization and hardware texture filtering can still
+change the visible triangle near seams or a silhouette.
+
+```sh
+build/cliff-rays /tmp/wall50-lod.csv 3081.481780365 3641.04363005 1008.22890728 -16.75 -14 0 193.1 51.4 50 1120 168 12 700 assets/olden.efh 10 30 4096 8
+make -f Makefile -f research/ledge/lab.mk build/cliff-measure
+for map in olden fjord; do
+    EF3_OUTCROP=8 tools/validate build/cliff-measure capture "$map" "/tmp/$map-8.rays"
+    build/cliff-measure compare "$map" "/tmp/$map-8.rays" 8
+done
+```
+
+All 3,011 rays in the [depth study](README.md) hit the projected mesh.
+The 95th percentile absolute range errors for the four combinations of
+camera and region were 0.40–0.64 mm. The largest error was 3.29 mm
+rounded up. That check covers 2–50 m camera distances.
+
+| View | Clear | Blocked | Median blocker range, m |
+| --- | ---: | ---: | ---: |
+| side0 | 7714 | 14 | 9.92 |
+| bank0 | 7727 | 75 | 3.71 |
+| gully | 7794 | 3 | 14.56 |
+| quarry | 6798 | 0 | — |
+| wall50 | 7234 | 360 | 0.89 |
+| graze50 | 3785 | 2022 | 16.08 |
+
+The shadow totals can conceal different receivers. For example, among
+7,438 wall50 pixels accepted in both tests, 294 were blocked on both
+meshes, 164 only on the physical mesh and 20 only on the projected
+mesh. Comparing just those rays isolates the effect of geometry
+selection before testing the shadow raster itself.

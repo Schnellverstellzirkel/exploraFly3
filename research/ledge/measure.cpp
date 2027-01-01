@@ -6,7 +6,7 @@
 #include "frames.hpp"
 #include "optics.hpp"
 #include "relief.hpp"
-#include "world.hpp"
+#include "view_ray.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -177,9 +178,12 @@ struct Sample {
     }
 };
 
-void compare(const char *file, const char *map) {
-    for (bool exposed : {false, true}) {
-        World w(map, exposed);
+void compare(const char *file, const char *map, double pitch) {
+    const char *label[]{"heightfield", "cliffs", "projected"};
+    for (int mode = 0; mode < (pitch ? 3 : 2); ++mode) {
+        World w(map, mode != 0);
+        std::optional<ledge::Projected> mesh;
+        int view = -1;
         std::ifstream in(file);
         Sample close, glasses, chase;
         int site, exterior;
@@ -187,14 +191,27 @@ void compare(const char *file, const char *map) {
         V3 p, d;
         double gpu;
         while (in >> site >> exterior >> p.x >> p.y >> p.z >> d.x >> d.y >> d.z >> gpu) {
-            if (site < 0 || size_t(site) >= std::size(sites) ||
+            if (site < 0 || size_t(site) >= std::size(sites) || unsigned(exterior) > 1 ||
                 std::string_view(sites[site].map) != map) {
                 throw std::runtime_error("Wrong map for recorded ray");
             }
             constexpr double far = 60.;
-            auto result = probe(w.field, {&w.guard}, p, p + d * far, 0.);
-            missed += result.end == 1.;
-            double delta = std::abs(far * result.end - gpu);
+            double fraction;
+            if (mode == 2) {
+                if (int current = 2 * site + exterior; current != view) {
+                    auto state = sites[site].approach(w.field, 12.);
+                    auto camera = observer(w.field, state, {&w.guard}, exterior);
+                    mesh.emplace(w, camera, extent.width, extent.height, 168., pitch);
+                    view = current;
+                }
+                ledge::ViewRay ray(p, p + d * far, 0.);
+                ray.trace(w, .1, &*mesh);
+                fraction = ray.end;
+            } else {
+                fraction = probe(w.field, {&w.guard}, p, p + d * far, 0.).end;
+            }
+            missed += fraction == 1.;
+            double delta = std::abs(far * fraction - gpu);
             (exterior ? chase : glasses).add(delta);
             if (gpu <= 12.) {
                 close.add(delta);
@@ -204,7 +221,7 @@ void compare(const char *file, const char *map) {
             throw std::runtime_error("Incomplete depth data");
         }
         std::printf("%s · %s CPU · %d misses · absolute ray error in metres\n", map,
-                    exposed ? "cliffs" : "heightfield", missed);
+                    label[mode], missed);
         close.report("range <= 12 m");
         glasses.report("F4");
         chase.report("chase");
@@ -413,9 +430,9 @@ void safety(const char *map) {
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc < 3 || argc > 4) {
+    if (argc < 3 || argc > 5) {
         throw std::invalid_argument("cliff-measure capture|compare|flight|safety olden|fjord "
-                                    "[rays.txt|runs]");
+                                    "[rays.txt|runs] [comparePixelPitch]");
     }
     std::string_view name = argv[2], command = argv[1];
     if (name != "olden" && name != "fjord") {
@@ -426,8 +443,8 @@ int main(int argc, char **argv) try {
         safety(map);
     } else if (command == "capture" && argc == 4) {
         capture(argv[3], map);
-    } else if (command == "compare" && argc == 4) {
-        compare(argv[3], map);
+    } else if (command == "compare" && (argc == 4 || argc == 5)) {
+        compare(argv[3], map, argc == 5 ? std::stod(argv[4]) : 0.);
     } else if (command == "flight" && argc == 4) {
         flight(map, std::max(1, std::atoi(argv[3])));
     } else {
