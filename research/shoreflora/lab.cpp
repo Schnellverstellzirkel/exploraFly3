@@ -106,6 +106,11 @@ int main(int argc, char **argv) try {
     }
     int n = argc > 3 ? atoi(argv[3]) : 0;
     int warmup = n ? 24 : 0;
+    if (auto *value = std::getenv("SHORE_WARMUP"); n && value) {
+        warmup = std::clamp(atoi(value), 0, 120);
+    }
+    bool paired = std::getenv("SHORE_PAIR") != nullptr;
+    bool series = std::getenv("SHORE_SERIES") != nullptr;
     if (n < 0 || n > 1000 || v.extent.width < 32 || v.extent.height < 16 || v.extent.width > 4096 ||
         v.extent.height > 4096) {
         throw std::runtime_error("out of range");
@@ -117,10 +122,21 @@ int main(int argc, char **argv) try {
     renderer.create(gpu, field, v.extent);
     printf("AGL %.3f m. Resident requested %lu bytes.\n", camera.eye.z - field.ground(camera.eye),
            shore.stream.size + shore.groups.size + shore.geometry.size + shore.twigs.size +
-               shore.canopy.extent.width * shore.canopy.extent.height);
+               shore.banks.size + shore.canopy.extent.width * shore.canopy.extent.height);
+    auto chart = shore.chart;
+    if (chart != renderer.contactLakes.shoreline) {
+        throw std::runtime_error("renderer and contact use different banks");
+    }
+    if (chart) {
+        printf("%zu bank pieces, %zu CPU bytes reserved\n", chart->blocks.size(),
+               sizeof(*chart) + sizeof(shore::Block) * chart->blocks.capacity() +
+                   sizeof(shore::Bank) * chart->banks.capacity() +
+                   sizeof(uint32_t) * chart->row.capacity());
+    }
     Camera base = camera;
     for (int enabled : {0, 1}) {
-        labEnabled = enabled;
+        labEnabled = enabled || paired;
+        renderer.shore.chart = enabled || !paired ? chart : nullptr;
         scene.temporal = std::getenv("SHORE_TAA") != nullptr;
         Frames queue;
         queue.create(gpu);
@@ -145,6 +161,12 @@ int main(int argc, char **argv) try {
             if (i >= 0) {
                 prepare.push_back(labCPU);
                 work.push_back(elapsed);
+                if (series && enabled && n >= 4 &&
+                    (i == 0 || i == n / 4 || i == n / 2 || i == 3 * n / 4 || i == n - 1)) {
+                    queue.drain();
+                    auto suffix = "-f" + std::to_string(i);
+                    save(gpu, renderer, argv[2], suffix.c_str());
+                }
             }
         }
         queue.drain();
@@ -152,7 +174,8 @@ int main(int argc, char **argv) try {
              i < int(readings.size()); ++i) {
             readings[i] = queue.slots[(i + warmup) % framesInFlight].report;
         }
-        printf("shore=%d  microseconds   p50       p95       p99       max\n", enabled);
+        printf("%s=%d  microseconds   p50       p95       p99       max\n",
+               paired ? "chart" : "shore", enabled);
         auto report = [&](const char *name, bool total) {
             std::vector<double> readingsUs;
             for (auto &t : readings) {
@@ -169,14 +192,14 @@ int main(int argc, char **argv) try {
             summarize(name, readingsUs);
         };
         summarize("CPU record", work);
-        if (enabled) {
+        if (labEnabled) {
             summarize("CPU prepare", prepare);
         }
         report("GPU total", true);
         for (unsigned j = 0; j < readings[0].count; ++j) {
             report(readings[0].names[j], false);
         }
-        if (enabled) {
+        if (labEnabled) {
             snapshot(gpu, shore, (readings.size() - 1 + warmup) % framesInFlight);
         }
         save(gpu, renderer, argv[2], enabled ? "" : "-before");
