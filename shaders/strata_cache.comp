@@ -1,0 +1,24 @@
+#version 460
+#define GRADE_BINDING 1
+#extension GL_GOOGLE_include_directive : require
+#include "grid.glsl"
+#include "erosion.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D heights;
+layout(binding=2,r32ui) uniform writeonly uimage2D recent;
+layout(push_constant) uniform Sweep { GridFrame grid; ivec2 origin; ivec2 extent; };
+void main(){
+    ivec2 q=ivec2(gl_GlobalInvocationID.xy)*2;
+    if(any(greaterThanEqual(q,extent)))return;
+    ivec2 p=origin+q;
+    // Even coordinates keep the four controls inside one 40 m page.
+    // Signed metres in 1/32768 m units fit next to the four confidence bits.
+    uvec4 h=gradeQuad(uvec2(p),gradePage(uvec2(p)));
+    for(int k=0;k<4;k++){
+        ivec2 d=p+ivec2(k&1,k>>1);
+        float z=filteredElevation(heights,grid,vec2(d)*.25)+float(bitfieldExtract(int(h[k]),4,12))*(1./128.);
+        int level=int(roundEven(z*32768.));
+        uint packed=(uint(level)<<4u)|(h[k]&15u);
+        imageStore(recent,d&(imageSize(recent)-1),uvec4(packed));
+    }
+}

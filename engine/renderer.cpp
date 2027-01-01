@@ -109,6 +109,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     villages.settle(gpu, field, contactLakes, cover);
     shore.settle(field, contactLakes, cover);
     cover.upload(gpu, vegetation);
+    strataCache.create(gpu, relief.heights, relief.grades, !field.grades.words.empty());
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
                   std::move(cover), erosionCache.ground, vegetation, depth);
@@ -259,6 +260,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         slot(27, texture(plots, gpu.linear)),
         slot(28, storage(villages.cover)),
         slot(29, texture(erosionCache.atlas, gpu.repeat)),
+        slot(39, output(strataCache.field)),
         slot(30, storage(relief.grades)),
         slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat)),
         slot(38, texture(relief.ridge.depth.view ? relief.ridge.depth : shadow.field,
@@ -435,6 +437,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     int n = relief.draw(cmd, frame, field, depth, camera,
                         viewDensity(camera, size.height, state.density), false, 0., &mesh, {},
                         !hasAircraft);
+    strataCache.update(cmd, data.grid);
     measure(timer, "depth");
     depth.transition(cmd, sampled);
     const bool needMirror = plane.weight > 0.;

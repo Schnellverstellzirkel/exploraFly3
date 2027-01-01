@@ -6,6 +6,7 @@
 #include "shadow.hpp"
 #include "relief.hpp"
 #include "erosion_cache.hpp"
+#include "strata_cache.hpp"
 #include "lakes.hpp"
 #include "contact.lakes.hpp"
 #include "aircraft.hpp"
@@ -53,6 +54,7 @@ struct Renderer : CameraPipeline {
     WingMist wingMist;
     Relief relief;
     erosion::Cache erosionCache;
+    StrataCache strataCache;
     Shadow shadow;
     water::Waves waves;
     water::Filters filters;

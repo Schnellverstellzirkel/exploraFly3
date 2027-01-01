@@ -1,5 +1,6 @@
 #version 460
 #define GRADE_BINDING 30
+#define RECENT_GRADES
 #define LAND_FJORD_ONLY
 #extension GL_GOOGLE_include_directive : require
 #define JOINT_DEPTH
