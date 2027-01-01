@@ -40,6 +40,7 @@ struct Record {
 };
 layout(binding=18,std430) writeonly buffer Reports { Record samples[]; };
 Record qColor;
+bool materialMode;
 """)
     # Retain exactly the production operation order in surface. Compute the
     # direct fraction independently so that diffuse can also be recovered.
@@ -54,6 +55,11 @@ Record qColor;
     qColor.diffuse=vec4(diffuse,shape.b);
     qColor.normal=vec4(g.normal,0.);
     qColor.context=vec4(g.snow,stand,groundLight(occlusion,cell),h);
+    if(materialMode) {
+        qColor.beam=vec4(g.albedo,g.specular);
+        qColor.diffuse=vec4(macro,g.tundra);
+        qColor.context.z=litGround;
+    }
     return surface;""")
     lake = replace(lake, '    vec3 surface=mix(body,skyReturn,f)+beam*specular;', """
     qColor.beam=vec4(skyReturn*f+beam*specular,cloudLight(p.xy,level));
@@ -72,12 +78,13 @@ Record qColor;
     render = replace(render, '#include "landscape.glsl"', land)
     render = replace(render, '#include "water.glsl"', lake)
     render = replace(render, '#include "cloudview.glsl"', cloud)
-    render = replace(render, 'vec2 meshLimits;', 'vec2 meshLimits; uint probeStride;')
+    render = replace(render, 'vec2 meshLimits;', 'vec2 meshLimits; uint probeStride; uint material;')
     render = replace(render, 'ivec2 dims=imageSize(result);',
                      'ivec2 dims=textureSize(measured,0);')
     render = replace(render, 'ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);', """
     ivec2 sampleId=ivec2(gl_GlobalInvocationID.xy);
     int stepSize=int(probeStride);
+    materialMode=material!=0u;
     ivec2 pixel=sampleId*stepSize+stepSize/2;""")
     render = replace(render, 'greaterThanEqual(pixel,dims)',
                      'greaterThanEqual(sampleId,dims/stepSize)')

@@ -22,12 +22,12 @@ static_assert(sizeof(Sample) == 128);
 struct Probe : Renderer {
     struct Request {
         MeshLimits mesh;
-        uint32_t step;
+        uint32_t step, material;
     };
 
     Buffer report, histogram;
     Pass replay, metering;
-    uint32_t step{1};
+    uint32_t step{1}, material{};
 
     void attach(const Gpu &gpu, VkExtent2D size) {
         size_t bytes = sizeof(Sample) * (size.width / step) * (size.height / step);
@@ -49,7 +49,7 @@ struct Probe : Renderer {
         // Closer geometry can update depth after the terrain pass. The
         // difference against original HDR is retained to flag those pixels.
         depth.transition(cmd, sampled);
-        Request push{{}, step};
+        Request push{{}, step, material};
         std::vector<Patch> patches(maxPatches);
         auto size = hdr.extent;
         auto &camera = scene.camera;
@@ -154,9 +154,11 @@ void seat(Scene &scene, double yaw, double pitch, double bank) {
 int main(int argc, char **argv) try {
     using namespace fly;
     if (argc < 3) {
-        throw std::runtime_error("color-probe VIEW OUTBASE [--cover fraction] [--shift seconds] "
-                                 "[--sun azimuth elevation] [--series camera-table] "
-                                 "[--cockpit heading pitch bank]");
+        throw std::runtime_error(
+            "color-probe VIEW OUTBASE [--cover fraction] [--shift seconds] "
+            "[--sun azimuth elevation] [--series camera-table] "
+            "[--cockpit heading pitch bank] [--material] "
+            "[--look x y z heading pitch roll sunAz sunEl fov width density exposure height]");
     }
     auto view = reference(argv[1]);
     std::string base = argv[2];
@@ -164,9 +166,28 @@ int main(int argc, char **argv) try {
     scene.temporal = false;
     scene.sensor.automatic = false;
     std::string table;
+    bool material = false;
     for (int i = 3; i < argc; ++i) {
         std::string_view arg = argv[i];
-        if (arg == "--cover" && i + 1 < argc) {
+        if (arg == "--material") {
+            material = true;
+        } else if (arg == "--look" && i + 13 < argc) {
+            // Same spatial and projection arguments as build/look.
+            auto at = [&](int k) { return number(argv[i + k]); };
+            auto size = [&](int k) {
+                double d = at(k);
+                if (d < 16 || d > 8192 || d != std::floor(d)) {
+                    throw std::invalid_argument("Invalid probe dimension");
+                }
+                return unsigned(d);
+            };
+            scene.camera = {
+                {at(1), at(2), at(3)}, orientation(rad(at(4)), rad(at(5)), rad(at(6))), rad(at(9))};
+            scene.light = {orientation(rad(at(7)), rad(at(8))).forward, at(12)};
+            scene.density = at(11);
+            view.extent = {size(10), size(13)};
+            i += 13;
+        } else if (arg == "--cover" && i + 1 < argc) {
             scene.weather.cover = number(argv[++i]);
         } else if (arg == "--shift" && i + 1 < argc) {
             scene.weather.offset += scene.weather.wind * number(argv[++i]);
@@ -195,6 +216,7 @@ int main(int argc, char **argv) try {
     Probe probe;
     probe.create(gpu, field, size);
     probe.step = table.empty() ? 1 : 4;
+    probe.material = material;
     probe.attach(gpu, size);
     if (!table.empty()) {
         series(gpu, probe, field, view, table, base);
