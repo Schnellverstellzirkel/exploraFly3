@@ -12,7 +12,7 @@
 int main(int argc, char **argv) {
     using namespace fly;
     if (argc < 4) {
-        std::fprintf(stderr, "usage: deck output-dir width glasses [1=motion 2=panel]\n");
+        std::fprintf(stderr, "usage: deck output-dir width glasses [1=motion 2=panel 3=cowl]\n");
         return 2;
     }
     const auto width = unsigned(std::atoi(argv[2]));
@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     Buffer image;
     image.create(gpu, 4ull * extent.width * extent.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     std::printf("%lu cabin vertices, %u triangles\n", approach.firstIndex / 48, approach.count / 3);
-    auto run = [&](const char *name, int x, int y, double zoom = 1.) {
+    auto run = [&](const char *name, int x, int y, double zoom = 1., bool left = false) {
         LookOffset look;
         auto move = [&](int i, int dx, int dy) {
             double t = 13. + i / 30.;
@@ -42,6 +42,20 @@ int main(int argc, char **argv) {
             }
             look.apply(view.camera, 33333333, 1000 + i * 33, .0022, glasses);
             view.camera.verticalFov = 2. * std::atan(std::tan(view.camera.verticalFov * .5) / zoom);
+            if (mode == 3) {
+                // Turn the whole aircraft about the cabin origin. Keep the
+                // sun in the field frame and shift the eye in the cabin.
+                auto turn = left ? orientation(rad(-46.), rad(-7.), rad(-8.))
+                                 : orientation(rad(52.), 0., rad(9.));
+                auto rotate = [&](Axes a) {
+                    return Axes{turn.world(a.right), turn.world(a.forward), turn.world(a.up)};
+                };
+                V3 offset = view.camera.eye - view.cabin.centre;
+                offset += view.cabin.axes.world({left ? -.064 : .073, .011, .029});
+                view.camera.eye = view.cabin.centre + turn.world(offset);
+                view.camera.axes = rotate(view.camera.axes);
+                view.cabin.axes = rotate(view.cabin.axes);
+            }
             return view;
         };
         if (!sequence) {
@@ -87,6 +101,11 @@ int main(int argc, char **argv) {
     } else if (mode == 2) {
         run("pilot", -35, 185);
         run("radios", 150, 191);
+    } else if (mode == 3) {
+        run("left-crown", 62, 99, 1.42, true);
+        run("left-tip", 127, 98, 2.4, true);
+        run("right-crown", 62, 99, 1.42);
+        run("right-tip", 127, 98, 2.4);
     } else {
         run("forward", 0, 0);
         run("panel", 105, 167);
