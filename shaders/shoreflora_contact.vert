@@ -1,6 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "shoreflora.glsl"
+const float pi=3.14159265359;
+#include "terrain_light.glsl"
 layout(location=0) flat out vec4 centre;
 layout(location=1) flat out vec4 axisU;
 layout(location=2) flat out vec4 axisV;
@@ -27,7 +29,8 @@ void main() {
     axisN=vec4(axes[2],lower.w);
     vec4 cover=unpackUnorm4x8(rock.data.w);
     beam=vec4(sun.xyz*axes,cover.y);
-    bool sea=!plant && (rock.data.z&128u)!=0u && grid.eye.z+rock.root.z<6.;
+    bool bank=!plant && (rock.data.z&128u)!=0u;
+    bool sea=bank && grid.eye.z+rock.root.z<6.;
     detail=vec2(sea?-1.:cover.w,float((variant&15u)*6u));
     // The light fraction of sunlight varies by channel. Blend out the
     // largest fraction and restore the difference in reflected skylight.
@@ -35,11 +38,22 @@ void main() {
     // cloud and terrain shadow footprint sampled in the placement pass.
     float terrainSun=dot(sun.xyz,ground[2]);
     vec3 sunlight=direct.rgb*(max(0.,terrainSun)*unpackSnorm4x8(rock.data.y).w*.318309886);
-    vec3 sky=ambient.rgb*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*unpackSnorm4x8(rock.data.x).w);
-    vec3 energy=sunlight+sky*(sunlight.g*(1.-cover.y)/max(.0001,sky.g*cover.y));
+    float access=unpackSnorm4x8(rock.data.x).w;
+    vec3 sky=ambient.rgb*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*access);
+    float scale=sunlight.g*(1.-cover.y)/max(.0001,sky.g*cover.y);
+    vec3 albedo=vec3(.053,.081,.027);
+    if(!plant) {
+        // The chromatic part of the unshadowed return belongs to the
+        // receiver. Match its terrain slope and projected ground cover.
+        float green=bank?0.:smoothstep(.2,.8,cover.w);
+        albedo=mix(vec3(.142,.133,.113)*(2.*cover.x),albedo,green);
+        sky=slopeFlux(ground[2],ground[2],access,ambient.rgb,1.,1.,green,0.);
+        if(weather.w<=0.||cover.y==0.)scale=1.;
+    }
+    vec3 energy=sunlight+sky*scale;
     vec3 weight=sunlight/max(energy,vec3(.0001));
     float highLight=max(weight.x,max(weight.y,weight.z));
-    vec3 albedo=plant?vec3(.053,.081,.027):vec3(.142,.133,.113)*(2.*cover.x);
+    if(!plant)beam.w=weight.g;
     correction=vec4(albedo*max(vec3(0.),highLight*energy-sunlight),highLight);
     // Project the whole hull box. Clip long shadows to local contact
     // support, since the terrain can bend out of the tangent quad.
