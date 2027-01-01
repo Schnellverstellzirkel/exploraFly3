@@ -51,8 +51,12 @@ float geologyOccupant(float deposit,float vertical,float relief) {
 }
 
 float geologySurvival(float elevation,vec4 survey) {
-    float score=-1.72+.00106*(clamp(elevation,650.,1600.)-1100.)
-                     +4.71*(survey.g-.5)-4.08*survey.r+4.68*(survey.a-.5);
+    // June 8 to July 1 depletion, fitted to the packed survey. Altitude
+    // saturates in the valleys where sheltered deposits can still persist.
+    // Keep the June footprint as the upper bound. See research/uplands.
+    float score=-.45+.00048*(clamp(elevation,1000.,1600.)-1000.)
+                    +6.18*max(survey.g-.65,0.)-11.19*min(survey.r,.18)
+                    +1.76*(survey.a-.5)+7.89*max(survey.a-.85,0.);
     float retention=1./(1.+exp2(-1.4427*score));
     return survey.g*mix(1.,retention,.23);
 }
