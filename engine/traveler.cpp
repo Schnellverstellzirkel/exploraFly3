@@ -358,9 +358,21 @@ struct Mesh : Geometry {
                                   station(1653, 22, .578),  station(1690, 35, .581),
                                   station(1712, 32, .582),  station(1732, 45, .583),
                                   station(1894, 40, .584),  station(2006, 22, .574)};
-        static constexpr V3 top[]{station(1295, -525, .465), station(1596, -574, .474),
-                                  station(1915, -585, .463), station(2420, -525, .428)};
-        loft(Headliner, cap, top);
+        // The socket bears on a moulded return above the glass. Roll the
+        // pad back into the liner on all three hidden edges. Extending a
+        // flat sheet up to the roof cut across the curved bow.
+        size_t start = vertices.size();
+        parametric(Headliner, 42, 12, [&](double u, double v) {
+            V3 edge = spline(cap, u * (std::size(cap) - 1));
+            double across = std::min({1., 5. * u, 5. * (1. - u)});
+            double inset = .041 * across * (4. * v * (1. - v));
+            return edge + zenith * (.069 * v) + north * (.008 * v - inset);
+        });
+        for (size_t i = start; i < vertices.size(); ++i) {
+            // Height above the lower edge of the moulding, in metres.
+            auto &uv = vertices[i].coordinates;
+            uv.z = .069f * uv.y;
+        }
         static constexpr V3 socket[]{station(1689, -28, .63), station(1719, 40, .64),
                                      station(1714, 68, .65), station(1692, 81, .66)};
         static constexpr V3 clamp[]{station(1882, -48, .622), station(1862, 41, .63),

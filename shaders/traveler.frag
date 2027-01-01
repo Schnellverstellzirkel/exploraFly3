@@ -588,6 +588,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     if(part==Headliner){
         TrimGrain tg=moldedTrimGrain(local*.85,n);
+        if(fill.x>0.){
+            // Return behind the catch. Its underside sees the sky through
+            // the windscreen, the upper edge tucks under the header.
+            float aperture=1.-smoothstep(.007,.053,fill.x);
+            float rim=1.-smoothstep(.0,.004,fill.x);
+            vec3 tint=mix(vec3(.179,.204,.212),vec3(.243,.266,.253),aperture);
+            return tint*tg.toneMult+.046*rim+.042*fres;
+        }
         float seamAO=(.54+.46*smoothstep(.0,.08,tex.y))*(.67+.33*smoothstep(.10,.39,tex.x));
         return vec3(.155,.156,.136)*seamAO*(.94+.08*tg.toneMult);
     }
