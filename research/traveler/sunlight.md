@@ -117,3 +117,44 @@ build/traveler-timing 1920 390 96 1
 build/traveler-probe sky.png 13 8 1280 0 1 0 -220 4 -24 17 58
 build/traveler-probe lamps.png 13 8 1280 0 1 -34 306 4 22 -21 38
 ```
+
+## Matching the changing shutter
+
+For the [metered shutter and updated blade](rotor.md), use a timing
+log from the build that rendered the comparison. The shadow fit and
+the `enamel` and `cowl` surveys accept the same optional `--meter` file.
+Without it, the probes retain the original 310 µs integration.
+
+```sh
+build/traveler-timing 1920 0 930 1 --meter > build/exposure.txt
+OPENBLAS_NUM_THREADS=1 python3 -m research.traveler.sunlight pilot.mp4 revised.mp4 \
+    --meter build/exposure.txt
+python3 -m research.traveler.enamel pilot.mp4 revised.mp4 \
+    --probe build/survey-receivers --meter build/exposure.txt
+```
+
+At `f5747b5` the 930 readings span 245–414 µs. The fitted light on the
+pilot movie changes from −21.02° azimuth and +23.50° elevation with
+fixed integration to −21.03° and +23.48° with these readings. The
+early, middle and late thirds give +24.50°, +23.05° and +22.63°.
+
+Check for bias by fitting the same model to the render, where the
+incident light is known.
+
+```python
+from research.traveler import sunlight
+
+survey = sunlight.Survey("build/survey-receivers", meter="build/exposure.txt")
+y = survey.sample("revised.mp4", 0)
+t, j, held = sunlight.samples(survey, y)
+dark = sunlight.pulse(y)[t, j]
+print(sunlight.fit(survey, t[~held], j[~held], dark[~held]))
+```
+
+This returns (−.3419, .90, .3967), or −20.80° and +22.39° for a
+known −20.70° and +22.07°. Direct shade and the blade reflection
+can overlap, which the single-direction fit cannot separate. On
+382,000 held [enamel samples](enamel.md) the pulse MAE is 3.019 Y′
+with correlation .824. It reaches 9.353 Y′ at the 4,325 predicted
+overlaps. The shutter effect on the solve is small compared with the
+variation across the flight. Keep the existing sun direction.

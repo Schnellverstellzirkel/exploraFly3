@@ -15,7 +15,7 @@ from scipy.integrate import quad
 from scipy.optimize import brentq, least_squares
 
 from research.optics.chromatic import frames
-from research.traveler import compare
+from research.traveler import compare, sunlight
 
 
 def sections():
@@ -77,7 +77,7 @@ def survey(paths, probe):
     factor = 1 - pitch * np.sum(ray * tangent, axis=1) / (ray @ axis)
     u = np.maximum(0, (r - 0.457) / (0.9271 - 0.457))
     width = 124.8 - 55.7 * u**2
-    duration = np.loadtxt(meter, skiprows=2)[:, 2]
+    duration = sunlight.shutter_times(meter)
     travel = 1000 * r * track[t, 15] * duration[t]
     ok &= valid & (r > 0.32) & (r < 0.878) & (travel < 0.8 * width * factor)
     observed = width + (a - b) / factor

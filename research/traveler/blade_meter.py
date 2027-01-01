@@ -14,7 +14,7 @@ import rotor_scan as scan
 from scipy.spatial.transform import Rotation
 
 from research.optics.chromatic import frames
-from research.traveler import compare
+from research.traveler import compare, sunlight
 
 
 class Shaft(scan.Camera):
@@ -95,10 +95,7 @@ def measure(args):
     )
     print("Exposure strips", ok.sum())
     print("Estimated microseconds", np.round(target, 1))
-    readings = np.loadtxt(args.meter, skiprows=2)
-    if not np.array_equal(readings[:, 0], np.arange(n)):
-        raise ValueError("Expected complete meter output from frame zero")
-    shutter = 1e6 * readings[:, 2].reshape(-1, 30).mean(axis=1)
+    shutter = 1e6 * sunlight.shutter_times(args.meter).reshape(-1, 30).mean(axis=1)
     for name, gate in [
         ("all", np.arange(n // 30) >= 0),
         ("held", np.arange(n // 30) % 3 == 1),

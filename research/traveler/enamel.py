@@ -56,7 +56,7 @@ def rays(s, points, normals, t, j):
 def measure(args):
     output = subprocess.check_output([args.probe, "--enamel"])
     points, normals = np.hsplit(np.loadtxt(BytesIO(output), skiprows=4), 2)
-    s = sunlight.Survey(args.probe, points)
+    s = sunlight.Survey(args.probe, points, args.meter)
     s.enamel[:] = True
     pilot = s.sample(args.pilot, 118)
     t, j, held = sunlight.samples(s, pilot)
@@ -104,6 +104,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pilot", type=Path)
     parser.add_argument("movies", type=Path, nargs="+")
+    parser.add_argument("--meter", type=Path, help="traveler-timing log for a variable shutter")
     parser.add_argument("--probe", type=Path, required=True)
     parser.add_argument("--scan", action="store_true")
     measure(parser.parse_args())

@@ -19,8 +19,19 @@ from research.optics.chromatic import frames
 from research.traveler import cabin, compare
 
 
+def shutter_times(path):
+    """Read the 930 exposure intervals reported by traveler-timing --meter."""
+    readings = np.loadtxt(path, skiprows=2, ndmin=2)
+    if readings.shape[1] < 3 or not np.array_equal(readings[:, 0], np.arange(cabin.N)):
+        raise ValueError("Expected complete meter output from frame zero")
+    duration = readings[:, 2]
+    if not np.all(np.isfinite(duration) & (duration > 0)):
+        raise ValueError("Expected positive exposure intervals")
+    return duration
+
+
 class Survey:
-    def __init__(self, tool, points=None):
+    def __init__(self, tool, points=None, meter=None):
         stream = BytesIO(subprocess.check_output([tool]))
         hub, self.axis, self.right, self.shape = (
             np.fromstring(stream.readline(), sep=" ") for _ in range(4)
@@ -45,7 +56,9 @@ class Survey:
         view = Rotation.from_euler("ZXY", t[:, 3:6] * [-1, 1, 1])
         rel = Rotation.from_rotvec(t[:, [6, 8, 7]] * [1, 1, -1])
         self.to_cabin = (view * rel).inv().as_matrix()
-        self.travel = 0.00031 * t[:, 15]
+        # Keep the original fixed shutter for reproducing earlier solves.
+        duration = shutter_times(meter) if meter is not None else 0.00031
+        self.travel = duration * t[:, 15]
         self.phase = np.empty((len(t), len(p)))
         self.lookup = np.empty((len(t), len(p)), np.int32)
         camera = p[:, [0, 2, 1]] * [1, -1, 1]
@@ -200,6 +213,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("movies", type=Path, nargs="*")
+    parser.add_argument("--meter", type=Path, help="traveler-timing log for a variable shutter")
     parser.add_argument("--probe", type=Path, default=Path("build/survey-receivers"))
     args = parser.parse_args()
-    run(Survey(args.probe), args.reference, args.movies)
+    run(Survey(args.probe, meter=args.meter), args.reference, args.movies)

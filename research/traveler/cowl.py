@@ -48,7 +48,7 @@ def range_scan(survey, points, t, j, pulse):
 
 def pulse_test(args):
     tool = args.probe
-    survey = sunlight.Survey(tool)
+    survey = sunlight.Survey(tool, meter=args.meter)
     pilot = survey.sample(args.pilot, 118)
     t, j, held = sunlight.samples(survey, pilot)
     fit = survey.enamel[j] & ~held
@@ -139,6 +139,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pilot", type=Path)
     parser.add_argument("movies", type=Path, nargs="+")
+    parser.add_argument("--meter", type=Path, help="traveler-timing log for a variable shutter")
     parser.add_argument("--probe", type=Path, required=True)
     parser.add_argument("--labels", type=Path)
     parser.add_argument("--scan", action="store_true")
