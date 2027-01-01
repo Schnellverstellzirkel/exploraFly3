@@ -130,7 +130,7 @@ void run(const Gpu &gpu, const char *asset, std::span<const View> views, int hei
                         for (int bin = 0; bin < Outcrops::bins; ++bin) {
                             s.triangles += words[5 * bin + 1] * (words[5 * bin] / 3);
                         }
-                        s.maxGrid = s.patches ? words[5 * 5] / 3 : 1024;
+                        s.maxGrid = words[25] ? words[25] / 3 : 1024;
                         if (s.triangles > 4000000u) {
                             throw std::runtime_error("Triangle cap exceeded");
                         }
