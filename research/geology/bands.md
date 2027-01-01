@@ -132,3 +132,70 @@ range. Omit it for timing. Performance depends on active vegetation,
 the screen footprint, hardware and the terrain material as well as
 these height queries. Record the revision and the full frame alongside
 the land and depth stages.
+
+## Keeping the moving ground cheap
+
+Direct lookup worked for contact queries and mesh vertices. For
+shading it expanded nine controls at every sample, often decoding the
+same dictionary entry thousands of times. The worst change was close
+to the cliff. At 500 m the first build with these data went from
+6.44 to 8.23 ms in the land pass on the Radeon 780M. Selecting a single
+dictionary address for edge and interior samples helped but left much
+of the cost in place.
+
+Consider [variable-rate block caching](https://onlinelibrary.wiley.com/doi/10.1111/cgf.70338)
+and the toroidal updates in [geometry clipmaps](https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-2-terrain-rendering-using-gpu-based-geometry).
+Here a fixed lattice gives each control a permanent modulo address.
+An anchor move needs at most two rectangles with no overlap. There is
+no feedback, eviction list or warm-up lag. Each thread expands a
+2 × 2 block sharing one page. Atlases without survey data keep a single unused texel.
+The [storage image](../../engine/strata_cache.cpp) holds signed ground
+in 1/32768 m units beside four bits of support. The shader reads
+the interior directly and switches to the original nine queries for
+any stencil crossing the edge. Height and confidence enter the same
+quadratic derivative calculation in either case. The geometry stage,
+collision model and auxiliary cameras still use direct addressing.
+
+We tested a 4096² window, hardware gathers and a four-bilinear-sample
+variant inspired by [grouped spline filtering](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-20-fast-third-order-texture-filtering).
+For phase t in [0,1] the two linear samples sit at (t−1)/2 and t/2
+relative to the central sample. Interpolating with t gives the
+quadratic spline and twice their difference gives its derivative.
+The measured bilinear result varied by up to three display levels
+in the checked crops. It also took a 33rd combined sampler. The
+storage path keeps the existing 32-sampler requirement. A 2048²
+window uses 16 MiB. Increasing it to 64 MiB had overlapping timing
+ranges at most distances and quadrupled the cold cost.
+
+[Check](cache_check.cpp) the whole perimeter and interior samples
+against direct Vulkan reads after diagonal, reversed, repeated and
+cross-region steps. On the 780M all 1,703,936 controls agreed in
+the packed representation. Of these 1,029,565 had support. A cold
+fill took 0.419 ms. Median GPU times for a 10 m east step, north
+step and diagonal were 8.10, 6.48 and 9.45 microseconds. A full
+island jump took 0.400 ms. In five native 1280 × 720 frames the
+three near views were byte-identical to direct reads. The far pair
+had 13 changed channel values of one code each.
+
+Two runs per build ordered direct, cached, cached, direct. Use 64
+moving frames per range at 1920 × 1080 on AMD Radeon 780M with
+RADV. Entries are means of the two medians in milliseconds.
+The direct build includes the single-address optimization. The cached
+build includes incoming strip costs under depth and full frame.
+Other workloads share the memory controller. Small differences at
+5.5 km are inconclusive.
+
+| Distance | Land direct | Land cached | Full direct | Full cached |
+|---|---:|---:|---:|---:|
+| 5500 m | 2.82 | 2.66 | 10.36 | 10.25 |
+| 2000 m | 3.95 | 3.40 | 10.33 | 9.74 |
+| 500 m | 7.03 | 5.96 | 14.07 | 12.50 |
+| 100 m | 6.91 | 5.84 | 13.47 | 12.28 |
+| 20 m | 6.31 | 5.06 | 13.31 | 11.82 |
+
+```sh
+make -f Makefile -f research/geology/wall.mk build/strata-check build/wall-pass
+tools/validate build/strata-check
+build/wall-pass 64 1080
+build/wall-pass 4 720 /tmp/ground-
+```
