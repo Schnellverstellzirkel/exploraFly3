@@ -261,3 +261,21 @@ following zero-based channels.
 Range in metres is available at 7. A stand drawn in front of rock can be
 nearer than the CPU's first rock intersection. Reject mismatches before
 comparing shadows. See [the receiver experiment](../outcrop/lighting.md).
+
+The `--support` mode compares the two slope estimates available in
+surveyed Norwegian terrain. Keep ground pixels (15) and mask displaced
+faces using 19. The diagnostic evaluates the fine estimate without
+footprint attenuation at the hit's plan coordinates. It does not undo
+the slip deformation. Ground channels are as follows.
+
+| Indices | Meaning |
+|---|---|
+| 0–3 | Land survey sample |
+| 16–18 | Broad terrain normal |
+| 19 | Fracture weight |
+| 20–22 | Host normal selected for shading |
+| 23 | Tundra fraction |
+| 24–26 | Fine normal with survey confidence applied |
+| 27 | Interpolated survey confidence |
+| 28–29 | Snow and stand weight |
+| 30–31 | Width in metres at normal incidence and elevation in metres |

@@ -62,6 +62,13 @@ uint materialMode;
         if(materialMode==2u){
             qColor.beam=vec4(ledgeLight(vec3(point.xy,h-grid.eye.z),plane,host.w,rawFootprint),
                              tangentVisibility(macro,g.normal,sun.xyz),host.w,fracture);
+        } else if(materialMode==3u && region<=OLDEN){
+            // The unfaded fine estimate lives in the original horizontal
+            // chart. Exclude displaced sites when comparing the endpoints.
+            qColor.hdr=landSurvey(cell,region);
+            qColor.beam=vec4(broad,fracture);
+            qColor.normal=subfacet(cell,broad,0.);
+            qColor.context.z=rawFootprint;
         }
     }
     return surface;""")
@@ -113,7 +120,7 @@ uint materialMode;
 """+original)
     render = replace(render, '    imageStore(result,pixel,vec4(light,axial));', """
     vec3 residual=abs(qColor.hdr.rgb-light);
-    qColor.normal.w=max(residual.r,max(residual.g,residual.b));
+    if(materialMode!=3u)qColor.normal.w=max(residual.r,max(residual.g,residual.b));
     samples[sampleId.x+sampleId.y*(dims.x/stepSize)]=qColor;""")
     return render
 
