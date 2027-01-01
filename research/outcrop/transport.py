@@ -6,7 +6,7 @@ smaller one-sided distance extrapolation residual in each axis. These are dry
 diagnostic statistics. The pixel shader uses another, denser stencil.
 """
 
-import sys
+import argparse
 
 import numpy as np
 
@@ -47,7 +47,7 @@ def planes(image, yaw, pitch, fov, step):
     return n, -rays, np.maximum(ru, rv)
 
 
-def report(path):
+def report(path, joints):
     im = np.memmap(path, mode="r", dtype="<f4").reshape((720, 1280, 32))
     n, eye, edge = planes(im, *np.deg2rad([47.71912, 9.41393, 1.5]), 3)
     assigned = im[..., 20:23]
@@ -56,6 +56,15 @@ def report(path):
     side = np.cross(dip, [1.0, 0.0, 0.0])
     side /= np.linalg.norm(side)
     axes = np.stack([np.cross(side, dip), side, dip], axis=1)
+    if joints:
+        u = np.array([0.139173101, 0.990268069, 0.052407779])
+        v = np.array([-0.933580426, -0.358367950, 0.140540835])
+        strike = np.cross(u, v)
+        strike /= np.linalg.norm(strike)
+        side = np.cross(dip, strike)
+        side = side / np.linalg.norm(side) + u / np.linalg.norm(u)
+        side /= np.linalg.norm(side)
+        axes = np.stack([strike, side, np.cross(strike, side)], axis=1)
     primary = np.argmax(abs(assigned @ axes), axis=2)
     projected = np.take_along_axis(abs(n @ axes), primary[..., None], axis=-1)[..., 0]
     incidence = (n * eye).sum(axis=2)
@@ -77,6 +86,12 @@ def report(path):
 
 
 if __name__ == "__main__":
-    for filename in sys.argv[1:]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--joints", action="store_true", help="use the joint-aligned bisector frame"
+    )
+    parser.add_argument("files", nargs="+")
+    args = parser.parse_args()
+    for filename in args.files:
         print(filename)
-        report(filename)
+        report(filename, args.joints)
