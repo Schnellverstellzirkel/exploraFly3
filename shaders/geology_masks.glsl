@@ -55,10 +55,13 @@ float geologyGreen(float ndvi) {
 // The shelter estimate comes from the signed landform, before texturing.
 float rootedGround(vec4 survey,float up,float landform) {
     float green=geologyGreen(survey.r);
-    float ledge=up+.23*(.5-landform);
-    float soil=smoothstep(.15,.80,ledge);
-    float woody=survey.b*(1.-smoothstep(.24,.74,up));
-    return green*soil*(1.-.72*woody);
+    // Resolve the mean positive projection of the finer surface onto
+    // gravity. A rock wall retains occasional upward-facing folia.
+    float ledge=up+.18*(.5-landform)*(1.-up*up);
+    float soil=.5*(ledge+sqrt(ledge*ledge+.018*max(0.,1.-up*up)));
+    float woody=survey.b*(1.-smoothstep(.22,.74,up));
+    float support=min(1.,soil*(1.+.21*smoothstep(.28,.92,up)));
+    return green*support*(1.-.53*woody)*smoothstep(-.16,0.,up);
 }
 
 // On a flat slab the 177 m bed has mean .5 and RMS .126 after removal

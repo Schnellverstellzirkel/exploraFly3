@@ -236,7 +236,26 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     vec3 dnormal=g-macro*dot(macro,g);
     vec3 n=normalize(macro+dnormal);
     float F=rootedGround(survey,macro.z,shape.a);
-    float coverage=vegetationCover(F,deposit,dnormal.z,shape.a,footprint);
+    float bedLevel=deposit;
+    float rise=dnormal.z;
+    float form=shape.a;
+#ifndef MIRRORED
+    JointField joint=JointField(vec3(0.),1.,jointMean);
+    float block=0.;
+    float resolved=1.-smoothstep(1.8,4.,footprint);
+    if(footprint<4. && F<1. && (visible>0. || macro.z<.26)) {
+        joint=jointField(q+deform*26.,N,lod,macro);
+        block=resolved*(1.-talus);
+        float wallMix=block*(1.-smoothstep(.54,.94,macro.z))
+                    *(1.-smoothstep(.5,2.4,footprint));
+        // Cracks capture detritus. Give their openings priority over
+        // the regional weathering surface on slopes without deep soil.
+        bedLevel=mix(deposit,.5+.28*(deposit-.5)+.87*(joint.sky-jointMean),wallMix);
+        rise=mix(rise,rise*.65+joint.slope.z,wallMix);
+        form=mix(form,.5,.68*wallMix);
+    }
+#endif
+    float coverage=vegetationCover(F,bedLevel,rise,form,footprint);
     float lichen=1.-smoothstep(.24,.8,survey.r+.28*(deform.z-.5*deform.x));
     vec3 grass=mix(vec3(.059,.102,.039),vec3(.148,.136,.049),lichen);
     vec3 rock=mix(vec3(.124,.123,.116),vec3(.185,.174,.144),smoothstep(.27,.72,facies.relief));
@@ -264,10 +283,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // The projected support doubles at each mip. The azimuthal cutoff
     // of a single opening broadens to a cosine over five levels.
     float aperture=clamp(.2*log2(3./max(.001,footprint)),0.,1.);
-    if(footprint<4. && coverage<1. && (visible>0. || macro.z<.26)) {
-        JointField joint=jointField(q+deform*26.,N,lod,macro);
-        float resolved=1.-smoothstep(1.8,4.,footprint);
-        float block=resolved*(1.-talus);
+    if(block>0. && coverage<1.) {
         float exposed=block*(1.-coverage);
         // Share pigment variance between the large host bed and
         // freshly exposed faces. Keep the vegetation return separate.
@@ -384,7 +400,10 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     float incidence=max(.0,dot(n,sun.xyz));
     float light=jointBeam(incidence,accessibility,aperture);
     // Talus already carries relative hemispherical occlusion in pigment.
-    response=mix(vec2(1.),vec2(light,mix(jointSky,talusMean,talus)),bareRock);
+    // A mat inside a fissure does not remove its occluding lip.
+    float escape=mix(.25,1.,smoothstep(.32,.89,macro.z));
+    float recessed=(1.-snow)*(1.-coverage*escape);
+    response=mix(vec2(1.),vec2(light,mix(jointSky,talusMean,talus)),recessed);
 #else
     response=vec2(mix(1.,jointMean,bareRock));
 #endif
