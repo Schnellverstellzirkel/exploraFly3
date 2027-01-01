@@ -527,12 +527,13 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float brush=weatherNoise2(sheet.uv*525.)*weatherFilter(sheet.footprint*525.);
         float offset=tex.y+.062*(tg.toneMult-1.)+.017*brush;
         float rounding=smoothstep(.03,.24,offset);
-        float land=smoothstep(.192,.232,offset-.210*upper);
+        float shoulder=smoothstep(-.006,.010,uv.y);
+        float land=smoothstep(.213,.254,offset-.113*upper-.192*shoulder);
         float grime=1.-.26*smoothstep(.84,1.,offset);
         vec3 rubber=mix(vec3(.042,.057,.063),vec3(.110,.137,.144),rounding);
         // A recessed lip looks into the bright patch on the sheet.
         rubber+=vec3(.068,.073,.076)*(1.-upper)*max(0.,incidence);
-        vec3 trim=vec3(.326,.460,.521)*(.97-.13*offset);
+        vec3 trim=vec3(.318,.452,.515)*(.97-.13*offset);
         // The small return facing the sun catches its reflection along
         // the tangent. Account for the pixel span across the metal strip.
         float projected=max(.01,fwidth(tex.y));
@@ -540,17 +541,26 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 tangent=dFdx(local)*dFdy(tex.y)-dFdy(local)*dFdx(tex.y);
         tangent*=inversesqrt(max(1.e-24,dot(tangent,tangent)));
         float along=dot(delta-.20*tg.normalPerturb,tangent)+.048*brush;
-        float scatter=1./(1.+13.*dot(delta,delta)+125.*along*along);
+        float scatter=1./(1.+13.*dot(delta,delta)+128.*along*along);
         float polish=smoothstep(-.33,.28,.8*brush+.35-20.*tg.roughDelta-.7*tg.grime);
         // The small return flares into a wider flange above the bend.
         float rolled=smoothstep(.002,.016,uv.y);
         float approach=smoothstep(-.046,-.018,uv.y);
-        float flare=(.016+.12*approach+.50*upper+.364*rolled)*max(0.,incidence)*scatter;
-        float radius=.020+.014*upper+.040*rolled;
-        float width=sqrt(radius*radius+.18*projected*projected);
-        float vSpan=(offset-.044-.055*upper-.125*rolled)/width;
+        // A folded edge presents two facing arcs separated by a shadowed
+        // groove. The upper fold exposes a much broader second face.
+        float flare=(.014+.23*approach+.24*upper+.27*rolled)*max(0.,incidence)*scatter;
+        float radius=.021+.012*upper+.009*rolled;
+        float width=sqrt(radius*radius+.16*projected*projected);
+        float vSpan=(offset-.053-.067*upper+.044*rolled)/width;
         float bevel=radius/width*exp2(-vSpan*vSpan);
-        vec3 glint=vec3(1.09,1.,.34)*bevel*flare*(4.45+21.0*polish);
+        float fold=.020+.028*upper;
+        float broad=sqrt(fold*fold+.16*projected*projected);
+        float across=(offset-.117-.109*upper-.119*rolled-.024*brush)/broad;
+        float second=fold/broad*exp2(-across*across)*smoothstep(-.016,.005,uv.y);
+        float grazing=along+.077+.116*brush;
+        float returnLight=1./(1.+38.*grazing*grazing);
+        vec3 glint=vec3(1.08,1.,.51)*bevel*flare*(4.4+19.*polish)
+                  +vec3(1.06,1.,.61)*second*flare*returnLight*(4.+19.*polish);
         vec3 finish=mix(rubber,trim,land)*grime+vec3(.053,.046,.017)*bend;
         return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }

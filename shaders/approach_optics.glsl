@@ -103,15 +103,15 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     if(cabinRay.x>.32){
         passing=starboardLight(eye,cabinRay,lamp,mu,pixelWidth,radiance,passing,p,q,joint);
     }
+    // Each pane has its own metre chart. Fade wear across their joint
+    // and account for light collected by the worn side returns.
+    float exposed=smoothstep(.62,.8,mu)*(1.-4.*joint*(1.-joint));
+    float beam=forwardLobe(1.-chord,18.)*(1.+.68*joint)*exposed;
+    if(joint<.5)passing=frontWear(p,q,beam,edge,passing);
     if(mu>.62) {
-        float cone=sqrt(p.footprint*p.footprint+1.4e-6);
+        float cone=sqrt(p.footprint*p.footprint+1.4e-6+.64e-6*joint);
         Abrasion marks=abrasion(paneMarks,p.uv,cone,q);
-        // Worn side returns also collect light from the aperture.
-        float beam=forwardLobe(1.-chord,18.)*(1.+.68*joint);
-        // Each sheet has its own metre chart. Fade wear at their joint
-        // so shots through a gap never interpolate between unrelated marks.
-        float exposed=smoothstep(.62,.8,mu)*(1.-4.*joint*(1.-joint));
-        float direct=beam*exposed*(21.*marks.glint+14.*marks.dust+.35*marks.area);
+        float direct=beam*((21.-6.*joint)*marks.glint+(13.-6.*joint)*marks.dust+.35*marks.area);
         passing*=1.-min(.27,marks.area+marks.dust)*joint*exposed;
         passing+=vec3(.98,1.,1.)*direct;
         passing+=vec3(.82,.99,.96)*edge*(1.-joint)*(.96+32.*min(.012,marks.area));

@@ -10,6 +10,49 @@ float sheetThrough(float cosine) {
     return cosine*sqrt(c2+k)*((p+i2*s)/(p*s));
 }
 
+// A ribbon of residue on the sheet. Use a parabolic centreline in
+// surface millimetres. Convolving the two Gaussian sections with the
+// ray bundle preserves their area. As for the finer abrasion atlas,
+// scattering follows the change of direction along the local tangent.
+float ribbon(vec2 delta,vec2 axis,vec2 radius,float bend,vec2 q,float blur2){
+    vec2 across=vec2(-axis.y,axis.x);
+    vec2 d=vec2(dot(delta,axis),dot(delta,across));
+    float slope=bend*d.x/(radius.x*radius.x);
+    d.y-=slope*d.x;
+    vec2 width2=radius*radius+blur2;
+    float footprint=(radius.x*radius.y)*inversesqrt(width2.x*width2.y);
+    float along=dot(q,axis+across*(2.*slope));
+    return footprint*exp2(-dot(d*d,1./width2))/(1.+12.*along*along);
+}
+
+// The front acrylic has broader rubbed areas around the edge of the
+// bonded arch. These use the curved chart and follow the moving eye.
+vec3 frontWear(Pane p,vec2 q,float beam,float bond,vec3 passing){
+    vec2 mm=p.uv*1000.;
+    vec2 shoulder=(mm-vec2(-238.,192.))*vec2(.009,.014);
+    float r2=dot(shoulder,shoulder);
+    if(r2>=3.3)return passing;
+    // Broad forward scatter from the sky-facing residue at the bond.
+    // Reduce the direct transmission over the same collecting area.
+    float grain=vnoise(mm*.31);
+    float layer=beam*.14*(1.-smoothstep(.0,3.3,r2))*(.80+.40*grain);
+    passing=mix(passing,vec3(.015,.93,2.24),layer);
+    float blur2=1.0+.32e6*p.footprint*p.footprint;
+    float haze=ribbon(mm-vec2(-270.,175.),vec2(.694,.720),vec2(35.,12.),-8.,q,blur2);
+    float deposits=ribbon(mm-vec2(-202.,160.),vec2(-.125,.992),vec2(4.,2.),.45,q,blur2)
+                  +ribbon(mm-vec2(-203.,177.),vec2(-.125,.992),vec2(16.,4.7),1.,q,blur2)*.40
+                  +ribbon(mm-vec2(-233.,144.),vec2(-.56,.829),vec2(4.5,1.35),.2,q,blur2)
+                  +ribbon(mm-vec2(-275.,187.),vec2(.992,.125),vec2(5.,2.1),-.7,q,blur2);
+    float film=beam*(.08*haze+1.02*deposits)*(.14+grain*1.72);
+    passing+=film*vec3(.47,.88,.98);
+    // A small amber bead of squeeze-out on the measured seal.
+    vec2 bead=mm-vec2(-260.,216.5);
+    vec2 spread=vec2(7.5,6.)+blur2;
+    float coverage=exp2(-dot(bead*bead,1./spread))*sqrt(59.5/(spread.x*spread.y));
+    passing=mix(passing,vec3(1.,.49,.14)*(.53+.28*bond),min(1.,coverage*1.26));
+    return passing;
+}
+
 // Scatter from the rounded upper bond. Fit the lip to the measured
 // arch in cabin metres. A finite source near the ray illuminates the
 // bond and the worn strip immediately beneath it.
@@ -36,9 +79,55 @@ AirColumn frontVeil(float mu,float chord) {
     return AirColumn(scatter,1.-.4*cone);
 }
 
+// Physical inner edge of the port retainer, in the plane's own basis.
+// The rail departs from that plane by up to 19 mm. Interpolate lateral
+// position, depth and both slopes at 10 mm stations along portUp.
+// Coefficients from research/traveler/glaze.py.
+vec4 retainer(float y){
+    const vec4 station[7]=vec4[7](
+        vec4(.413,14.453,-.447,-5.012),
+        vec4(-1.755,6.339,-5.353,-11.703),
+        vec4(-9.045,-4.389,-9.976,-7.182),
+        vec4(-23.549,-14.788,-17.845,-3.813),
+        vec4(-41.337,-8.708,-20.022,17.314),
+        vec4(-60.339,10.350,-15.168,7.726),
+        vec4(-75.494,19.270,-14.156,5.118));
+    float s=clamp(.10*y+2.5,0.,6.);
+    int i=min(5,int(s));
+    float t=s-float(i);
+    vec4 a=station[i],b=station[i+1];
+    vec2 c=3.*(b.xy-a.xy)-2.*a.zw-b.zw;
+    vec2 d=a.zw+b.zw-2.*(b.xy-a.xy);
+    return vec4(a.xy+t*(a.zw+t*(c+t*d)),.10*(a.zw+t*(2.*c+t*3.*d)));
+}
+
+vec3 retainerReturn(Pane p,vec2 ray,float glare,vec3 passing){
+    vec2 mm=p.uv*1000.;
+    if(mm.y< -52.||mm.y>61.||abs(mm.x)>110.||p.cosine<.61)return passing;
+    vec2 slope=ray/p.cosine;
+    // Intersect a constant-height section and refine once for the eye
+    // offset. Project onto the normal of the edge as seen from this eye.
+    vec4 edge=retainer(mm.y);
+    float y=mm.y+edge.y*slope.y/max(.5,1.-slope.y*edge.w);
+    edge=retainer(y);
+    vec2 normal=normalize(vec2(1.-slope.y*edge.w,slope.x*edge.w-edge.z));
+    float gap=dot(vec2(edge.x,y)-edge.y*slope-mm,normal);
+    float upper=smoothstep(-10.,16.,y);
+    // The lip screens the worn layer. A second image of the black backing
+    // moves inward with the round trip in the acrylic, 2 t tan(theta_t).
+    float shift=9.*dot(ray,normal)*inversesqrt(1.493*1.493-1.+p.cosine*p.cosine);
+    float radius=.62+.10*upper;
+    float width2=radius*radius+.4e6*p.footprint*p.footprint;
+    float d=gap-mix(.94,1.10+shift,upper);
+    float profile=exp2(-d*d/width2)*radius*inversesqrt(width2);
+    float clip=smoothstep(-25.,-14.,y)*(1.-smoothstep(24.,34.,y))*smoothstep(.61,.74,p.cosine);
+    float shade=clip*profile*(.076+glare*(.63-.23*upper))*(1.-.52*smoothstep(18.,26.,y));
+    return mix(passing,vec3(.09,.11,.13),shade);
+}
+
 // A direct forward lobe, a second return through the curved retainer
 // and transmission through both surfaces. Move the return along the
-// change in tangential ray direction. All lengths are in metres.
+// change in tangential ray direction. Pane coordinates are in metres.
 vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
     float incidence=dot(portNormal,lamp);
     float exposed=clippedCone(incidence,0.,.39).x;
@@ -53,25 +142,41 @@ vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
     vec3 scatter=vec3(.014,.019,.027)+glare*fill
                  +forwardLobe(mu,190.)*vec3(.010,.020,.030);
     Pane roll=p;
-    roll.uv+=vec2(0.,.012)-.067*q;
-    float glint=edgeScatter(roll,.040,incidence)*forwardLobe(mu,26.);
+    roll.uv+=vec2(.002,.013)-.070*q;
+    float glint=edgeScatter(roll,.032,incidence)*forwardLobe(mu,26.);
     // Fine wear carries the narrow scratches. Its local density over
     // 9.6 mm also modulates the broader halo of unresolved deposits.
     vec4 ink=textureLod(paneMarks,p.uv/(.0006*vec2(2048.,1024.)),4.);
     float wear=clamp(.65*ink.r+3.4*ink.a,0.,.6)-.12;
     // A broad wipe along the inner shoulder displaces forward-scattering
     // residue. Its location and dimensions are fixed to the acrylic.
-    vec2 path=p.uv+vec2(.026,.008);
+    vec2 path=p.uv+vec2(.021,.008);
     float along=dot(path,vec2(-.584,-.812));
     float across=dot(path,vec2(.812,-.584))+.003*(ink.g-.5);
     float taper=smoothstep(-.003,.009,along)*(1.-smoothstep(.033,.054,along));
-    float wipe=exp2(-across*across/(.0036*.0036))*taper;
+    float wipe=exp2(-across*across/(.0038*.0038))*taper;
     // The retainer screens the deposit from above.
     wipe*=clippedCone(-dot(portUp,lamp),-.326,.175).x;
-    scatter+=glare*glare*vec3(.150,.152,.155)*(wear-.14*wipe);
-    through*=1.+.052*wipe*glare;
-    glint*=(1.+2.5*wear)*(1.-(.88-.5*wear)*wipe);
-    return radiance*through+scatter+glint*vec3(3.80,3.82,3.08);
+    scatter+=glare*glare*vec3(.150,.152,.155)*(wear-.30*wipe);
+    through*=1.+.048*wipe*glare;
+    glint*=(1.+3.*wear)*(1.-(.94-.4*wear)*wipe);
+
+    // Deposits displaced by wiping collect in broad fans on either side
+    // of the cleaned path. Their return narrows toward the sun.
+    if(glare>.005&&dot(p.uv,p.uv)<.25*.25){
+        vec2 mm=p.uv*1000.;
+        float blur2=.36+.32e6*p.footprint*p.footprint;
+        float fan=ribbon(mm-vec2(-50.,-7.),vec2(-.64,.768),vec2(47.,21.),5.,q,blur2);
+        float arc=ribbon(mm-vec2(-54.,-13.),vec2(.746,.666),vec2(3.2,.62),-1.2,q,blur2)
+                 +ribbon(mm-vec2(-61.,-4.5),vec2(-.47,.883),vec2(2.1,.62),-.3,q,blur2)
+                 +ribbon(mm-vec2(-64.,-33.),vec2(.55,.835),vec2(1.7,.73),-.4,q,blur2);
+        float rim=ribbon(mm-vec2(-32.,-38.),vec2(-.59,-.807),vec2(20.,6.5),1.,q,blur2);
+        float grain=vnoise(mm*.56);
+        scatter+=glare*glare*(.16*fan*(.78+.44*grain)+.72*arc*(.10+1.8*grain)
+                            +.42*rim*(.63+.74*grain))*(1.+1.06*wear)*vec3(.81,.95,.93);
+    }
+    vec2 ray=vec2(dot(lamp,portRight),dot(lamp,portUp))-q;
+    return retainerReturn(p,ray,glare,radiance*through+scatter+glint*vec3(2.98,3.75,3.02));
 }
 
 // The port pilot looks across the cabin through a second window on the
