@@ -12,6 +12,10 @@ $(BUILD)/survey-surface: $(BUILD)/research/traveler/surface.o $(BUILD)/engine/he
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 -include $(BUILD)/research/traveler/surface.d
 
+$(BUILD)/survey-traffic: $(BUILD)/research/traveler/traffic.o $(addprefix $(BUILD)/engine/,traffic.o height_mesh.o airfield_survey.o roadway.o)
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
+-include $(BUILD)/research/traveler/traffic.d
+
 $(BUILD)/survey-light: $(BUILD)/research/traveler/solar.o $(TRAVELER) $(SKY) | $(TRAVELER_SHADERS) $(BUILD)/shaders/solarcheck.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/traveler/solar.d
