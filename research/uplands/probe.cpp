@@ -9,13 +9,20 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 int main(int argc, char **argv) try {
     using namespace fly;
-    if (argc != 14 && argc != 16) {
-        throw std::invalid_argument("uplands-probe out-dir region x y z heading pitch sunHeading "
-                                    "sunPitch width frames speed save-interval [windEast windNorth]");
+    bool cross = argc >= 16 && std::string_view(argv[argc - 2]) == "--cross";
+    double fov = cross ? std::stod(argv[argc - 1]) : 55.;
+    if (cross) {
+        argc -= 2;
+    }
+    if (!(fov >= 1.5 && fov <= 110.) || (argc != 14 && argc != 16)) {
+        throw std::invalid_argument(
+            "uplands-probe out-dir region x y z heading pitch sunHeading "
+            "sunPitch width frames speed save-interval [windEast windNorth] [--cross verticalFov]");
     }
     const auto number = [argv](int i) { return std::stod(argv[i]); };
     const int width = std::stoi(argv[10]);
@@ -52,14 +59,15 @@ int main(int argc, char **argv) try {
     state.sensor.automatic = true;
     state.light.sun = orientation(rad(number(8)), rad(number(9))).forward;
     state.camera.axes = orientation(rad(number(6)), rad(number(7)), 0.);
-    state.camera.verticalFov = rad(55);
+    state.camera.verticalFov = rad(fov);
     Point eye{number(3), number(4), number(5)};
     double elevation = field.elevation(eye.x, eye.y);
     if (eye.z < 0.) {
         eye.z = std::max(elevation, 0.) - eye.z;
     }
     printf("Eye %.2f %.2f %.2f, elevation %.2f m\n", eye.x, eye.y, eye.z, elevation);
-    V3 velocity = orientation(rad(number(6)), 0., 0.).forward * number(12);
+    auto level = orientation(rad(number(6)), 0., 0.);
+    V3 velocity = (cross ? level.right : level.forward) * number(12);
     std::vector<double> land;
     constexpr int warm = 12;
     for (int i = -warm; i < frames; ++i) {
