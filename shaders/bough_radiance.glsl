@@ -23,8 +23,12 @@ Botanical boughShadeSmooth(BoughHit hit,vec3 V,mat2 yaw,vec2 rh,float w,vec3 sol
         vec3 bark=branchBark(barkKind,relH,-.4);
         if(wood>=.54){
             vec3 barkStem=branchBark(barkKind,relH,-.8);
-            bark=mix(bark,barkStem,smoothstep(.56,.86,wood));
-            nearB=Botanical(bark*beam*max(0.,dot(n,L)),bark*sky*(.54+.43*n.z));
+            float stem=smoothstep(.54,.91,wood);
+            bark=mix(bark,barkStem,stem);
+            vec3 woodN=mix(n,vec3(2.*g.xy,0.),stem);
+            float woodBeam=clamp(sky+g.z*(4./3.)*S.z,0.,1.);
+            nearB=Botanical(bark*mix(beam,woodBeam,stem)*max(0.,dot(woodN,L)),
+                            bark*sky*(.54+.43*woodN.z));
         }else{
             Botanical barkB=Botanical(bark*beam*max(0.,dot(n,L)),bark*sky*(.54+.43*n.z));
             float wb=smoothstep(.18,.54,wood);

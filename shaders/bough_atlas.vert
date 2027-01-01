@@ -18,4 +18,7 @@ void main(){
     bool wood=v.tint<0.;
     details=vec3(v.uv,v.tint);
     gradient=vec4(wood?v.normal:v.slope*v.normal,v.sky);
+    // Stem normals are almost horizontal. Keep their unnormalised
+    // projected area in xy and the axial visibility coefficient in z.
+    if(v.tint<-.5)gradient.xyz=vec3(.5*v.normal.xy,.75*v.slope);
 }
