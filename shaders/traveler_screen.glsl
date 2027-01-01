@@ -232,6 +232,23 @@ vec3 retainerReturn(Pane p,vec2 ray,float glare,vec3 passing){
     return mix(passing,vec3(.09,.11,.13),shade);
 }
 
+// The weathered shoulder spreads the transmitted field over a much
+// wider cone. Its lower edge receives additional light from the reveal.
+// The projected straight section fits the lower post from 65 to 250 mm
+// below the turn, set 39 mm proud of the effective side plane.
+vec3 shoulderLight(Pane p,vec2 ray,float mu,float exposed,vec3 radiance){
+    float reach=1.-smoothstep(.26*.26,.405*.405,dot(p.uv,p.uv));
+    float d=1.-mu;
+    float tail=d*d*d;
+    float diffuse=.48*tail/(tail+.030*.030*.030);
+    float veil=reach*exposed*smoothstep(.48,.79,mu)*diffuse;
+    vec2 post=p.uv+.039*ray/max(.4,p.cosine);
+    float gap=.305*post.y-post.x;
+    float shoulder=smoothstep(.030,.120,-p.uv.y)*exp2(-gap*gap/(.048*.048));
+    vec3 fill=vec3(.12,.40,.56)+vec3(.68,.79,.43)*exp2(-d*d/(.042*.042));
+    return mix(radiance,fill+.38*shoulder,veil);
+}
+
 // A direct forward lobe, a second return through the curved retainer
 // and transmission through both surfaces. Move the return along the
 // change in tangential ray direction. Pane coordinates are in metres.
@@ -301,6 +318,7 @@ vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
                             +.43*rim*(.80+.4*grain))*(1.+.6*wear)*vec3(.81,.95,.93);
     }
     vec2 ray=vec2(dot(lamp,portRight),dot(lamp,portUp))-q;
+    radiance=shoulderLight(p,ray,mu,exposed,radiance);
     return retainerReturn(p,ray,glare,radiance*through+scatter+glint*lip);
 }
 
