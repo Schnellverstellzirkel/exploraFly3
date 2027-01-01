@@ -526,18 +526,27 @@ struct Mesh : Geometry {
         loft(PadPiping, edge, recess, 9, .0006);
         loft(Headliner, pad, top, 9, .012);
 
-        static constexpr V3 power[]{frame(618, 360, .490),  frame(690, 329, .510),
-                                    frame(771, 308, .527),  frame(837, 273, .538),
-                                    frame(894, 263, .54),   frame(957, 240, .548),
-                                    frame(999, 228, .55),   frame(1067, 195, .55),
-                                    frame(1133, 158, .552), frame(1229, 100, .556)};
-        static constexpr V3 ground[]{frame(625, 353, .490),  frame(692, 336, .511),
-                                     frame(788, 305, .53),   frame(848, 273, .538),
-                                     frame(891, 263, .54),   frame(969, 237, .549),
-                                     frame(1015, 223, .55),  frame(1074, 197, .55),
-                                     frame(1111, 173, .551), frame(1220, 106, .556)};
-        cable(power, .00055);
-        cable(ground, .00049);
+        // A shared station along the loom, with separate bends in the two
+        // conductors. Depth spacing keeps the wires apart at the crossings.
+        struct Leads {
+            double u, power, ground, depth;
+        };
+        static constexpr Leads loom[]{
+            {618, 360, 353, .5099},       {672, 330.3, 337.5, .503},  {710, 322.8, 331.1, .512},
+            {743, 317.1, 319.4, .519},   {777, 308.2, 308, .525},    {797, 299.3, 301.3, .529},
+            {819, 285.4, 292, .532},     {842, 272.6, 278.5, .532},  {868, 269, 268.5, .538},
+            {899, 262.6, 262.8, .540},   {934, 249.2, 249.3, .544},  {974, 237.6, 236.8, .548},
+            {1005, 224.3, 230.4, .550},  {1048, 203.6, 212.7, .551}, {1086, 184.5, 192.8, .551},
+            {1121, 167, 169.2, .553},    {1160, 145.6, 145.4, .553}, {1192, 126.7, 127.3, .552},
+            {1228, 103, 98, .5542}};
+        std::array<V3, std::size(loom)> power{}, ground{};
+        for (size_t i = 0; i < std::size(loom); ++i) {
+            auto [u, a, b, d] = loom[i];
+            power[i] = frame(u, a, d);
+            ground[i] = frame(u, b, d - .00155);
+        }
+        cable(power, .00063);
+        cable(ground, .00058);
     }
 };
 

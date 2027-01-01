@@ -552,10 +552,12 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
                    +pow(max(0.,dot(n,h)),36.)*1.2;
         return vec3(.94,1.,1.04)*(.14*dome+glint*.55)*rimAO;
     }
-    // Harness / insulated twin wires below the arch: glossy black PVC with bright sunlit sky highlight.
-    float wireRim=pow(1.-clamp(facing,0.,1.),2.0);
-    float wireSky=pow(max(0.,dot(n,normalize(vec3(-.25,.45,.86)))),5.);
-    return vec3(.009,.016,.028)+vec3(.24,.32,.42)*wireSky+vec3(.26,.34,.44)*wireRim;
+    // Glossy insulation catches the bright edge of the aperture.
+    vec3 r=reflect(-v,n);
+    float sky=smoothstep(-.36,.71,r.y)*smoothstep(-.76,.04,r.z);
+    float highlight=pow(max(0.,dot(r,light)),8.);
+    return vec3(.016,.012,.014)+vec3(.061,.070,.084)*sky+
+           vec3(.24,.18,.126)*highlight+vec3(.050,.047,.044)*fres;
 }
 
 void main(){
