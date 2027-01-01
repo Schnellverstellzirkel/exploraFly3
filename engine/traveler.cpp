@@ -52,7 +52,7 @@ V3 spline(Profile line, double t) {
 // emitting, without comparing or welding vertices with different shading.
 struct Mesh : Geometry {
     Mesh() {
-        vertices.reserve(49152);
+        vertices.reserve(51200);
         indices.reserve(196608);
     }
 
@@ -1213,7 +1213,9 @@ struct Mesh : Geometry {
         using survey::side;
         // A folded seal overlaps the clear sheet. Its edge turns with the
         // surveyed side opening and terminates under both end mouldings.
-        V3 pane = unit(cross(side[11] - side[6], side[6] - side[2]));
+        // The turned lip at the elbow follows the upper aperture. Keep
+        // its measured plane independent of the lower post curvature.
+        V3 pane = survey::lipNormal;
         auto lip = std::to_array(side);
         for (size_t i = 1; i + 1 < lip.size(); ++i) {
             V3 tangent = side[i + 1] - side[i - 1];
