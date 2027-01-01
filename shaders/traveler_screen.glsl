@@ -109,6 +109,26 @@ vec3 lowerWear(Pane p,vec2 q,vec3 point,vec3 lamp,float incidence,vec2 scan,vec3
     return mix(passing,vec3(lit*mark.y),mark.x);
 }
 
+// The component of a transmitted ray along a groove is conserved.
+// Across it, two flanks scatter toward opposite slopes. The solar
+// disc and footprint broaden the narrow axis. Each Gaussian carries
+// half the area, hence ln(2)/(2*pi) in tangential direction cosines.
+vec3 polishBand(vec2 mm,vec2 q,float pitch,float incidence,vec3 passing){
+    vec2 delta=mm-vec2(-241.,136.5);
+    vec2 local=vec2(dot(delta,vec2(.894,.448)),dot(delta,vec2(-.448,.894)));
+    vec2 width2=vec2(23.*23.,5.*5.)+.17e6*pitch*pitch;
+    float r2=dot(local*local,1./width2);
+    if(r2>=9.)return passing;
+    vec3 cover=vec3(.47,.88,.98)*.00160*exp2(-r2)*23.*5.*inversesqrt(width2.x*width2.y);
+    float across=dot(q,vec2(-.5555,.8315));
+    float along=dot(q,vec2(.8315,.5555));
+    float w=inversesqrt(.0034*.0034+1.4*pitch*pitch);
+    vec2 slope=(across+vec2(-.246,.246))/.064;
+    float phase=.1103178*w/.064*exp2(-along*along*w*w)
+               *dot(exp2(-slope*slope),vec2(1.));
+    return mix(passing,vec3(max(0.,incidence)*phase),cover);
+}
+
 // Worn areas of the front sheet and the edge of its bonded arch.
 vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing){
     vec2 mm=p.uv*1000.;
@@ -131,6 +151,7 @@ vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing)
     vec2 shoulder=(mm-vec2(-238.,192.))*vec2(.009,.014);
     float r2=dot(shoulder,shoulder);
     if(r2>=3.3)return passing;
+    passing=polishBand(mm,q,p.footprint,incidence,passing);
     // Broad forward scatter from the sky-facing residue at the bond.
     // Reduce the direct transmission over the same collecting area.
     float grain=vnoise(mm*.31);
@@ -140,7 +161,6 @@ vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing)
     float haze=ribbon(mm-vec2(-270.,175.),vec2(.694,.720),vec2(35.,12.),-8.,q,blur2);
     float deposits=ribbon(mm-vec2(-202.,160.),vec2(-.125,.992),vec2(4.,2.),.45,q,blur2)
                   +ribbon(mm-vec2(-203.,177.),vec2(-.125,.992),vec2(16.,4.7),1.,q,blur2)*.40
-                  +ribbon(mm-vec2(-233.,144.),vec2(-.56,.829),vec2(4.5,1.35),.2,q,blur2)
                   +ribbon(mm-vec2(-275.,187.),vec2(.992,.125),vec2(5.,2.1),-.7,q,blur2);
     float film=beam*(.08*haze+1.02*deposits)*(.14+grain*1.72);
     passing+=film*vec3(.47,.88,.98);
