@@ -693,30 +693,32 @@ struct Mesh : Geometry {
         // A folding blade with a broad flat cheek, a rolled cap and a
         // silver hinge. The hinge nests in a shallow crown on the lid.
         stock(ReceiverTop, {at(.063, .040, .0002), axes, {.051, .031, .00075}, .00056});
-        stock(ReceiverTop, {at(.096, .013, -.002), axes, {.012, .0063, .0052}, .0044});
-        const V3 stem = unit(radioUp - .035 * radioRight);
+        V3 pivot = at(paddlePivot.x, paddlePivot.y, paddlePivot.z);
+        stock(ReceiverTop, {pivot + .002 * radioUp, axes, {.012, .0063, .0052}, .0044});
+        const V3 stem = unit(radioUp - paddleSlope * radioRight);
         const Axes fold{cross(radioForward, stem), radioForward, stem};
-        Fillet paddle{at(.096, .013, 0.) + .0317 * stem, fold, {.0092, .0028, .0317}, .0027};
+        Fillet paddle{pivot + paddleHalf.z * stem, fold, paddleHalf, .0027};
         paddle.surface<2>([&](auto a, auto b, auto c, auto d) {
             auto sample = [&](Fillet::Sample s) {
                 return Vertex{pack(s.position, Aerial), pack(s.normal),
-                              pack({s.local.x, .5 + s.local.z / .0634, 0.})};
+                              pack({s.local.x, .5 + .5 * s.local.z / paddleHalf.z, 0.})};
             };
             quad(sample(a), sample(b), sample(c), sample(d));
         });
 
         // Strain relief, retaining strap and the free loop over the felt.
         // Keep all supports in the case frame so they follow a remount.
-        stock(ReceiverPad, {at(-.0048, .026, .0195), axes, {.008, .011, .0036}, .0018});
-        V3 loop[]{at(.010, .043, .040),   at(-.006, .024, .041),  at(-.019, .001, .033),
-                  at(-.023, -.004, .030), at(-.025, -.002, .026), at(-.026, .004, .023),
-                  at(-.024, .014, .0217), at(-.014, .023, .0202), at(-.006, .026, .020)};
-        cable(loop, .00107, ReceiverPad);
-        cable(Profile(loop).subspan(3), .0027, ReceiverPad);
-        bead(loop[6], loop[7], .00304, .94);
-        V3 strap[]{at(-.004, .033, .019), at(-.005, .043, .020), at(-.005, .055, .027),
-                   at(-.001, .069, .034), at(.008, .076, .038)};
-        cable(strap, .00285, ReceiverPad);
+        stock(ReceiverPad, {at(plugCentre.x, plugCentre.y, plugCentre.z), axes, plugHalf, .0018});
+        V3 loop[]{at(.010, .043, .040),   at(-.003, .019, .038),   at(-.015, .001, .034),
+                  at(-.022, -.006, .031), at(-.025, -.005, .028),  at(-.025, .001, .0248),
+                  at(-.024, .008, .022),  at(-.0215, .014, .0203), at(-.014, .023, .0200),
+                  at(-.006, .026, .020)};
+        cable(loop, .00098, ReceiverPad);
+        cable(Profile(loop).subspan(3), .00265, ReceiverPad);
+        bead(loop[7], loop[8], .00318, .66);
+        V3 strap[]{at(-.004, .032, .0196), at(-.006, .041, .020), at(-.008, .055, .0245),
+                   at(-.006, .064, .029),  at(-.002, .071, .033), at(.008, .076, .038)};
+        cable(strap, .00235, ReceiverPad);
     }
 
     // The liner is a single sheet. Its perimeter shares the exact samples

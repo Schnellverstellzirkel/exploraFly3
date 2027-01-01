@@ -194,13 +194,14 @@ float metalSun(vec3 n,vec3 r,vec3 light,float width){
 // current pulse over the exposure at this physical sensor row. At 30 Hz
 // the carrier aliases near 10 Hz. A continuous observer sees the mean.
 float indicatorPower(){
-    const float duty=.33,frequency=469.9587;
+    const float duty=.331,carrier=470.,offset=.04129;
+    const float frequency=carrier-offset;
     if(lens.offset.w<0.)return duty;
     vec2 t=2.*scan*vec2(lens.right.w,lens.up.w);
     float shutter=lens.offset.z;
     float delay=dot(sensorPosition(t),rotor.yz)*shutter/max(.0001,rotor.w);
     // Drop whole turns before adding the small oscillator offset.
-    float turns=470.*fract(observer.w)-.0413*observer.w+frequency*delay+.188;
+    float turns=carrier*fract(observer.w)-offset*observer.w+frequency*delay+.1882;
     float span=max(.0001,frequency*shutter);
     vec2 phase=fract(turns)+.5*duty+vec2(-.5,.5)*span;
     vec2 charge=floor(phase)*duty+min(fract(phase),vec2(duty));
@@ -221,7 +222,7 @@ float indicatorLegend(vec2 p,float lamp,float fw){
     }else if(lamp==1.){
         d=abs(length(p)-.84);
     }else{
-        // A three-part legend or a signal strength scale.
+        // A striped mark or a signal strength scale.
         float bar=round(clamp(p.x,-3.,3.));
         float h=lamp==2.?1.:.65+.11*bar;
         d=max(abs(p.x-bar),abs(p.y+h-1.)-h);
@@ -230,18 +231,20 @@ float indicatorLegend(vec2 p,float lamp,float fw){
     return band*mix(stroke,.43,smoothstep(.15,.55,fw));
 }
 
-// Intersect the ray toward the sun with the fitted housing. A short
-// chord fades across the rolled edge. Diffuse window fill stays visible.
-float receiverOcclusion(vec3 p,vec3 light){
-    mat3 axes=mat3(radioRight,-radioForward,-radioUp);
-    vec3 origin=(p-radioCorner)*axes;
-    vec3 d=light*axes;
+// Intersect a beam in case coordinates. A short chord fades across a
+// rolled edge. Diffuse window fill stays visible.
+const mat3 caseAxes=mat3(radioRight,-radioForward,-radioUp);
+float caseShade(vec3 origin,vec3 d,vec3 extent,float roll){
     vec3 inv=mix(vec3(-1.),vec3(1.),greaterThanEqual(d,vec3(0.)))/max(abs(d),vec3(1.e-6));
-    vec3 a=-origin*inv,b=(radioSize-origin)*inv;
+    vec3 a=-origin*inv,b=(extent-origin)*inv;
     vec3 near=min(a,b),far=max(a,b);
     float start=max(0.,max(near.x,max(near.y,near.z)));
     float end=min(far.x,min(far.y,far.z));
-    return smoothstep(.0,1.5*radioRadius,end-start);
+    return smoothstep(.0,1.5*roll,end-start);
+}
+
+float receiverOcclusion(vec3 p,vec3 light){
+    return caseShade((p-radioCorner)*caseAxes,light*caseAxes,radioSize,radioRadius);
 }
 
 // Near-field occlusion of the headlining by the lock and its strike.
@@ -405,38 +408,56 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
                 ||part==ReceiverPad||part==Cowling||part==Felt;
     float direct=exposed?1.-blade(local,light,scan,.0093):1.;
     if(part==ReceiverSide||part==ReceiverTop){
+        // The tall, thin aerial shades the lid. The plug overhangs its
+        // inset side plate. Both attachments block the direct beam.
+        vec3 p=(local-radioCorner)*caseAxes;
+        vec3 d=light*caseAxes;
+        if(part==ReceiverTop){
+            p-=paddlePivot;
+            p.x-=paddleSlope*p.z;
+            d.x-=paddleSlope*d.z;
+            vec3 centre=vec3(0.,0.,-paddleHalf.z);
+            direct*=1.-caseShade(p-centre+paddleHalf,d,2.*paddleHalf,.0027);
+        }else{
+            direct*=1.-caseShade(p-plugCentre+plugHalf,d,2.*plugHalf,.0018);
+        }
         AnodizedWeather an=anodizedFinish(local,n);
         vec3 np=normalize(n+an.normalPerturb);
         vec3 r=reflect(-v,np);
         float sky=smoothstep(-.25,.78,r.z);
         float nl=max(0.,dot(np,light));
-        float diffuse=.107+.202*sky;
-        float beam=1.42*nl+1.6*metalSun(np,r,light,.12);
-        vec3 shell=vec3(.87,.94,.98)*(diffuse+direct*beam)*an.toneMult;
+        float diffuse=.105+.18*sky;
+        float beam=.94*nl+1.35*metalSun(np,r,light,.107);
+        vec3 shell=vec3(.69,.85,1.08)*(diffuse+direct*beam)*an.toneMult;
         if(part==ReceiverTop)return shell;
-        shell*=1.-.85*smoothstep(.22,.88,tex.x);
+        float side=max(0.,dot(np,-radioRight));
+        shell+=vec3(.078,.096,.135)*side*side;
+        shell*=1.-.79*smoothstep(.34,.9,tex.x);
         // Rolled edges of the two openings in the aluminium side plate.
         vec2 uv=tex.yx*(1000.*radioSize.yz);
-        vec2 port=uv-vec2(50.,19.);
-        vec2 box=abs(port)-vec2(24.,3.15);
-        float d=length(max(box,0.))+min(0.,max(box.x,box.y))-1.5;
-        float lip=1.-smoothstep(.1,1.,abs(d));
-        shell*=1.-.52*lip;
-        shell=mix(shell,vec3(.202,.224,.251)*(.64+direct*.57),1.-smoothstep(-.6,.6,d));
-        shell+=vec3(.23,.26,.31)*lip*(.34+direct*1.1)*smoothstep(-.2,.9,port.y);
-        vec2 vent=abs(uv-vec2(69.,27.))-vec2(3.2,.58);
+        vec2 port=uv-vec2(43.,18.7);
+        vec2 box=abs(port)-vec2(23.,1.);
+        float opening=length(max(box,0.))+min(0.,max(box.x,box.y))-3.65;
+        float lip=1.-smoothstep(.0,1.35,abs(opening));
+        shell=mix(shell,vec3(.194,.223,.275)*(.69+direct*.52),1.-smoothstep(-.6,.6,opening));
+        shell*=1.-.62*lip;
+        shell+=vec3(.24,.28,.37)*lip*(.28+direct*1.32)*smoothstep(2.,4.,port.y);
+        vec2 vent=abs(uv-vec2(61.,27.))-vec2(3.2,.48);
         float slot=length(max(vent,0.));
         float edge=1.-smoothstep(.20,1.,abs(slot-1.6));
         shell=mix(shell,vec3(.007,.011,.014),1.-smoothstep(.25,1.15,slot));
-        shell+=vec3(.19,.21,.23)*direct*edge;
+        shell+=vec3(.21,.26,.34)*direct*edge;
         return shell;
     }
     if(part==ReceiverPad){
+        direct*=1.-receiverOcclusion(local,light);
         vec3 r=reflect(-v,n);
         float sky=smoothstep(.1,.78,r.z);
         float gloss=metalSun(n,r,light,.12);
-        return vec3(.007,.009,.012)+vec3(.047,.054,.061)*sky
-             +vec3(1.,.98,.96)*direct*(.014*max(0.,dot(n,light))+.26*gloss);
+        float gap=dot(radioCorner-local,radioUp)-radioSize.z;
+        float aperture=1.-.88*smoothstep(-.006,0.,gap);
+        return vec3(.002,.004,.009)+aperture*vec3(.021,.031,.047)*sky
+             +vec3(.73,.88,1.)*direct*(.014*max(0.,dot(n,light))+.48*gloss);
     }
     if(part==ReceiverFace){
         AnodizedWeather an=anodizedFinish(local,n);
@@ -445,8 +466,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float sky=smoothstep(-.4,.7,r.z);
         vec2 mm=(tex.yx-vec2(0.,.5))*(1000.*radioSize.xz);
         float lightwell=1.-smoothstep(5.,11.,mm.y);
-        vec3 smoked=vec3(.0019,.008,.017)*(.16+.84*lightwell)*an.toneMult;
-        smoked+=vec3(.019,.032,.057)*(.25*fres+.27*sky*lightwell);
+        vec3 smoked=vec3(.0019,.0054,.0124)*(.16+.84*lightwell)*an.toneMult;
+        smoked+=vec3(.013,.019,.036)*(.25*fres+.23*sky*lightwell);
         smoked+=vec3(.5,.53,.58)*direct*metalSun(np,r,light,.018);
 
         // The labels and recessed lenses share a physical pitch. Integrate
@@ -464,18 +485,16 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==Aerial){
         TrimGrain tg=moldedTrimGrain(local*1.6,n);
         vec3 np=normalize(n+tg.normalPerturb*.65);
-        // A moulded rubber sleeve over a slightly canted aerial. The
-        // rolled cap and collar pick up the sky through the windscreen.
+        // The thin moulded return is lit through the side window.
         vec3 r=reflect(-v,np);
         float sky=smoothstep(-.30,.65,r.z);
         float rim=fres*max(0.,1.-facing);
-        float gloss=metalSun(np,r,light,.026);
-        float cap=smoothstep(.90,1.,tex.y);
-        float collar=1.-smoothstep(0.,.09,tex.y);
-        vec3 rubber=vec3(.051,.063,.078)*tg.toneMult;
-        rubber+=vec3(.37,.40,.48)*rim*(.24+.57*sky);
-        rubber+=vec3(.94,.97,.99)*direct*(.035*max(0.,dot(np,light))+(.45+2.6*rim)*gloss);
-        rubber+=vec3(.26,.28,.31)*(.09*cap+1.5*collar)*(sky+.47*rim);
+        float gloss=metalSun(np,r,light,.038);
+        float edge=smoothstep(.45,.98,abs(dot(np,radioRight)));
+        vec3 rubber=vec3(.031,.050,.091)*tg.toneMult;
+        rubber+=vec3(.34,.42,.6)*(rim+.27*edge)*(.26+.53*sky);
+        float lit=.11*max(0.,dot(np,light))+(1.4+3.*rim)*gloss;
+        rubber+=vec3(.92,.97,.99)*direct*lit;
         return rubber;
     }
     if(part==Cowling){
