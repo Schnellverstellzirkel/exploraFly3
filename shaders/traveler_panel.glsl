@@ -55,6 +55,15 @@ float pointer(vec2 p,float angle,float reach,float pixel) {
     return band(q.x,halfWidth,pixel)*band(q.y+.5*(reach-.12),.5*(reach+.12),pixel);
 }
 
+// The AA-5 correction table (Fig. 13) has CAS = IAS + 1 mph from
+// 60 through 190 mph indicated. Approximate CAS by equivalent airspeed,
+// and let the correction fall to zero below the published range.
+const float mphToKnots=.86897624;
+float indicatedKnots(){
+    float mph=flight.x/.44704;
+    return (mph-smoothstep(0.,61.,mph))*mphToKnots;
+}
+
 // A conventional airspeed / altitude / rate / tach cluster. The right
 // upper indicator shows cross-track displacement from runway 12.
 vec3 analogue(vec2 p,float pixel) {
@@ -90,8 +99,8 @@ vec3 analogue(vec2 p,float pixel) {
         marks+=.67*figures(2992,4,(p-vec2(.72,.02))*76.);
     }else if(part==Climb){
         marks=graduation(p,pixel,1.57079633,revolution,8.,5.,0,false);
-        vec2 q=vec2(p.x,-abs(p.y));
-        marks+=figures(10,2,(q+vec2(0.,.61))*29.)+
+        vec2 q=p-vec2(0.,p.y<0.?-.61:.61);
+        marks+=figures(10,2,q*29.)+
                figures(20,2,(p-vec2(.58,0.))*29.);
         float rate=clamp(flight.z/.00508,-2000.,2000.);
         hand=pointer(p,-1.57079633+rate*.00157079633,.84,pixel);
@@ -106,14 +115,17 @@ vec3 analogue(vec2 p,float pixel) {
     }else{
         bool air=part==Airspeed;
         float start=air?0.:-2.34,span=air?5.68:4.85;
-        float fraction=air?(flight.x*1.943844)/180.:flight.w/3500.;
+        float fraction=air?indicatedKnots()/180.:flight.w/3500.;
         marks=graduation(p,pixel,start,span,air?9.:7.,5.,air?20:5,false);
         hand=pointer(p,start+span*clamp(fraction,0.,1.),.86,pixel);
         float a=mod(atan(p.x,-p.y)-start,revolution)/span;
-        float green=air?.30:.63,limit=air?.71:.77;
-        vec3 arc=a<limit?vec3(.014,.19,.092):vec3(.28,.158,.013);
-        if(a>green && a<(air?.9:.77))card+=arc*band(r-.947,.043,pixel);
-        if(a>(air?.90:.77) && a<(air?.92:.79))card+=vec3(.42,.027,.02)*band(r-.89,.11,pixel);
+        // The handbook specifies the operating arcs in calibrated mph.
+        float value=air?a*(180./mphToKnots)+1.:a*3500.;
+        float green=air?63.:2200.,limit=air?150.:2700.,red=air?190.:2700.;
+        vec3 arc=value<limit?vec3(.014,.19,.092):vec3(.28,.158,.013);
+        if(value>green && value<red)card+=arc*band(r-.947,.043,pixel);
+        if(air && value>61. && value<120.)card+=ink*band(r-.861,.031,pixel);
+        if(abs(value-red)<(air?1.5:26.))card+=vec3(.42,.027,.02)*band(r-.89,.11,pixel);
         if(!air)ink*=vec3(1.,.92,.68);
     }
     if(part!=Course){
@@ -145,13 +157,13 @@ vec3 primaryFlight(vec2 p,float pixel) {
     bg+=vec3(.42,.27,.028)*rectInk(crossbar,vec2(.17,.02),pixel);
     if(abs(p.x)>.64){
         bool left=p.x<0.;
-        float value=left?flight.x*1.943844:flight.y/.3048;
+        float value=left?indicatedKnots():flight.y/.3048;
         float scale=left?10.:100.;
         float y=p.y/.32-value/scale;
         float x=abs(p.x)-.81;
         bg*=.37;
-        float tape=figures(int(abs(round(y)*scale)),left?3:4,
-                           vec2(x*sign(p.x)*69.,fract(y+.5)*16.-8.));
+        float tape=y>.5?0.:figures(int(-round(y)*scale),left?3:4,
+                                    vec2(x*sign(p.x)*69.,fract(y+.5)*16.-8.));
         float ticks=band(fract(y*2.+.5)-.5,.04,pixel*6.)*band(x+.138,.035,pixel);
         bg+=vec3(.14,.20,.25)*(tape+ticks);
         if(abs(p.y)<.13){
