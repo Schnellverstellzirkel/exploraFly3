@@ -1,0 +1,132 @@
+# Grazing water and reflected sky
+
+The first 560 columns of a low fjord pass looked nearly black under
+cloud. At 16–28 pixels below each column's first water sample, the
+projected RMS elevation spread was 109 mirror texels. At 28–52 pixels it
+was 133. The filter capped the spread at 10 and mostly saw the shaded
+forest. The cloud shadow passed under 1% of the beam where sky
+visibility exceeded 97%.
+
+## Isolating the return
+
+Linear luminance × 1000 from the [colour probe](../color/capture.py),
+every other pixel, before exposure. Compare `4509876` with `43b868f`.
+Reflection includes glint. Both surface terms precede aerial perspective.
+
+| Rows below bank | Reflected | Transmitted body | At eye |
+|---|---:|---:|---:|
+| 16–28 | 3.34 → 8.64 | .27 → .27 | 4.18 → 9.35 |
+| 28–52 | 3.49 → 9.59 | .27 → .27 | 4.18 → 10.17 |
+
+[Measurements in western Norwegian fjords](https://doi.org/10.1016/j.pocean.2026.103727)
+show how strongly suspended material and blooms can influence colour.
+These measurements give no local concentrations for this pass. We kept
+the existing optical properties, projected Fresnel and sun glint.
+
+* Projected area favours facets facing the viewer and the surface hides
+  rays below the horizon. See [Heitz on masking](https://jcgt.org/published/0003/02/03/)
+  and [HydroLight's rough surface model](https://misclab.umeoce.maine.edu/boss/classes/RT_Weizmann/HE5TechDoc.pdf#page=39).
+  [Visible slopes](visible.py) integrates a Beckmann slice in the plane
+  of incidence, weighted by projected area, Fresnel and Smith masking
+  toward the source. Nine strata give a quadratic fit to the conditional
+  mean slopes. Over 3,960 directions and spreads the reflected angles
+  have .55° weighted RMS error and 5.58° peak error, before projection,
+  clipping and parallax. The transverse axis still uses mip filtering.
+* Interpolate between one, three, five and nine samples with projected
+  spread. Minimum depth over nearby texels reduces jumps at cliffs.
+  The available aperture compresses the lobe smoothly near image edges.
+  The four mip levels and sparse samples can still leave streaks under
+  sharp clouds. This deterministic planar approximation avoids a new
+  history buffer or pass. See also the [SIGGRAPH 2025 treatment of rough
+  reflections](https://advances.realtimerendering.com/s2025/content/Advances%202025%20-%20Raytracing%20the%20world%20of%20Assassin%27s%20Creed%20Shadows.pdf#page=66).
+* A rough surface reflects light outside a telephoto view. Reserve a
+  half-angle tangent of .4 at 4.8 m/s in the planar capture, scaling
+  with the square root of wind speed. The player lens stays unchanged.
+  Calm water under local shelter may lose detail when ambient wind
+  keeps the mirror wide.
+* In shadow, sunlight previously determined the path of all illumination
+  through shoals. For a uniform sky and index 4/3, integrate transmission
+  with weights 2c(1−F(c)) over incident cosine c. The transmitted share
+  is .933542 and the weighted mean Snell secant is 1.192886. Blend the
+  sky and beam secants by their share of transmitted luminance. Main,
+  rear and panorama views share the same column calculation.
+  [Verification](verify.py) integrates 32 sky directions over 16,384
+  columns, half in full shadow. RMS RGB error against the same table
+  fell from .00041–.00061 to .000012–.000016 across four media. This
+  test isolates path error from the separate 1 nm spectral comparison.
+
+## Exposure and motion
+
+Decode each original as sRGB and divide mean Rec. 709 luminance below
+the shore by the mean above. This cancels common linear exposure.
+Tone curves, weather, slope and viewing angle differ. Use columns
+[x0,x1) and rows [y−end,y−gap) above and [y+gap,y+end) below.
+
+| Original | x0, x1 | y, gap, end | Water / bank |
+|---|---|---|---:|
+| [Geiranger ship](https://commons.wikimedia.org/wiki/File:View_from_ship_of_Geirangerfjord,_Norway.jpg) | 670, 860 | 660, 12, 65 | .84 |
+| Same, darker bank | 875, 1050 | 669, 15, 62 | 1.61 |
+| [Calm Geirangerfjord](https://commons.wikimedia.org/wiki/File:Geirangerfjord_10_2018_3354.jpg) | 1780, 2250 | 1490, 24, 125 | .74 |
+| [Norddalsfjorden](https://commons.wikimedia.org/wiki/File:Storfjorden,_Norddalsfjorden.jpg) | 0, 600 | 594, 20, 110 | 2.40 |
+| [Geiranger ferry](https://commons.wikimedia.org/wiki/File:Geiranger_fjord-norwegian-fjords-tunliweb.jpg) | 1580, 1980 | 1270, 20, 94 | 1.41 |
+| [Handheld pan](https://commons.wikimedia.org/wiki/File:Geirangerfjorden.webmhd.webm), 14 frames from 16.89 s | 350, 505 | 368, 26, 58 | .60–.64 |
+| Low pass | 0, 560 | 420, 12, 52 | .44 → 1.76 |
+| Same, reflected cloud | 760, 940 | 422, 12, 52 | .85 → 3.44 |
+
+The bright cloud exceeds these examples. In the 28-frame route 2
+[game export](fjords.md), far row RMS rose from .55 to 3.24 display
+codes with the cloud visible. Relative to contrast it fell from .196
+to .146, compared with .155 for the ship and .132 for the pan. In 13
+control views, glint p99 stayed at 247.56 and the zero-wind mean
+absolute change was below .001 codes.
+
+At 60 Hz the 99th percentile absolute change in display Y includes
+actual camera and wave motion. The chase and zoom windows follow
+[waterline.py](waterline.py). For the low pass, translate by (12,23,1)
+m/s and turn 3°/s right from the pose below.
+
+| Window | Frames | Adjacent p99 |
+|---|---:|---:|
+| Chase, far | 28 | .93 → 4.93 |
+| Chase, cloud | 28 | 63.04 → 17.70 |
+| Zoom, lower, 9° | 16 | 8.27 → 16.62 |
+| Zoom, lower, 1.5°, pitch −4.8° | 16 | 22.13 → 5.57 |
+| Low pass, x 0–560, y 432–472 | 18 | 2.93 → 5.93 |
+| Low pass, x 10–570, y 485–643 | 18 | 23.28 → 14.00 |
+
+At the stationary route 2 eye at 5 s, heading 122°, pitch −3.15°,
+sweep 20 logarithmic steps from 54° to 1.5° with temporal filtering
+off. Average display Y in the centre at tangent offsets ±.012 by ±.004.
+An early wide filter without the aperture guard lost the cloud, spanning
+90.9 codes with a peak step of 27.7. The final spread was 21.3 with a
+peak step of 2.7. The original filter varied by 2.6 but missed most
+of the cloud throughout.
+
+## Cost and replay
+
+Radeon 780M GPU milliseconds without readback. Average the medians of
+two runs in reverse order, each with 12 warm-up frames and 72 moving
+frames. The low pass uses 2194 × 758 and the rest 1920 × 1080.
+
+| View | Land including water | Total GPU |
+|---|---:|---:|
+| Chase | 3.98 → 4.00 | 12.01 → 11.92 |
+| Zoom, 9° | 2.87 → 2.88 | 7.70 → 8.67 |
+| Low pass | 2.30 → 2.33 | 9.42 → 9.85 |
+| Open sea at 12 m | 3.10 → 3.17 | 4.59 → 4.66 |
+
+The wider capture sees more clouds at high zoom. In a separate 9° run
+the cloud pass cost 1.55 → 3.11 ms and the mirror pass 1.29 → .65 ms.
+Vulkan validation passed the water patch, both game exports, the low
+pass and airfield approaches at 13 s and 24 s.
+
+```sh
+make -j2 -f Makefile -f research/color/lab.mk build/color-probe build/lens build/wateroptics
+build/lens
+build/wateroptics .cache/optics.fp16
+python3 research/lakewater/verify.py .cache/optics.fp16
+python3 research/lakewater/visible.py
+build/color-probe vatn .cache/bank --look 290.91720 -18738.34364 25.61336 \
+  83.702405 1.540550 -.776558 193.1 51.4 35.301003 2194 168 9.35 758 \
+  --stride 2 --shift -12998
+```

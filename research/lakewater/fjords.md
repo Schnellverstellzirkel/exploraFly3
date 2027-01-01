@@ -114,3 +114,6 @@ views use time 5 s, density 168 and zero roll.
 | Fjord bank | −5399.54, 9549.21, 7.05 | −50.40°, −18.4°, 55° | 79.60°, 33° |
 | Fjord bay | 9235.24, 7284.64, 19.87 | 32.94°, −18.4°, 55° | 162.94°, 33° |
 | Olden offshore | 22300, 18000, 12 or 500 | 93°, −44°, 54° | Olden reference |
+
+[Grazing water and reflected sky](grazing.md) extends these measurements
+to off-screen clouds, low passes, shaded columns and changing zoom.
