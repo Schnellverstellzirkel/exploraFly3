@@ -14,11 +14,18 @@
 #include "villages_clearance.glsl"
 #include "stone.glsl"
 #include "grass.glsl"
+#include "heath.glsl"
+#include "geology_masks.glsl"
+#define GRADE_BINDING 30
+#include "erosion.glsl"
+#include "joint_support.glsl"
 #include "shadow.glsl"
 #include "caster.glsl"
 #include "mist.glsl"
 #define CLOUD_LIGHT_BINDING 6
 #include "cloudlight.glsl"
+const float pi=3.14159265359;
+#include "terrain_light.glsl"
 
 layout(local_size_x=128) in;
 layout(binding=2) uniform sampler2D ground;
@@ -28,12 +35,40 @@ layout(binding=5) uniform sampler2D occlusion;
 layout(binding=7) uniform sampler3D scatter;
 layout(binding=8) uniform sampler3D through;
 layout(binding=14) uniform sampler2D aircraftMap;
+layout(binding=16) uniform sampler2D strata;
 layout(binding=23) uniform sampler2DArray regionalCover;
 
 uint tuftHash(uint key){
     uint a=key*747796405u+2891336453u;
     uint b=((a>>((a>>28u)+4u))^a)*277803737u;
     return b^(b>>22u);
+}
+
+// Rhizomes link neighbouring shoots. At most four 32 cm neighbourhoods
+// reach any point. Stems fan out from the dominant one as they elongate.
+vec3 sedgeClump(vec2 xy){
+    vec2 p=xy*3.125;
+    vec2 origin=floor(p-.5);
+    vec3 strongest=vec3(0.);
+    for(int k=0;k<4;k++){
+        vec2 cell=origin+vec2(k&1,k>>1);
+        uint key=uint(int(cell.x))*0x9021d6bdu+uint(int(cell.y))*0x45d9f3bu;
+        vec2 centre=cell+.125+.75*unpackUnorm2x16(tuftHash(key));
+        vec2 d=p-centre;
+        float core=1.-smoothstep(.012,.29,dot(d,d));
+        if(core>strongest.z)strongest=vec3(d*core,core);
+    }
+    return strongest;
+}
+
+// Combine measured pigments to match the survey's .056 green endmember
+// near peak growth. The higher heath carries its own crown reflectance.
+vec3 sedgeColor(vec4 survey,float growth,float belt,float height){
+    vec3 mat=mix(grassReflectance(growth),vec3(.059,.102,.039),.33);
+    float relative=.4*survey.a*survey.a/.056;
+    mat*=mix(1.,clamp(relative,.46,1.68),.5);
+    vec3 wood=mix(vec3(.080,.074,.025),vec3(.053,.102,.030),min(height,1.));
+    return mix(mat,wood*(.42+1.04*height),belt);
 }
 
 void main(){
@@ -79,6 +114,10 @@ void main(){
     float invRadius=inversesqrt(max(.01,minD2));
     float load=clamp(cosMax*invRadius,.13,1.);
     uint count=uint(ceil(min(4096.,load*target/max(.01,minD2))));
+    // A positive bilinear sample inside the patch implies at least one
+    // displaced 10 m corner. Tussocks need the unwarped bearing plane.
+    bool bench=region<=OLDEN&&extremes.y>710.&&extremes.x<1600.
+               &&max(n0.z,n1.z)>.72&&jointWeight(a+.125)==0.;
     for(uint i=lane;i<count;i+=128u){
         uint A=tuftHash(key+i*0x9e3779b9u+0xc6bc2796u);
         uint B=tuftHash(A);
@@ -106,11 +145,17 @@ void main(){
         float probability=0.,growth=0.,brightness=1.;
         float mpp=d*limits.z;
         vec4 farm=vec4(0.);
+        bool sedge=false;
+        vec4 shape;
+        vec3 clump;
+        vec3 blade;
+        vec3 broad;
         if(region==SKYE){
             vec2 cover=textureLod(regionalCover,vec3((metres+5.)/40960.,0.),0.).rg;
             probability=smoothstep(.25,.68,cover.r)*smoothstep(.48,.89,n.z);
             growth=smoothstep(.57,.93,cover.r);
             brightness=cover.g*(255./128.);
+            if(candidate.y>=probability)continue;
         }else{
             vec4 cover=landSurvey(cell,region);
             growth=smoothstep(.31,.88,cover.r);
@@ -119,21 +164,68 @@ void main(){
             probability=max(meadow,farm.w)*(1.-smoothstep(.05,.70,cover.b))
                         *(1.-smoothstep(.06,.68,cover.g));
             brightness=.48+cover.a;
+            // The alpine population can take only vacant samples. Retain
+            // every meadow shoot and the same progressive angular budget.
+            if(candidate.y>=probability){
+                if(!bench)continue;
+                float open=smoothstep(.72,.89,n.z)*smoothstep(710.,950.,h)
+                          *(1.-smoothstep(1220.,1600.,h));
+                float area=open*smoothstep(.42,.74,cover.r)
+                           *(1.-smoothstep(.04,.40,cover.b))
+                           *(1.-smoothstep(.04,.26,cover.g));
+                float slot=candidate.y-probability;
+                if(slot>=area)continue;
+                // A typical upright leaf measures 5 x 120 mm. Retain the
+                // angular budget over one octave of projected area. Below
+                // nine pixels hand back to the scan. Above eighteen bound
+                // the number of overlapping strips per square metre. Both
+                // limits act on continuous rank so every withdrawal tapers.
+                float inverseArea=mpp*mpp/(.005*.12);
+                rank*=max(max(1.,9.*inverseArea),1./max(1.e-6,18.*inverseArea));
+                if(rank>=1.)continue;
+                clump=sedgeClump(metres-20480.);
+                area*=mix(.08,.84,clump.z);
+                if(slot>=area)continue;
+                // Only surviving shoots need the four bed samples. One
+                // evaluation provides both rooted area and shrub height.
+                shape=textureLod(climate,uv,0.);
+                vec2 enc=(shape.rg*255.-128.)/127.;
+                float up=1.-dot(enc,enc);
+                broad=vec3(enc*sqrt(max(0.,1.+up)),up);
+                vec3 site=geologyPlacement(strata,vec3(metres,h),n,shape,cover);
+                float belt=heathBelt(n.z);
+                area*=smoothstep(.72,1.,site.y)*(1.-smoothstep(.01,.08,site.x))
+                     *(1.-belt*smoothstep(.29,.64,site.z));
+                if(slot>=area)continue;
+                blade=sedgeColor(cover,growth,belt,site.z);
+                sedge=true;
+            }
         }
-        if(candidate.y>=probability||textureLod(lakeMask,uv,0.).x>.16)continue;
+        if(textureLod(lakeMask,uv,0.).x>.16)continue;
         float clear=min(laneClearance(region,metres),villageClearance(region,metres));
         if(clear<.12)continue;
-        vec4 shape=textureLod(climate,uv,0.);
+        if(!sedge)shape=textureLod(climate,uv,0.);
         vec2 seed=unpackUnorm2x16(B);
         float cover=1.-smoothstep(.70,1.,rank);
         cover*=1.-smoothstep(.72,1.,d/limits.x);
         float vigor=mix(growth,1.,farm.w);
         vec2 bend=grassBend(metres-20480.,2.)*vigor;
-        float wet=region==SKYE?smoothstep(-.05,.20,.5-shape.a):1.-shape.a;
-        Pasture turf=pasture(vec3(metres,h),n,V,max(.025,mpp),vigor,wet);
-        vec3 baseAlbedo=turf.albedo*(brightness*(1.-farm.w))+turf.ratio*farm.rgb;
+        vec2 response;
+        vec3 baseAlbedo;
+        if(sedge){
+            baseAlbedo=blade;
+            response=grassResponse(max(0.,dot(n,sun.xyz)),max(0.,dot(n,V)),
+                                   dot(sun.xyz,V),growth);
+            bend=.68*bend+2.6*clump.xy;
+        }else{
+            float wet=region==SKYE?smoothstep(-.05,.20,.5-shape.a):1.-shape.a;
+            Pasture turf=pasture(vec3(metres,h),n,V,max(.025,mpp),vigor,wet);
+            baseAlbedo=turf.albedo*(brightness*(1.-farm.w))+turf.ratio*farm.rgb;
+            response=vec2(turf.direct,turf.sky);
+        }
         // The tillers and the resolved ground receive the same occluders.
-        float directLight=cloudLight(xy,h)*groundLight(occlusion,cell)*planeShade(aircraftMap,root,n);
+        float cloud=cloudLight(xy,h);
+        float directLight=cloud*groundLight(occlusion,cell)*planeShade(aircraftMap,root,n);
         float skyFree=1.;
         if(region<=OLDEN){
             if(groveCentre.w>0. && directLight>0.){
@@ -147,9 +239,12 @@ void main(){
                 directLight*=smallSun(root);
             }
         }
-        vec3 irradiance=cloudAmbient(xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
-        vec3 beam=direct.rgb*(directLight*.318309886*max(0.,dot(n,sun.xyz))*turf.direct);
-        vec3 light=irradiance*(turf.sky*skyFree)+beam;
+        float clearSky;
+        vec3 dome=cloudAmbient(xy,h,clearSky);
+        vec3 irradiance=sedge?slopeFlux(n,broad,shape.b,dome,clearSky,cloud,1.,0.)
+                             :dome*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
+        vec3 beam=direct.rgb*(directLight*.318309886*max(0.,dot(n,sun.xyz))*response.x);
+        vec3 light=irradiance*(response.y*skyFree)+beam;
         vec2 pixel=.5+.5*clip.xy/max(.01,clip.w);
         vec3 color=travel(scatter,through,pixel,d,light*baseAlbedo);
         float share=beam.g/max(.0001,light.g);
@@ -159,7 +254,13 @@ void main(){
         float open=smoothstep(.12,1.,clear);
         float lengthScale=mix(.085,.155,vigor)*mix(.55,1.60,seed.y)*mix(.60,1.,open);
         vec2 stage=unpackUnorm2x16(tuftHash(B^0xa3c59ac3u));
-        if(stage.x<.12*vigor*open)cover=-cover;
+        if(sedge){
+            lengthScale=mix(.069,.196,clump.z)*mix(.73,1.24,seed.y)*mix(.60,1.,open);
+            if(stage.x<.11*clump.z*open)cover=-cover;
+            // Encode the population in the half-precision beam share.
+            // Offset by one so a fully shaded plant remains unambiguous.
+            share=-1.-share;
+        }else if(stage.x<.12*vigor*open)cover=-cover;
         vec4 crown=vec4(axis,n.xy);
         vec4 force=vec4(bend,cover,2.*candidate.x-1.);
         Tiller plant;

@@ -18,6 +18,7 @@ struct Limits {
 struct Work {
     Limits params{};
     uint32_t side{};
+    bool alpine{};
 };
 
 Work select(const Terrain &field, const Camera &camera, VkExtent2D size);
@@ -25,12 +26,13 @@ Work select(const Terrain &field, const Camera &camera, VkExtent2D size);
 
 struct Tufts {
     Buffer indices, stream;
-    Pass place, leaves;
+    Pass place, leaves, alpine;
     std::array<tufts::Work, framesInFlight> work{};
 
     void create(const Gpu &gpu, Binding scene, const Terrain &field, const Image &ground,
                 const Image &lakeMask, const Image &vegetation, const Image &regionalCover,
-                const Image &grass, const Image &climate, const Image &shadow, const Image &clouds,
+                const Image &grass, const Image &strata, const Buffer &grades,
+                const Image &climate, const Image &shadow, const Image &clouds,
                 const Image &plots, const Buffer &lanes, const Image &aircraftMap,
                 const Image &scatter, const Image &through, const Buffer &villages, Binding grove,
                 Binding bed, Binding shadowDetail, Binding branchShadow);

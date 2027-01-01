@@ -68,20 +68,27 @@ tufts::Work tufts::select(const Terrain &field, const Camera &camera, VkExtent2D
     double x = .5 * size.width / focal, y = .5 * size.height / focal;
     double solid = 4. * std::atan((x * y) / std::sqrt(1. + x * x + y * y));
     double density = std::min({22000., focal * focal / 48., tufts::capacity / (2. * (solid + 1.))});
-    return {{{float(radius), float(density), float(1. / focal), float(half)}}, uint32_t(2 * half)};
+    // Conservative bounds of the elevation gates in tufts.comp. Keep the
+    // original opaque pipeline anywhere the entire grass disc lies outside.
+    bool alpine = island <= Region::olden && p.z + radius > 710. && p.z - radius < 1600.;
+    return {{{float(radius), float(density), float(1. / focal), float(half)}}, uint32_t(2 * half),
+            alpine};
 }
 
 void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Image &ground,
                    const Image &lakeMask, const Image &vegetation, const Image &regionalCover,
-                   const Image &grass, const Image &climate, const Image &shadow,
+                   const Image &grass, const Image &strata, const Buffer &grades,
+                   const Image &climate, const Image &shadow,
                    const Image &clouds, const Image &plots, const Buffer &lanes,
                    const Image &aircraftMap, const Image &scatter, const Image &through,
                    const Buffer &villages, Binding grove, Binding bed, Binding shadowDetail,
                    Binding branchShadow) {
-    bool used = false;
+    bool used = false, benches = false;
     for (int y = 0; y < field.height / gridSide; ++y) {
         for (int x = 0; x < field.width / gridSide; ++x) {
-            used |= field.regions.at(x, y) <= Region::skye;
+            auto region = field.regions.at(x, y);
+            used |= region <= Region::skye;
+            benches |= region <= Region::olden;
         }
     }
     if (!used) {
@@ -110,16 +117,25 @@ void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Im
         {scene, records, texture(ground, gpu.repeat), texture(lakeMask, gpu.linear),
          texture(climate, gpu.linear), texture(shadow, gpu.repeat), texture(clouds, gpu.repeat),
          texture(scatter, gpu.linear), texture(through, gpu.linear),
-         slot(14, texture(aircraftMap, gpu.nearest)), slot(17, texture(vegetation, gpu.linear)),
-         slot(23, texture(regionalCover, gpu.linear)), slot(25, texture(grass, gpu.repeat)),
+         slot(14, texture(aircraftMap, gpu.nearest)), slot(16, texture(strata, gpu.repeat)),
+         slot(17, texture(vegetation, gpu.linear)), slot(23, texture(regionalCover, gpu.linear)),
+         slot(25, texture(grass, gpu.repeat)),
          slot(26, storage(lanes)), slot(27, texture(plots, gpu.linear)),
-         slot(28, storage(villages)), grove, bed, shadowDetail, branchShadow},
+         slot(28, storage(villages)), slot(30, storage(grades)), grove, bed, shadowDetail,
+         branchShadow},
         sizeof(tufts::Limits));
     Raster raster{};
     raster.color = VK_FORMAT_R16G16B16A16_SFLOAT;
     raster.cull = VK_CULL_MODE_NONE;
     leaves.graphics(gpu, "tufts.vert", "tufts.frag", raster, {scene, records},
                     sizeof(tufts::Limits));
+    if (benches) {
+        raster.dualSource = gpu.dualSource;
+        raster.blend = !gpu.dualSource;
+        alpine.graphics(gpu, "tufts_alpine.vert",
+                        gpu.dualSource ? "tufts_coverage.frag" : "tufts_alpine.frag", raster,
+                        {scene, records}, sizeof(tufts::Limits));
+    }
 }
 
 bool Tufts::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, const Camera &camera,
@@ -158,7 +174,7 @@ void Tufts::draw(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth) 
             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     beginDrawing(cmd, &hdr, &depth, false);
-    leaves.bind(cmd, frame, &active.params);
+    (active.alpine ? alpine : leaves).bind(cmd, frame, &active.params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
     vkCmdDrawIndexedIndirect(cmd, stream.handle, frame * tufts::stride, 1, 0);
     vkCmdEndRendering(cmd);

@@ -326,8 +326,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                  &forest.atlas, &plots, &villages.cover, &clouds.view, &crestZ, &strata,
                  &relief.outcrop);
     tufts.create(gpu, scene, field, erosionCache.ground, lakeMask, vegetation, regionalCover, grass,
-                 climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
-                 through, villages.cover,
+                 strata, relief.grades, climate, shadow.field, clouds.shade, plots, laneTable,
+                 aircraft.map, scatter, through, villages.cover,
                  slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
                  forest.substrate.fieldBinding(gpu, rock), plantShadow, branchShadow);
     createOptics(gpu);
