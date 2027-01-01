@@ -2,6 +2,7 @@
 #define FOREST_VERTEX
 #include "forest.glsl"
 #include "branches.glsl"
+#include "branch_access.glsl"
 #include "sprigs.glsl"
 #include "botanics.glsl"
 
@@ -12,10 +13,10 @@ layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
 uint costOf(uint id){return (terminal.draws[id].indices+1535u)/1536u;}
 
 #ifdef EMIT_SPRIGS
-Botanical corner(BranchVertex v,vec3 V,vec3 ray,mat2 yaw,uint species){
+Botanical corner(BranchVertex v,vec3 V,vec3 ray,mat2 yaw,uint species,float resolved){
     vec3 n=normalize(v.normal);
     n.xy=yaw*n.xy;
-    return botanicsBranch(n,V,sun.xyz,species,v.sky,branchSun(v,ray),v.slope);
+    return botanicsBranch(n,V,sun.xyz,species,v.sky,mix(branchSun(v,ray),1.,resolved),v.slope);
 }
 vec2 slopes(vec4 x){
     return vec2(x.y+x.w-x.x-x.z,x.z+x.w-x.x-x.y)/max(1.e-6,x.x+x.y+x.z+x.w);
@@ -147,6 +148,8 @@ void main(){
     vec3 ray=branchRay(sun.xyz,t.kind,t.extent,t.height);
     ray.xy=transpose(yaw)*ray.xy;
     float lit=.25*(branchSun(a,ray)+branchSun(b,ray)+branchSun(c,ray)+branchSun(d,ray));
+    float resolved=branchWeight(base+.5*axis);
+    lit=mix(lit,1.,resolved);
     // The parent stores a transfer from sunlight and skylight to
     // outgoing radiance. Carry that boundary condition into the first
     // resolved leaves; transfer the angular detail with their volume.
@@ -160,8 +163,8 @@ void main(){
     }else{
         // Retain the directional gradients over the strip at birth.
         // Normalize in green, the strongest channel in all three species.
-        Botanical u=corner(a,V,ray,yaw,t.kind),v=corner(b,V,ray,yaw,t.kind),
-                  w=corner(c,V,ray,yaw,t.kind),x=corner(d,V,ray,yaw,t.kind);
+        Botanical u=corner(a,V,ray,yaw,t.kind,resolved),v=corner(b,V,ray,yaw,t.kind,resolved),
+                  w=corner(c,V,ray,yaw,t.kind,resolved),x=corner(d,V,ray,yaw,t.kind,resolved);
         previous=Botanical(.25*(u.beam+v.beam+w.beam+x.beam),.25*(u.sky+v.sky+w.sky+x.sky));
         vec2 beam=slopes(vec4(u.beam.g,v.beam.g,w.beam.g,x.beam.g));
         vec2 sky=slopes(vec4(u.sky.g,v.sky.g,w.sky.g,x.sky.g));

@@ -19,6 +19,7 @@ struct Uniforms {
     F4 breeze;
     F4 cloudBeam, cloudDiffuse;
     F4 groveCentre, groveX, groveY;
+    F4 standBeam; // Local light origin relative to the eye, and grove-to-local scale.
     SkyTilt tilt;
     PilotFrame pilot;
     F4 forestBed, bedX, bedY;

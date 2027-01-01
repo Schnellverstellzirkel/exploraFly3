@@ -68,6 +68,38 @@ struct Forest {
     Image grove;
     ForestFloor substrate;
     Buffer casters;
+
+    // Static branch meshes project to the same fixed light lattice from
+    // either side of the tree and through an arbitrary camera rotation.
+    struct Stand {
+        static constexpr uint32_t side = 1024;
+        static constexpr double span = 32.;
+        static constexpr int tiles = 8;
+        static constexpr uint32_t limit = 1024;
+        struct Transform {
+            F4 x, y, z;
+        };
+        struct Donor {
+            Transform projection;
+            F4 bounds;
+            uint32_t model;
+        };
+        static constexpr VkDeviceSize stride = sizeof(Transform) * limit * 4;
+        static_assert(stride % 256 == 0);
+        Image depth;
+        Buffer transforms;
+        Pass cast;
+        std::vector<Donor> donors;
+        Point centre{};
+        V3 direction{};
+        int shiftX{}, shiftY{};
+        uint32_t triangles{};
+        bool valid{};
+    } stand;
+    void rollStand(VkCommandBuffer cmd, uint32_t frame, int dx, int dy, bool full);
+    bool projectStand(VkCommandBuffer cmd, uint32_t frame, Uniforms &view, Point eye,
+                      const ContactLakes &lakes);
+
     static constexpr uint32_t groveResolution = 2048;
     static constexpr uint32_t maxGroveGroups = 256 * (crownCapacity / batch);
     static constexpr VkDeviceSize groveStride = maxGroveGroups * sizeof(Group);

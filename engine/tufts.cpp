@@ -76,7 +76,8 @@ void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Im
                    const Image &grass, const Image &climate, const Image &shadow,
                    const Image &clouds, const Image &plots, const Buffer &lanes,
                    const Image &aircraftMap, const Image &scatter, const Image &through,
-                   const Buffer &villages, Binding grove, Binding bed, Binding shadowDetail) {
+                   const Buffer &villages, Binding grove, Binding bed, Binding shadowDetail,
+                   Binding branchShadow) {
     bool used = false;
     for (int y = 0; y < field.height / gridSide; ++y) {
         for (int x = 0; x < field.width / gridSide; ++x) {
@@ -112,7 +113,7 @@ void Tufts::create(const Gpu &gpu, Binding scene, const Terrain &field, const Im
          slot(14, texture(aircraftMap, gpu.nearest)), slot(17, texture(vegetation, gpu.linear)),
          slot(23, texture(regionalCover, gpu.linear)), slot(25, texture(grass, gpu.repeat)),
          slot(26, storage(lanes)), slot(27, texture(plots, gpu.linear)),
-         slot(28, storage(villages)), grove, bed, shadowDetail},
+         slot(28, storage(villages)), grove, bed, shadowDetail, branchShadow},
         sizeof(tufts::Limits));
     Raster raster{};
     raster.color = VK_FORMAT_R16G16B16A16_SFLOAT;

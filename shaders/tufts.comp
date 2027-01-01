@@ -7,6 +7,7 @@
 #include "ecology.glsl"
 #include "duff.glsl"
 #include "plant_sun.glsl"
+#include "branch_shadow.glsl"
 #include "survey.glsl"
 #include "plots.glsl"
 #include "lanes.glsl"
@@ -138,7 +139,7 @@ void main(){
             if(groveCentre.w>0. && directLight>0.){
                 float weight;
                 float stand=groveSun(root,n,weight);
-                directLight*=mix(1.,stand,weight);
+                directLight*=branchGround(root,mix(1.,stand,weight));
             }
             if(forestBed.w>0.){
                 vec4 litter=forestInfluence(root);

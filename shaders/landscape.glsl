@@ -16,6 +16,7 @@
 #include "grove.glsl"
 #include "leaf_area.glsl"
 #include "plant_sun.glsl"
+#include "branch_shadow.glsl"
 layout(binding=34) uniform sampler2D closeShade;
 #include "erosion_cache.glsl"
 layout(binding=29) uniform sampler2DArray erosionAtlas;
@@ -266,6 +267,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
             float cSun=canopySun(cell,h,macro,region);
             treeSun=mix(cSun,gSun,groveCov);
         }
+        treeSun=branchGround(point,treeSun);
     }
 #endif
     vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);

@@ -134,6 +134,16 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                     sizeof(Packet));
     grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    stand.depth.create(gpu, {Stand::side, Stand::side}, VK_FORMAT_D16_UNORM,
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    stand.transforms.create(gpu, Stand::stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                            true);
+    stand.donors.reserve(Stand::limit);
+    stand.cast.graphics(gpu, "branch_shadow.vert", "branch_shadow.frag",
+                        {VK_FORMAT_UNDEFINED, VK_FORMAT_D16_UNORM, VK_CULL_MODE_NONE},
+                        {storage(stand.transforms, Stand::stride), vertices,
+                         texture(atlas, gpu.linear)});
     casters.create(gpu, groveStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     projectShade.graphics(gpu, "grove.vert", "grove.frag",
                           {VK_FORMAT_UNDEFINED, VK_FORMAT_D16_UNORM, VK_CULL_MODE_NONE},
@@ -345,6 +355,191 @@ bool Forest::prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, 
     vkCmdEndRendering(cmd);
     grove.transition(cmd, sampled);
     return true;
+}
+
+// The eye sees only a subset of the trees between a receiver and the sun.
+// Extrude the receiver disk toward the sun through the rolling stand. Cache
+// the result independent of the view frustum, zoom and leaf drawing budget.
+bool Forest::projectStand(VkCommandBuffer cmd, uint32_t frame, Uniforms &view, Point eye,
+                          const ContactLakes &lakes) {
+    view.standBeam = {};
+    if (!woodland) {
+        return false;
+    }
+    stand.depth.transition(cmd, sampled);
+    if (!view.forestBed.w || !view.groveCentre.w) {
+        return false;
+    }
+    const auto light = unit(view.sky.sun.xyz());
+    const auto x = unit(cross(zenith, light), east), y = cross(light, x);
+    constexpr double half = Stand::span / 2., depth = 96., behind = 32.;
+    // Each transverse step spans exactly 1/8 of the map. All transforms
+    // are formed in doubles before narrowing to the light-relative frame.
+    static_assert(Stand::side % Stand::tiles == 0);
+    constexpr double step = Stand::span / Stand::tiles;
+    auto snap = [&](V3 axis, double pitch) {
+        return axis * (pitch * std::round(dot(axis, eye - Point{}) / pitch));
+    };
+    Point centre = Point{} + snap(x, step) + snap(y, step) + snap(light, 16.);
+    auto publish = [&] {
+        if (stand.valid) {
+            V3 shift = (x * stand.shiftX + y * stand.shiftY) * step;
+            view.standBeam = pack(centre - eye - shift, 1. / (half * length(view.groveX.xyz())));
+        }
+    };
+    V3 move = centre - stand.centre;
+    bool sameLight = norm2(light - stand.direction) < 1.e-14;
+    if (norm2(move) < 1.e-8 && sameLight) {
+        publish();
+        return false;
+    }
+    int dx = int(std::round(dot(x, move) / step)), dy = int(std::round(dot(y, move) / step));
+    bool full = !stand.valid || !sameLight || std::abs(dot(light, move)) > .001 ||
+                std::abs(dx) > 1 || std::abs(dy) > 1;
+    stand.centre = centre;
+    stand.direction = light;
+    stand.donors.clear();
+    stand.valid = false;
+    auto &pages = *woodland;
+    auto base = centre - pages.origin;
+    // Every projected point is within 68 m of the cache centre. Include
+    // another 12 m for crown spread. At most three pages touch each axis.
+    constexpr double reach = 84.;
+    auto page = [](double u) { return int(std::floor(u / pageMetres)); };
+    int left = std::max(0, page(base.x - reach));
+    int right = std::min(pages.width - 1, page(base.x + reach));
+    int low = std::max(0, page(base.y - reach));
+    int high = std::min(pages.height - 1, page(base.y + reach));
+    bool overflow = false;
+    for (int j = low; j <= high; ++j) {
+        for (int i = left; i <= right; ++i) {
+            pages.visit(i, j, [&](crown_stream::Run run) {
+                for (uint32_t k = 0; k < run.count; ++k) {
+                    auto t = pages.trees[run.first + k];
+                    double r = (t.size >> 24) / 32., h = ((t.size >> 16) & 255) / 6.;
+                    double u = i * pageMetres + (t.xy & 65535u) / 512. - base.x;
+                    double v = j * pageMetres + (t.xy >> 16) / 512. - base.y;
+                    // The horizontal light axis is independent of root height.
+                    double cx = x.x * u + x.y * v;
+                    if (std::abs(cx) > half + 1.5 * r) {
+                        continue;
+                    }
+                    int dz = pages.rootOffset(i, j, run.source + k, t, lakes);
+                    V3 root{u, v, altitude(uint16_t(t.size)) + dz / 256. - centre.z};
+                    V3 mid = root + zenith * (.515 * h);
+                    double reachY = 1.5 * r * std::abs(light.z) + .625 * h * std::abs(y.z);
+                    double reachZ = 1.5 * r * std::abs(y.z) + .625 * h * std::abs(light.z);
+                    double cy = dot(y, mid);
+                    if (std::abs(cy) > half + reachY ||
+                        std::abs(dot(light, mid) + behind - depth / 2.) > depth / 2. + reachZ) {
+                        continue;
+                    }
+                    if (stand.donors.size() == Stand::limit) {
+                        overflow = true;
+                        return;
+                    }
+                    auto seed = hash(t.xy);
+                    double angle = ((seed >> 16) & 2047u) * (2. * pi / 2048.);
+                    double c = std::cos(angle), s = std::sin(angle);
+                    auto row = [&](V3 axis, double bias = 0.) {
+                        return pack({r * (c * axis.x + s * axis.y), r * (c * axis.y - s * axis.x),
+                                     h * axis.z}, dot(axis, root) + bias);
+                    };
+                    Stand::Transform transform{row(x / half), row(y / half),
+                                               row(light / depth, behind / depth)};
+                    // A fixed bough mesh with the same species, variant and yaw
+                    // as the eye pass, even when the eye switches mesh levels.
+                    auto model = unsigned(modelBase(seed, t.size)) + 1;
+                    F4 bounds{float((cx - 1.5 * r) / half), float((cy - reachY) / half),
+                              float((cx + 1.5 * r) / half), float((cy + reachY) / half)};
+                    stand.donors.push_back({transform, bounds, model});
+                }
+            });
+        }
+    }
+    // Keep the existing broad shadows if a stand exceeds the draw budget.
+    // A partial page would paint an artificial, moving line across the ground.
+    if (overflow || stand.donors.empty()) {
+        return false;
+    }
+    rollStand(cmd, frame, dx, dy, full);
+    stand.valid = true;
+    publish();
+    return true;
+}
+
+// Only outer bands have to be redrawn after a step. Each band is one
+// tile wide, so it can straddle the texture seam only on its long axis.
+// A diagonal step touches at most four rectangles, including wrapped ones.
+void Forest::rollStand(VkCommandBuffer cmd, uint32_t frame, int dx, int dy, bool full) {
+    constexpr int n = Stand::tiles, side = Stand::side, pitch = side / n;
+    stand.shiftX = full ? 0 : (stand.shiftX + dx + n) % n;
+    stand.shiftY = full ? 0 : (stand.shiftY + dy + n) % n;
+    stand.triangles = 0;
+    beginDrawing(cmd, nullptr, &stand.depth, full);
+    stand.cast.bind(cmd, frame);
+    vkCmdBindIndexBuffer(cmd, geometry.handle, indexOffset, VK_INDEX_TYPE_UINT16);
+    auto dst = reinterpret_cast<Stand::Transform *>(
+        static_cast<char *>(stand.transforms.ptr) + frame * Stand::stride);
+    unsigned start = 0;
+    auto band = [&](int left, int bottom, int right, int top) {
+        for (int sy : {stand.shiftY, stand.shiftY - n}) {
+            for (int sx : {stand.shiftX, stand.shiftX - n}) {
+                int lo = std::max(left, -sx), hi = std::min(right, n - sx);
+                int a = std::max(bottom, -sy), b = std::min(top, n - sy);
+                if (lo >= hi || a >= b) {
+                    continue;
+                }
+                VkRect2D rect{{(lo + sx) * pitch, (a + sy) * pitch},
+                              {unsigned((hi - lo) * pitch), unsigned((b - a) * pitch)}};
+                if (!full) {
+                    VkClearAttachment zero{VK_IMAGE_ASPECT_DEPTH_BIT, 0, {}};
+                    VkClearRect clear{rect, 0, 1};
+                    vkCmdClearAttachments(cmd, 1, &zero, 1, &clear);
+                    VkViewport vp{float(sx * pitch), float(sy * pitch), side, side, 0, 1};
+                    vkCmdSetViewport(cmd, 0, 1, &vp);
+                    vkCmdSetScissor(cmd, 0, 1, &rect);
+                }
+                constexpr float scale = 2.f / n;
+                auto hit = [&](F4 bounds) {
+                    return bounds.x <= hi * scale - 1.f && bounds.z >= lo * scale - 1.f &&
+                           bounds.y <= b * scale - 1.f && bounds.w >= a * scale - 1.f;
+                };
+                std::array<unsigned, models> counts{}, next{};
+                for (auto &tree : stand.donors) {
+                    counts[tree.model] += hit(tree.bounds);
+                }
+                for (int i = 0; i < models; ++i) {
+                    next[i] = start;
+                    start += counts[i];
+                    if (counts[i]) {
+                        auto m = modelsByType[i];
+                        vkCmdDrawIndexed(cmd, m.indexCount, counts[i], m.firstIndex,
+                                         int(m.firstVertex), next[i]);
+                        stand.triangles += m.indexCount / 3 * counts[i];
+                    }
+                }
+                for (auto &tree : stand.donors) {
+                    if (hit(tree.bounds)) {
+                        dst[next[tree.model]++] = tree.projection;
+                    }
+                }
+            }
+        }
+    };
+    if (full) {
+        band(0, 0, n, n);
+    } else {
+        int left = dx < 0, right = n - (dx > 0);
+        if (dx) {
+            band(dx > 0 ? right : 0, 0, dx > 0 ? n : left, n);
+        }
+        if (dy) {
+            band(left, dy > 0 ? n - 1 : 0, right, dy > 0 ? n : 1);
+        }
+    }
+    vkCmdEndRendering(cmd);
+    stand.depth.transition(cmd, sampled);
 }
 
 // Build the visible list once. Near trees write material coefficients and

@@ -17,7 +17,7 @@ struct Gpu {
     uint32_t timerBits{};
     VkQueue queue{};
     VkCommandPool pool{};
-    VkSampler linear{}, repeat{}, nearest{};
+    VkSampler linear{}, repeat{}, nearest{}, repeatNearest{};
     uint32_t presentFamily{};
     VkQueue presentQueue{};
     bool surfaceMaintenance{}, presentFences{}, nativeBgra{}, multiIndirect{};

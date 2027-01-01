@@ -8,6 +8,7 @@
 #include "lanes.glsl"
 #include "villages_clearance.glsl"
 #include "grove.glsl"
+#include "branch_access.glsl"
 #include "meadow_wind.glsl"
 
 layout(local_size_x=8,local_size_y=8) in;
@@ -112,7 +113,7 @@ void main(){
     if(seen){
         float weight;
         float beam=groveSun(root+.15*n,n,weight);
-        transmission=mix(light,beam,weight);
+        transmission=mix(mix(light,beam,weight),1.,branchWeight(root));
     }
     float sky=.39+.51*light+.10*site.green;
     vec2 bend=grassBend(metres-20480.,2.)*light;

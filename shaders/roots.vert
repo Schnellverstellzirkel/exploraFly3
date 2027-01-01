@@ -4,6 +4,7 @@
 #include "forest.glsl"
 #include "bearing.glsl"
 #include "branches.glsl"
+#include "branch_access.glsl"
 layout(binding=3) uniform sampler2D ground;
 layout(binding=4,std430) readonly buffer Plates { uvec4 roots[]; };
 layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
@@ -46,6 +47,8 @@ void main(){
     v.normal.xy=yaw*v.normal.xy;
     surface=normalize(v.normal);
     details=trunkTransfer(v,t.kind,branchSun(v,branchRay(sun.xyz,t.kind,t.extent,t.height)));
+    float resolved=branchWeight(t.base+offset);
+    details.x=mix(details.x,1.,resolved);
     float ring=float(item.w>>16);
     gl_ClipDistance[0]=1.;
     if(ring>0.){
@@ -58,7 +61,7 @@ void main(){
             surface=mix(surface,n,amount);
             float light=smoothstep(-.035,.74,height);
             float occlusion=mix(h.y,1.,smoothstep(1.25,2.65,rise))*(.33+.67*light);
-            details.xyw=mix(details.xyw,vec3(vec2(.33,.56)*occlusion,0.),amount);
+            details.xyw=mix(details.xyw,vec3(vec2(mix(.33,1.,resolved),.56)*occlusion,0.),amount);
             gl_ClipDistance[0]=mix(1.,height+.055,amount);
         }
     }

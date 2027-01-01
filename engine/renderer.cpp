@@ -178,13 +178,15 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                          sizeof(LandPush));
     auto plantShadow =
         slot(35, texture(understorey.direct.view ? understorey.direct : shadow.field, gpu.nearest));
+    auto branchShadow = slot(
+        36, texture(forest.stand.depth.view ? forest.stand.depth : shadow.field, gpu.repeatNearest));
     landFoliage.compute(gpu, "land_foliage.comp",
                         {scene, slot(1, texture(depth, gpu.nearest)), slot(4, output(hdr)),
                          slot(5, texture(shadow.field, gpu.nearest)),
                          slot(8, texture(scatter, gpu.linear)),
                          slot(9, texture(through, gpu.linear)), slot(18, tileBuf),
                          slot(20, texture(clouds.shade, gpu.repeat)),
-                         slot(21, texture(clouds.view, gpu.linear)), plantShadow},
+                         slot(21, texture(clouds.view, gpu.linear)), plantShadow, branchShadow},
                         sizeof(LandPush));
     landSky.compute(gpu, "land_sky.comp",
                     {scene,
@@ -255,7 +257,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         forest.substrate.grainBinding(gpu, rock),
         slot(34, texture(understorey.shade.view ? understorey.shade : rock, gpu.linear)),
         slot(35,
-             texture(understorey.direct.view ? understorey.direct : shadow.field, gpu.nearest))};
+             texture(understorey.direct.view ? understorey.direct : shadow.field, gpu.nearest)),
+        slot(36, texture(forest.stand.depth.view ? forest.stand.depth : shadow.field,
+                         gpu.repeatNearest))};
     landTerrain.compute(gpu, "land_terrain.comp", landInputs, sizeof(LandPush));
     shade.compute(gpu, "land_mixed.comp", landInputs, sizeof(LandPush));
     shore.create(gpu, scene, relief.heights, lakeMask, vegetation, rock, climate, shadow.field,
@@ -265,7 +269,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                  climate, shadow.field, clouds.shade, plots, laneTable, aircraft.map, scatter,
                  through, villages.cover,
                  slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
-                 forest.substrate.fieldBinding(gpu, rock), plantShadow);
+                 forest.substrate.fieldBinding(gpu, rock), plantShadow, branchShadow);
     createOptics(gpu);
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {scene, texture(hdr, gpu.linear), output(final)});
@@ -326,6 +330,9 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     if (forest.prepare(cmd, frame, camera, data, !state.surfaceMask,
                        onboard ? &state.aircraft.centre : nullptr)) {
         measure(timer, "grove");
+    }
+    if (forest.projectStand(cmd, frame, data, camera.eye, contactLakes)) {
+        measure(timer, "branch shadow");
     }
     if (data.forestBed.w) {
         understorey.project(data, camera.eye);

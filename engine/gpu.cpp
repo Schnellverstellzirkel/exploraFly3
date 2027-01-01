@@ -32,8 +32,8 @@ const char *missingFlightFeature(VkPhysicalDevice device, const VkPhysicalDevice
     }
     if (std::min({limits.maxPerStageDescriptorSamplers, limits.maxDescriptorSetSamplers,
                   limits.maxPerStageDescriptorSampledImages,
-                  limits.maxDescriptorSetSampledImages}) < 29) {
-        return "29 combined image samplers for terrain";
+                  limits.maxDescriptorSetSampledImages}) < 30) {
+        return "30 combined image samplers for terrain";
     }
     if (std::min(limits.maxPerStageDescriptorStorageImages, limits.maxDescriptorSetStorageImages) <
         5) {
@@ -104,7 +104,7 @@ void checkVk(VkResult result, const char *call) {
 Gpu::~Gpu() {
     if (device) {
         vkDeviceWaitIdle(device);
-        for (auto s : {linear, repeat, nearest}) {
+        for (auto s : {linear, repeat, nearest, repeatNearest}) {
             vkDestroySampler(device, s, nullptr);
         }
         vkDestroyCommandPool(device, pool, nullptr);
@@ -330,6 +330,7 @@ void Gpu::createDevice(VkSurfaceKHR surface) {
     sampler(linear, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     sampler(repeat, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
     sampler(nearest, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    sampler(repeatNearest, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
     fprintf(stderr, "%s · Vulkan %u.%u · %u-bit timestamps\n", properties.deviceName,
             VK_API_VERSION_MAJOR(properties.apiVersion),
             VK_API_VERSION_MINOR(properties.apiVersion), timerBits);

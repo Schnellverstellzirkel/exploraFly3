@@ -16,6 +16,7 @@ layout(std140,binding=0) uniform SceneBlock {
     vec4 breeze; // m/s at 10m, cumulative displacement XY modulo 256m
     vec4 cloudBeam,cloudDiffuse;
     vec4 groveCentre,groveX,groveY;
+    vec4 standBeam;
     vec4 tiltHorizon,tiltFirst,tiltSlope,tiltSecond;
     vec4 tiltRadial,tiltBend,tiltQuad;
     vec4 pilotHead,pilotHeadShift,pilotChest,pilotTrunkShift,pilotEyes;

@@ -3,6 +3,7 @@
 #define FOREST_VERTEX
 #include "forest.glsl"
 #include "branches.glsl"
+#include "branch_access.glsl"
 #include "sprigs.glsl"
 #include "botanics.glsl"
 
@@ -63,17 +64,20 @@ void main() {
             gl_ClipDistance[0]=-1.;
     }
     float beam=branchSun(v,branchRay(sun.xyz,t.kind,t.extent,t.height));
+    float resolved=branchWeight(relative);
     vec3 n=normalize(v.normal);
     if(v.tint<-.5){
         sunlightTerm=barkFrame(offset+vec3(0,0,float(bitfieldExtract(int(dz),0,16))*(1./256.)),t.seed);
         domeTerm=n;
         details=trunkTransfer(v,t.kind,beam);
+        details.x=mix(details.x,1.,resolved);
     }else if(v.tint<0.) {
         vec3 bark=branchBark(int(t.kind),v.point.z,v.tint);
-        sunlightTerm=bark*(beam*max(0.,dot(sun.xyz,n)));
+        sunlightTerm=bark*(mix(beam,1.,resolved)*max(0.,dot(sun.xyz,n)));
         domeTerm=bark*(v.sky*(.54+.43*n.z));
     }else{
-        Botanical b=botanicsBranch(n,normalize(-relative),sun.xyz,t.kind,v.sky,beam,v.slope);
+        Botanical b=botanicsBranch(n,normalize(-relative),sun.xyz,t.kind,v.sky,
+                                     mix(beam,1.,resolved),v.slope);
         sunlightTerm=b.beam;
         domeTerm=b.sky;
     }
