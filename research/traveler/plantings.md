@@ -54,3 +54,28 @@ to 10.21 and temporal Y error from 2.74 to 2.84. We retained the
 measured world positions. Independent aircraft and lighting checks
 address projection and contrast. Moving glints follow two opposing
 streams of traffic and are excluded from the planting survey.
+
+## Light at ground level
+
+The off-sun field, distant crowns and highway were all too dark at
+several hundred metres. In the sunward direction the bias reversed.
+The [GOES atmospheric model](https://www.star.nesdis.noaa.gov/goesr/documents/ATBDs/Baseline/ATBD_GOES-R_Aerosol_Optical_Depth_v4.2_Feb2018.pdf#page=27)
+treats the light returned by terrain as a contributor to path radiance.
+A near-horizontal path just above the field sees approximately half a
+sphere of ground. Add its estimated diffuse radiance to the local air
+source, attenuated with the shallow aerosol profile. Zero range still
+gives zero air light. Refitting the angular split at the same time
+narrows the solar peak. The lobe parameter equivalent to g changes
+from 0.59 to 0.67. [Measured variability](https://acp.copernicus.org/articles/21/15023/2021/acp-21-15023-2021.html)
+supports larger values for coarser aerosol populations. These are
+effective daylight RGB coefficients, without a local aerosol sounding.
+An open-field return alone can be excessive over kilometres of woodland.
+
+Compare the same continuous 30 Hz recording path with all plantings
+enabled and the same camera. The unregistered crop (x 1260–1919,
+y 408–607, reference 125–135 s) drops from 10.214 to 9.176 RGB MAE
+and 2.836 to 2.813 temporal Y MAE. Over 22 full native frames through
+142 s the mean drops from 9.700 to 9.620. The seven [check](compare.py)
+frames within that interval drop from 9.340 to 9.279. Exposure
+adaptation is active throughout. The camera output is read before
+video encoding and includes the sensor and window effects.

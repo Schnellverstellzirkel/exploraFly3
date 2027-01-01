@@ -18,7 +18,7 @@ vec3 skyLight(vec3 dir) {
 
 AirColumn fieldAir(vec3 dir, float distanceMetres) {
     float mu = clamp(dot(dir, sunlight.xyz), -1., 1.);
-    float forward = forwardLobe(mu, 6.99);
+    float forward = forwardLobe(mu, 12.);
     float height = observer.z + dir.z * distanceMetres;
     vec3 dome = vec3(.062,.107,.276) + vec3(.454,1.228,1.448)*forward;
     vec3 dust = vec3(.077,.163,.210) + vec3(1.47,1.917,1.880)*forward;
@@ -31,6 +31,10 @@ AirColumn fieldAir(vec3 dir, float distanceMetres) {
     float total = loss.x+loss.y;
     float tr = exp2(-distanceMetres*total);
     vec3 source = mix(dome,dust,loss.y/max(total,1.e-12));
+    // Low air also sees diffuse light returned by the surrounding soil.
+    // Approximate half the sphere by a mixed grass and limestone surface,
+    // with its contribution diminishing above the shallow layer.
+    source += vec3(.086,.126,.112)*column.y;
     return AirColumn(source*(1.-tr),tr);
 }
 
