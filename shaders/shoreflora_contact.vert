@@ -32,7 +32,9 @@ void main() {
     beam=vec4(sun.xyz*axes,cover.y);
     bool bank=!plant && (rock.data.z&128u)!=0u;
     bool sea=bank && grid.eye.z+rock.root.z<6.;
-    detail=vec2(sea?-1.:cover.w,float((variant&15u)*6u));
+    // Only foliage addresses the crown array. A negative index marks
+    // bank pieces, including chips with the same mesh as a dry clast.
+    detail=vec2(sea?-1.:cover.w,bank?-1.:float((variant&15u)*6u));
     // The light fraction of sunlight varies by channel. Blend out the
     // largest fraction and restore the difference in reflected skylight.
     // Atmospheric colour from the canopy-free sky, magnitude from the

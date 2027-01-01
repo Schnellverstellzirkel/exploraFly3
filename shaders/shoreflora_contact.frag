@@ -19,6 +19,11 @@ float directShadow(vec3 p,float pixel,float resolution) {
     // Intersect the actual variant at the visible terrain receiver.
     // Two independent reductions avoid dependent branches per plane.
     uint basePlane=uint(axisU.w);
+    // Half a SNORM16 step on each position axis bounds the clast
+    // plane error by sqrt(3)/(2*32767) diameters. Excess bias creates
+    // light leaks at grazing contacts. Keep the existing bank margin.
+    bool bank=detail.y<0.;
+    float bias=(bank?.00012:.000027)+2.e-6*resolution;
     if(correction.w==0.) {
         // Preserve the full projected quad over curved receivers.
         // Test the compact support of the ambient cap in object space.
@@ -32,7 +37,7 @@ float directShadow(vec3 p,float pixel,float resolution) {
             vec4 plane=planes[basePlane+i];
             outside=max(outside,dot(plane.xyz,p)-plane.w);
         }
-        if(outside<.00012+2.e-6*resolution)discard;
+        if(outside<bias)discard;
         return 0.;
     }
     float enter=0.,leave=1.98,outside=-1.;
@@ -45,12 +50,35 @@ float directShadow(vec3 p,float pixel,float resolution) {
         leave=min(leave,cosine>=0.?t:1.98);
         enter=max(enter,cosine<0.?-t:0.);
     }
-    // The stone draw has already populated visibility. Reject this
-    // stone's own quantized hull. Other stones receive its shadow.
-    if(outside<.00012+2.e-6*resolution)discard;
-    float softness=min(2.,enter)*.0093+1.5*pixel;
+    float interval=leave-enter;
+    // Evaluate the derivatives with the full quad, including lanes
+    // over the near side of the hull. The bank flag is per primitive.
+    vec2 change=bank?vec2(0.):vec2(dFdxFine(interval),dFdyFine(interval));
+    if(outside<bias)discard;
+    float radius=.00465*min(2.,enter);
+    float softness=2.*radius+1.5*pixel;
+    if(!bank && pixel<.05) {
+        // Lift the screen gradient into the local receiver plane.
+        // Changes along a solar ray leave the interval unchanged.
+        // Bound jumps at unrelated foreground silhouettes.
+        change*=min(1.,24.*pixel*inversesqrt(max(1.e-14,dot(change,change))));
+        vec2 screen=(2.*gl_FragCoord.xy*limits.zw-1.+lens.offset.xy)*vec2(lens.right.w,lens.up.w);
+        vec3 g=change.x*lens.right.xyz-change.y*lens.up.xyz-lens.forward.xyz*dot(screen,change);
+        float normal=dot(g,sun.xyz)/max(.18,beam.z);
+        vec3 slope=g-axisN.xyz*normal;
+        // Match the variance of a box pixel, uniform solar disc and
+        // unresolved relief to a smoothstep ramp. Relief RMS comes
+        // from the cleavage atlas and tapers at physical contact.
+        float height=min(.0052*centre.w,.16*enter);
+        float inv=1./max(1.e-7,pixel);
+        float variance=dot(change,change)/12.;
+        variance+=dot(slope,slope)*(.25*radius*radius+height*height)*inv*inv;
+        variance+=normal*normal*height*height*inv*inv;
+        float width=sqrt(max(.05*pixel*pixel,5.*variance));
+        softness=mix(width,softness,smoothstep(.018,.05,pixel));
+    }
     float beyond=enter*length(beam.xy);
-    return smoothstep(-softness,softness,leave-enter)*(1.-smoothstep(.82,1.16,beyond));
+    return smoothstep(-softness,softness,interval)*(1.-smoothstep(.82,1.16,beyond));
 }
 
 float crownShadow(vec3 p) {
