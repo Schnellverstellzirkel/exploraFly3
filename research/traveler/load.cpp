@@ -56,6 +56,7 @@ int main() {
     auto stopped = diskLoad(0., 43.2, 1.17);
     std::printf("Static %.2f N  2020 rpm at 43.2 m/s %.2f N  stopped %.2f N\n", hover.thrust,
                 flyby.thrust, stopped.thrust);
-    return std::abs(hover.thrust - 1693.406) > .1 || std::abs(flyby.thrust - 501.346) > .1 ||
+    // Independent dimensional quadrature, see planform.py.
+    return std::abs(hover.thrust - 1908.861) > .1 || std::abs(flyby.thrust - 460.028) > .1 ||
            stopped.thrust >= 0.;
 }

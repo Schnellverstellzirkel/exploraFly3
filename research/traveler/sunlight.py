@@ -78,10 +78,21 @@ class Survey:
         y[self.lookup < 0] = 0
         return y
 
+    def section(self, r):
+        """Return axial chord and pitch tangent for current and legacy probes."""
+        radius, root, lead, knee, wide, taper, tip = self.shape[:7]
+        u = np.clip((r - knee) / (radius - knee), 0, 1)
+        z = np.clip((r - tip) / (radius - tip), 0, 1)
+        if len(self.shape) == 9:
+            roll, shift = u**1.5, 0
+        else:
+            roll, shift = u * u, self.shape[9]
+        return (wide - taper * roll) * np.sqrt(1 - z * z), lead / (np.maximum(root, r) + shift)
+
     def coverage(self, light, t, j):
         # Geometry and projected pitched chord from blade.glsl. Soften
         # footprint and tip tests for uncertainty in the survey and solve.
-        radius, root, lead, knee, wide, taper, tip, slope, bend = self.shape
+        radius, slope, bend = self.shape[[0, 7, 8]]
         lamp = self.to_cabin @ light
         dx = (lamp @ self.right) / (lamp @ self.axis)
         dy = (lamp @ self.up) / (lamp @ self.axis)
@@ -91,15 +102,9 @@ class Survey:
         si, co = np.sin(self.phase[t, j]), np.cos(self.phase[t, j])
         hand = np.sign(x * si + y * co)
         offset = hand * (x * co - y * si) - (r - 0.72) * (slope + bend * (r - 0.72))
-        pitch = lead / np.maximum(root, r)
+        chord, pitch = self.section(r)
         projected = (dx[t] * co - dy[t] * si) * hand
-        s = np.maximum(0, (r - knee) / (radius - knee))
-        z = np.maximum(0, (r - tip) / (radius - tip))
-        chord = (
-            (wide - taper * s * np.sqrt(s))
-            * (1 - pitch * projected)
-            * np.sqrt(np.maximum(0, 1 - z * z))
-        )
+        chord *= 1 - pitch * projected
         width = np.hypot(0.020, r * self.travel[t])
         return np.clip(0.5 + (0.5 * chord - np.abs(offset)) / width, 0, 1) * np.clip(
             0.5 + (radius - r) / 0.025, 0, 1

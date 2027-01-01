@@ -37,8 +37,11 @@ def sections(count):
     r = np.concatenate(r)
     shape = np.maximum(0, (r - dim["bladeBreak"]) / (radius - dim["bladeBreak"]))
     tip = np.maximum(0, (r - dim["tipStart"]) / (radius - dim["tipStart"]))
-    chord = (dim["wideChord"] - dim["taper"] * shape**1.5) * np.sqrt(1 - tip**2)
-    beta = np.arctan(dim["bladeLead"] / np.maximum(r, dim["pitchRoot"]))
+    projected = (dim["wideChord"] - dim["taper"] * shape**2) * np.sqrt(1 - tip**2)
+    beta = np.arctan(dim["bladeLead"] / (np.maximum(r, dim["pitchRoot"]) + dim["pitchShift"]))
+    # The optical chord is seen along the shaft. Restore the width in
+    # the pitched section before integrating the aerodynamic forces.
+    chord = projected / np.cos(beta)
     # Two blades cancel the 1/2 of the dynamic pressure.
     return r / radius, beta, chord * np.concatenate(weights) / (np.pi * radius**2)
 

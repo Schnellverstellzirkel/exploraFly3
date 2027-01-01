@@ -151,10 +151,11 @@ struct MaskRaster {
         double a = std::abs(dot(p, tangent) - (centreSlope + centreBend * (r - .72)) * (r - .72));
         double tip = std::clamp((r - tipStart) / (radius - tipStart), 0., 1.);
         double u = std::max(0., (r - bladeBreak) / (radius - bladeBreak));
-        double chord = (wideChord - taper * u * std::sqrt(u)) *
-                       (1. - bladeLead / std::max(double(pitchRoot), r) *
-                                 std::clamp(dot(ray, tangent) / den, -1., 1.)) *
+        double pitch = bladeLead / (std::max(double(pitchRoot), r) + pitchShift);
+        double chord = (wideChord - taper * u * u) *
+                       (1. - pitch * std::clamp(dot(ray, tangent) / den, -1., 1.)) *
                        std::sqrt(1. - tip * tip);
+        // Freeze the nominal gate so labels are independent of metering.
         double margin = .5 * .00031 * v.radiansPerSecond * r + .012;
         if (a > .5 * chord + margin)
             return -1;

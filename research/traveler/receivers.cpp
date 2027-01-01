@@ -18,8 +18,9 @@ int main(int argc, char **argv) {
     for (auto v : {hub, axis, right}) {
         std::printf("%.9g %.9g %.9g\n", v.x, v.y, v.z);
     }
-    std::printf("%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", radius, pitchRoot, bladeLead,
-                bladeBreak, wideChord, taper, tipStart, centreSlope, centreBend);
+    std::printf("%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", radius, pitchRoot,
+                bladeLead, bladeBreak, wideChord, taper, tipStart, centreSlope, centreBend,
+                pitchShift);
     auto mesh = traveler::interior();
     for (size_t i = 0; i < mesh.indices.size(); i += 3) {
         auto vertex = [&](size_t j) -> const traveler::Vertex & {

@@ -13,7 +13,7 @@ from research.traveler import cowl, sunlight
 
 def occultation(s, t, j, ray, spread):
     """Short exposure branch of blade.glsl. Ignore the fine paint normals."""
-    radius, root, lead, knee, chord, taper, tip, slope, bend = s.shape
+    radius, slope, bend = s.shape[[0, 7, 8]]
     x, y, d = s.local[j].T
     forward = ray @ s.axis
     depth = d / np.maximum(.001, forward)
@@ -25,10 +25,8 @@ def occultation(s, t, j, ray, spread):
     hand = np.where(x * sn + y * cs < 0., -1., 1.)
     midpoint = hand * (x * cs - y * sn) - (r - .72) * (slope + (r - .72) * bend)
     projection = np.clip(hand * (dx * cs - dy * sn) / np.maximum(.001, forward), -1., 1.)
-    a = np.clip((r - knee) / (radius - knee), 0., 1.)
-    z = np.clip((r - tip) / (radius - tip), 0., 1.)
-    half = .5 * (chord - taper * a ** 1.5) * np.sqrt(1. - z * z)
-    half *= 1. - lead * projection / np.maximum(root, r)
+    chord, pitch = s.section(r)
+    half = .5 * chord * (1. - pitch * projection)
     width = np.maximum(.009, depth * spread)
     sweep = np.maximum(.00001, s.travel[t] * r)
 

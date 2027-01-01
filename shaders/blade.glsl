@@ -59,11 +59,11 @@ float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
     // projected width is independent of the mid-exposure phase.
     if(eye)tangent=(right*xy.y-up*xy.x)/max(.0001,r);
     float slope=clamp(dot(ray,tangent)/c,-1.,1.);
-    // Nominal 59 in pitch / (2 pi). Ease into the thick inner section.
-    float pitch=bladeLead/max(r,pitchRoot);
+    // Match the measured twist of the 59 inch section series.
+    float pitch=bladeLead/(max(r,pitchRoot)+pitchShift);
     float along=max(0.,(r-bladeBreak)/(radius-bladeBreak));
     float tip=max(0.,(r-tipStart)/(radius-tipStart));
-    float chord=(wideChord-taper*along*sqrt(along))*(1.-pitch*slope)*sqrt(max(0.,1.-tip*tip));
+    float chord=(wideChord-taper*along*along)*(1.-pitch*slope)*sqrt(max(0.,1.-tip*tip));
     if(eye) {
         float angle=atan(a,abs(dot(xy,radial))+1e-10);
         return sweptChord(angle,max(.0001,r),bend,chord,footprint);
