@@ -26,3 +26,7 @@ $(BUILD)/scan: $(BUILD)/research/optics/scan.o $(filter-out $(BUILD)/engine/game
 $(BUILD)/solar-check: $(BUILD)/research/optics/solar_check.o $(addprefix $(BUILD)/engine/,camera_pipeline.o optics.o frames.o) $(GPU) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(BUILD)/research/optics/solar_check.d
+
+$(BUILD)/silhouette-check: $(BUILD)/research/optics/silhouettes.o $(addprefix $(BUILD)/engine/,camera_pipeline.o optics.o frames.o) $(GPU) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/optics/silhouettes.d
