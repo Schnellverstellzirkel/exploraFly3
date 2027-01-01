@@ -6,6 +6,9 @@ Its parallax during a head turn constrains the depth. In the first model
 the dashboard moved far too much relative to the engine cover. The near
 end of the side window was completely outside the survey frame.
 
+The [subsequent glasses pose refinement](eye_pose.md) adds evidence from
+the moving blade and the foot of the windshield to the rigid fit.
+
 ## Model
 
 Use the cabin pose estimate from [cabin.py](cabin.py) and separate that
