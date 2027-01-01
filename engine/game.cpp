@@ -888,7 +888,7 @@ int main(int argc, char **argv) try {
     auto settings = fly::arguments(argc, argv);
     if (!settings.offline() || settings.map != fly::StartMap::airfield) {
         puts("Adapted terrain © Kartverket and Náttúrufræðistofnun CC BY 4.0 · "
-             "Contains modified Copernicus Sentinel data 2018 and 2026 · assets/SOURCES.md");
+             "Contains modified Copernicus Sentinel data 2018, 2022 and 2026 · assets/SOURCES.md");
     }
     if (!settings.offline() || settings.map == fly::StartMap::airfield) {
         puts("Kerrville · USGS 3DEP and USDA NAIP · assets/SOURCES.md");

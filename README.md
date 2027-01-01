@@ -66,4 +66,4 @@ The source launcher can fetch missing Vulkan and SDL2 headers and the shader com
 
 Some experiments are separate from the playable build. Performance data apply to the individual workloads described in the studies. The comparisons use privately supplied photographs which are excluded from this repository.
 
-Terrain adapted from © Kartverket and ÍslandsDEM v1.0 by © Náttúrufræðistofnun under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Contains modified Copernicus Sentinel data 2018 and 2026. Other sources include Statens vegvesen, NASA JPL and USGS. Contains public sector information licensed under the Open Government Licence v3.0. See [data, changes and licences](assets/SOURCES.md).
+Terrain adapted from © Kartverket and ÍslandsDEM v1.0 by © Náttúrufræðistofnun under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Contains modified Copernicus Sentinel data 2018, 2022 and 2026. Other sources include Statens vegvesen, NASA JPL and USGS. Contains public sector information licensed under the Open Government Licence v3.0. See [data, changes and licences](assets/SOURCES.md).

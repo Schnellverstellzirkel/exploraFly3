@@ -1,9 +1,8 @@
-#!/usr/bin/env python3
 """Public Kartverket and Sentinel inputs for the valley reconstruction."""
 
-from pathlib import Path
 import runpy
 import subprocess
+from pathlib import Path
 
 import exposure
 import quarries
@@ -14,6 +13,21 @@ scene = 'S2A_32VLP_20180726_1_L2A'
 early = ('S2A_32VLP_20180606_1_L2A', 'S2B_32VLP_20180701_1_L2A')
 spans = [(6, 3, 9, 4), (6, 4, 10, 5), (8, 5, 9, 6)]
 bands = ('B04', 'B03', 'B02', 'B08')
+
+
+
+def download_optical(dates):
+    partial = runpy.run_path(str(root / 'tools/sentinel'))['partial']
+    # The laser survey in these windows is four years newer than
+    # the growing-season sequence over the wider valley.
+    for row, end in ((4, 9), (3, 8)):
+        out = work / ("flight22" if row == 4 else "flight223")
+        out.mkdir(exist_ok=True)
+        partial.__globals__["folder"] = out
+        for band in exposure.bands:
+            for capture in dates:
+                partial(capture, band, (7, row, end, row + 1))
+
 
 if __name__ == '__main__':
     work.mkdir(parents=True, exist_ok=True)
@@ -34,12 +48,5 @@ if __name__ == '__main__':
         for acquisition in early:
             for band in ("B04", "B08"):
                 partial(acquisition, band, span)
-    # The laser survey in these windows is four years newer than
-    # the growing-season sequence over the wider valley.
-    for row, end in ((4, 9), (3, 8)):
-        out = work / ("flight22" if row == 4 else "flight223")
-        out.mkdir(exist_ok=True)
-        partial.__globals__["folder"] = out
-        for band in exposure.bands:
-            partial(exposure.scenes[0], band, (7, row, end, row + 1))
+    download_optical(exposure.scenes[:1])
     quarries.fetch(work)

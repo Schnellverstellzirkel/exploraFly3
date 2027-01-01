@@ -73,7 +73,14 @@ from the photos. See `tools/sentinel`, `research/geology/early`,
 `olden.plots.meadow.zst` adapts [Stryn N50 Kartdata](https://kartkatalog.geonorge.no/metadata/uuid/ea192681-d039-42ec-b1bc-f3ce04c189ac)
 and [terrain heights](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
 © Kartverket, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-Contains modified Copernicus Sentinel data 2018. The game infers
+Contains modified Copernicus Sentinel data 2018 and 2022.
+The 2022 margins of `olden.veg` and `olden.plots.meadow.zst`
+combine [August 31 surface reflectance](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_32VLP_20220831_0_L2A) with
+[terrain](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer) and
+[surface heights](https://hoydedata.no/arcgis/rest/services/DOM/ImageServer)
+from © Kartverket under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+See the [alignment and repeat observations](../research/lowland/recovery.md).
+The game infers
 [field boundaries and cut directions](../research/lowland/README.md)
 and [gravel surfaces and work tracks](../research/lowland/quarries.md)
 from these surveys. The track positions are fictional.

@@ -63,7 +63,7 @@ void capture(const Settings &settings, const Gpu &gpu, CameraPipeline &renderer,
         } else {
             options.credit +=
                 ". Icelandic terrain adapted from © Náttúrufræðistofnun (https://www.natt.is/), "
-                "CC BY 4.0. Contains modified Copernicus Sentinel data 2018 and 2026. See "
+                "CC BY 4.0. Contains modified Copernicus Sentinel data 2018, 2022 and 2026. See "
                 "assets/SOURCES.md.";
         }
         film.emplace(settings.film, size.width, size.height, settings.rate, 1, options);
