@@ -33,6 +33,9 @@ def strokes(number):
         raise ValueError("Unsurveyed stencil")
 
 
+FOOT = 0.3048
+
+
 class Layout:
     def __init__(self, length, offset, slope):
         self.length = length
@@ -59,7 +62,7 @@ class Layout:
 
     def arrow(self, x, y):
         # The two legs meet at a triangular cap, with no double coverage.
-        reach, outer, width = 12.192, 2.286, 0.9144
+        reach, outer, width = 45 * FOOT, 7.5 * FOOT, 3 * FOOT
         cap = width * reach / outer
         self.span(y - reach, y - cap, x - outer, x - outer + width, x - width, x)
         self.span(y - reach, y - cap, x + outer - width, x + outer, x, x + width)
@@ -70,7 +73,7 @@ class Layout:
             for a, b in pairwise(stations):
                 y, l, r = a
                 h, u, v = b
-                scale = 0.3048 * sign
+                scale = FOOT * sign
                 if sign > 0:
                     self.span(
                         base + y * scale,
@@ -96,17 +99,19 @@ class Layout:
 
 def main_strip():
     design = Layout(1829.061294, 0.192, -0.000210)
+    bar = 210.73
+    # FAA figure A-7. The shaft continues five feet into the open head.
+    # Preserve the surveyed starts and 200-foot cadence of the shafts.
     for k in range(4):
-        tip = 188.62 - 60.96 * k
-        design.arrow(0.0, tip)
-        design.stripe(0.0, tip - 35.96, 0.4572, 23.768)
+        tail = 152.66 - 200 * FOOT * k
+        design.arrow(0.0, tail + 120 * FOOT)
+        design.stripe(0.0, tail, 1.5 * FOOT, 80 * FOOT)
     for x in (-11.43, -3.81, 3.81, 11.43):
-        design.arrow(x, 207.74)
-    bar, ten_feet = 210.73, 3.048
-    design.stripe(0.0, bar, 30.48, ten_feet)
+        design.arrow(x, bar - 5 * FOOT)
+    design.stripe(0.0, bar, 30.48, 10 * FOOT)
     # The approach shows a ten-foot gap beyond the ten-foot bar after
     # remarking. Keep the surveyed far ends of the stripes (markings.md).
-    start = bar + 2 * ten_feet
+    start = bar + 20 * FOOT
     for sign in (-1, 1):
         for k in range(4):
             centre = (2.633 + 3.51 * k) * sign

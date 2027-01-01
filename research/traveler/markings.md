@@ -43,7 +43,7 @@ on the two strips.
 shapes into disjoint sweeps between pairs of linear edges, clips them to
 the pavement, checks sweeps for overlap and packs the coordinates.
 `python3 research/traveler/markings.py assets/kerrville.paint.zst`
-writes 92 and 33 strokes respectively in 2,403 compressed bytes. The two
+writes 92 and 33 strokes respectively in 2,411 compressed bytes. The two
 counts follow an eight-byte `EFINK001` magic. Each stroke stores two
 stations, then left and right X at the first and last station, all little
 endian binary32.
@@ -73,6 +73,23 @@ Mean absolute RGB error in 8-bit levels for stations 208–222 m falls from
 14.67 to 12.11. Moving both ends to keep 150 ft long stripes raises
 error at 260–270 m from 7.09 to 12.24. Extending just the near ends
 keeps 7.09. All 16 views together improve from 8.17 to 7.88 on pavement.
+
+The earlier arrows used a 40 ft head starting just where a 78 ft
+shaft stopped. [FAA figure A-7](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=125)
+shows the 80 ft shaft reaching 5 ft inside a 45 ft head. Keep the
+surveyed shaft starts. This extends each tip 0.62 m and sets the base
+of each wing 0.91 m back. The two edges can be checked independently.
+At frames 450, 456 and 462 the wing bases of the last centre arrow
+measured 13.25, 13.13 and 13.30 m short of the old tip, consistent
+with the new 13.10 m. Place the transverse row of tips 5 ft before
+the bar. This moves the bases of that row by less than 6 cm.
+
+Test only the arrow change at 23 intervening frames (363 through 495
+in steps of six). Measure inside boxes extending 2.6 m on either
+side of the centre arrows over the last 17 m around each head,
+and 2.65 m on either side of the four transverse arrows from station
+194 to 210. Across 169,803 visible samples, mean absolute RGB error
+falls from 8.21 to 7.34 levels. One frame regresses by 0.15 levels.
 
 ## Projected filter
 

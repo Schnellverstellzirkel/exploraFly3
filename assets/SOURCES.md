@@ -277,6 +277,8 @@ For the near ends of the eight Runway 12 threshold stripes use the
 repainting gap in [§2.5.3](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=45).
 The [TxDOT maintenance scope](https://www.dot.state.tx.us/avn/avninfo/addendum/construct/ntb4222avsami00000rbad1.pdf#page=27)
 and the above flight support updating this dimension since the survey.
+Displaced-threshold arrows follow [figure A-7](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=125)
+with the surveyed shaft starts, bar position and strip axis.
 
 ## Stock pilot
 
