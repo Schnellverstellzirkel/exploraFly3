@@ -80,6 +80,66 @@ def skyline(image, rows):
     return np.where(valid, height, np.nan)
 
 
+def probes(track, ground, mask):
+    # Work in precisely the same projected cross-sections in each export.
+    # Sample the dashed axis every metre, staying clear of its ends.
+    stations = []
+    for a, b, l, r, u, v in ground.strokes:
+        if 308.0 < a < 910.0 and b - a > 30.0 and r - l < 1:
+            y = np.arange(a + 2.0, b - 2.0, 1.0)
+            x = (l + r) * 0.5 + (u + v - l - r) * 0.5 * (y - a) / (b - a)
+            stations.append(np.column_stack((x, y)))
+    axis = ground.terrain(np.vstack(stations))
+    q = track[:, :6]
+    xy, depth = rollout.transform(q, axis)
+    x, y = xy.transpose(2, 0, 1)
+    ok = (
+        (depth > 15.0)
+        & (depth < 108.0)
+        & (x > 215)
+        & (x < 1680)
+        & (y > 460)
+        & (y < 1000)
+    )
+    k, j = np.where(ok)
+    uv = xy[k, j]
+    du = 1575.0 / depth[k, j]
+    keep = []
+    for i in np.unique(k):
+        idx = k == i
+        visible = np.ones(idx.sum(), bool)
+        for shift in (-1.0, 0.0, 1.0):
+            p = uv[idx] + du[idx, None] * [shift, 0.0]
+            visible &= skytrack.exterior(mask[i], p) & skytrack.clear(track[i], p)
+        keep.append(visible)
+    return np.column_stack((k, uv, du))[np.concatenate(keep)]
+
+
+def stripe(image, rows):
+    # Compare horizontal centre of contrast in the same scanline.
+    # Reject low contrast, occluded or implausibly narrow sections.
+    x, y, scale = rows[:, 1:].T
+    t = np.linspace(-1.25, 1.25, 101)
+    u = x[:, None] + t * scale[:, None]
+    p = cv.remap(
+        image, np.float32(u), np.float32(y[:, None] * np.ones_like(t)), cv.INTER_LINEAR
+    ).astype(float)
+    outside = np.median(p[:, abs(t) > 0.99], axis=1)
+    inside = np.median(p[:, abs(t) < 0.21], axis=1)
+    peak = inside - outside
+    w = np.clip((p - outside[:, None]) / np.maximum(peak[:, None], 3), 0.0, 1.0)
+    coverage = w.sum(axis=1)
+    offset = (w @ t) / np.maximum(0.1, coverage)
+    valid = (
+        (outside > 90.0)
+        & (inside < 228.0)
+        & (peak > 7.0)
+        & (coverage > 15.0)
+        & (coverage < 58.0)
+    )
+    return np.where(valid, offset * scale, np.nan)
+
+
 def measure(seed, frames, mask, sites, path):
     rows = np.load(sites)["ridge"]
     rows = rows[rows[:, -1] == 1]
@@ -93,7 +153,8 @@ def measure(seed, frames, mask, sites, path):
     pixels, depth = rollout.transform(seed[:, :6], pos)
     left, right = np.split(pixels, 2, axis=1)
     raw = np.zeros((540, 960), "u1")
-    sky = []
+    probes_xy = probes(seed, ground, mask)
+    sky, paint = [], []
     total = 0.0
     count = 0
     for i, rendered in zip(range(cabin.N), film(path), strict=True):
@@ -102,6 +163,10 @@ def measure(seed, frames, mask, sites, path):
         if len(points):
             error = skyline(rendered, points) - skyline(source, points)
             sky.append(np.column_stack((points[:, 0], error)))
+        sections = probes_xy[probes_xy[:, 0] == i]
+        if len(sections):
+            offset = stripe(rendered, sections) - stripe(source, sections)
+            paint.append(np.column_stack((sections[:, 0], offset)))
         raw[:] = 0
         visible = depth[i, : len(y)] > 10.0
         if visible.any():
@@ -117,12 +182,12 @@ def measure(seed, frames, mask, sites, path):
         total += np.sum(abs(rendered[row, col].astype(float) - source[row, col]))
         count += len(row)
     print(path, count, "runway luma samples, absolute mean", round(total / count, 3))
-    return np.vstack(sky)
+    return np.vstack(sky), np.vstack(paint)
 
 
-def report(samples, good):
+def report(samples, good, label):
     k, errors = samples[good].T
-    # The per-frame signed median isolates coherent vertical motion.
+    # The per-frame signed median isolates coherent movement.
     # Require at least three mutually visible bearings for each endpoint.
     heights = np.full(cabin.N, np.nan)
     for i in np.flatnonzero(np.bincount(k.astype(int)) >= 3):
@@ -131,7 +196,7 @@ def report(samples, good):
     def stats(x):
         return np.nanpercentile(abs(x), [50, 90, 99]).round(3).tolist()
 
-    print(len(k), "skyline measurements, absolute p50, p90, p99", stats(errors))
+    print(len(k), label, "absolute p50, p90, p99", stats(errors))
     for gap in (1, 7, 13, 29, 60):
         drift = heights[gap:] - heights[:-gap]
         print("gap", gap, "frames,", np.isfinite(drift).sum(), "pairs", stats(drift))
@@ -149,7 +214,10 @@ if __name__ == "__main__":
     mask = skytrack.exclusion(args.mask)
     frames = sightlines.Frames(args.luma)
     records = [measure(seed, frames, mask, args.sites, p) for p in args.exports]
-    common = np.logical_and.reduce([np.isfinite(s[:, 1]) for s in records])
-    for name, record in zip(args.exports, records, strict=True):
-        print(name)
-        report(record, common)
+    for label, series in zip(
+        ("skyline y", "centreline x"), zip(*records, strict=True), strict=True
+    ):
+        common = np.logical_and.reduce([np.isfinite(s[:, 1]) for s in series])
+        for name, record in zip(args.exports, series, strict=True):
+            print(name)
+            report(record, common, label)
