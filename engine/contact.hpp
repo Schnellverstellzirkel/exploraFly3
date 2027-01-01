@@ -38,5 +38,6 @@ Recovery safeRecovery(const Terrain &field, const Airframe &prior, const Impact 
                       ContactSurface surface = {});
 
 // Keep XY and at least the requested altitude. Bearing is in radians.
-Point safeLaunch(const Terrain &field, Point requested, double bearing);
+Point safeLaunch(const Terrain &field, Point requested, double bearing,
+                 ContactSurface surface = {});
 } // namespace fly

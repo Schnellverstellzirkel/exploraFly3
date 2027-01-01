@@ -1,4 +1,4 @@
-#include "contact.hpp"
+#include "contact.cliff.hpp"
 #include <limits>
 
 namespace fly {
@@ -6,8 +6,13 @@ namespace {
 // A neutral restart travels 1,000 m in eight seconds before wind.
 // Widen the corridor for drift. The near margin includes a grid cell's
 // diagonal and the aircraft radius, including just behind the start.
-constexpr double behind = 25., ahead = 1325., width = 36., spread = .13;
+constexpr double spread = .13;
 constexpr double clearance = 90., maximumClimb = rad(5.), climbCredit = .75;
+
+double extension(ContactSurface surface) {
+    auto map = contact::cliff::enabled(surface);
+    return map ? contact::cliff::reach(*map) : 0.;
+}
 
 struct Limits {
     double level = clearance, climbing = clearance, grade{};
@@ -16,7 +21,10 @@ struct Limits {
 // Scan survey vertices in a truncated fan. A displaced vertex is bounded
 // by its cell's survey extrema. Each scan line reads a contiguous row
 // including both bordering samples. No image or temporary grid is built.
-Limits corridor(const Terrain &field, Point start, double heading, double ceiling) {
+Limits corridor(const Terrain &field, Point start, double heading, double ceiling, double pad) {
+    // Bound support along both end caps and the oblique side normals.
+    double behind = 25. + pad, ahead = 1325. + pad;
+    double width = 36. + std::hypot(1., spread) * pad;
     Limits result;
     V3 p = start - field.origin;
     if (field.width < 2 || field.height < 2 || p.x < -1500 || p.y < -1500 ||
@@ -84,11 +92,11 @@ double headingOf(const Airframe &a) {
 
 struct Search {
     const Terrain &field;
-    double heading, nominal, ceiling;
+    double heading, nominal, ceiling, pad;
     Recovery fallback{{0., 0., std::numeric_limits<double>::infinity()}};
 
     Recovery trial(Point p, double yaw) const {
-        auto z = corridor(field, p, yaw, ceiling);
+        auto z = corridor(field, p, yaw, ceiling, pad);
         p.z = std::max(nominal, z.level);
         if (p.z <= ceiling) {
             return {p, yaw, 0.};
@@ -123,8 +131,9 @@ struct Search {
 };
 } // namespace
 
-Point safeLaunch(const Terrain &field, Point requested, double bearing) {
-    auto h = corridor(field, requested, bearing, std::numeric_limits<double>::infinity());
+Point safeLaunch(const Terrain &field, Point requested, double bearing, ContactSurface surface) {
+    auto h = corridor(field, requested, bearing, std::numeric_limits<double>::infinity(),
+                      extension(surface));
     requested.z = std::max(requested.z, h.level);
     return requested;
 }
@@ -133,7 +142,7 @@ Recovery safeRecovery(const Terrain &field, const Airframe &prior, const Impact 
                       ContactSurface surface) {
     Point site = impact ? impact.point : prior.location;
     double ground = contactHeight(field, site, surface);
-    Search search{field, headingOf(prior), ground + 300., ground + 350.};
+    Search search{field, headingOf(prior), ground + 300., ground + 350., extension(surface)};
     Recovery result;
     if (search.find(site, result)) {
         return result;

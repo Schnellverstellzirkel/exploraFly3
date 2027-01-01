@@ -166,7 +166,7 @@ void Journey::startFlight(Point point, double bearing, double slope, double bank
     double t = tick * Timeline::step;
     aircraft = launch(point, bearing, slope, bank, 125., wind.sample(field, point, t));
     if (sweepTerrain(field, aircraft, aircraft, surface)) {
-        point = safeLaunch(field, point, bearing);
+        point = safeLaunch(field, point, bearing, surface);
         aircraft = launch(point, bearing, 0., 0., 125., wind.sample(field, point, t));
     }
     stabilization = RigStabilizer(aircraft.rates);
