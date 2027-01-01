@@ -7,6 +7,7 @@
 #include "shadow.glsl"
 #define CLOUD_LIGHT_BINDING 4
 #include "cloudlight.glsl"
+#include "crown_sky.glsl"
 #include "mist.glsl"
 #include "survey.glsl"
 layout(binding=3) uniform sampler2D occlusion;
@@ -110,10 +111,10 @@ void main(){
     vec2 rootCell=gridPoint(grid,p.xy);
     int region=regionAt(rootCell);
     vec4 survey=region<=OLDEN?landSurvey(rootCell,region):vec4(0.);
-    // canopyHeight in landscape.glsl estimates the outer envelope. Compare
-    // this stem to its upper live layer, keeping low outliers partly open.
-    float reach=mix(9.5,21.5,sqrt(survey.b))*mix(1.,.42,smoothstep(280.,920.,rootH));
-    float relativeHeight=clamp(t.height/(.72*reach),.82,1.35);
+    // Relative to the local mean layer inferred from height and cover.
+    float reach=(3.81265+4.92429*sqrt(survey.b))*(1.-.44534*smoothstep(280.,920.,rootH));
+    float relativeHeight=min(t.height/reach,127./64.);
+    float density=pow(survey.b,.840585);
     vec3 gain=stemGain(t.site,t.seed,t.kind);
     float cornerH=clamp(grid.eye.z+relative.z+dropAt(relative.xy),rootH+.1*t.height,rootH+t.height);
     vec2 cell=gridPoint(grid,relative.xy);
@@ -126,12 +127,12 @@ void main(){
     vec3 fogPtr=vec3(midUv,fogZ);
     vec3 tr=textureLod(through,fogPtr,0.).rgb*gain;
     vec3 inscatter=textureLod(scatter,fogPtr,0.).rgb;
-    vec3 ambTr=cloudAmbient(mid.xy,midH)*tr;
+    vec3 ambTr=crownSky(mid.xy,midH,normalize(toEye),survey.b)*tr;
     // Retain the shared mesh/atlas decision through the near transition.
     // The high bit of the stand byte marks the outer fade once no mesh
     // remains. The top seven bits of x hold H/Hstand.
     boughPack.x|=uint(64.*relativeHeight+.5)<<25;
-    boughPack.y=(boughPack.y&0x00ffffffu)|(uint(127.*survey.b+.5)<<24)
+    boughPack.y=(boughPack.y&0x00ffffffu)|(uint(127.*density+.5)<<24)
                |(fadeIn>=1.?0x80000000u:0u);
     treeEnv=uvec4(packUnorm4x8(vec4(stemScale*tr,min(fadeIn,fadeOut))),
                   packHalf2x16(ambTr.rg),

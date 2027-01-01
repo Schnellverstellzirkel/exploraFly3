@@ -9,6 +9,7 @@
 #include "shadow.glsl"
 #define CLOUD_LIGHT_BINDING 20
 #include "cloudlight.glsl"
+#include "crown_sky.glsl"
 #include "mist.glsl"
 #define CLOUD_VIEW_BINDING 21
 
@@ -38,7 +39,7 @@ void main(){
     float height=grid.eye.z+position.z+dropAt(position.xy);
     float lit=airLight(occlusion,cell,height)*cloudLight(position.xy,height)*smallSun(position);
     if(lit>0.)lit*=branchFoliage(position);
-    vec3 surface=direct.rgb*(lit*.318309886)*sunlit+cloudAmbient(position.xy,height)*skylit;
+    vec3 surface=direct.rgb*(lit*.318309886)*sunlit+crownSky(position.xy,height,-ray,1.)*skylit;
     vec3 light=travel(scatter,through,uv,d,surface);
     cloudView(uv,ray,light,d);
     imageStore(result,pixel,vec4(light,min(65000.,d*axial)));

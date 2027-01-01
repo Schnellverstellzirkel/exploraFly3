@@ -47,8 +47,8 @@ void main(){
     vec3 dirTr=direct.rgb*((.318309886/stemScale)*boughCrown.w)*trFade.rgb;
     vec3 pos=vec3(yaw*localPos.xy,localPos.z)*hit.factor;
     float relativeHeight=float(boughPack.x>>25)*(1./64.);
-    float cover=float((boughPack.y>>24)&127u)*(1./127.);
-    crownLight(b,pos,rh,hit,cover,relativeHeight,vec3(sun.xy*yaw,sun.z),V);
+    float density=float((boughPack.y>>24)&127u)*(1./127.);
+    crownLight(b,pos,rh,hit,density,relativeHeight,vec3(sun.xy*yaw,sun.z),V);
     vec3 light=inscatter+dirTr*b.beam+ambTr*b.sky;
     float axial=dot(lens.forward.xyz,pos);
     if(weather.w>0.){

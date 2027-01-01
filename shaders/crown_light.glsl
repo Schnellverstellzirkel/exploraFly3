@@ -22,19 +22,32 @@ float crownBeam(vec3 pos,vec2 rh,BoughHit hit,vec3 L,float fallback){
     vec4 blocked=smoothstep(vec4(.15),vec4(.85),(depth-z)/groveX.w);
     vec2 f=fract(uv*vec2(textureSize(crownMap,0))-.5);
     vec2 rows=mix(blocked.wx,blocked.zy,f.x);
-    return mix(fallback,1.-.90*mix(rows.x,rows.y,f.y),w);
+    return mix(fallback,1.-mix(rows.x,rows.y,f.y),w);
 }
 
-void crownLight(inout Botanical b,vec3 pos,vec2 rh,BoughHit hit,float cover,
+void crownLight(inout Botanical b,vec3 pos,vec2 rh,BoughHit hit,float density,
                 float relativeHeight,vec3 L,vec3 V){
-    // Outside the shadow map use a porous layer above the visible point.
-    // The overlap term shares the broad backscatter width of botanicsForest.
-    float path=clamp(.95-.5*(1.+hit.z)*relativeHeight,0.,1.);
+    // Optical depth from the hit height and neighbouring crown layer.
+    // See the held-out Olden plots in research/branches/atlas/windows.md.
+    float t=clamp(.5+.5*hit.z,0.,1.);
+    float path=density*max(0.,1.37585+t*(-1.31765+.40899*t+relativeHeight*(-.27435+.03471*t)));
+    float mu=max(0.,L.z);
+    // Beam, and the same exponential averaged over the sky hemisphere.
+    vec2 gap=exp2(-path*vec2(1.442695/max(.25,mu),2.03741+.85659/(path+.22449)));
     vec3 delta=L-V;
     float d2=dot(delta,delta);
-    float overlap=.0729/(.0729+d2);
-    float beam=mix(1.,exp2(-1.85*path/max(.35,sun.z)),cover*(1.-overlap));
-    float sky=mix(1.,.15+.85*exp2(-3.0*path),cover);
-    b.beam*=crownBeam(pos,rh,hit,L,beam);
-    b.sky*=sky;
+    // A visible hit has an open path toward V. Condition both apertures
+    // on that path, including the angular integral of the overlap.
+    vec2 overlap=vec2(.06461/(.06461+d2),.066899+.054982*V.z);
+    float openSide=max(0.,.61304*(1.-max(V.z,.25))-.02185);
+    gap=mix(gap,vec2(1.),mix(openSide*sqrt(gap),vec2(1.),overlap));
+    gap.x=crownBeam(pos,rh,hit,L,gap.x);
+    vec3 reflection,transmission;
+    botanicalMaterial((boughPack.x>>18)&3u,reflection,transmission);
+    // An intercepted direct ray can illuminate our clump diffusely.
+    // The lower-hemisphere integral of botanicalPhase at incidence mu.
+    vec3 d=.5*(reflection+transmission);
+    vec3 a=(1./3.)*(reflection-transmission);
+    b.beam=b.beam*gap.x+b.sky*(d-a*mu)*(mu*(1.-gap.x));
+    b.sky*=mix(d-.5*a,vec3(1.),gap.y);
 }
