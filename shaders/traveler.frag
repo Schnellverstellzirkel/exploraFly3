@@ -431,23 +431,23 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return rubber;
     }
     if(part==Cowling){
-        EnamelWeather ew=agedEnamel(local,n,.45);
-        vec3 np=normalize(n+ew.normalPerturb*1.6);
-        float rough=clamp(.22+ew.roughDelta,.12,.45);
-        float sky=.88+.12*max(0.,np.z);
-        // The rotor removes beam irradiance. Diffuse sky fill on the
-        // enamel survives even at the centre of a blade crossing.
-        vec3 ambient=vec3(.294,.488,.634)*sky;
-        vec3 enamel=vec3(.220,.376,.345)*direct;
-        // Grazing sunlit sky/sun specular highlight rolling across painted cowling orange peel.
-        float grazingSpec=cabinGGX(np,v,light,rough)*.18*direct
-                         +cabinGGX(np,v,skyBounce,rough+.08)*.085*(.45+.55*direct);
-        float edge=1.-smoothstep(.0,.048,tex.y);
-        vec3 col=(ambient+enamel)*ew.albedoMult*(.935+.146*tex.x);
-        // Subtle sun-bleached chalking + crisp grazing specular sheen & front edge catchlight.
-        col=mix(col,col*.94+vec3(.032,.042,.048),ew.chalk*.30);
-        col+=vec3(.62,.74,.78)*grazingSpec+vec3(.26,.30,.32)*edge*direct;
-        return col;
+        EnamelWeather ew=agedEnamel(local,n,.45,false);
+        vec3 np=normalize(n+ew.normalPerturb*.65);
+        vec3 r=reflect(-v,np);
+        vec3 world=cabinAxes()*r;
+        // Scattering in the pigmented layer. Regularise the reciprocal
+        // sum of the two cosines for unresolved slopes near tangency.
+        float nl=max(0.,dot(np,light));
+        float scatter=nl/(nl+facing+.17);
+        float sky=.90+.10*max(0.,np.z);
+        vec3 pigment=vec3(.170,.308,.461)*sky+vec3(.373,.655,.597)*scatter*direct;
+        // The rough clear coat sees both sides of the horizon. Diffuse
+        // sky and ambient reflection survive the moving blade shadow.
+        vec3 field=vec3(.205,.233,.21);
+        vec3 reflected=mix(field,skyLight(world),smoothstep(-.18,.18,world.z));
+        float width=clamp(.035+ew.roughDelta,.016,.095);
+        vec3 glint=vec3(1.,.98,.96)*metalSun(np,r,light,width)*direct;
+        return pigment*ew.albedoMult+fres*(vec3(.172,.212,.227)+.096*reflected)+.16*glint;
     }
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
