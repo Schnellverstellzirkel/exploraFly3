@@ -21,9 +21,18 @@ AirColumn fieldAir(vec3 dir, float distanceMetres) {
     float forward = forwardLobe(mu, 4.5);
     float height = observer.z + dir.z * distanceMetres;
     vec3 dome = vec3(.063,.110,.279) + vec3(.252,.682,.804)*forward;
-    vec3 dust = vec3(.124,.137,.151)*forward;
-    return lowAir(observer.z, height, distanceMetres, vec2(.00042,.00181),
-                            vec2(1./4500.,1./340.), dome, dust);
+    vec3 dust = vec3(.112,.173,.216) + vec3(.545,.999,1.03)*forward
+              + vec3(.399,.078,.017)*forwardLobe(mu,12.);
+    // The shallow aerosol both scatters and extinguishes light. Integrate
+    // both density profiles along this segment, then share the optical
+    // depth between their source functions. Exact for a uniform mixture.
+    vec2 column = vec2(columnDensity(observer.z,height,1./4500.),
+                       columnDensity(observer.z,height,1./340.));
+    vec2 loss = vec2(.00042,.00027)*column;
+    float total = loss.x+loss.y;
+    float tr = exp2(-distanceMetres*total);
+    vec3 source = mix(dome,dust,loss.y/max(total,1.e-12));
+    return AirColumn(source*(1.-tr),tr);
 }
 
 vec3 aerialPerspective(vec3 radiance, vec3 dir, float distanceMetres) {
