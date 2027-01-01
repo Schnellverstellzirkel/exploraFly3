@@ -19,6 +19,8 @@ def audit(path):
         if level:
             mean = atlas[-1].reshape(size[0], 2, size[1], 2, 4).mean(axis=(1, 3))
             assert np.max(np.abs(mean - pixels)) <= 1.
+        # The last lidar row filters against the top of this block.
+        assert not pixels[0].any()
         atlas.append(pixels)
         offset += pixels.size
     assert offset == len(raw)
@@ -81,7 +83,7 @@ def quarry_pages(atlas):
             row, col = divmod(index, 12)
             y, x, r = 40 + 72 * row, 256 + 72 * col, 72
         else:
-            y, x, r = 0, 256 + 20 * index, 20
+            y, x, r = 8, 256 + 20 * index, 20
         return atlas[level][y >> level:(y+r) >> level, x >> level:(x+r) >> level]
 
     for fine in (False, True):

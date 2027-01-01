@@ -60,9 +60,11 @@ The southwest sample centres and window sizes below are in metres.
    Preserve shallow hollows on graded ground and the coarser shapes of
    stockpiles. Suppress individual wheel marks at junctions. Detail beyond
    the maximum filter reach is omitted. No extra texture or GPU memory is
-   needed. The compressed file grows by 143,947 bytes.
+   needed. The compressed file grows by 143,929 bytes.
 
 The [page audit](check.py) exercises all sampled mip levels of both
 charts. It finds 29 paired pages, 170 exactly matching joins and empty
 colour support against missing neighbours. Effective bare area changes
-from 123,834 to 123,835 m² between the 10 and 20 m levels.
+from 123,834 to 123,835 m² between the 10 and 20 m levels. The first
+eight atlas rows stay blank. This keeps at least one texel clear for
+bilinear filtering along the original lidar boundary at every mip.

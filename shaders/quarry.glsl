@@ -16,7 +16,7 @@ vec4 quarrySurvey(vec2 xy,float footprint,out vec2 uv){
     if(id<0 || id>=36)return vec4(0.);
     vec2 local=tile-vec2(cell);
     vec2 invSize=1./vec2(size);
-    vec2 page=vec2(258+20*id,plotHeight+2)+16.*local;
+    vec2 page=vec2(258+20*id,plotHeight+10)+16.*local;
     vec4 field=textureLod(plotsAtlas,page*invSize,log2(clamp(.05*footprint,1.,2.)));
     uv=(vec2(260+72*(id%12),plotHeight+44+72*(id/12))+64.*local)*invSize;
     field*=1.-smoothstep(15.,36.,footprint);

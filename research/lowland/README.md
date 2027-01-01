@@ -123,7 +123,7 @@ The builder now includes the [Kartverket terrain windows](quarries.md)
 for gravel sites. The reference build uses NumPy 1.26.4, SciPy 1.17.1,
 tifffile 2026.3.3 and zstd 1.5.5.
 The compressed reference has SHA-256
-`481877ef7c4485f1228dca9aff87f0419697762f218b045225c60c30a4780bd1`.
+`b9fcd7c1dda103e3cdc79a9f5579d55a6d5da8ff8ae9fb6bb4b919dea0f23ffb`.
 Floating point and zstd versions may change the output bytes.
 
 ```sh

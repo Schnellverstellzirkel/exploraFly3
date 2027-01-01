@@ -325,7 +325,9 @@ def insert(atlas, mask, veg, spectral, footprints, work):
         atlas[j, i, 2] = (k + 1) / 255.
         u = 256 + k * 20
         page = table[j * 16:j * 16 + 20, i * 16:i * 16 + 20]
-        atlas[:20, u:u+20] = diffuse[page]
+        # Leave one empty texel at the coarsest mip for bilinear
+        # samples at the lidar survey boundary above the directory.
+        atlas[8:28, u:u+20] = diffuse[page]
         coord = (np.arange(72) - 3.5) * 2.5 - 20480.
         xx, yy = np.meshgrid(coord + 160 * i, coord + 160 * j)
         row, col = divmod(k, 12)
