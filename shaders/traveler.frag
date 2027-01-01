@@ -415,14 +415,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // rolled cap and collar pick up the sky through the windscreen.
         vec3 r=reflect(-v,np);
         float sky=smoothstep(-.30,.65,r.z);
-        float rim=1.-smoothstep(.06,.38,facing);
-        float gloss=metalSun(np,r,light,.11);
+        float rim=fres*max(0.,1.-facing);
+        float gloss=metalSun(np,r,light,.026);
         float cap=smoothstep(.90,1.,tex.y);
         float collar=1.-smoothstep(0.,.09,tex.y);
-        vec3 rubber=vec3(.024,.029,.035)*tg.toneMult;
-        rubber+=vec3(.18,.21,.28)*rim*(.28+.57*sky);
-        rubber+=vec3(.67,.74,.87)*direct*(.20*max(0.,dot(np,light))+2.6*gloss);
-        rubber+=vec3(.26,.28,.31)*(.4*cap+.53*collar)*(sky+.47*rim);
+        vec3 rubber=vec3(.051,.063,.078)*tg.toneMult;
+        rubber+=vec3(.37,.40,.48)*rim*(.24+.57*sky);
+        rubber+=vec3(.94,.97,.99)*direct*(.035*max(0.,dot(np,light))+(.45+2.6*rim)*gloss);
+        rubber+=vec3(.26,.28,.31)*(.09*cap+1.5*collar)*(sky+.47*rim);
         return rubber;
     }
     if(part==Cowling){
