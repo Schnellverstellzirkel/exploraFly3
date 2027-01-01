@@ -84,7 +84,8 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     auto data = static_cast<Patch *>(instances.ptr) + frame * RidgeLight::storageCount + offset;
     MeshLimits limits;
     int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches}, true,
-                             selected ? selected : &limits, outcrop.dice.pipeline ? 12. : 0.);
+                             selected ? selected : &limits, outcrop.dice.pipeline ? 12. : 0.,
+                             !reflection && horizon);
     Params params{camera.lens(aspect),
                   relativeGrid(field, camera.eye),
                   {float(clearance), float(level), hasWater ? 1.f : 0.f}};

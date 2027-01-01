@@ -12,6 +12,7 @@ struct Relief {
     Outcrops outcrop;
     RidgeLight ridge;
     bool hasWater{};
+    bool horizon{true};
     void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr,
                 const Survey *cover = nullptr, const ContactLakes *lakes = nullptr);
     int draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Image &depth,

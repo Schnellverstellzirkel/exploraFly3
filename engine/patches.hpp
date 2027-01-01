@@ -66,6 +66,6 @@ struct Tiles {
     // Projection and selection use a shared clearance lower bound.
     int select(const Terrain &field, const Camera &camera, double aspect, double density,
                double clearance2, std::span<Patch> result, bool cull = true,
-               MeshLimits *selected = nullptr, double lateral = 0.) const;
+               MeshLimits *selected = nullptr, double lateral = 0., bool occlude = false) const;
 };
 } // namespace fly
