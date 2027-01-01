@@ -1,0 +1,127 @@
+# Scatter across the forward acrylic
+
+In the [native approach](https://youtu.be/SvJ_o_QdmI0?t=118) the white
+stroke at the right crosses trees, road, grass and horizon. Grass at the
+left was too bright in the simulation. The stroke and the broad wash
+need separate checks.
+
+## Light and geometry
+
+[Toet and Alferdinck](https://publications.tno.nl/publication/105310/3J08H8/toet-2013-effects.pdf#page=8)
+measured windscreen scatter over several source and view directions.
+[Glazing halo measurements](https://link.springer.com/article/10.1007/s40940-024-00281-0)
+distinguish the peak from angular extent. Keep the circular solar core
+and elongated halo of [horizontal wear](screen.md). Its long tail carried
+too much light onto lower terrain. A cutoff in cabin elevation alone
+darkened the moving blade and runway too. Instead project the change
+between sun and eye rays onto the curved pane's local upward tangent.
+For projection d and ray cosine μ, weight the halo by
+`1 / (1 + (1 − μ) (2 d)⁶)`. This smooth empirical window suppresses
+large transverse deflections and leaves the core intact.
+
+[Turquin's compensation analysis](https://blog.selfshadow.com/publications/turquin/ms_comp_final.pdf)
+motivates checking the energy removed by a lobe approximation. Integrate
+the removed part over the exit hemisphere with a cosine weight and divide
+by π. On the six fit poses a 96 × 48 equal solid angle quadrature gives
+0.0248, 0.02685 and 0.0298 at p5, median and p95. Doubling both dimensions
+gives 0.02683 at the median. Redistribute 0.027 with the projected area
+toward the sun and the sheet transmission toward the eye. Use the same
+two-interface polarization average as the side lights. This is a
+directional estimate for this material and range of incidence. The
+absolute scattered flux and the share absorbed are unknown.
+
+[Hayes et al.](https://arxiv.org/abs/2610.34632) separate road and
+reflection by their different motion. Here the head moves independently
+of both. Test a straight ridge in camera coordinates, on the fitted
+[curved sheet](rig.md), and reflected from a deck plane at
+z = −0.22 m. Search 21-pixel sections of the rectified strip for
+bright ridges, fit with a soft absolute loss, and measure perpendicular
+error. Over 956 detections in the fit windows the medians were
+34.6, 4.2 and 4.9 native pixels. A line at a free constant depth
+fitted at 1.56 m with 3.2 px error. The reflection of
+the receiver casing itself was over 60 px away. The pilot footage does
+not isolate the cause or support a new depth constraint.
+
+On the acrylic chart two bright sections persist around 230 and 320 mm
+along the same line. Model a narrow scattering region there, with two
+anisotropic slope distributions evaluated from the incident and exit
+directions in the local chart. Widen it by the projected footprint and
+reduce its peak to preserve area. The angular support, scales, finish
+and physical origin are estimates. This material works from the moving
+eye for both viewing modes. No film data is sampled by the renderer.
+
+## Measurements
+
+Generate [geometry labels](gaps.md) once (here at 49712bb) and reuse
+the same file when comparing later builds.
+
+```sh
+make -f Makefile -f research/traveler/gaps.mk build/survey-gaps
+build/survey-gaps .cache/classes.bin
+build/fly --airfield --glasses --film game.mp4 --fps 30 --seconds 31 --mute --size 1920x1080
+python3 research/traveler/compare.py "$SOURCE" game.mp4
+python3 research/traveler/veil.py "$SOURCE" .cache/classes.bin game.mp4
+```
+
+Use [compare.py](compare.py)'s six fit poses and the one-second windows
+starting at those poses for the streak. Withhold seconds 8–10, 14–15,
+17–18, 20–22 and 28–30 inclusive (390 frames). Inspect the remaining
+360 frames as a second block for the final lobe. Corrections to the first
+version were informed by its full-film and first-block results. Prior
+tracking, light and cabin solves share this flight. Sunward ranks the
+upper quarter of poses by the 95th percentile of μ in the aperture.
+
+| Native RGB MAE / temporal Y′ MAE | 5fe2487 | de297ac | a27f6d2 |
+| --- | ---: | ---: | ---: |
+| 930 frames | 8.687 / 3.875 | 8.580 / 3.892 | 8.518 / 3.879 |
+| Held 390 | 8.327 / 3.991 | 8.337 / 4.000 | 8.275 / 3.997 |
+| Additional 360 | 9.124 / 3.702 | 8.902 / 3.727 | 8.839 / 3.704 |
+| Sunward 233 | 8.558 / 3.357 | 8.664 / 3.356 | 8.527 / 3.368 |
+
+Whole-film PSNR improves from 25.15 to 25.28 dB. The share within eight
+codes on all channels rises 47.30 → 47.96%. Sunward temporal error
+still rises. On pure 24 × 24 tiles [veil.py](veil.py) compares
+mean RGB at native scale.
+
+| RGB MAE | 5fe2487 | de297ac | a27f6d2 |
+| --- | ---: | ---: | ---: |
+| Land | 7.72 | 6.84 | 6.86 |
+| Left land | 10.28 | 8.10 | 8.41 |
+| Right land | 5.85 | 5.92 | 5.72 |
+| Land at vertical direction cosine difference ≥ 0.60 | 13.63 | 10.20 | 10.21 |
+| Runway | 4.67 | 5.03 | 4.82 |
+| Blade | 5.67 | 7.49 | 5.14 |
+| Sky | 4.60 | 4.76 | 4.54 |
+
+A temporary material readback every fifth frame finds 54,530 pure
+managed grass tiles. Require all 36 samples per land tile to resolve as
+managed cover. Left/right signed Y′ changes from +4.16/−2.46 to
++1.57/−1.58. Within 0.25–0.30 surface/view cosine the bias changes from
++3.57/−4.83 to −2.05/−4.56. Median left contrast there rises from
+1.82 to 2.00 against 3.72 recorded. Dark ground and soft detail remain.
+
+Streak contrast uses 10 sections of a 60 × 200 mm patch centred on the
+physical line. In each section average a signed transverse high pass
+clipped at ±24 codes. Subtract the average of the two outer strips'
+peak responses from the central peak. A nearby building, horizon or
+passing blade can still contribute. Contrast improves 0.02 → 2.08
+against 3.67 recorded. Profile MAE falls 5.19 → 4.29, but the error
+of its frame differences rises 1.30 → 1.39. Native still contrast at
+t = 13 s is −0.26, −0.22, 6.32 and 6.30 in 56196c0, 118a3ce, de297ac
+and a27f6d2 against 5.66 recorded. At 24 s the corresponding values are
+0.87, 0.87, 0.26 and 0.22 against 0.57. The first two builds use single
+draws. The last two use twelve repeats per pose. The eight check stills
+improve from 8.111 to 8.085 RGB MAE.
+
+A 29-frame head turn from 13 s applied 273 horizontal counts at
+0.0022 rad per count on frame 2. The streak patch stayed in view.
+Its mean frame-to-frame absolute change was 6.50 codes in glasses
+and 1.61 unaided, including terrain and blade. Six other looks covered
+the sill, both sides, arch, sun and 2× zoom.
+The native probe passed Vulkan synchronization validation.
+
+On a shared Radeon 780M, [the same ABBA BAAB timing protocol](glaze.md)
+between de297ac and a27f6d2 gave median paired changes of +0.021 ms for
+airport and cabin combined and +0.049 ms per frame. Unchanged terrain,
+tree and resolve stages together also varied by +0.021 ms. Unpaired
+frame medians were 4.789 and 4.977 ms.
