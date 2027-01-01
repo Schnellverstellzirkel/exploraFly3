@@ -29,7 +29,29 @@ def residual(delta, held, terms, priors):
     return error
 
 
-def run(reference, movies):
+def profile(source, aim, movie, edge, valid):
+    # Align each pair at the measured 135-code drop. Use the same
+    # bearings in both movies and reject missing or masked samples.
+    t, u = np.where(valid)
+    offsets = np.array([-3, -2, -1, 1, 2, 3, 5, 7, 9])
+
+    def cross(frames, z):
+        x = z[t, u, None] + offsets - foot.across[0]
+        j = np.floor(x).astype(int)
+        a = frames[t[:, None], u[:, None], j]
+        b = frames[t[:, None], u[:, None], j + 1]
+        return (a > 0) & (b > 0), a * (j + 1 - x) + b * (x - j)
+
+    clear, a = cross(source, aim)
+    visible, b = cross(movie, edge)
+    keep = (clear & visible).all(axis=1)
+    print("Profile offsets (px)", offsets, "pairs", keep.sum())
+    if np.any(keep):
+        for name, y in [("pilot", a), ("model", b)]:
+            print(name, "Y'", np.median(y[keep], axis=0).round(1))
+
+
+def run(reference, movies, profiles=False):
     u = np.arange(0.08, 0.72, 0.001)
     points = brow.subdivision(foot.seam, u)
     uv, normal = brow.project(points)
@@ -60,6 +82,9 @@ def run(reference, movies):
             y = movie[valid].astype(float) - source[valid]
             print(f"bead Y' MAE {abs(y).mean():.3f} RMS {np.sqrt(np.mean(y * y)):.3f}")
 
+        if profiles:
+            broad = held[:, None] & center & (width > 7) & (gap > 7)
+            profile(source, aim, movie, edge, broad)
         check = held[:, None] & center & np.isfinite(delta)
         print(f"held measured mean {abs(delta[check]).mean():.3f} px")
         for label, terms, priors in [
@@ -76,5 +101,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("movies", type=Path, nargs="+")
+    parser.add_argument("--profile", action="store_true", help="print held seal profiles")
     args = parser.parse_args()
-    run(args.reference, args.movies)
+    run(args.reference, args.movies, args.profile)

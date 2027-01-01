@@ -131,3 +131,84 @@ over all frames. At 13–19 seconds RGB MAE rises from 26.568 to 26.814.
 The deck, orientation, seat, receiver and off-axis checks in
 [enamel.md](enamel.md) pass. Mean cabin cost over interleaved runs on
 a Radeon 780M was .411 → .406 ms clean and .382 → .390 ms with glasses.
+
+## Keeping the section round through the shoulders
+
+The earlier extrusion held a 3 mm quarter-circle in a fixed vertical
+plane. At the shoulders the seat turns toward the pilot and this plane
+cuts obliquely through the trim. For each of the 91 stations, project
+the four chords onto the plane normal to the tangent of their lower
+edge. Divide their summed lengths by 8 sin(π / 16). The old effective
+radius fell to 1.475 mm near an end. Between 10 and 22% across, the
+median was 2.399 mm. This also made normals on adjacent vertices turn
+abruptly on the port side.
+
+Take the tangent along the seat. Cross aircraft up with that tangent to
+get the outward direction and cross the tangent with outward to complete
+the section frame. A 3.25 mm trim in this frame measures 3.248–3.250 mm
+by the same test and stays at least 4.73 mm aft of FS 50. Lower the
+centre by .20 mm and update the four port drops from 14 to 20% of the
+loft, where the normal changed most.
+
+Estimate these drops from crossing errors on the training seconds.
+Move each station down 1 mm and project again to estimate sensitivity.
+Use a soft L1 loss at .85 px and give each group of 70 correlated
+samples the weight of one observation. Set prior scales of .20 mm on
+station changes and .35 mm on second differences. Round the four
+corrections toward zero to −.2, −.3, −.4 and −.1 mm. A circular 3 mm
+alternative was close, with held joint RGB MAE 27.841 and temporal Y′
+22.588. The wider section gives lower temporal error and RMS. These
+sizes remain estimates. Neither change moves the mat or its supports.
+
+Apply the [normal filtering principle](https://jcgt.org/published/0010/02/02/)
+to the sky opening over this small radius. The derivative of a cubic
+smoothstep centred on zero with half-width h has variance h² / 5.
+One pixel samples additional variance |∇n_z|² / 12 in the normal's
+up component. Add the variances and use the equivalent half-width.
+Keep coarse normal relief and increase the grazing return of the exposed
+rubber. All image measurements stay in the offline test.
+
+```sh
+python3 -m research.traveler.sill pilot.mp4 before.mp4 revised.mp4 --profile
+make -f Makefile -f research/traveler/loft_normals.mk build/traveler-loft-test
+build/traveler-loft-test
+```
+
+Compare `5efadd6` to the revised section at 1080p30. Use the same
+[geometric labels](gaps.md) frozen at `8f30ae4`. Check moving native
+crops starting at (888, 976) in frame 110 and (1126, 846) in frame 458,
+794 × 104 px each. Paired values below are RGB MAE and temporal Y′ MAE
+in the joint and adjacent edge regions.
+
+| Portion | Before | Revised |
+| --- | ---: | ---: |
+| 0–6 s | 43.196 / 26.708 | 42.712 / 26.146 |
+| 6–13 s | 24.285 / 18.753 | 23.309 / 18.623 |
+| 13–19 s | 26.844 / 26.932 | 25.500 / 26.097 |
+| 19–25 s | 20.519 / 18.174 | 19.884 / 17.631 |
+| 25–31 s | 22.461 / 20.999 | 21.596 / 20.513 |
+| Held seconds | 28.896 / 23.083 | 27.861 / 22.459 |
+| Full sequence | 27.570 / 22.427 | 26.678 / 21.916 |
+| Entire frame | 7.125 / 3.580 | 7.119 / 3.577 |
+
+Across the held profile, the median crossing error changes from .629 to
+.623 px, p90 from 2.094 to 2.120 and gap error from 1.001 to 1.009.
+Align each measured 135-code drop and require more than 7 px of dark
+seal in both movies. On 57,974 revised pairs, 7 px below the crossing,
+the model median is 61.2 versus the pilot's 60.5. The old model gave
+56.0. Two pixels below, it is still too bright at 65.8 versus 48.1.
+Two pixels above, the bright roll falls to 210.1 from 213.4, against
+222.4. The blue fringe and some early drift remain visible. Reducing
+the underside radiance nearly to zero in a separate trial left the
+near-edge dip too bright.
+
+The 1,020 gasket triangles retain their winding. Minimum alignment
+between vertex and face normals rises from .689 to .950, and between
+adjacent normals from .382 to .883. The [deck checks](enamel.md) and
+four displaced-eye views pass with the same vertex and index counts.
+
+On the Radeon 780M, the [interleaved timing runs](enamel.md) gave
+mean frame medians of 4.007 → 3.946 ms clean and 5.041 → 4.940 ms
+with glasses. Mean cabin cost was .412 → .404 and .383 → .374 ms
+respectively. The two glasses controls alone span 4.790–5.292 ms,
+so the timings do not establish a speed change.
