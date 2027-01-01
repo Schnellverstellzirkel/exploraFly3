@@ -50,18 +50,21 @@ vec3 expandColor(vec3 c) {
 vec3 previousColor(vec2 pos,vec2 scale,out float variance) {
     vec2 grid=floor(pos-.5)+.5;
     vec2 t=pos-grid;
-    const float k=.75;
     vec2 spread=t*(1.-t);
     variance=max(spread.x,spread.y);
-    vec2 a=k*spread;
-    vec2 frac=t*(k+t*((3.-2.*k)+(k-2.)*t))/(1.+a);
+    // Keep unit mass and the exact centroid. Cancel the third central
+    // moment while retaining a phase-dependent second moment.
+    vec2 a=spread*(.5+spread);
+    vec2 right=t*a+spread*((1./6.)-(1./3.)*t);
+    vec2 left=a-right;
+    vec2 frac=(t+3.*right-a)/(1.+a);
     vec2 uv=(grid+frac)*scale;
     vec3 c=textureLod(history,uv,0.).rgb;
     vec3 w=textureLod(history,vec2((grid.x-1.)*scale.x,uv.y),0.).rgb;
     vec3 e=textureLod(history,vec2((grid.x+2.)*scale.x,uv.y),0.).rgb;
     vec3 n=textureLod(history,vec2(uv.x,(grid.y-1.)*scale.y),0.).rgb;
     vec3 s=textureLod(history,vec2(uv.x,(grid.y+2.)*scale.y),0.).rgb;
-    return c+a.x*(c-mix(w,e,t.x))+a.y*(c-mix(n,s,t.y));
+    return c+left.x*(c-w)+right.x*(c-e)+left.y*(c-n)+right.y*(c-s);
 }
 
 float nearer(float a,float b) {
@@ -136,9 +139,10 @@ void main(){
                 float weight=max(taps.z,max(reject,smoothstep(12.,96.,motion)));
                 float variance;
                 vec3 previous=compact(max(vec3(0.),previousColor(prev,scale,variance)));
-                // Half-texel reprojection attenuates fine detail most strongly.
-                // Reduce the effective sample count from 15 to 5 at that phase.
-                weight=max(weight,mix(.125,1./3.,4.*variance));
+                // Fractional translation broadens a repeatedly sampled
+                // history. A subpixel pan can integrate longer.
+                float pace=smoothstep(.15,.80,motion);
+                weight=max(weight,(1.+pace)*(.125+.375*variance));
                 if(oldDepth< -65500.||oldDepth==0.)weight=1.;
                 vec3 limited=clamp(previous,lo,hi);
                 signal=mix(limited,signal,weight);
