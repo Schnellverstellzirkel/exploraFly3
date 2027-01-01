@@ -461,17 +461,23 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         direct*=1.-receiverOcclusion(local,light);
         float scattering=3.14159265*nl*fibreLobe(np,v,light,nv,nl);
         // Exposure to the sky opening falls along the instrument coaming.
-        float aperture=.947-.068*smoothstep(.35,1.,tex.y);
+        float aperture=.975-.070*smoothstep(.15,.80,tex.y);
         vec3 sky=vec3(.86,.95,1.04)*(.68+.32*max(0.,dot(np,skyBounce)));
         // Approximate the relative area projected by the raised tufts.
         // Unresolved fibre slopes keep it finite near grazing incidence.
         float base=max(0.,dot(n,light));
         float incidence=nl*inversesqrt(base*base+.018);
         float groundLight=(.174+.066*cf.crevice+.020*cf.sunFade)*(.94*incidence);
-        float fill=.027+.094*fibreIntegral(nv);
+        float fill=.034+.100*fibreIntegral(nv);
         float nap=absorption*(.16+.08*cf.height)*scattering;
         float relief=.84+.32*cf.height+.08*cf.fineFibre;
-        vec3 col=sky*aperture*(fill+direct*(groundLight+nap)*relief);
+        // A ray to the backing can be intercepted by the raised fibres.
+        // Average Beer transmission over exponential normal optical
+        // depth (mean .069), then weight by a broad forward phase.
+        float exitCosine=max(0.,dot(n,v));
+        float through=exitCosine/(exitCosine+.069);
+        float forward=.64+.63*max(0.,-dot(v,light));
+        vec3 col=sky*aperture*(fill+direct*(1.35*through*forward*groundLight+nap)*relief);
         float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
         // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
         col+=vec3(.54,.56,.58)*cf.strayThread*(.025+.44*frontLipBoost*direct);
