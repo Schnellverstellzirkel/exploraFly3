@@ -142,7 +142,11 @@ struct MaskRaster {
         if (rr > (radius + .02) * (radius + .02))
             return -1;
         double r = std::sqrt(rr);
-        double angle = v.phase + (v.sweepX * slope.x - v.sweepY * slope.z) /
+        // The track stores radians per full frame. Convert to radians
+        // per focal length before applying the curved scan, as in Approach.
+        double sweepX = v.sweepX * (1575. / 1920.);
+        double sweepY = v.sweepY * (1575. / 1080.);
+        double angle = v.phase + (sweepX * slope.x - sweepY * slope.z) /
                                      std::sqrt(1. + (2. / 3.) * (norm2(slope) - 1.));
         auto up = cross(right, axis);
         V3 tangent = right * std::cos(angle) - up * std::sin(angle);

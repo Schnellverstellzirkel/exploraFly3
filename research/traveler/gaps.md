@@ -139,3 +139,25 @@ Divide `mae`, `mse` and signed `bias` by `area`, and `temporal` by
 luma means, BGR differences and the two variances of the luma cell means.
 [gap_report.py](gap_report.py) accepts `--track` for a separate camera
 file. Keep the recordings, summaries and diagnostic crops local.
+
+## Matching the aperture to the recorded scan
+
+The track stores radians per frame width and height. Convert to radians
+per focal length by multiplying by 1575/1920 and 1575/1080 before the
+curved scan. The original offline labels used the raw values for slopes.
+This displaced both arms, especially the tips. The measurements above
+and earlier [blade tests](rotor.md) used frozen historical labels.
+
+Repeat the commands above on `cdcce04` with just this correction in
+`gaps.cpp`. The two masks identify 3,118,282 and 3,118,695 blade or
+sweep cells across 930 frames, of which 1,954,073 coincide. Every
+label outside their union agrees. At frame 390, the independent
+[centreline probe](blade_meter.py) now admits 38 stations on each arm,
+up from 24 on the left and 10 on the right. Across the complete
+sequence the probe sample count rises from 36,010 to 53,115.
+
+On the same F4 export, the corrected regions contain 2.63% of visible
+pixels, 2.02% of squared RGB error and 5.18% of temporal absolute
+error. Including a blade at either end of the difference covers
+9.65% of temporal error. The whole export retains RGB MAE 6.990 and
+temporal Y′ MAE 3.532. Use a single corrected mask across a new pair.
