@@ -262,7 +262,19 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // The survey stores sqrt(2.5 × corrected visible reflectance).
     // Modulate each endmember relative to the measured spectral median.
     float reflectance=survey.a*survey.a*.4;
-    float correction=clamp(reflectance/mix(.13,.056,F),.46,1.68);
+    // The survey stores an area-integrated return. On vegetated cliffs
+    // part of it comes from green matter anchored outside a given facet.
+    // Infer a second population of weathered, absorptive surfaces.
+    float expected=mix(.13,.056,F);
+    float relative=clamp(reflectance/expected,.29,1.68);
+    float growth=geologyGreen(survey.r);
+    float moisture=smoothstep(.15,.80,growth)*(1.-smoothstep(.59,.91,macro.z));
+    // Account for loss either as exposed crust or as a weak change in
+    // the background, without applying both to the same loss.
+    float loss=max(0.,1.-relative);
+    float crust=moisture*(loss/.78);
+    float correction=max(.46,relative+moisture*loss);
+    float absorb=crust;
     // Reserve the standing sward's area for the separate grass shader.
     // Mixing it in here too would count it twice on the same fragment.
 #ifdef GEOLOGY_INPUT
@@ -290,6 +302,9 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         pigment=mix(mineral,joint.pigment*mix(1.,mineral,1.-.38*aperture),block);
         n=normalize(n+joint.slope*exposed);
         jointSky=mix(jointMean,joint.sky,resolved);
+        float sink=(joint.sky-jointMean)*.56+(facies.relief-.5)*.49;
+        float trace=smoothstep(-.19,.19,sink);
+        absorb=mix(crust,rankCover(crust,trace,.19+.44*(1.-aperture)),block);
     }
 #endif
     // A metre-scale footprint integrates many chipped grains. Resolve
@@ -302,6 +317,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     float spread=max(0.,footprint-.5);
     float retain=.10+.90/(1.+2.*spread*spread);
     vec3 stoneColor=mix(outcrop,rock*pigment,retain);
+    stoneColor*=mix(vec3(1.),vec3(.21,.23,.27),absorb);
     vec3 color=mix(stoneColor,grass*mineral,mat)*mix(1.,correction,.5);
     color=clamp(color,vec3(.008),vec3(.70));
 #if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
