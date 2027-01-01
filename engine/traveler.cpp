@@ -518,18 +518,21 @@ struct Mesh : Geometry {
             {23, 6.5}, {22, 6.8}, {19, 8.8}, {23, 6.8}, {26, 6.2},
             {28, 4.8}, {28, 3.5}, {25, 3.2}, {23, 3.2}, {22, 3.2},
             {21, 5.0}};
-        constexpr double roll = .0018;
+        // The exposed shelf rises slightly into the rolled front. Keep
+        // the top of the binding fixed where the mat meets the shelf.
+        constexpr double toe = .00018, rise = .0008, roll = .0034;
         constexpr int segments = std::size(brow) - 1;
         constexpr int across = 6 * segments;
         static_assert(std::size(brow) == std::size(seam));
         std::array<V3, std::size(brow)> gasket{}, lip{};
         for (size_t i = 0; i < gasket.size(); ++i) {
             gasket[i] = seam[i] - .004 * zenith;
-            lip[i] = brow[i] - roll * zenith;
+            lip[i] = brow[i] + (rise - roll) * zenith;
         }
         auto edge = [&](double u, double height) {
             V3 m = .001 * spline(binding, std::clamp(40. * u - 8., 0., 20.));
-            return spline(brow, segments * u) + m.x * north + m.y * height * zenith;
+            double z = toe + (m.y - toe) * height;
+            return spline(brow, segments * u) + m.x * north + z * zenith;
         };
         // Survey along the windshield foot, 10% to 70% in 2% increments.
         // Drop of the rounded trim, exposed rubber, and pile lift in mm.
@@ -648,7 +651,7 @@ struct Mesh : Geometry {
         }
         first = vertices.size();
         parametric<Facing::VU>(PanelLip, across, 6, [&](double u, double v) {
-            auto p = spline(brow, segments * u);
+            auto p = spline(brow, segments * u) + rise * zenith;
             if (v < .5) {
                 auto a = edge(u, 0.);
                 return a + (p + roll * north - a) * (2. * v);

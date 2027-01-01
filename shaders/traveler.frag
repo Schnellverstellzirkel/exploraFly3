@@ -551,21 +551,27 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==PanelLip){
         TrimGrain tg=moldedTrimGrain(local,n);
         if(fill.x>.5){
-            // Bound edge of the mat, seen against the bright shelf.
+            // The dark binding picks up reflected light at the toe.
             vec3 binding=vec3(.0008,.0012,.0027)*tg.toneMult*(1.-.55*tex.y);
+            binding+=vec3(.004,.0045,.006)*tex.y*tex.y;
             return feltBinding(binding,1.+tex.y,v,light);
         }
         // The rolled brow sees the clear sky through the windshield.
         // Test the sun ray against the height of the raised binding.
         vec3 np=normalize(n+tg.normalPerturb*.65);
         vec3 r=reflect(-v,np);
-        float aperture=smoothstep(.57,.98,np.z);
+        float aperture=smoothstep(.38,.98,np.z);
         vec3 sky=skyLight(cabinAxes()*r);
         float nl=max(0.,dot(np,light));
         float gloss=metalSun(n,r,light,.115);
         float visibility=smoothstep(-.002,.002,tex.x*light.z-tex.y*light.y);
         float beam=visibility*(1.-blade(local,light,scan,.0093));
-        vec3 col=vec3(.004,.006,.014)+aperture*(vec3(.365,.402,.446)+.326*sky);
+        // The angle to the top of the hem clips the diffuse hemisphere.
+        // The broad specular lobe also straddles the opening.
+        float radial=inversesqrt(max(1.e-7,dot(tex,tex)));
+        float dome=.5+.5*tex.x*radial;
+        float clear=smoothstep(-.55,.55,(tex.x*r.z-tex.y*r.y)*radial);
+        vec3 col=vec3(.004,.006,.014)+aperture*(vec3(.405,.446,.483)*dome+(.240+.108*clear)*sky);
         col+=vec3(.98,.97,.99)*beam*(.16*nl+1.6*gloss);
         return col*tg.toneMult;
     }
