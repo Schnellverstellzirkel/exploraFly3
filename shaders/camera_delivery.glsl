@@ -63,7 +63,9 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     // exposed units. Keep the unpooled luma variance where the centre
     // and integrated footprint disagree. Denoise flat fields and blacks.
     float contrastEnergy=abs(irradiance-core)/(.060+irradiance+core);
-    float chargeWeight=smoothstep(.015,.16,contrastEnergy)*smoothstep(.018,.11,level);
+    // Pool more of the variance where the colour planes disagree.
+    float chargeWeight=smoothstep(.015,.16,contrastEnergy)*smoothstep(.018,.11,level)
+                      *(1.-.45*dispersion);
     signal+=chargeWeight*sqrt(level*.000322+.00038*.00038)*photocharge();
 
     // Give specular returns finite code headroom. Delay quantization
@@ -78,15 +80,23 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     float snr=diff*diff/(diff*diff+9.*variance);
     float residual=diff/(.045+irradiance+base);
     float broad=(base-lumT)/(.065+base+lumT);
-    float coherence=smoothstep(.00045,.009,residual*broad);
+    // Recover low-key transitions sooner as the two spatial bands agree.
+    float dim=1.-smoothstep(.115,.23,lumT);
+    float coherence=smoothstep(.00045,.009-.004*dim,residual*broad);
     float glint=smoothstep(.22,.40,irradiance)*smoothstep(.07,.24,residual);
     float edge=mix(.56,1.55,smoothstep(.045,.20,irradiance));
+    // Reduce overshoot on bright broadband returns.
+    edge*=1.-.20*smoothstep(.45,.76,irradiance)*(1.-dispersion);
     // Dark fringes beside a bright return can carry sharp detail.
     // Limit recovery where most of the measured energy is stray light.
     float direct=smoothstep(.19,.56,irradiance/(level+.002));
-    float shadow=direct*coherence*(1.-smoothstep(.028,.052,irradiance));
+    float shadow=direct*coherence*(1.-smoothstep(.014,.073,irradiance));
     float negative=.054+(.10+.98*dispersion*dispersion)*shadow;
-    float contrast=(residual>0.?edge:negative)*residual*(.17+.83*max(coherence,.88*glint));
+    // Restore the dark side in dim surroundings only above the noise
+    // floor and on a sufficiently large negative residual.
+    negative+=.19*dim*coherence*direct*smoothstep(.015,.035,irradiance)
+             *smoothstep(.05,.17,-residual);
+    float contrast=(residual>0.?edge:negative)*residual*(.11+.89*max(coherence,.88*glint));
     // Leave room for the first colour channel approaching saturation.
     float peak=max(rgb.r,max(rgb.g,rgb.b));
     float headroom=max(0.,residual>0.?1.-mix(y,peak,.60):y);
