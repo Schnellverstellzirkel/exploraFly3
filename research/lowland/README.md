@@ -124,11 +124,14 @@ for gravel sites. The reference build uses NumPy 1.26.4, SciPy 1.17.1,
 tifffile 2026.3.3 and zstd 1.5.5.
 The EFM2 packed atlas has SHA-256
 `0bc399a60c1367e48a938a3293ded2414b4c3e6e8cc7e1667300e252c27293d4`.
-The updated vegetation map has SHA-256
+The intermediate Olden vegetation map after the quarry refresh has SHA-256
 `1e031ec3ca080f0ff62bec672d52a2bc83c3d4bb32222ec77bef2e9d44d8a52d`.
 If regenerating the base vegetation, use the result of `refresh.py` as
 `assets/olden.veg` before running `build.py`. On the published survey the
-refresh is idempotent.
+refresh is idempotent. Apply the [coast transfer](../geology/coastfit.md)
+to the intermediate base maps after this step. It leaves the quarry
+windows unchanged. On final assets the refresh alone reproduces
+`assets/olden.veg` because those windows have already been refreshed.
 Floating point and zstd versions may change the output bytes.
 
 ```sh
