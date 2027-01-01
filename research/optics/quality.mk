@@ -19,6 +19,10 @@ $(BUILD)/delivery-check: $(BUILD)/research/optics/delivery_check.o $(addprefix $
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 -include $(BUILD)/research/optics/delivery_check.d
 
+$(BUILD)/guide-check: $(BUILD)/research/optics/guide_check.o $(GPU) | $(BUILD)/shaders/sensor_history.comp.spv
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/optics/guide_check.d
+
 $(BUILD)/scan: $(BUILD)/research/optics/scan.o $(filter-out $(BUILD)/engine/game.o,$(GAME)) $(HOST) $(SOUND) $(RENDER) $(FLIGHT) | $(SHADERS) $(GAME_SHADERS) $(BUILD)/shaders/radiance.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) $(SDL_LIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/optics/scan.d
