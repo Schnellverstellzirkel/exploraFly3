@@ -278,11 +278,6 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         n=normalize(n+(herb-macro*dot(macro,herb))*(amount*.79));
     }
 #endif
-    float ao=mix(.91746,1.14804,smoothstep(.13,.79,shape.a));
-    color*=ao;
-    // A downward-facing shelf receives ground bounce through its lower
-    // hemisphere. Use projected area with finite indirect fill on both sides.
-    color*=(1.+.78*n.z)/(1.+.78*abs(macro.z));
     float snow=0.,wet=0.,iceMask=0.;
     if(survey.g>0.) {
         // Estimate seasonal survival 23 days after the 8 June survey.

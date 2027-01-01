@@ -8,6 +8,7 @@
 #define CLOUD_LIGHT_BINDING 20
 #endif
 #include "cloudlight.glsl"
+#include "terrain_light.glsl"
 #ifdef MIRRORED
 #define GRADE_BINDING 30
 #include "erosion.glsl"
@@ -269,12 +270,13 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         g.normal=normalize(mix(ledge,g.normal,host.w));
     }
 #endif
+    float cloud=cloudLight(point.xy,h);
 #ifdef MIRRORED
-    float litBase=cloudLight(point.xy,h)*groundLight(occlusion,cell);
+    float litBase=cloud*groundLight(occlusion,cell);
     float treeSun=litBase>.005&&(stand<1.||cover<.85)?canopySun(cell,h,macro,region):1.;
 #else
     float axial=max(.1,-dot(view,lens.forward.xyz));
-    float litBase=cloudLight(point.xy,h)
+    float litBase=cloud
         *receiverLight(occlusion,cell,macro,view,rawFootprint*axial*sqrt(axial));
     if(litBase>0.)litBase*=planeShade(aircraftMap,point,macro)*smallSun(point);
     float treeSun=1.;
@@ -290,8 +292,10 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         treeSun=branchGround(point,treeSun);
     }
 #endif
-    vec3 diffuse=cloudAmbient(point.xy,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
-    float litGround=litBase*treeSun;
+    float clearSky;
+    vec3 dome=cloudAmbient(point.xy,h,clearSky);
+    vec3 diffuse=slopeFlux(g.normal,broad,shape.b,dome,clearSky,cloud,max(g.tundra,cover),g.snow);
+    float litGround=litBase*treeSun*tangentVisibility(macro,g.normal,sun.xyz);
     vec3 beam=direct.rgb*(litGround/pi);
     vec3 surface=g.albedo*(diffuse*response.y+beam*max(0.,dot(g.normal,sun.xyz))*response.x)
         +direct.rgb*(litGround*g.specular);
@@ -303,7 +307,8 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float litCanopy=litBase*mix(treeSun,1.,smoothstep(.15,.85,cover));
         vec3 canopyBeam=direct.rgb*(litCanopy/pi);
         Botanical crowns=botanicsForest(macro,view,sun.xyz,species);
-        surface=mix(surface,crowns.sky*diffuse+canopyBeam*crowns.beam,stand);
+        vec3 standFlux=dome*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
+        surface=mix(surface,crowns.sky*standFlux+canopyBeam*crowns.beam,stand);
     }
     return surface;
 }
