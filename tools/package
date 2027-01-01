@@ -28,7 +28,7 @@ for id in olden fjord skye dunes canyon tundra; do
         fi
     fi
 done
-for id in regions geology plots lowland crowns hydroedge traveler; do
+for id in regions geology plots lowland uplands crowns hydroedge traveler; do
     install -Dm644 "research/$id/README.md" "$root/research/$id/README.md"
 done
 install -m644 RELEASE.md "$root/README.md"
