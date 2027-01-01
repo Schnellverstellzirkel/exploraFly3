@@ -42,9 +42,14 @@ AirColumn frontVeil(float mu,float chord) {
 vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
     float incidence=dot(portNormal,lamp);
     float exposed=clippedCone(incidence,0.,.39).x;
-    float glare=forwardLobe(mu,.85)*smoothstep(0.,.85,mu)*exposed;
+    // The retainer illuminates the shoulder most strongly.
+    float falloff=.180*.180/(.180*.180+dot(p.uv,p.uv));
+    float glare=forwardLobe(mu,.85)*smoothstep(.38,.88,mu)*exposed*(.27+.73*falloff);
     float through=sheetThrough(p.cosine)*exp2(-(.14+1.46*glare)/max(.3,p.cosine));
-    vec3 fill=vec3(.482,.414,.445)-max(0.,dot(portUp,lamp))*vec3(.024,.12,.12);
+    // Away from the direct beam the return is lit by the broad blue
+    // opening. Its warm component narrows toward the solar bearing.
+    vec3 sunlightFill=vec3(.482,.414,.445)-max(0.,dot(portUp,lamp))*vec3(.024,.12,.12);
+    vec3 fill=mix(vec3(.265,.519,.670),sunlightFill,smoothstep(.835,.975,mu));
     vec3 scatter=vec3(.014,.019,.027)+glare*fill
                  +forwardLobe(mu,190.)*vec3(.010,.020,.030);
     Pane roll=p;

@@ -508,7 +508,10 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float ridge=exp2(-abs(tex.y-.31)*34.);
         float sheen=cabinGGX(np,v,skyBounce,.44)*.0003;
         vec3 rubber=vec3(.00127,.00324,.00492)*(.60+.40*seam);
-        return (rubber+fill)*(1.+.23*ridge)*tg.toneMult+sheen;
+        // The gasket catches a warmer return within the solar aureole.
+        float warmth=smoothstep(.835,.943,-dot(v,light));
+        vec3 response=vec3(.850,.852,.922)+warmth*vec3(.290,-.041,-.040);
+        return (rubber+fill*response)*(1.+.23*ridge)*tg.toneMult+sheen;
     }
     if(part==FrameLiner){
         TrimGrain tg=moldedTrimGrain(local,n);
