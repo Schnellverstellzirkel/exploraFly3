@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "shoreflora.glsl"
+#include "shoreflora_substrate.glsl"
 const float pi=3.14159265359;
 #include "terrain_light.glsl"
 layout(location=0) flat out vec4 centre;
@@ -46,7 +47,7 @@ void main() {
         // The chromatic part of the unshadowed return belongs to the
         // receiver. Match its terrain slope and projected ground cover.
         float green=bank?0.:smoothstep(.2,.8,cover.w);
-        albedo=mix(vec3(.142,.133,.113)*(2.*cover.x),albedo,green);
+        albedo=stoneSubstrate(cover,bank);
         sky=slopeFlux(ground[2],ground[2],access,ambient.rgb,1.,1.,green,0.);
         if(weather.w<=0.||cover.y==0.)scale=1.;
     }
