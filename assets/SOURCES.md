@@ -212,6 +212,19 @@ are listed under [Norwegian lanes and trails](#norwegian-lanes-and-trails).
 The [canopy study](../research/crowns/README.md) describes the processing
 and uncertainty. This is a visual approximation of the observed canopy.
 
+## Norwegian tree composition
+
+Kilde: NIBIO. `assets/species.zst` contains modified
+[SR16 raster data](https://kartkatalog.geonorge.no/no/metadata/5de45872-f534-4e97-840e-3cfd8db04398)
+from the Norwegian Institute of Bioeconomy Research under the
+[Norwegian Licence for Open Government Data v1.0](https://data.norge.no/nlod/en/1.0).
+Accessed 2027-01-01. The [generator](../research/branches/atlas/species.py)
+crops and joins the 16 m dominant tree classes in the
+[Vestland](https://kart8.nibio.no/uttak_Download/sr16raster/46_25832_sr16_RASTER.zip)
+and [Møre og Romsdal](https://kart8.nibio.no/uttak_Download/sr16raster/15_25832_sr16_RASTER.zip)
+county grids. The game infers individual spruce, pine and broadleaf trees
+on the two fictional islands. No accuracy or endorsement is implied.
+
 ## Graded roads
 
 The road grades in `olden.grade.zst` and `fjord.grade.zst` combine the
