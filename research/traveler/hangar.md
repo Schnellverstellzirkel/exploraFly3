@@ -41,6 +41,11 @@ slope ascending toward positive local v. The two planes meet at
 the same physical crest. The ridge can run along the shorter dimension.
 Eaves refer to the centre height on the active terrain triangles.
 Door placement, overhangs, small trims and finishes are estimates.
+A final exterior check moves the narrow rear wing's opening to the
+short end. No sampled ground in front of its long outer wall passed
+the mineral threshold. The end door meets hardstanding at the sill,
+though the coarse surface map still breaks up the access strip behind it.
+The film measurements below precede this single rear door correction.
 
 Across 3,630 withheld returns within u = −30…31, v = −86…42 m,
 including bare ground, compare the highest modelled roof or ground
