@@ -1,5 +1,8 @@
 # Structure of the mown field
 
+The [later field study](shoots.md) covers the intermediate shoot scales,
+ground visible through gaps in the straw and overhead survey checks.
+
 In [the pilot's arrival](https://youtu.be/SvJ_o_QdmI0?t=118) the grass
 below the left window at 126 s has broad, broken patches. A diagonal dark
 line crosses the field on the right at 130–131 s. The [earlier field
