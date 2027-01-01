@@ -48,26 +48,32 @@ and only cast onto surfaces near the road plane.
 Fit on every sixth exposure and compare silhouettes on the intervening
 third exposures of the 30 Hz approach. Reserve frames 211, 214, …, 529.
 Capture both runs continuously at native resolution after 12 warm-up
-exposures. Omit merged highlights at the crossing. In ellipses of radii
-10 and 7 pixels around 195 reserved detections, the mean absolute RGB
+exposures. Omit merged highlights and any match where one detection
+could fit two vehicles or one vehicle has multiple candidate highlights.
+In ellipses of radii 10 and 7 pixels around 188 detections, mean absolute RGB
 errors against the pilot recording were as follows.
 
 | Vehicle | Detections | Empty route | Traffic | Pilot peak Y′ | Traffic peak Y′ |
 |---|---:|---:|---:|---:|---:|
-| Outbound | 100 | 27.13 | 25.48 | 238.04 | 230.17 |
+| Outbound | 96 | 26.79 | 25.20 | 238.65 | 231.73 |
 | First inbound | 45 | 27.20 | 21.97 | 245.88 | 239.63 |
-| Second inbound | 50 | 17.78 | 16.50 | 231.47 | 220.70 |
+| Second inbound | 47 | 16.12 | 14.84 | 232.01 | 222.27 |
 
-Across all detections the error fell from 24.75 to 22.37. Weight the
+Across all detections the error fell from 24.22 to 21.83. Weight the
 centroid by luma above the surrounding median plus eight codes. The
-median miss was 2.43 pixels. For 184 successive pairs 0.1 s apart the
-displacement error was 0.86 pixels at the median and 2.04 at P90.
+median miss was 2.42 pixels. For 176 successive pairs 0.1 s apart the
+displacement error was 0.81 pixels at the median and 1.78 at P90.
 The effect is local. Across the whole fixed 920×300 region from
 (1000, 405) the error rose from 8.991 to 9.000. The largest extra errors
 were on darkened pixels, including shadows and other vehicles. A separate
-run including the rough asphalt, low air and grass changes gave 22.87 to
-21.43 in the ellipses and 7.850 to 7.860 across the wider region. The
-fixed camera path, unresolved traffic, and simplified body and shadow
+run including the rough asphalt, low air and grass changes gave 22.36 to
+20.91 in the ellipses and 7.850 to 7.860 across the wider region.
+
+The moving edges are still displaced from the observed ones. With
+the updated light and vegetation, the mean absolute error of frame-to-frame
+RGB changes at 30 Hz rose from 2.929 to 2.948 across that region
+(frames 210–530), and from 13.67 to 16.08 in the reserved ellipses.
+Camera registration, unresolved traffic, and simplified body and shadow
 shapes limit pixel agreement.
 
 ## Checks
