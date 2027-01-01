@@ -1,20 +1,19 @@
 """Reconstruct gravel, compacted surfaces and likely haul routes in N50 pits."""
 
-from dataclasses import dataclass
 import hashlib
 import re
 import subprocess
 import zipfile
+from dataclasses import dataclass
 
+import exposure as regolith
 import numpy as np
 import tifffile
+from handling import loaders
 from scipy import ndimage as ndi
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
-
-from handling import loaders
-
 
 # Local southwest sample centres, extents in metres, SHA-256 of decoded
 # little-endian float32 terrain in the source top-down row order.
@@ -197,29 +196,78 @@ class Worksite:
     normal: np.ndarray
     rough: np.ndarray
     loaders: tuple | None
+    fraction: np.ndarray
+    coarse: np.ndarray
+    extent: np.ndarray
+    pigment: np.ndarray
+    ground: np.ndarray
 
 
-def morphology(dtm, lo, footprints, roads, veg):
-    height, width = np.array(dtm.shape) // 2
+def ground_type(region, dtm, work, window):
+    height, width = region.shape
+    # Anchor the optical sensor to the independent surface returns.
+    # An N50 face authorizes extraction, but does not imply bare ground.
+    zone = domain(region)
+    image, leaves, (dx, dy) = regolith.invert(work, window, zone >= 0.5, dtm)
+    # Integrate coverage BEFORE paging. The two survey resolutions then
+    # represent exactly the same area, down to UNORM quantization.
+    fraction = regolith.reduce_cell(region * (1.0 - leaves))
+    quarter = fraction.reshape(height // 10, 4, width // 10, 4)
+    coarse = quarter.mean(axis=(1, 3))
+    # Colour is sampled at the new local registration, not at a pixel
+    # displaced into the neighbouring trees. Local mixtures have less
+    # influence than the centre of a fully exposed bench.
+    y, x = np.indices(coarse.shape)
+    rgb = np.stack(
+        [
+            ndi.map_coordinates(
+                image[..., k], (y - dy * 0.1, x - dx * 0.1), mode="nearest", order=1
+            )
+            for k in range(3)
+        ],
+        axis=2,
+    )
+    # A returned quarry face need not be bare. Give partially recovered
+    # ground its own endmember. Clip disturbance to the footprint and
+    # restrict it to the neighbourhood of working gravel.
+    nearby = ndi.gaussian_filter(coarse, 1.0, mode="constant")
+    scar = coarse + (zone - coarse) * ramp(nearby, 0.012, 0.27)
+    return leaves, fraction, coarse, scar, rgb
+
+
+def survey_mask(window, footprints):
+    _, west, south, width, height, _ = window
+    lo = np.array([west, south])
     hi = lo + [width, height]
-    xx, yy = np.meshgrid(np.arange(lo[0], hi[0]), np.arange(lo[1], hi[1]))
+    xx, yy = np.meshgrid(np.arange(lo[0], hi[0]) + 0.5, np.arange(lo[1], hi[1]) + 0.5)
     area = np.zeros((height, width), bool)
     for face in footprints:
         if np.any((face.min((0, 1)) >= hi) | (face.max((0, 1)) < lo)):
             continue
-        for ((x, y), (a, b)) in face:
+        shell = np.zeros_like(area)
+        for (x, y), (a, b) in face:
             if b != y:
-                area ^= ((y > yy) != (b > yy)) & (xx < x + (yy - y) * (a - x) / (b - y))
-    road = road_distance(lo, hi, roads)
-    xy = np.stack([yy, xx], axis=0) * .10 + 2047.5
-    i, j = np.floor(xy[:, 0, 0]).astype(int)
-    a, b = np.ceil(xy[:, -1, -1]).astype(int) + 1
-    veg = veg[i:a, j:b]
-    xy -= np.array([i, j])[:, None, None]
+                shell ^= ((y > yy) != (b > yy)) & (xx < x + (yy - y) * (a - x) / (b - y))
+        area |= shell
+    return area
 
-    def layer(k):
-        cells = ((veg >> k) & 15).astype('f') / 15.
-        return ndi.map_coordinates(cells, xy, order=1, mode='nearest')
+
+def local_faces(footprints):
+    return [np.asarray(lines) / 100.0 - centre for _, lines in footprints]
+
+
+def domain(region):
+    height, width = region.shape
+    return region.reshape(height // 10, 10, width // 10, 10).mean(axis=(1, 3))
+
+
+def morphology(dtm, window, footprints, roads, work):
+    lo = np.array(window[1:3])
+    height, width = np.array(dtm.shape) // 2
+    hi = lo + [width, height]
+    area = survey_mask(window, footprints)
+    road = road_distance(lo, hi, roads)
+    leaves, fraction, coarse, scar, pigment = ground_type(area, dtm, work, window)
 
     # Smooth the DTM before differentiating it. Measure remaining vertical
     # scatter independently to reject benches obstructed by loose debris.
@@ -227,9 +275,8 @@ def morphology(dtm, lo, footprints, roads, veg):
     grade = np.hypot(*np.gradient(z))
     dz = dtm - ndi.gaussian_filter(dtm, 1.35)
     rough = np.sqrt(ndi.gaussian_filter(dz**2, 2.0))[::2, ::2]
-    clear = (area & (grade < .19) & (rough < .065) & (layer(4) < .5) &
-             (layer(12) < .26) & (road > 3.5))
-    distance = ndi.distance_transform_edt(ndi.gaussian_filter(clear.astype('f'), .7) >= .47)
+    clear = area & (grade < 0.19) & (rough < 0.065) & (leaves < 0.36) & (road > 3.5)
+    distance = ndi.distance_transform_edt(ndi.gaussian_filter(clear.astype("f"), 0.7) >= 0.47)
     tracks, trust = [], []
     for path in paths(grade, rough, distance, road):
         t = np.arange(len(path))
@@ -269,38 +316,98 @@ def morphology(dtm, lo, footprints, roads, veg):
     # The 2.5 m surface fit smooths away sharp slope changes between
     # benches. Differentiate the original terrain before resampling.
     dy, dx = np.gradient(ndi.gaussian_filter(dtm, .80), .5)
-    normal = -np.stack([dx, dy]) / np.sqrt(1. + dx**2 + dy**2)
+    normal = -np.stack([dx, dy]) / np.sqrt(1.0 + dx**2 + dy**2)
     arms, traffic = loaders(tracks, distance, road, z, grade)
     # Loading tends to expose damp fines on smooth work pads. Keep
     # scuffed areas local and avoid altering loose rock faces.
-    exposure -= pad * (.27 * traffic - .12 * ndi.gaussian_filter(traffic, 3.2))
-    exposure = np.clip(exposure, 0., 1.)
-    return Worksite(lo, hi, centreline, confidence, pad, ndi.gaussian_filter(exposure, .80),
-                    normal, rough, arms)
+    exposure -= pad * (0.27 * traffic - 0.12 * ndi.gaussian_filter(traffic, 3.2))
+    exposure = np.clip(exposure, 0.0, 1.0)
+    return Worksite(
+        lo,
+        hi,
+        centreline,
+        confidence,
+        pad,
+        ndi.gaussian_filter(exposure, 0.80),
+        normal,
+        rough,
+        arms,
+        fraction,
+        coarse,
+        scar,
+        pigment,
+        z,
+    )
 
 
-def observations(mask, veg, spectral):
-    y, x = np.where((mask != 0) & (veg != 0))
-    data = spectral(x, y)
-    nir, red = data[:, [3, 5, 7]], data[:, [0, 4, 6]]
-    ndvi = (nir - red) / np.maximum(.001, nir + red)
-    cover = (veg[y, x] >> 12) / 15.
-    bare = .70 * ndvi[:, 0] + .30 * np.median(ndvi, axis=1)
-    alpha = ((1. - ramp(bare, .23, .53)) * (1. - ramp(cover, .11, .38)) *
-             ramp(nir[:, 0], .052, .118))
-    # Preserve the measured brightness of bare mineral surfaces. A single
-    # green band cannot distinguish a mixed margin from a bare aggregate.
-    rgb = data[:, :3].clip(.02, .26)
-    clean = (bare < .16) & (cover < .08) & (nir[:, 0] > .10)
+def observations(sites):
+    location, colour, strengths, grades = [], [], [], []
+    zones = []
+    for site in sites:
+        j, i = np.nonzero(site.extent > 0.0)
+        zones.append(site.extent[j, i])
+        points = np.column_stack([i, j]) + ((site.lo + 20480) // 10)
+        location.append(points)
+        strengths.append(site.coarse[j, i])
+        colour.append(site.pigment[j, i])
+        dy, dx = np.gradient(ndi.gaussian_filter(site.ground, 4.0))
+        grades.append(np.hypot(dx, dy)[j * 10 + 5, i * 10 + 5])
+    x, y = np.concatenate(location).T
+    rgb = np.concatenate(colour).clip(0.02, 0.26)
+    alpha = np.concatenate(strengths)
+    grade = np.concatenate(grades)
+    scar = np.concatenate(zones)
+    clean = (alpha > 0.90) & (grade < 0.2)
     gravel = np.median(rgb[clean], axis=0)
-    # Pull mixed or shadowed pixels toward the central material, then let
-    # the runtime BRDF and terrain occlusion supply directional shading.
-    trust = .80 - .40 * ramp(bare, .10, .45)
+    # Coarse reflectance includes light and shadow from the acquisition.
+    # Prefer the level bench endmember on strongly inclined sites.
+    trust = 0.83 * ramp(alpha, 0.35, 0.92) * (1.0 - 0.78 * ramp(grade, 0.10, 0.55))
     pigment = gravel + trust[:, None] * (rgb - gravel)
-    print('Quarry surveys', np.unique(mask[y, x]).size, 'cells', len(x),
-          'equivalent m²', round(100 * alpha.sum()), 'mineral RGB', gravel)
-    diffuse = np.column_stack([pigment / .28, np.ones_like(alpha)]) * alpha[:, None]
-    return x, y, diffuse
+    print(
+        "Quarry surveys",
+        len(x),
+        "cells, equivalent m²",
+        round(100 * alpha.sum()),
+        "mineral RGB",
+        gravel,
+    )
+    # The exposed samples fall close to a line in visible reflectance.
+    # Retain exact luminance and red/blue contrast. Project the middle
+    # band residual along the neutral axis, before premultiplication.
+    red, green, blue = pigment.T
+    mid = 0.5 * (red + blue)
+    delta = green - mid - 0.008
+    r = red + 0.715 * delta
+    b = blue + 0.715 * delta
+    packed = np.stack([r * scar / 0.28, b * scar / 0.28, alpha, scar], axis=1)
+    assert np.all((packed >= 0.0) & (packed <= 1.0))
+    assert np.all(packed[:, :3] <= packed[:, 3:] + 1.0e-6)
+    print("Mineral reconstruction RMS", np.sqrt(np.mean(delta**2, axis=0)))
+    return x, y, packed
+
+
+def coverage(sites):
+    # The alpha channel of the 256² page directory is independent of
+    # the three lookup channels. Use 18² texels per tile, including a
+    # shared halo beyond each 40 m square. No atlas growth.
+    tiles = {}
+    for site in sites:
+        x0, y0 = (site.lo + 20480) * 2 // 5
+        a = site.fraction
+        yy, xx = np.where(a > 0.5 / 255.0)
+        yy += y0
+        xx += x0
+        occupied = set()
+        for i in (-1, 1):
+            for j in (-1, 1):
+                occupied.update(zip((yy + j) // 16, (xx + i) // 16))
+        source = np.pad(a, 18)
+        for j, i in sorted(occupied):
+            x = i * 16 - x0 + 17
+            y = j * 16 - y0 + 17
+            assert (j, i) not in tiles
+            tiles[j, i] = source[y : y + 18, x : x + 18]
+    return tiles
 
 
 def fragments(xx, yy, sites):
@@ -347,61 +454,45 @@ def breaks(xx, yy, sites):
     return extra.reshape(xx.shape + (4,))
 
 
-def insert(atlas, mask, veg, spectral, footprints, work):
-    # The 256-row directory has an unused 864-column strip to the right.
-    # B indexes a 10 m reflectance page and a 4x4 work surface directory.
-    x, y, diffuse = observations(mask, veg, spectral)
-    roads = list(public_roads(work / 'Stryn.zip'))
-    faces = [np.asarray(lines) / 100. - centre for _, lines in footprints]
-    sites = []
-    for window in windows:
-        ground = terrain(work, window)
-        sites.append(morphology(ground, np.array(window[1:3]), faces, roads, veg))
+def insert(atlas, footprints, work):
+    roads = list(public_roads(work / "Stryn.zip"))
+    faces = local_faces(footprints)
+    sites = [morphology(terrain(work, w), w, faces, roads, work) for w in windows]
+    x, y, diffuse = observations(sites)
+    tiles = coverage(sites)
     ids = set()
     for dx in [-2, 2]:
         for dy in [-2, 2]:
             ids.update(zip(((y + dy) // 16).tolist(), ((x + dx) // 16).tolist()))
-    if len(ids) > 36:
-        raise ValueError('Quarry surface chart capacity exceeded')
+    if len(ids) > 36 or len(tiles) > 180:
+        raise ValueError(
+            f"Check extraction atlas capacity for {len(ids)} plots, {len(tiles)} tiles"
+        )
     table = np.full((4100, 4100), -1, np.int32)
     table[y + 2, x + 2] = np.arange(len(x))
     diffuse = np.vstack([diffuse, np.zeros(4)])
-    # Only the base level of the 10 m colour page can contribute at the
-    # distances where the two finer surveys are used. Include the
-    # complete bilinear halo around positive coverage.
-    active = diffuse[:-1, 3] > 0.
-    centres = cKDTree(np.column_stack([x[active], y[active]]) * 10. - 20475.)
-    tiles = set()
-    for dx in [-1, 1]:
-        for dy in [-1, 1]:
-            tiles.update(zip((y[active] + dy) // 4, (x[active] + dx) // 4))
-    if len(tiles) > 19 * 9:
-        raise ValueError('Quarry detail capacity exceeded')
-    print('Quarry pages', len(ids), 'detail pairs', len(tiles))
+    print("Quarry pages", len(ids), "detail triples", len(tiles))
     parents = {key: k for k, key in enumerate(sorted(ids))}
     for (j, i), k in parents.items():
-        atlas[j, i, 2] = (k + 1) / 255.
+        atlas[j, i, 2] = (k + 1) / 255.0
         u = 256 + k * 20
-        page = table[j * 16:j * 16 + 20, i * 16:i * 16 + 20]
-        # Leave one empty texel at the coarsest mip for bilinear
-        # samples at the lidar survey boundary above the directory.
-        atlas[8:28, u:u+20] = diffuse[page]
+        page = table[j * 16 : j * 16 + 20, i * 16 : i * 16 + 20]
+        # An empty row at the coarsest mip protects the lidar edge.
+        atlas[8:28, u : u + 20] = diffuse[page]
 
-    # Pack the two 40 m charts side by side. Working surfaces have two
-    # texels of overlap for trilinear filtering through level 1. Normals
-    # use one texel of overlap and fade out before minification.
+    # Pack the two rectangular grids separately below the subdirectory.
+    # Only the working surface uses the next mip. Each rectangle and
+    # overlap are aligned to that level.
     for k, (j, i) in enumerate(sorted(tiles)):
         parent = parents[j // 4, i // 4]
-        atlas[28 + j % 4, 256 + 4 * parent + i % 4, 0] = (k + 1) / 255.
-        row, col = divmod(k, 19)
-        top, left = 40 + row * 24, 256 + col * 44
-        for n, inset, start, build in ((16, 2, left, details), (22, 1, left + 20, breaks)):
+        atlas[28 + j % 4, 256 + 4 * parent + i % 4, 0] = (k + 1) / 255.0
+        row, col = divmod(k, 14)
+        atlas[8 + 18 * row : 26 + 18 * row, 18 * col : 18 + 18 * col, 3] = tiles[j, i]
+        for n, inset, cols, base, build in ((16, 2, 43, 32, details), (22, 1, 36, 132, breaks)):
+            row, col = divmod(k, cols)
             size = n + 2 * inset
-            coord = np.arange(size) + .5 - inset
-            xx, yy = np.meshgrid(*[(coord + n * t) * (40. / n) - 20480. for t in (i, j)])
+            top, left = base + size * row, 256 + size * col
+            coord = np.arange(size) + 0.5 - inset
+            xx, yy = np.meshgrid(*[(coord + n * t) * (40.0 / n) - 20480.0 for t in (i, j)])
             chart = build(xx, yy, sites)
-            # Omit unreachable data beyond the 10 m colour filter plus
-            # 6.25 m of mip support or one measured-normal texel.
-            distance, _ = centres.query(np.stack([xx, yy], axis=-1), p=np.inf)
-            chart[distance > (16.3 if inset == 2 else 12.)] = 0.
-            atlas[top:top+size, start:start+size] = chart
+            atlas[top : top + size, left : left + size] = chart

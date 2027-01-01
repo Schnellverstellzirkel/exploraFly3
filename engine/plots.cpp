@@ -15,7 +15,7 @@ struct Meadow {
     // 64 + 16 + 4 + 1 texels, with no partial rows.
     static constexpr int count = plots::width * height / 64 * 85;
     static constexpr std::array<uint8_t, 8> signature{
-        'E', 'F', 'M', '1', uint8_t(plots::width), plots::width >> 8, uint8_t(height), height >> 8};
+        'E', 'F', 'M', '2', uint8_t(plots::width), plots::width >> 8, uint8_t(height), height >> 8};
 
     std::array<uint8_t, 8> header;
     std::array<plots::Pixel, count> texels;

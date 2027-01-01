@@ -266,7 +266,7 @@ def farmyards(veg, x, y, diffuse, pattern):
             np.vstack([diffuse, extra[~inside]]), np.vstack([pattern, yard]))
 
 
-def pack(x, y, albedo, pattern, veg):
+def pack(x, y, albedo, pattern):
     # Directory addressing is by 160 m square. Each chart has two texels
     # of padding for bilinear filtering to 20 m/pixel. Adjacent pages get
     # exactly the same data in their overlaps.
@@ -305,8 +305,8 @@ def pack(x, y, albedo, pattern, veg):
         raise ValueError('Check survey extent against engine/plots.cpp')
     print('Survey pages', len(ids), 'extra atlas', width, height)
     pits = fields(work / 'Stryn.zip', b'Steinbrudd')
-    quarries.insert(atlas, parcels(b'Steinbrudd'), veg, spectral, pits, work)
-    levels = [struct.pack('<4sHH', b'EFM1', width, height)]
+    quarries.insert(atlas, pits, work)
+    levels = [struct.pack('<4sHH', b'EFM2', width, height)]
     for level in range(4):
         levels.append(np.rint(atlas * 255).astype('u1').tobytes())
         if level < 3:
@@ -318,7 +318,7 @@ def pack(x, y, albedo, pattern, veg):
 if __name__ == '__main__':
     vegetation_tile = vegetation()
     obs = observe(vegetation_tile)
-    output = pack(*farmyards(vegetation_tile, *obs[:2], *reconstruct(*obs)), vegetation_tile)
+    output = pack(*farmyards(vegetation_tile, *obs[:2], *reconstruct(*obs)))
     path = work / 'olden.plots.meadow.zst'
     subprocess.run(['zstd', '-qf', '-15', '--check', f'--stream-size={len(output)}', '-o', path], input=output, check=True)
     print(path, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())

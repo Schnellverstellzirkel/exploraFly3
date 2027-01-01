@@ -171,13 +171,14 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     if(region<=OLDEN){
 #endif
         vec4 survey=landSurvey(cell,region);
-        vec2 yard=vec2(0.);
+        vec4 yard=vec4(0.);
         vec4 pit=vec4(0.);
-        if(region==OLDEN && footprint<36.)pit=quarrySurvey(p.xy,footprint,yard);
+        float regrowth=0.;
+        if(region==OLDEN && footprint<36.)pit=quarrySurvey(p.xy,footprint,yard,regrowth);
         // Opaque grass and gravel replace albedo, normal and direct
         // response. Skip buried rock unless the snow solver needs it.
         float growth=smoothstep(.31,.88,survey.r);
-        float soil=grassSoil(h,macro.z,survey);
+        float soil=max(regrowth,grassSoil(h,macro.z,survey));
         float grassTier=standingGrass(macro.z,h);
         if(survey.g==0. && (pit.a>=1. || soil>=1. || (grassTier>=1. && survey.r>=.84)))
             g=Geology(vec3(0.),macro,0.,1.,0.);
