@@ -609,7 +609,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float d=latchDistance(local);
         float occlusion=.34/(1.+38000.*d*d)+.22/(1.+420.*d*d);
         float groove=.66+.34*smoothstep(0.,.007,tex.x);
-        float seat=1.-.36*exp2(-max(0.,fill.x-.0042)*840.);
+        float seat=1.-.40*exp2(-max(0.,fill.x-.00462)*710.);
         return col*((1.-occlusion)*groove*seat);
     }
     if(part==Reveal){
@@ -760,6 +760,32 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         AnodizedWeather an=anodizedFinish(local*4.,n);
         vec3 metal=normalize(n+an.normalPerturb*(1.+.8*tex.y));
         vec3 r=reflect(-v,metal);
+        if(fill.x<0.){
+            // Header fittings see the nearby port opening and the lock
+            // housing under different solid angles. A second broad
+            // source follows the illuminated deck as the aircraft banks.
+            vec3 q=local-vec3(-.27,.345,.070);
+            float window=.014/(.014+dot(q,q));
+            float d=latchDistance(local);
+            float shade=(.68+2.35*window)*(1.-.35/(1.+1200.*d*d));
+            float deck=max(0.,dot(airframe()[2],light));
+            float irradiance=shade*min(1.35,.395+1.55*deck);
+            // Widen the two reflected canopy openings on satin finishes.
+            // On a polished head the dark floor remains distinct.
+            float left=dot(r,normalize(vec3(-.82,-.50,-.31)));
+            float right=dot(r,normalize(vec3(.94,-.32,-.18)));
+            float width=.38*(1.-tex.y);
+            float open=smoothstep(.76-width,1.+width,max(left,right));
+            float satin=smoothstep(.59,.78,tex.y);
+            float gloss=satin*(.66*open+1.6*metalSun(metal,r,light,.036));
+            float sky=smoothstep(-.64,.42,r.z);
+            float plate=smoothstep(.84,.94,tex.y);
+            float ambient=.028+.162*mix(sky,1.,satin);
+            vec3 body=vec3(.030,.042,.046)+tex.x*(ambient+.44*gloss)*vec3(.85,1.,1.08);
+            body*=mix(1.,.50+.47*smoothstep(-.87,-.25,r.z),plate);
+            body*=smoothstep(.006,.115,tex.x); // shaded drive recess
+            return body*an.toneMult*irradiance;
+        }
         float width=mix(.72,.16,tex.y);
         float screen=smoothstep(.47-width,.62+width,dot(r,normalize(vec3(.095,.93,.28))));
         float side=smoothstep(.59-width,.78+width,dot(r,normalize(vec3(-.84,.39,-.21))));

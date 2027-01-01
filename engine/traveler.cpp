@@ -168,7 +168,7 @@ struct Mesh : Geometry {
     // Each face meets its neighbour on the same perimeter. A flat gets
     // a single normal, a turned surface uses the meridian at each vertex.
     // The top ring and the visible end of the stud have different finishes.
-    void locknut(Vertex seat, double turn) {
+    void fitting(Vertex seat, double turn, bool screw) {
         const auto axis = unit(seat.normal.xyz());
         const auto side = unit(cross(zenith, axis), east);
         const auto up = cross(axis, side);
@@ -177,6 +177,41 @@ struct Mesh : Geometry {
             double a = turn + 2. * pi * (i % sides) / sides;
             return side * std::cos(a) + up * std::sin(a);
         };
+
+        if (screw) {
+            // A broad truss head sits flush on the port land. Continue
+            // the dome into a four-wing drive with a tapered socket.
+            constexpr int sides = 24;
+            auto first = startOfBlock(7 * sides + 1);
+            for (int i = 0; i < sides; ++i) {
+                auto dir = radial(i, sides);
+                auto add = [&](double r, double h, double slope, float polish) {
+                    auto p = centre + .001 * (r * dir + h * axis);
+                    auto n = unit(axis + slope * dir);
+                    vertices.push_back({pack(p, Fastener), pack(n), {polish, .94f, -1.f}});
+                };
+                constexpr double drive[]{2.12, 1.94, 1., .71, 1., 1.94};
+                double r = drive[i % 6];
+                add(4.76, 0., 8., .26f);
+                add(4.76, .35, 2.8, .38f);
+                add(4.18, 1.15, .95, .44f);
+                add(3.43, 1.72, .57, .44f);
+                add(2.40, 2.13, .32, .44f);
+                add(r, 2.50 - .065 * r * r, .13 * r, .44f);
+                add(.57 * r, .86, -2., .015f);
+            }
+            auto bottom = uint16_t(vertices.size());
+            vertices.push_back(
+                {pack(centre + .00046 * axis, Fastener), pack(axis), {.01f, .34f, -1.f}});
+            for (int i = 0; i < sides; ++i) {
+                size_t a = first + i * 7, b = first + (i + 1) % sides * 7;
+                for (int j = 0; j < 6; ++j) {
+                    face(a + j, b + j, b + j + 1, a + j + 1);
+                }
+                indices.insert(indices.end(), {uint16_t(a + 6), uint16_t(b + 6), bottom});
+            }
+            return;
+        }
 
         struct Section {
             double r, h;
@@ -188,7 +223,8 @@ struct Mesh : Geometry {
             auto at = [&](Section p, V3 dir, V3 meridian) {
                 auto n = unit(meridian * dh + axis * rise);
                 auto point = centre + .001 * (p.r * dir + p.h * axis);
-                return Vertex{pack(point, Fastener), pack(n), {float(reflectance), float(gloss)}};
+                return Vertex{
+                    pack(point, Fastener), pack(n), {float(reflectance), float(gloss), -1.f}};
             };
             for (int i = 0; i < sides; i++) {
                 auto a = radial(i, sides), b = radial(i + 1, sides);
@@ -205,20 +241,42 @@ struct Mesh : Geometry {
                 }
             }
         };
-        // Stamp, chamfer, wrench flats, rolled edge and the locking insert.
-        strip(18, {4.38, 0}, {4.38, .50}, .33, .84);
-        strip(18, {4.38, .50}, {4.12, .73}, .58, .81);
-        strip(18, {4.12, .73}, {2.84, .73}, .36, .74);
-        strip(6, {3.70, .73}, {3.92, 1.08}, .27, .68);
-        strip(6, {3.92, 1.08}, {3.92, 2.25}, .53, .81);
-        strip(6, {3.92, 2.25}, {3.25, 2.78}, .54, .82);
-        strip(6, {3.25, 2.78}, {2.63, 2.78}, .28, .65);
-        strip(18, {2.87, 2.78}, {2.87, 3.98}, .13, .53);
-        strip(18, {2.87, 3.98}, {2.56, 4.52}, .16, .62);
-        strip(18, {2.56, 4.52}, {1.68, 4.52}, .14, .55);
-        strip(18, {1.75, 4.52}, {1.75, 5.47}, .34, .43);
-        strip(18, {1.75, 5.47}, {1.51, 5.80}, .59, .70);
-        strip(18, {1.51, 5.80}, {0, 5.80}, .68, .46);
+        // Join one wrench flat to three segments of the turned shoulder.
+        // The circular edge is outside on the washer, inside on the collar.
+        auto shoulder = [&](Section hex, double radius, float reflectance, float gloss) {
+            auto at = [&](double r, V3 dir) {
+                auto p = centre + .001 * (r * dir + hex.h * axis);
+                return Vertex{pack(p, Fastener), pack(axis), {reflectance, gloss, -1.f}};
+            };
+            for (int i = 0; i < 6; ++i) {
+                auto a = at(hex.r, radial(i, 6)), b = at(hex.r, radial(i + 1, 6));
+                auto circle = [&](int j) { return at(radius, radial(3 * i + j, 18)); };
+                if (radius > hex.r) {
+                    quad(a, circle(0), circle(1), b);
+                    quad(b, circle(1), circle(2), circle(3));
+                } else {
+                    quad(a, b, circle(1), circle(0));
+                    quad(b, circle(3), circle(2), circle(1));
+                }
+            }
+        };
+        // Low-profile locknut on a 3/8 inch OD washer. Millimetres.
+        constexpr Section heel{4.44, .81}, bevel{5.02, 1.23};
+        constexpr Section flat{5.02, 2.68}, neck{4.14, 3.25};
+        constexpr Section rolled{3.23, 3.25}, rim{3.23, 4.71}, crown{2.95, 5.39};
+        strip(18, {4.76, 0}, {4.76, .54}, .33, .84);
+        strip(18, {4.76, .54}, {4.54, .81}, .58, .81);
+        shoulder(heel, 4.54, .36f, .74f);
+        strip(6, heel, bevel, .27, .68);
+        strip(6, bevel, flat, .53, .81);
+        strip(6, flat, neck, .54, .82);
+        shoulder(neck, rolled.r, .28f, .65f);
+        strip(18, rolled, rim, .19, .53);
+        strip(18, rim, crown, .22, .62);
+        strip(18, crown, {2.08, 5.39}, .19, .55);
+        strip(18, {2.08, 5.39}, {2.08, 6.05}, .34, .43);
+        strip(18, {2.08, 6.05}, {1.82, 6.35}, .59, .70);
+        strip(18, {1.82, 6.35}, {0, 6.35}, .56, .46);
     }
 
     void button(V3 centre, double radius, V3 outward = {}) {
@@ -1107,7 +1165,7 @@ struct Mesh : Geometry {
         }
         for (size_t i = 0; i < std::size(angle); ++i) {
             const auto &seat = table[layout.seats + i];
-            locknut(seat, angle[i]);
+            fitting(seat, angle[i], i == 0);
         }
     }
 
