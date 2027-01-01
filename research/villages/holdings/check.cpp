@@ -57,6 +57,10 @@ void inspect(Region id, const char *path, const village::District &district,
         if (p.mesh == 1 || p.mesh == 5) continue;
         require(district.land(p.anchor.x, p.anchor.y) < village::District::reserved,
                 "Residential detail in reserved use");
+        if (p.mesh == 3) {
+            require(district.land(p.anchor.x, p.anchor.y, 3.) == village::District::agriculture,
+                    "Pasture fence outside a field");
+        }
     }
     for (const auto &p : cover.planted) {
         unsigned key = p.key % Survey::pages;

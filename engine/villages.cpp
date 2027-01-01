@@ -1023,7 +1023,24 @@ void registeredSites(SiteValidator &sv, Roads roads, std::vector<Villages::Prop>
             if (use == Use::boat) {
                 boatSite(sv, r, false, props, landings);
             } else {
-                sv.approve(r, 2.4, 1.4);
+                // A register point fixes the site, but the suggested
+                // footprint and entrance can miss the dry bench. Try
+                // one smaller example of the same family. Both must
+                // pass all the same road, foundation and crown checks.
+                auto fits = [&](Roof roof) {
+                    if (sv.approve(roof, 2.4, 1.4)) return true;
+                    if (!dwelling) return false;
+                    roof.turn ^= 32768u;
+                    return sv.approve(roof, 2.4, 1.4);
+                };
+                if (fits(r)) continue;
+                auto smaller = examples[(hash >> 12) % examples.size()];
+                if (smaller.length * smaller.width >= r.length * r.width) continue;
+                smaller.east = site.east;
+                smaller.north = site.north;
+                smaller.variant = site.variant;
+                smaller.turn = r.turn;
+                fits(smaller);
             }
         }
     }
@@ -1615,7 +1632,8 @@ void generateNorwegianRegion(SiteValidator &sv, std::vector<Villages::Prop> *pro
         // Roadside timber pasture fences along flat cleared valley meadows.
         if (s.kind >= 3 && s.length >= 10. && fences < fenceCap) {
             double mx = .5 * (s.ax + s.bx), my = .5 * (s.ay + s.by);
-            if (!sv.inOldenSurveyCore(mx, my) && !fenceSpacing.near(mx, my, 65.)) {
+            if (!sv.inOldenSurveyCore(mx, my) && !fenceSpacing.near(mx, my, 65.) &&
+                sv.occupied.overlaps({mx, my, tx, ty, 80., 80.}, 0.)) {
                 double z = sv.elev(mx, my);
                 if (z >= 1.5 && z <= 180. && sv.slopeMag(mx, my, 10.) < 0.16 &&
                     (!sv.veg || sv.veg->pointTreeFree(mx, my, 8.))) {
