@@ -180,7 +180,8 @@ void main(){
     float lumW=dot(psfWide,weights);
     // The near disc uses nearest taps. Supply the missing variance of
     // the bilinear core from the 3 px guide as the disc takes over.
-    float scatter=.15+.098*smoothstep(.2,1.93,centerCoC);
+    float nearDisc=smoothstep(.2,1.93,centerCoC);
+    float scatter=.15+.098*nearDisc;
     vec3 psfMix=exposed*(.955-scatter)+fine*scatter+psfTight*.034+psfWide*.011;
     float softness=.14*dot(radius,radius)+.13*centerCoC*centerCoC;
 
@@ -231,7 +232,7 @@ void main(){
     vec3 light=(psfMix+ghost)*(1.-(.040+.020*taps.x)*d);
     float core=max(0.,dot(centerFetch.rgb,weights)*exposure);
     vec3 rgb=develop(light,fine,psfTight,lumW,guide.a,dot(exposed,weights),
-                     cornerSoft,softness,dispersion,core);
+                     cornerSoft,softness,dispersion,core,nearDisc);
     bool predicting=taps.z>0. && depth!=0. && depth> -65500.;
     vec3 code=deliver(rgb,v,uv,pitch,predicting);
     if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));

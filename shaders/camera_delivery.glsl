@@ -21,7 +21,8 @@ float photocharge(){
 // Transfer the low-frequency colour differences of the denoised planes
 // while retaining irradiance from the full-band luminance channel.
 vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMean,
-             float irradiance,float cornerSoft,float softness,float dispersion,float core){
+             float irradiance,float cornerSoft,float softness,float dispersion,float core,
+             float nearDisc){
     float level=dot(light,weights);
     float base=dot(detailGuideRGB,weights);
     float lumT=dot(psfTight,weights);
@@ -80,13 +81,16 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     float snr=diff*diff/(diff*diff+9.*variance);
     float residual=diff/(.045+irradiance+base);
     float broad=(base-lumT)/(.065+base+lumT);
-    // Recover low-key transitions sooner as the two spatial bands agree.
+    // Recover low-key transitions sooner where optical scatter has
+    // reduced the fine band. Exclude shutter blur from this decision.
     float dim=1.-smoothstep(.115,.23,lumT);
-    float coherence=smoothstep(.00045,.009-.004*dim,residual*broad);
+    float coherence=smoothstep(.00045,.009-.004*dim*nearDisc,residual*broad);
     float glint=smoothstep(.22,.40,irradiance)*smoothstep(.07,.24,residual);
     float edge=mix(.56,1.55,smoothstep(.045,.20,irradiance));
-    // Reduce overshoot on bright broadband returns.
-    edge*=1.-.20*smoothstep(.45,.76,irradiance)*(1.-dispersion);
+    // Protect both large sunlit surfaces and isolated glints against
+    // overshoot. Preserve gain on fainter markings in low light.
+    float highlight=max(dim*glint,smoothstep(.45,.76,irradiance));
+    edge*=1.-.20*highlight*(1.-dispersion);
     // Dark fringes beside a bright return can carry sharp detail.
     // Limit recovery where most of the measured energy is stray light.
     float direct=smoothstep(.19,.56,irradiance/(level+.002));
@@ -94,7 +98,7 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     float negative=.054+(.10+.98*dispersion*dispersion)*shadow;
     // Restore the dark side in dim surroundings only above the noise
     // floor and on a sufficiently large negative residual.
-    negative+=.19*dim*coherence*direct*smoothstep(.015,.035,irradiance)
+    negative+=.21*dim*coherence*direct*smoothstep(.015,.035,irradiance)
              *smoothstep(.05,.17,-residual);
     float contrast=(residual>0.?edge:negative)*residual*(.11+.89*max(coherence,.88*glint));
     // Leave room for the first colour channel approaching saturation.
