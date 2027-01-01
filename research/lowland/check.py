@@ -62,6 +62,54 @@ def audit(path):
               f'mean RGB {mass[:3] * .2 / mass[3]}')
     print(n, 'pages,', joins, 'matched joins across both scales')
 
+    quarry_pages(atlas)
+
+
+def quarry_pages(atlas):
+    # B selects 20x20 reflectance pages, plus 72x72 relief and route pages
+    # directly below. Inspect all levels the shader can reach.
+    directory = atlas[0][:256, :256, 2].astype(int) - 1
+    occupied = directory >= 0
+    assert np.array_equal(np.sort(directory[occupied]), np.arange(29))
+    joins = 0
+
+    def page(i, j, level, fine):
+        if not (0 <= i < 256 and 0 <= j < 256) or directory[j, i] < 0:
+            return None
+        index = directory[j, i]
+        if fine:
+            row, col = divmod(index, 12)
+            y, x, r = 40 + 72 * row, 256 + 72 * col, 72
+        else:
+            y, x, r = 0, 256 + 20 * index, 20
+        return atlas[level][y >> level:(y+r) >> level, x >> level:(x+r) >> level]
+
+    for fine in (False, True):
+        for level in range(3 if fine else 2):
+            d = (4 if fine else 2) >> level
+            mass = np.zeros(4)
+            for j, i in zip(*np.where(occupied)):
+                tile = page(i, j, level, fine)
+                core = tile[d:-d, d:-d].astype(int)
+                if not fine:
+                    assert np.all(core[:, :, :3] <= core[:, :, 3:])
+                    mass += core.sum(axis=(0, 1))
+                for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                    other = page(i + dx, j + dy, level, fine)
+                    axis = 0 if dy else 1
+                    span = range(-2*d, 0) if dx + dy > 0 else range(2*d)
+                    edge = np.take(tile, span, axis=axis)
+                    if other is None:
+                        # Detail is only sampled under positive reflectance coverage.
+                        assert fine or not edge.any()
+                    elif dx + dy > 0:
+                        assert np.array_equal(edge, np.take(other, range(2*d), axis=axis))
+                        joins += 1
+            if not fine:
+                print(f'{10 << level} m, packed support {mass[3] * (10 << level)**2 / 255:.1f} m², '
+                      f'mean RGB {mass[:3] * .28 / mass[3]}')
+    print(occupied.sum(), 'quarry pages,', joins, 'matched joins across both charts')
+
 
 def screen(path):
     from PIL import Image

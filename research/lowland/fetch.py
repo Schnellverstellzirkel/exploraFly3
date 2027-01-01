@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Public Kartverket and Sentinel inputs for the agricultural valley reconstruction."""
+"""Public Kartverket and Sentinel inputs for the valley reconstruction."""
 
 from pathlib import Path
 import runpy
 import subprocess
+
+import quarries
 
 root = Path(__file__).resolve().parents[2]
 work = root / ".cache/lowland"
@@ -31,3 +33,4 @@ if __name__ == '__main__':
         for acquisition in early:
             for band in ('B04', 'B08'):
                 partial(acquisition, band, span)
+    quarries.fetch(work)

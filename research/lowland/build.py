@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a sparse 10 m meadow survey from N50 and three Sentinel-2 dates."""
+"""Build the mapped meadow and gravel survey from N50, terrain and Sentinel-2."""
 import hashlib
 import subprocess
 import sys
@@ -8,6 +8,7 @@ import numpy as np
 import tifffile
 from scipy import ndimage as ndi
 
+import quarries
 from fetch import root, work, early, scene, spans, bands
 sys.path.insert(0, str(root / "research/plots"))
 from contours import fields
@@ -16,7 +17,7 @@ N = 4096
 sw = np.array([358720, 6824520])  # Olden terrain node (0,0), UTM32N
 
 
-def parcels():
+def parcels(feature=b"DyrketMark"):
     # Keep compound faces separate and honour holes. A 10 m point near
     # a boundary is treated as uncertain in the subsequent inference.
     mask = np.zeros((N, N), np.uint16)
@@ -24,7 +25,7 @@ def parcels():
     if hashlib.sha256(archive.read_bytes()).hexdigest() != (
             'e53ba93d56d170b7629ea239342acbd719116072c35a0bc4a1de48d72a21b928'):
         raise ValueError('Check revised Stryn map')
-    for index, (_, lines) in enumerate(fields(archive), 1):
+    for index, (_, lines) in enumerate(fields(archive, feature), 1):
         xy = (np.asarray(lines) / 100 - sw) / 10
         x, y = xy.min((0, 1))
         u, v = xy.max((0, 1))
@@ -265,7 +266,7 @@ def farmyards(veg, x, y, diffuse, pattern):
             np.vstack([diffuse, extra[~inside]]), np.vstack([pattern, yard]))
 
 
-def pack(x, y, albedo, pattern):
+def pack(x, y, albedo, pattern, veg):
     # Directory addressing is by 160 m square. Each chart has two texels
     # of padding for bilinear filtering to 20 m/pixel. Adjacent pages get
     # exactly the same data in their overlaps.
@@ -303,6 +304,8 @@ def pack(x, y, albedo, pattern):
     if height != 1200:
         raise ValueError('Check survey extent against engine/plots.cpp')
     print('Survey pages', len(ids), 'extra atlas', width, height)
+    pits = fields(work / 'Stryn.zip', b'Steinbrudd')
+    quarries.insert(atlas, parcels(b'Steinbrudd'), veg, spectral, pits, work)
     levels = [struct.pack('<4sHH', b'EFM1', width, height)]
     for level in range(4):
         levels.append(np.rint(atlas * 255).astype('u1').tobytes())
@@ -315,7 +318,7 @@ def pack(x, y, albedo, pattern):
 if __name__ == '__main__':
     vegetation_tile = vegetation()
     obs = observe(vegetation_tile)
-    output = pack(*farmyards(vegetation_tile, *obs[:2], *reconstruct(*obs)))
+    output = pack(*farmyards(vegetation_tile, *obs[:2], *reconstruct(*obs)), vegetation_tile)
     path = work / 'olden.plots.meadow.zst'
     subprocess.run(['zstd', '-qf', '-15', '--check', f'--stream-size={len(output)}', '-o', path], input=output, check=True)
     print(path, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
