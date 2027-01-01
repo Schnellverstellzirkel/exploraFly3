@@ -274,14 +274,23 @@ def track(folder):
     np.savez(Path(folder) / "head.npz", head=result, obs=obs)
 
 
-def rolling_offset(uv):
+def sensor_position(t, equisolid=False):
+    """Scan coordinates in focal lengths. Preserve the original pose fit by default."""
+    radius2 = np.sum(t * t, axis=-1, keepdims=True)
+    if equisolid:
+        secant = np.sqrt(1 + radius2)
+        return t * np.sqrt(2 / (secant * (secant + 1)))
+    return t / np.sqrt(1 + (2 / 3) * radius2)
+
+
+def rolling_offset(uv, equisolid=False):
     """Residual motion after reading a rectified sensor (see glasses.comp).
 
     The leading axis is time. A point may be a whole row of correspondences.
     The gradient is the median across 930 frames of the independent rotor fit.
     """
     t = (uv - K[:2, 2]) / K.diagonal()[:2]
-    xy = t / np.sqrt(1 + (2 / 3) * np.sum(t * t, axis=-1, keepdims=True))
+    xy = sensor_position(t, equisolid)
     seconds = -0.01281 * xy[..., :1]
     displacement = seconds * 30 * np.diff(uv, axis=0, prepend=uv[:1])
     return displacement / np.sqrt(1 + np.sum(displacement**2, axis=-1, keepdims=True) / 25)

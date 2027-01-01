@@ -1,6 +1,7 @@
 """Estimate a stationary distant light from moving blade shadows at native 30 Hz.
 
-Run as python3 -m research.traveler.sunlight pilot.mp4 [render.mp4 ...].
+Run as python3 -m research.traveler.sunlight --equisolid pilot.mp4 [render.mp4 ...].
+Omit --equisolid to reproduce the original calibration.
 Build survey-receivers first. Input movies stay local. The calibration uses
 the pilot movie alone. Check the rendered movies on withheld seconds.
 """
@@ -31,7 +32,7 @@ def shutter_times(path):
 
 
 class Survey:
-    def __init__(self, tool, points=None, meter=None):
+    def __init__(self, tool, points=None, meter=None, equisolid=False):
         stream = BytesIO(subprocess.check_output([tool]))
         hub, self.axis, self.right, self.shape = (
             np.fromstring(stream.readline(), sep=" ") for _ in range(4)
@@ -73,15 +74,13 @@ class Survey:
             # Rolling displacement follows one surface point through time.
             if previous is None:
                 previous = uv
-            shift = cabin.rolling_offset(np.stack((previous, uv)))[-1]
+            shift = cabin.rolling_offset(np.stack((previous, uv)), equisolid)[-1]
             x, y = np.floor(uv + shift).astype(int).T
             previous = uv
             valid = (x > 8) & (x < dims[0] - 8) & (y > 8) & (y < dims[1] - 8)
             valid[valid] &= masks[i < 135][y[valid], x[valid]] != 0
             self.lookup[i] = np.where(valid, y * compare.WIDTH + x, -1)
-            sensor = slopes / np.sqrt(
-                1.0 + (2.0 / 3.0) * np.sum(slopes**2, axis=1, keepdims=True)
-            )
+            sensor = cabin.sensor_position(slopes, equisolid)
             self.phase[i] = key[12] + sensor @ (key[13:15] * f / dims)
 
     def sample(self, path, start):
@@ -215,5 +214,10 @@ if __name__ == "__main__":
     parser.add_argument("movies", type=Path, nargs="*")
     parser.add_argument("--meter", type=Path, help="traveler-timing log for a variable shutter")
     parser.add_argument("--probe", type=Path, default=Path("build/survey-receivers"))
+    parser.add_argument(
+        "--equisolid", action="store_true", help="use the revised Traveler scan"
+    )
     args = parser.parse_args()
-    run(Survey(args.probe, meter=args.meter), args.reference, args.movies)
+    run(
+        Survey(args.probe, meter=args.meter, equisolid=args.equisolid), args.reference, args.movies
+    )

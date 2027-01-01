@@ -1,6 +1,7 @@
 """Measure four light pipes and their common dimmer on the cockpit receiver.
 
-Run as python3 -m research.traveler.lightpipes pilot.mp4 [render.mp4 ...].
+Run as python3 -m research.traveler.lightpipes --equisolid pilot.mp4 [render.mp4 ...].
+Omit --equisolid to reproduce the original calibration.
 The carrier estimate is ambiguous at 30 Hz. Test predicted intensities on
 odd whole seconds, with all calibration on the other seconds.
 """
@@ -21,7 +22,7 @@ GREEN = np.array([True, False, True, True])
 LUMA = np.array([0.0722, 0.7152, 0.2126], "f")
 
 
-def predictions(track):
+def predictions(track, equisolid=False):
     # Approximate survey bearings in the reference head pose. The silver
     # to dark join is independently visible even when all lamps are off.
     k = np.arange(4)
@@ -31,7 +32,7 @@ def predictions(track):
     rotation = Rotation.from_rotvec(track[:, 6:9]).as_matrix()
     camera = np.einsum("tij,kj->tki", rotation, points) + track[:, None, 9:12]
     uv = cabin.K[:2, 2] + cabin.K[0, 0] * camera[:, :, :2] / camera[:, :, 2:]
-    return uv + cabin.rolling_offset(uv)
+    return uv + cabin.rolling_offset(uv, equisolid)
 
 
 def observe(frames, uv):
@@ -68,12 +69,12 @@ def observe(frames, uv):
     return centres, peaks
 
 
-def delay(centres, track):
+def delay(centres, track, equisolid=False):
     # Use the same physical scan gradient and frame-local shaft speed as
     # the independent rotor solve. The result is seconds from mid-frame.
     f = cabin.K[0, 0]
     slopes = (centres - cabin.K[:2, 2]) / f
-    scan = slopes / np.sqrt(1 + 2 / 3 * np.sum(slopes**2, axis=-1, keepdims=True))
+    scan = cabin.sensor_position(slopes, equisolid)
     gradient = track[:, 13:15] * (f / np.array([compare.WIDTH, compare.HEIGHT]))
     return np.sum(scan * gradient[:, None], axis=-1) / track[:, 15:]
 
@@ -151,11 +152,11 @@ def report(source, rendered, train):
         print(f"{name} N {len(a):3d}, r {r}, MAE {np.mean(abs(a - b)):.3f}")
 
 
-def run(pilot, movies, path):
+def run(pilot, movies, path, equisolid=False):
     track = np.fromfile(path, "<f4").astype(float).reshape(cabin.N, 16)
-    uv = predictions(track)
+    uv = predictions(track, equisolid)
     centres, peaks = observe(compare.film(pilot, 118), uv)
-    calibrate(peaks, delay(centres, track))
+    calibrate(peaks, delay(centres, track, equisolid))
     for movie in movies:
         _, rendered = observe(compare.film(movie, 0), uv)
         for k in range(4):
@@ -168,5 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("pilot", type=Path)
     parser.add_argument("movies", type=Path, nargs="*")
     parser.add_argument("--track", default=Path("assets/kerrville.track"), type=Path)
+    parser.add_argument(
+        "--equisolid", action="store_true", help="use the revised Traveler scan"
+    )
     args = parser.parse_args()
-    run(args.pilot, args.movies, args.track)
+    run(args.pilot, args.movies, args.track, args.equisolid)
