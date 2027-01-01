@@ -19,10 +19,10 @@ constexpr auto indirect = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
 void Outcrops::setup(const Gpu &gpu, const Terrain &field, const Survey *cover,
                      const ContactLakes *lakes) {
     const char *request = std::getenv("EF3_OUTCROP");
-    if (!gpu.multiIndirect || !request) {
+    if (!gpu.multiIndirect || gpu.properties.limits.maxDrawIndirectCount < bins) {
         return;
     }
-    pitch = float(std::atof(request));
+    pitch = request ? float(std::atof(request)) : 8.f;
     if (!(pitch >= 2.f && pitch <= 64.f)) {
         return;
     }

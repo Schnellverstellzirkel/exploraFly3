@@ -29,7 +29,13 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask,
     if (outcrop.exposure) {
         substrate.assign(data.begin(), data.end());
         outcrop.exposure->pack(substrate, outcrop.directory);
-        data = substrate;
+        if (substrate.size() <= gpu.properties.limits.maxStorageBufferRange / sizeof(uint32_t)) {
+            data = substrate;
+        } else {
+            // The collision surface and the renderer must fall back as a pair.
+            outcrop.exposure.reset();
+            outcrop.directory = {};
+        }
     }
     grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.data(), data.size_bytes());
     instances.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
