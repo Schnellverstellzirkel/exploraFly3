@@ -77,16 +77,39 @@ int main() try {
     if (shapeVertices - edgeCount / 2 + shapeIndices / 3 != 2) {
         throw std::runtime_error("bad Euler characteristic");
     }
+    // Every separating axis must use a real ridge shared by two faces.
+    for (auto [a, b] : fractureEdges) {
+        int adjacent = 0;
+        for (int i : fractureCuts[a]) {
+            for (int j : fractureCuts[b]) {
+                adjacent += i == j;
+            }
+        }
+        if (a >= b || !edges[a][b] || adjacent != 2) {
+            throw std::runtime_error("invalid collision edge");
+        }
+        edges[a][b] = 0;
+    }
     unsigned rays = 0, mismatches = 0;
     for (int m = 0; m < shapes; ++m) {
         auto vertex = lib.vertices.data() + m * shapeVertices;
         auto pt = [&](int i) { return position(vertex[lib.indices[i]]); };
         double volume = 0.;
+        V3 moment{};
         for (int i = 0; i < shapeIndices; i += 3) {
             auto a = pt(i), b = pt(i + 1), c = pt(i + 2);
-            int k = i < 108 ? i / 18 : 6 + (i - 108) / 3;
-            auto plane = lib.planes[m * shapePlanes + k];
+            // Independently identify the triangle's supporting face.
+            auto face = lib.planes.data() + m * shapePlanes;
+            int k = 0;
+            auto outward = unit(cross(b - a, c - a));
+            for (int j = 1; j < shapePlanes; ++j) {
+                if (dot(face[j].xyz() - face[k].xyz(), outward) > 0.) {
+                    k = j;
+                }
+            }
+            auto plane = face[k];
             for (auto point : {a, b, c}) {
+                maxRadius = std::max(maxRadius, length(point));
                 if (std::abs(dot(point, plane.xyz()) - plane.w) > .00004) {
                     throw std::runtime_error("shadow support mismatch");
                 }
@@ -103,13 +126,23 @@ int main() try {
                     std::max(largestDeviation, dot(unit(n), position(vertex[j]) - a));
             }
             minArea = std::min(minArea, area);
-            maxRadius = std::max(maxRadius, length(a));
             volume += dot(n, a) / 6.;
+            moment += (a + b + c) * (dot(n, a) / 24.);
         }
         if (!(volume > .01 && volume < 1.)) {
             throw std::runtime_error("volume");
         }
         sum += volume;
+        // Across every deposit azimuth the centre of mass projects into
+        // the embedded cross-section, up to the accepted ground gradient.
+        V3 centre = moment / volume;
+        for (int i = 0; i < shapePlanes; ++i) {
+            auto f = lib.planes[m * shapePlanes + i];
+            double margin = f.w - f.x * centre.x - f.y * centre.y;
+            if (!(centre.z > 0. && margin > 1.3 * centre.z * std::hypot(f.x, f.y))) {
+                throw std::runtime_error("unsupported centre of mass");
+            }
+        }
         // Compare the shader's clipped forward interval before softening
         // with independent ray tests against the quantized triangle mesh.
         for (int i = 0; i < 1024; ++i) {
@@ -129,7 +162,7 @@ int main() try {
            shapes, shapeIndices / 3, sizeof lib,
            std::chrono::duration<double, std::milli>(elapsed).count(), sum / shapes, minArea,
            maxRadius, largestDeviation);
-    if (maxRadius > 1. || largestDeviation > .01) {
+    if (maxRadius > .76 || largestDeviation > .01) {
         throw std::runtime_error("invalid support");
     }
     printf("%u quantized silhouette mismatches in %u rays\n", mismatches, rays);

@@ -11,19 +11,14 @@ struct BlockHull {
     V3 vertices[shore::shapeVertices];
 
     explicit BlockHull(const shore::Solid &s) : solid(s) {
-        // Each spall vertex lies on two unbroken faces and one corner
-        // cut. Use the same planes as the rendered convex shadow.
-        auto face = [&](int corner, int k) {
-            return s.planes[2 * k + ((corner >> k) & 1)];
-        };
-        for (int i = 0; i < 8; ++i) {
-            for (int k = 0; k < 3; ++k) {
-                auto p = face(i, (k + 1) % 3), q = face(i, (k + 2) % 3), r = s.planes[6 + i];
-                auto a = p.xyz(), b = q.xyz(), c = r.xyz();
-                auto t = cross(a, b);
-                vertices[3 * i + k] = (cross(b, c) * p.w + cross(c, a) * q.w + t * r.w) *
-                                        (s.width / dot(t, c));
-            }
+        // Intersect the three support planes meeting at each rendered vertex.
+        for (int i = 0; i < shore::shapeVertices; ++i) {
+            auto [u, v, w] = shore::fractureCuts[i];
+            auto p = s.planes[u], q = s.planes[v], r = s.planes[w];
+            auto a = p.xyz(), b = q.xyz(), c = r.xyz();
+            auto t = cross(a, b);
+            vertices[i] = (cross(b, c) * p.w + cross(c, a) * q.w + t * r.w) *
+                          (s.width / dot(t, c));
         }
     }
 
@@ -56,16 +51,9 @@ struct BlockHull {
             return false;
         }
         for (auto d : {t.b - t.a, t.c - t.b, t.a - t.c}) {
-            for (int i = 0; i < 8; ++i) {
-                for (int k = 0; k < 3; ++k) {
-                    V3 v = vertices[3 * i + k];
-                    if (!overlap(cross(d, vertices[3 * i + (k + 1) % 3] - v))) {
-                        return false;
-                    }
-                    if (!(i & (1 << k)) &&
-                        !overlap(cross(d, vertices[3 * (i | (1 << k)) + k] - v))) {
-                        return false;
-                    }
+            for (auto [a, b] : shore::fractureEdges) {
+                if (!overlap(cross(d, vertices[b] - vertices[a]))) {
+                    return false;
                 }
             }
         }

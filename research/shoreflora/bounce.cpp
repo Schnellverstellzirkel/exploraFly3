@@ -230,11 +230,11 @@ int main(int argc, char **argv) try {
         double g = .5 - .5 * o.mu;
         double mu = o.mu;
         double z = std::max(.0001, double(o.z) / o.r);
-        double reach = std::max(0., -double(o.T)) * (.85 + .45 * mu + 1.23 * z);
-        double a = z * (o.S + .86) + mu * reach;
+        double reach = std::max(0., -double(o.T)) * (.40 + .25 * mu + z);
+        double a = z * (o.S + .36) + mu * reach;
         double cosine = a / std::sqrt(std::max(1.e-10, a * a + reach * reach * (1. - mu * mu)));
         double lit = std::clamp(.5 * (cosine - mu), 0., g);
-        double open = g * std::clamp(.43 + .31 * mu + .62 * z / (z + .16), 0., 1.);
+        double open = g * std::clamp(.325 + .30 * mu + .675 * z / (z + .08), 0., 1.);
         int fold = int(o.index) % 2;
         if (o.T < 0) {
             sunlight[fold].add(o.area, o.Y, lit);
