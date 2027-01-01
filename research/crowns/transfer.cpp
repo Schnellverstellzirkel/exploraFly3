@@ -159,7 +159,7 @@ struct Probe {
                         unsigned base = 128 * ((first + 257 * (t / 32)) & (chunks - 1)) + t % 32;
                         uint32_t x = 0, y = 0;
                         for (unsigned u = 0; u < 128; u += 32) {
-                            x += p[base + u].xy;
+                            x += p[base + u].site;
                             y += p[base + u].size;
                         }
                         if ((x ^ y) != r[t]) {

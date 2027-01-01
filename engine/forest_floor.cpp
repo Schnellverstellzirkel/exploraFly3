@@ -73,8 +73,8 @@ F4 ForestFloor::update(VkCommandBuffer cmd, uint32_t frame, const ForestPages &p
                 pages.visit(i, j, [&](crown_stream::Run run) {
                     for (unsigned k = run.first; k < run.first + run.count; ++k) {
                         auto tree = pages.trees[k];
-                        float u = float(i * pageMetres - x) + float(tree.xy & 65535u) * (1.f / 512);
-                        float v = float(j * pageMetres - y) + float(tree.xy >> 16) * (1.f / 512);
+                        float u = float(i * pageMetres - x) + float(tree.xy() & 65535u) * (1.f / 512);
+                        float v = float(j * pageMetres - y) + float(tree.xy() >> 16) * (1.f / 512);
                         float radius = float(tree.size >> 24) * (1.f / 32);
                         if (std::max(std::abs(u), std::abs(v)) >=
                             halfMetres + 1.79f * radius + .6f) {

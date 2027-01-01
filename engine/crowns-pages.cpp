@@ -1,5 +1,6 @@
 #include "crowns-format.hpp"
 #include "lanes.hpp"
+#include "read_pack.hpp"
 #include "survey.hpp"
 #include "villages_clearance.hpp"
 #include <algorithm>
@@ -11,6 +12,8 @@
 
 namespace fly {
 namespace {
+constexpr unsigned side = 2564, tileSize = side * side;
+
 // Groups of measured crowns at 1/16 m offsets from a 10 m cell corner.
 // Each of four altitude bands and 16 fractional covers has 64 groups.
 struct Record {
@@ -54,6 +57,7 @@ struct Library {
     std::vector<Record> oriented;
     unsigned stride;
     std::array<std::array<Border, groups>, 8> masks;
+    std::vector<uint8_t> species = readPack("assets/species.zst", 2 * tileSize / 4, true);
 
     Library() {
         static_assert(offsetof(Input, samples) == sizeof begin && sizeof(Record) == 4);
@@ -263,8 +267,40 @@ bool dryFootprint(const uint16_t *p, int stride, int x, int y, Record tree) {
     return true;
 }
 
+// SR16R predicts the dominant species group in each 16 m cell. One fixed
+// sample of the bilinear footprint per stem retains mixed edges.
+struct Composition {
+    const uint8_t *cells;
+    unsigned origin, halfX, halfY, salt;
+
+    Composition(unsigned region, unsigned page) : cells(library().species.data()) {
+        // The UTM origins differ by half a cell in opposite axes. Pad the
+        // maps by two samples, then subtract 8 m before adding [0,16) m.
+        origin = region * tileSize + 1 + 8 * (page % 320) + side * (1 + 8 * (page / 320));
+        halfX = region == unsigned(Region::fjord) ? 256 : 128;
+        halfY = region == unsigned(Region::olden) ? 256 : 128;
+        salt = mix(region * Survey::pages + page);
+    }
+
+    unsigned kind(Crown c, uint32_t xy) const {
+        unsigned random = mix(salt ^ xy);
+        unsigned x = (halfX + c.x + (random & 255)) >> 8;
+        unsigned y = (halfY + c.y + ((random >> 8) & 255)) >> 8;
+        unsigned n = origin + x + side * y;
+        unsigned group = (cells[n >> 2] >> (2 * (n & 3))) & 3;
+        // Mixture priors for no classification, spruce, pine and broadleaf.
+        // Taller and narrower stems than R/H=.25 favour spruce. Keep an
+        // admixture even inside homogeneous 16 m stands.
+        constexpr int spruce[] = {35, 191, 14, 9}, conifer[] = {89, 215, 193, 27};
+        int slender = std::clamp((4 * c.height - 3 * c.radius) / 3, -9, 26);
+        int draw = int(random >> 24) - slender;
+        return unsigned(draw >= spruce[group]) + unsigned(draw >= conifer[group]);
+    }
+};
+
 template <class T> struct Output {
     std::span<T> records;
+    Composition composition;
     uint32_t count{};
     int low = 1 << 30, high = -(1 << 30);
 
@@ -279,7 +315,8 @@ template <class T> struct Output {
             }
             uint32_t z = uint32_t((sample + scale / 2) / scale);
             uint32_t x = 32u * c.x + 16, y = 32u * c.y + 16;
-            records[count++] = {x | (y << 16),
+            uint32_t xy = x | (y << 16);
+            records[count++] = {xy | composition.kind(c, xy),
                                 z | (uint32_t(c.height) << 16) | (uint32_t(c.radius) << 24)};
             // In 1/240 m units the lower pad is .1 H and the upper
             // envelope is 1.15 H. Allow 25 cm plus one vertical code.
@@ -331,7 +368,7 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
     constexpr int west = 20480 + 2800, south = 20480 + 1000;
     const bool surveyed = region == Region::olden && !observed.empty() && px + 128 > west &&
                           py + 128 > south && px < west + 4096 && py < south + 4096;
-    Output<T> output{out};
+    Output<T> output{out, {island, page}};
     if (surveyed) {
         auto rows = crownPage(observed, page - 160 * 321);
         if (rows.size() > out.size()) {

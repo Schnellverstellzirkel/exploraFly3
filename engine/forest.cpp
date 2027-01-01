@@ -13,12 +13,8 @@ constexpr uint32_t hash(uint32_t xy) {
     return z ^ (z >> 16);
 }
 
-constexpr int modelBase(uint32_t seed, uint32_t features) {
-    // Tall, narrow trees are predominantly conifers. In this initial mix
-    // broader crowns favour birch. Both representations agree at every LOD.
-    uint32_t h = (features >> 16) & 255u, r = features >> 24;
-    auto type = (seed & 255u) < (r > h * 2 ? 170u : 65u) ? 2 : ((seed & 1024u) ? 1 : 0);
-    return (type * branches::variants + int((seed >> 12) & 3u)) * branches::levels;
+constexpr int modelBase(uint32_t seed, PackedCrown tree) {
+    return (int(tree.kind()) * branches::variants + int((seed >> 12) & 3u)) * branches::levels;
 }
 
 constexpr uint32_t key(int x, int y) {
@@ -420,8 +416,8 @@ bool Forest::projectStand(VkCommandBuffer cmd, uint32_t frame, Uniforms &view, P
                 for (uint32_t k = 0; k < run.count; ++k) {
                     auto t = pages.trees[run.first + k];
                     double r = (t.size >> 24) / 32., h = ((t.size >> 16) & 255) / 6.;
-                    double u = i * pageMetres + (t.xy & 65535u) / 512. - base.x;
-                    double v = j * pageMetres + (t.xy >> 16) / 512. - base.y;
+                    double u = i * pageMetres + (t.xy() & 65535u) / 512. - base.x;
+                    double v = j * pageMetres + (t.xy() >> 16) / 512. - base.y;
                     // The horizontal light axis is independent of root height.
                     double cx = x.x * u + x.y * v;
                     if (std::abs(cx) > half + 1.5 * r) {
@@ -441,7 +437,7 @@ bool Forest::projectStand(VkCommandBuffer cmd, uint32_t frame, Uniforms &view, P
                         overflow = true;
                         return;
                     }
-                    auto seed = hash(t.xy);
+                    auto seed = hash(t.xy());
                     double angle = ((seed >> 16) & 2047u) * (2. * pi / 2048.);
                     double c = std::cos(angle), s = std::sin(angle);
                     auto row = [&](V3 axis, double bias = 0.) {
@@ -452,7 +448,7 @@ bool Forest::projectStand(VkCommandBuffer cmd, uint32_t frame, Uniforms &view, P
                                                row(light / depth, behind / depth)};
                     // A fixed bough mesh with the same species, variant and yaw
                     // as the eye pass, even when the eye switches mesh levels.
-                    auto model = unsigned(modelBase(seed, t.size)) + 1;
+                    auto model = unsigned(modelBase(seed, t)) + 1;
                     F4 bounds{float((cx - 1.5 * r) / half), float((cy - reachY) / half),
                               float((cx + 1.5 * r) / half), float((cy + reachY) / half)};
                     stand.donors.push_back({transform, bounds, model});
@@ -681,9 +677,9 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
         stream.visit(x, y, [&](crown_stream::Run p) {
             for (uint32_t j = p.first; j < p.first + p.count; ++j) {
                 auto t = stream.trees[j];
-                auto seed = hash(t.xy);
-                float sx = vp.ax + float(t.xy & 65535u) * (1.f / 512);
-                float sy = vp.ay + float(t.xy >> 16) * (1.f / 512);
+                auto seed = hash(t.xy());
+                float sx = vp.ax + float(t.xy() & 65535u) * (1.f / 512);
+                float sy = vp.ay + float(t.xy() >> 16) * (1.f / 512);
                 float sz = float(t.size & 65535u) / 16.f - 128.f - float(camera.eye.z);
                 float d2 = sx * sx + sy * sy + sz * sz;
                 float baseLimit = baseLimitMin + baseLimitSpan * forestNearJitter(seed);
@@ -724,7 +720,7 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
                                  d,
                                  d / baseLimit,
                                  baseLimit,
-                                 modelBase(seed, t.size),
+                                 modelBase(seed, t),
                                  lateral * lateral + vertical * vertical});
                 if (close.size() >= closeScratchCap) {
                     clampBudget();

@@ -44,10 +44,19 @@ std::size_t fillCrowns(std::span<Crown> out, const Terrain &field, const Survey 
 // threads with independent output buffers and immutable input views.
 void warmCrowns();
 
-// std430 uvec2. xy contains two 1/512 m page offsets with the exact source
-// bin centre baked in. size contains the terrain code, height and radius.
+// std430 uvec2. The exact 1/512 m codes for (c + .5)/16 are 32*c+16.
+// Store species in the otherwise zero bottom two bits, as in stem.glsl.
+// size contains the terrain code, height and radius.
 struct alignas(8) PackedCrown {
-    uint32_t xy, size;
+    uint32_t site, size;
+
+    constexpr uint32_t xy() const {
+        return site & ~3u;
+    }
+
+    constexpr uint32_t kind() const {
+        return site & 3u;
+    }
 };
 
 static_assert(sizeof(PackedCrown) == 8);

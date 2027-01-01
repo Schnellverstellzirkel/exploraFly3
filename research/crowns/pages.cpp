@@ -40,7 +40,7 @@ struct Scene {
         if (mode == fused) {
             auto range = fillCrownPage(packed, field, survey, region, id, laneWords, trees);
             if (range.count) {
-                guard += packed[range.count - 1].xy + range.minZ + range.maxZ;
+                guard += packed[range.count - 1].xy() + range.minZ + range.maxZ;
             }
             return range.count;
         }
@@ -66,7 +66,7 @@ struct Scene {
             high = std::max(high, float(ground) + 1.15f * h + .25f);
         }
         if (used) {
-            guard += packed[used - 1].xy + low + high;
+            guard += packed[used - 1].xy() + low + high;
         }
         return used;
     }

@@ -56,8 +56,8 @@ int ForestPages::rootOffset(int x, int y, unsigned sample, PackedCrown tree,
     }
     auto &z = tile.offset[sample];
     if (z == INT16_MIN) {
-        double u = (x * pageMetres + (tree.xy & 65535u) / 512.) / gridStep;
-        double v = (y * pageMetres + (tree.xy >> 16) / 512.) / gridStep;
+        double u = (x * pageMetres + (tree.xy() & 65535u) / 512.) / gridStep;
+        double v = (y * pageMetres + (tree.xy() >> 16) / 512.) / gridStep;
         int i = int(u), j = int(v);
         auto cell = erosion::detail::read(field, i, j, 0., {});
         cell.protectedMask |= lakes.guard(i, j);
@@ -70,8 +70,8 @@ int ForestPages::rootOffset(int x, int y, unsigned sample, PackedCrown tree,
 
 uint32_t ForestPages::rootingRoom(uint32_t x, uint32_t y, PackedCrown tree) const {
     int region = int(request(x, y).region);
-    double u = (x % side) * pageMetres + (tree.xy & 65535u) / 512.;
-    double v = (y % side) * pageMetres + (tree.xy >> 16) / 512.;
+    double u = (x % side) * pageMetres + (tree.xy() & 65535u) / 512.;
+    double v = (y % side) * pageMetres + (tree.xy() >> 16) / 512.;
     double gap = std::min(roads.empty() ? 6. : lanes::clearance(roads, region, u, v),
                           village::clearance(cover.clearance, region, u, v));
     return uint32_t(std::clamp(std::floor(100. * (gap - .15)), 0., 511.));

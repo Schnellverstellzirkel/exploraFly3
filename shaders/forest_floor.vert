@@ -7,8 +7,8 @@ layout(location=1) flat out vec3 tree;
 void main(){
     uvec4 site=sites[gl_InstanceIndex];
     uvec2 word=site.zw;
-    uint seed=stemSeed(word.x);
-    uint kind=stemKind(seed,word.y);
+    uint seed=stemSeed(stemXY(word.x));
+    uint kind=stemKind(word.x);
     float r=float(word.y>>24)*(1./32.);
     // Supply a local, radial kernel for each real crown. Accumulate
     // needle and leaf mass separately from contact and root competition.

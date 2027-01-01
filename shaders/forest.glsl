@@ -39,11 +39,12 @@ struct Stem { vec3 base; float height, extent; uint seed, kind; };
 Stem rootAt(uint index,uint page) {
     uvec2 word=stems[index];
     ivec2 tile=ivec2(page&2047u,(page>>11)&2047u);
-    vec2 xy=pageRelative(tile,word.x,eyeIndex);
+    uint site=stemXY(word.x);
+    vec2 xy=pageRelative(tile,site,eyeIndex);
     float h=float(word.y&65535u)*.0625-128.-grid.eye.z;
-    uint z=stemSeed(word.x);
+    uint z=stemSeed(site);
     uint height=(word.y>>16)&255u,extent=word.y>>24;
-    uint kind=stemKind(z,word.y);
+    uint kind=stemKind(word.x);
     return Stem(vec3(xy,h),float(height)*(1./6.),float(extent)/32.,z,kind);
 }
 #else

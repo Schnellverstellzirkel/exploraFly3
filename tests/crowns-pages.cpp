@@ -1,5 +1,6 @@
 #include "crowns.hpp"
 #include "lanes.hpp"
+#include "read_pack.hpp"
 #include "survey.hpp"
 #include <algorithm>
 #include <array>
@@ -71,6 +72,9 @@ struct RegionTest {
     void run(Region region, bool full) {
         size_t rows = 0, measured = 0, occupied = 0, maxCrowns = 0;
         auto island = unsigned(region);
+        constexpr unsigned side = 2564;
+        auto classes = readPack("assets/species.zst", side * side / 2, true);
+        std::array<unsigned, 4> agree{}, classified{};
         size_t packedRows = 0;
         Terrain single;
         single.load({&names[island], 1}, 1, {1e6, -2e6, 0});
@@ -129,7 +133,16 @@ struct RegionTest {
                 if (units > 2048 * 102400 + 32768) {
                     check(current < span.count, "Missing packed tree");
                     auto t = packed[current++];
-                    check(t.xy == ((32 * c.x + 16) | ((32u * c.y + 16) << 16)) &&
+                    check(t.kind() < 3, "Missing species model");
+                    // Compare the resulting mix with the original 16 m grid
+                    // at the measured bin centre, independent of placement.
+                    unsigned east = unsigned(u + 20480 + (island ? 0 : 8)) / 16 + 2;
+                    unsigned north = unsigned(v + 20480 + (island ? 8 : 0)) / 16 + 2;
+                    unsigned k = east + side * (north + island * side);
+                    unsigned type = (classes[k / 4] >> (2 * (k % 4))) & 3u;
+                    classified[type]++;
+                    agree[type] += type == t.kind() + 1;
+                    check(t.xy() == ((32 * c.x + 16) | ((32u * c.y + 16) << 16)) &&
                               (t.size >> 16) == (c.height + 256u * c.radius),
                           "Changed bin centre");
                     double zq = (t.size & 65535) / 16. - 128;
@@ -157,6 +170,9 @@ struct RegionTest {
         }
         check(rows >= 100000, "Missing coherent forest");
         check(measured == (region == Region::olden ? swath.size() : 0), "Incomplete survey");
+        for (unsigned type = 1; type <= 3; ++type) {
+            check(2 * agree[type] > classified[type], "Lost regional species dominance");
+        }
         printf("%zu GPU records · ", packedRows);
         printf("Region %u · %zu occupied pages, %zu trees (%zu measured), max %zu/page\n", island,
                occupied, rows, measured, maxCrowns);
