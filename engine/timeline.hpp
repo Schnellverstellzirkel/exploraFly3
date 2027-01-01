@@ -10,7 +10,14 @@ struct Timeline {
     static constexpr double step = 1. / hz;
     static constexpr int64_t limit = 100'000'000; // wall nanoseconds
     static constexpr int64_t denominator = 4'000'000'000;
-    enum class Speed : int { paused = 0, quarter = 1, half = 2, normal = 4, twice = 8 };
+    enum class Speed : int {
+        paused = 0,
+        quarter = 1,
+        half = 2,
+        normal = 4,
+        twice = 8,
+        fourfold = 16
+    };
     int64_t tick{};
     int64_t remainder{};
     int64_t lost{}; // wall nanoseconds, excluding deliberate pauses

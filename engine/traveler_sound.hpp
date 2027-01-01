@@ -78,6 +78,21 @@ inline SoundState soundOf(const ApproachView &frame, double elevation, const aut
     return s;
 }
 
+inline void applyLoads(SoundState &sound, const auto &state, bool recovering) {
+    // At handoff the measured disk and wheel estimates give way to the
+    // integrated shaft, separation and suspension without resetting audio.
+    sound.power = float(state.flight.power);
+    sound.induced = float(state.flight.induced);
+    sound.separation = float(state.flight.separation);
+    sound.load = float(state.flight.load);
+    for (unsigned i = 0; i < sound.compression.size(); ++i) {
+        sound.compression[i] = float(state.gear.compression[i]);
+    }
+    if (recovering) {
+        sound.volume = 0;
+    }
+}
+
 inline SoundState listen(const ApproachView &view, const auto &site, uint32_t segment, bool glasses) {
     auto s = soundOf(view, site.elevation, [&](double x, double y) { return site.surface(x, y); });
     s.segment = segment;
