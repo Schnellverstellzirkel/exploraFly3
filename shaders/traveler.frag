@@ -206,12 +206,15 @@ float receiverOcclusion(vec3 p,vec3 light){
 
 // Near-field occlusion of the headlining by the lock and its strike.
 // The two broad contact footprints are in cabin space, in metres.
-float latchShade(vec3 p){
+float latchDistance(vec3 p){
     vec3 q=p-vec3(.181,.464,.241);
     vec3 lid=abs(vec3(q.x+.061*q.y+.082*q.z,q.y-.30*q.z,q.z+.30*q.y-.096*q.x));
     vec3 edge=max(lid-vec3(.053,.068,.023),0.);
     vec3 rail=max(abs(p-vec3(.181,.542,.206))-vec3(.060,.007,.018),0.);
-    return .54+.46*smoothstep(0.,.042,min(length(edge),length(rail)));
+    return min(length(edge),length(rail));
+}
+float latchShade(vec3 p){
+    return .54+.46*smoothstep(0.,.042,latchDistance(p));
 }
 
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
@@ -535,19 +538,31 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return (rubber+fill*response)*(1.+.23*ridge)*tg.toneMult+sheen;
     }
     if(part==FrameLiner){
-        TrimGrain tg=moldedTrimGrain(local,n);
-        vec3 np=normalize(n+tg.normalPerturb*1.3);
-        // Fine ABS/fiberglass pebble grain + subtle handling smudges & seam darkening (crop_1 REF).
-        vec3 vinyl=mix(vec3(.138,.161,.172),vec3(.202,.226,.228),high)*tg.toneMult;
-        float edge=smoothstep(0.,.046,tex.y);
-        float upperSeam=smoothstep(0.,.085,1.-tex.y);
-        float returnLip=smoothstep(.04,.10,tex.y)*(1.-smoothstep(.10,.19,tex.y));
-        // Subtle handling grime near bottom gasket seam and soft specular on pebble grain.
-        float seamGrime=1.-.14*(1.-edge)*tg.grime-.08*(1.-upperSeam)*tg.grime;
-        float grainSpec=cabinGGX(np,v,skyBounce,clamp(.42+tg.roughDelta,.28,.62))*.030;
-        float contact=1.-.41*exp2(-max(0.,fill.x-.0042)*640.);
-        return contact*vinyl*(.71+.29*edge+.072*returnLip+.038*(1.-facing))*seamGrime
-              +vec3(.11,.13,.14)*grainSpec;
+        // Matte thermoformed shell. Diffuse fill from the opposite window
+        // and a warmer return from the sunlit deck and cowl.
+        float bounce=max(0.,dot(airframe()[2],light));
+        vec3 tint=mix(vec3(.138,.165,.181),vec3(.197,.224,.228),high);
+        vec3 col=tint*(vec3(.70,.75,.80)+fill.z+vec3(.79,.67,.55)*bounce);
+        // Millimetre-scale stipple across the formed sheet.
+        vec2 uv=vec2(dot(local,vec3(.82,.57,0.)),dot(local,vec3(.30,-.43,.85)));
+        col*=1.+.037*weatherNoise2(uv*785.)*weatherFilter(length(fwidth(uv))*785.);
+        // Deeper flange on the upright. A softly rolled return runs up
+        // from the recessed joint to a broad land facing the side light.
+        float post=1.-smoothstep(-.058,.031,local.z);
+        float arch=smoothstep(.055,.132,local.z);
+        float recess=1.-smoothstep(-.002,.007+.007*post+.004*arch,tex.y);
+        float land=smoothstep(.003+.007*post,.011+.009*post+.010*arch,tex.y)
+                  *(1.-smoothstep(.025,.038+.009*post,tex.y));
+        col*=1.-(.36+.24*post-.27*arch)*recess+(.115-.04*post-.068*arch)*land;
+        vec3 sideLight=vec3(.014,.019,.024)+vec3(.009,.015,.020)*post;
+        col+=sideLight*(1.-smoothstep(0.,.023,fill.y));
+        // Solid angles of the lock rail and the wider housing. Account
+        // separately for the seam under the pad and the fastener seats.
+        float d=latchDistance(local);
+        float occlusion=.34/(1.+38000.*d*d)+.22/(1.+420.*d*d);
+        float groove=.66+.34*smoothstep(0.,.007,tex.x);
+        float seat=1.-.36*exp2(-max(0.,fill.x-.0042)*840.);
+        return col*((1.-occlusion)*groove*seat);
     }
     if(part==Reveal){
         TrimGrain tg=moldedTrimGrain(local,n);

@@ -120,7 +120,18 @@ void Mesh::roof(Profile trim) {
         strip([&](double u) { return anchor + (q - anchor) * u; }, 1);
     };
     V3 port = survey::trim[std::size(survey::side) - 1];
-    join(port, survey::pad[0], survey::top[0]);
+    // Continue the moulded shoulder back above the port rail. Match
+    // both contact distances at the joint with the fitted shell.
+    auto corner = survey::top[0];
+    auto start = vertices.size();
+    parametric(FrameLiner, 1, 3,
+               [&](double u, double v) { return aft(corner + (port - corner) * u, v); });
+    for (size_t i = start; i < vertices.size(); ++i) {
+        auto &v = vertices[i];
+        auto p = v.point.xyz();
+        v.coordinates = {float(length(p - aft(corner, v.coordinates.y))), .25f, .05f,
+                         float(length(p - port))};
+    }
     curve(survey::top, 9);
     auto shoulder = Profile(survey::trim).last(3);
     join(shoulder[0], std::end(survey::pad)[-1], std::end(survey::top)[-1]);

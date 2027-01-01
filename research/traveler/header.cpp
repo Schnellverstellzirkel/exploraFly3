@@ -176,7 +176,8 @@ int main() try {
     } while (next != start);
     std::printf("%zu faces, %zu perimeter edges. Exact joins to flange %d, return %d, pad %d.\n",
                 faces, outside, flange, trim, pad);
-    if (!perimeter.empty() || flange != 100 || trim != 60 || pad != 63) {
+    // 63 across the lower seam and six around the port pad return.
+    if (!perimeter.empty() || flange != 100 || trim != 60 || pad != 63 + 6) {
         throw std::runtime_error("Split in cabin trim");
     }
     return 0;

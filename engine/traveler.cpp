@@ -720,10 +720,51 @@ struct Mesh : Geometry {
                   p.pad < 2. && p.across >= 0. && p.across <= 1.)) {
                 throw std::runtime_error("Invalid liner vertex");
             }
-            table[i] = {pack(pos, FrameLiner), pack(n), {p.pad, p.across}};
+            table[i] = {pack(pos, FrameLiner), pack(n), {p.pad}};
         }
+        // EFR1 lists the perimeter first, in order (header.py). Find the
+        // two short edges by their shared stations. The port end continues
+        // up alongside the cambered upholstery.
+        auto stationAt = [&](V3 p) -> size_t {
+            for (size_t i = 0; i < layout.seats; ++i) {
+                if (norm2(table[i].point.xyz() - p) < 1.e-12) {
+                    return i;
+                }
+            }
+            throw std::runtime_error("Missing liner seam");
+        };
+        auto flange = stationAt(std::end(survey::flange)[-1]);
+        V3 pad = survey::pad[0], port = survey::trim[std::size(survey::side) - 1];
+        auto a = stationAt(pad), b = stationAt(port), end = stationAt(survey::trim[0]);
+        if (!(0 < flange && flange < a && a < b && b < end)) {
+            throw std::runtime_error("Invalid liner outline");
+        }
+        constexpr int steps = 6;
+        auto edge = [&](double v) {
+            return pad + v * (survey::top[0] - pad) - north * (.012 * 4. * v * (1. - v));
+        };
+        for (int j = 1; j <= steps; ++j) {
+            double v = double(j) / steps;
+            V3 p = edge(v);
+            V3 n = unit(cross(p - port, edge(v + .001) - edge(v - .001)));
+            table.push_back({pack(p, FrameLiner), pack(n)});
+        }
+        // The narrow rolled rim has a physical width even where the sheet
+        // flares out along the post. Measure from the two actual openings.
+        auto distanceTo = [&](V3 p, size_t i, size_t last) {
+            double best = 4.;
+            for (; i < last; ++i) {
+                V3 r = p - table[i].point.xyz();
+                V3 d = table[i + 1].point.xyz() - table[i].point.xyz();
+                double f = std::clamp(dot(r, d) / std::max(1.e-12, norm2(d)), 0., 1.);
+                best = std::min(best, norm2(r - d * f));
+            }
+            return float(std::sqrt(best));
+        };
         constexpr double angle[]{.38, .25, -.28, .44};
         for (auto &v : table) {
+            v.coordinates.y = distanceTo(v.point.xyz(), 0, flange);
+            v.coordinates.w = distanceTo(v.point.xyz(), b, end);
             double near = .05 * .05;
             for (size_t j = 0; j < std::size(angle); j++) {
                 near = std::min(near, norm2(v.point.xyz() - table[layout.seats + j].point.xyz()));
@@ -735,10 +776,20 @@ struct Mesh : Geometry {
         for (size_t i = length; i < bytes.size(); i += 2) {
             uint16_t index;
             std::memcpy(&index, bytes.data() + i, sizeof(index));
-            if (index >= table.size()) {
+            if (index >= layout.count) {
                 throw std::runtime_error("Invalid liner face");
             }
             indices.push_back(uint16_t(first + index));
+        }
+        // Split the first triangle of the return along every subdivision
+        // of the post. This replaces a single long edge over the joint.
+        for (size_t i = a; i < b; ++i) {
+            indices.insert(indices.end(), {uint16_t(first + i), uint16_t(first + i + 1),
+                                           uint16_t(first + layout.count)});
+        }
+        for (size_t j = layout.count + 1; j < table.size(); ++j) {
+            indices.insert(indices.end(),
+                           {uint16_t(first + b), uint16_t(first + j), uint16_t(first + j - 1)});
         }
         for (size_t i = 0; i < std::size(angle); ++i) {
             const auto &seat = table[layout.seats + i];

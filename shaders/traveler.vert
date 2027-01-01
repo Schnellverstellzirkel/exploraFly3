@@ -35,6 +35,14 @@ void main(){
     // The thin slide on the mat has the latch lever's black finish.
     // Keep distinct mesh tags for the open strip and the closed handle.
     if(part==DeckSlide)part=Lever;
+    if(part==FrameLiner){
+        fill.y=v.coordinates.w;
+        // Broad sources change slowly over the fitted shell. The
+        // opposite window and the coaming lie below the bow.
+        float side=max(0.,dot(normal,normalize(vec3(.69,.176,-.04)-local)));
+        float deck=max(0.,dot(normal,normalize(vec3(.205,1.30,-.322)-local)));
+        fill.z=.03*side+.10*deck;
+    }
     if(part==Gasket)fill=borderFill(vec3(v.normal.w,v.coordinates.zw));
     if(part==CompassFace)tex=vec2(sin(tex.x*6.2831853),cos(tex.x*6.2831853))*tex.y;
     if(part>=Powder && v.normal.w>0.){
