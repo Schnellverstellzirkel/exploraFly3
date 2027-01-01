@@ -61,6 +61,7 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
 #include "grass.glsl"
 #ifndef MIRRORED
 #include "heath.glsl"
+#include "cushion.glsl"
 #endif
 #include "cascades.glsl"
 #include "runup.glsl"
@@ -401,13 +402,23 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // The highest meadow plants give way to a short alpine sward.
     if(coverage>.001 && footprint<.42 && p.z>490.) {
         float amount=coverage*smoothstep(490.,960.,p.z)*(1.-smoothstep(.14,.42,footprint));
-        float level=log2(max(.01,512.*footprint/2.5))+.08;
-        vec4 blades=grassField((p.xy-20480.)/2.5,level,0.);
-        float leaf=max(.18,1.+blades.b*(255./96.));
-        vec3 chroma=1.+vec3(-1.543924,.598632,-1.383707)*blades.a*(255./384.);
-        color*=mix(vec3(1.),leaf*chroma,amount*.85);
-        vec3 herb=vec3(blades.rg*((255./128.)/leaf),0.);
-        n=normalize(n+(herb-macro*dot(macro,herb))*(amount*.79));
+        float detail=1.-smoothstep(.014,.036,footprint);
+        if(detail>0.) {
+            // Retain subcell precision and follow the folds in the bed.
+            vec2 local=mod(grid.anchor.xy*grid.eye.w,64.)+(grid.eye.xy+pointXY);
+            vec3 tip=vec3(local,p.z)+facies.relief*vec3(.14,-.095,.071);
+            heathCushions(tip,macro,footprint,amount*detail,clump,heath,color,n);
+        }
+        if(detail<1.) {
+            amount*=1.-detail;
+            float level=log2(max(.01,512.*footprint/2.5))+.08;
+            vec4 blades=grassField((p.xy-20480.)/2.5,level,0.);
+            float leaf=max(.18,1.+blades.b*(255./96.));
+            vec3 chroma=1.+vec3(-1.543924,.598632,-1.383707)*blades.a*(255./384.);
+            color*=mix(vec3(1.),leaf*chroma,amount*.85);
+            vec3 herb=vec3(blades.rg*((255./128.)/leaf),0.);
+            n=normalize(n+(herb-macro*dot(macro,herb))*(amount*.79));
+        }
     }
 #endif
     float snow=0.,wet=0.,iceMask=0.;
@@ -549,11 +560,17 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     alpha=mix(alpha,mix(.18,.13,glossyFilm),wetFilm);
     glint=mix(glint,.16,max(wet*.55,iceMask));
     gAlpha=mix(gAlpha,.06,wetFilm);
-    // Alpine grass, moss and peat stay velvety matte rather than waxy.
+    // A small cuticle reflection on resolved tips. Broadening the
+    // dielectric lobe filters the highlights back into the matte stand.
+    float wax=0.;
+#if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
+    // Same onset as the upright alpine shoots in tufts.comp.
+    wax=smoothstep(710.,950.,p.z)*(1.-smoothstep(.001,.025,footprint));
+#endif
     F0=mix(F0,.024,plant);
-    alpha=mix(alpha,.80,plant);
+    alpha=mix(alpha,mix(.80,.088,wax),plant);
     glint*=1.-plant;
     float specular=geologySurfaceShine(n,V,sun.xyz,glitter,footprint,F0,alpha,glint,gAlpha)
-                  *mix(1.,.14,plant)*response.x;
+                  *mix(1.,.14+.09*wax,plant)*response.x;
     return Geology(color,n,snow,coverage,specular);
 }
