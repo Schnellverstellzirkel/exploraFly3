@@ -142,6 +142,27 @@ build/fly --airfield --film approach.mp4 --fps 30 --seconds 31 --size 1920x1080
 research/traveler/check-capture
 ```
 
+In the interactive build **T** switches control to the pilot at the displayed
+instant. The [airframe](airframe.md), [tyres](gear.md) and [seat](seat.md)
+inherit the earlier pose and velocities. The first draw holds the transfer
+pose. Subsequent frames use the common 240 Hz clock and the signed duty of
+each control inside each tick. A fractional final step on a copy carries
+the current command to the presentation instant without feeding any
+predicted gear impacts or head motion back to the next tick. Clock speed
+and free look survive the handoff. **P** pauses, **R** replays, **1–5** seek
+the approach. **Space** closes the throttle and applies the brakes after
+takeover. Moving only the throttle uses **Shift** and **Ctrl**. A throttle
+release holds the current lever, even during a pad-to-keyboard transfer.
+
+After an impact, restart 210 m above the highest sampled point on the next
+720 m of the intended course, sampled every 20 m. A 256 m inset from the
+survey boundary returns the plane toward its earlier starting point. The
+exercise covers terrain and the road decks. Obstacles have no contacts.
+`build/traveler-run-test` tests matching views and engine loads on handoff,
+equal eyes and wheel state at 24 and 511 Hz under different clock speeds,
+and impact and boundary recovery. The optional labs in `flight.mk` and
+`seat.mk` test the detailed mechanics.
+
 The start time is relative to the beginning of the take and wraps every
 31 seconds. The CLI keeps the tracked optics by default. Use `--no-glasses`
 for the clean view. `--record` and `--replay` handle Wyvern inputs only.

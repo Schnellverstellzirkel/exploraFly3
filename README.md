@@ -20,7 +20,21 @@ The pilot in the rear mirror wears clear smart glasses and follows the same head
 
 ## Kerrville approach
 
-`./fly --airfield` plays a 31-second reconstruction of the approach to Runway 12 in a Grumman Traveler. **Space** pauses, **comma / period** step by one recorded frame, the **arrow keys** seek by a second, **1–5** jump between stations, and **F4** switches between the glasses view and clean optics. Right-click to look around, even while paused. The pilot turns and leans relative to the recorded head motion. Right-click again to return to the recorded viewpoint. The aircraft follows a measured track.
+`./fly --airfield` opens at Runway 12 in a Grumman AA-5 Traveler. Watch the measured 31-second approach or press **T** at any moment to fly from the current position. This also works while paused or rolling along the runway.
+
+| Control | During the approach | After taking control |
+|---|---|---|
+| **P** | Pause or resume | Pause or resume |
+| **Space** | Pause or resume | Close the throttle and brake the wheels |
+| **W/S**, **A/D**, **Q/E** | | Pitch down/up, roll left/right, left/right pedal |
+| **Shift/Ctrl** or **Page Up/Down** | | Move the throttle. Release to hold its position |
+| **F** | | Extend or retract the flaps |
+| **←/→**, **,/.** | Seek a second or step a frame | |
+| **1–5**, **R** | Jump to a station or restart | Return to the recorded approach |
+
+Right-click toggles free look. The wheel changes zoom and middle-click resets the view. **F4** switches between the glasses view and clean optics. **[ / ]** changes time speed. Use the same physical key positions on AZERTY.
+
+Hard impacts bring you back above the site. At the edge of the survey the aircraft returns facing inward. The [live flight model](research/traveler/airframe.md), [tyres](research/traveler/gear.md) and [pilot motion](research/traveler/seat.md) are simulations for play. Collision covers terrain and bridge decks. Trees and buildings have no solid collision yet.
 
 ```sh
 ./fly --airfield --capture runway.png --size 1920x1080 --start 13
