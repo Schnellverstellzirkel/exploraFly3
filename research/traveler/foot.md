@@ -212,3 +212,6 @@ mean frame medians of 4.007 → 3.946 ms clean and 5.041 → 4.940 ms
 with glasses. Mean cabin cost was .412 → .404 and .383 → .374 ms
 respectively. The two glasses controls alone span 4.790–5.292 ms,
 so the timings do not establish a speed change.
+
+The [coaming study](coaming.md) uses moving blade shadows to locate
+the cloth behind this roll and checks both edges of the exposed rubber.
