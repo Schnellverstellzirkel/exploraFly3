@@ -235,17 +235,27 @@ struct Site {
                 rim(p + zenith * .335, {light, 1}, .09, .055, .009);
             }
         }
+        // The wing bar crosses a shallow grade. Seat the columns on the
+        // local ground, keeping the four lens centres on one level line.
+        // Four 3DEP returns and the four NAIP pads agree to 0.6 m.
+        // Tops are 0.45 m above the local runway centreline.
+        constexpr double station = 435.1;
+        double lens = height({0., station}) + .28;
         for (int i = 0; i < 4; ++i) {
-            V3 p{-37.75 + i * 4.5, 315};
-            p.z = height(p);
+            V3 p{-30.4 - i * 9.144, station, lens};
             for (double x : {-.39, .39}) {
-                box({steel}, p + east * x - zenith * .2, .062, .062, .85);
+                V3 post = p + east * x;
+                post.z = height(post) - .16;
+                box({steel}, post, .062, .062, lens - post.z - .16);
             }
-            box({siding, .95}, p + zenith * .65, 1.15, .62, .34);
+            box({siding, .95}, p - zenith * .17, 1.15, .62, .34);
+            box({steel}, p - zenith * .132 - north * .32, 1.08, .03, .264);
+            // From the runway outwards, +30', +10', -10' and -30'.
+            double slope = std::tan(rad(3.5 - i / 3.));
             for (double x : {-.28, .28}) {
-                V3 centre = p + east * x + zenith * .82 - north * .314;
+                V3 centre = p + east * x - north * .34;
                 V3 dx = east * .105, dz = zenith * .095;
-                face({light, .5, rad(3.5 - i / 3.)}, centre - dx - dz, centre + dx - dz,
+                face({light, .5, slope}, centre - dx - dz, centre + dx - dz,
                      centre + dx + dz, centre - dx + dz);
             }
         }

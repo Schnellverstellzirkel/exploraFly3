@@ -50,7 +50,9 @@ void main(){
         }else if(h<.70){
             // A small directional aperture, separate from the casing.
             float axis=smoothstep(.86,.99,-v.y);
-            float white=smoothstep(sin(extent)-.001,sin(extent)+.001,v.z);
+            // The separation plane runs across the lens. Project on
+            // its vertical axis so lateral motion preserves the cutoff.
+            float white=smoothstep(-.00058,.00058,v.z+v.y*extent);
             emit=mix(vec3(2.4,.046,.017),vec3(3.3,3.1,2.7),white)*axis;
         }else{
             paint=vec3(.56,.62,.65);
