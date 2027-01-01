@@ -417,7 +417,9 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     if(part==Cowling){
         EnamelWeather ew=agedEnamel(local,n,.45,false);
-        vec3 np=normalize(n+ew.normalPerturb*.65);
+        // The rough reflection below already averages the fine enamel
+        // slopes. Reserve only the coherent relief for the mirror ray.
+        vec3 np=normalize(n+ew.normalPerturb*.215);
         vec3 r=reflect(-v,np);
         vec3 world=cabinAxes()*r;
         // Scattering in the pigmented layer. Regularise the reciprocal
@@ -427,13 +429,18 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float sky=.90+.10*max(0.,np.z);
         // The rough coat sees both sides of the horizon. A grazing view
         // takes part of the fill out of the paint and into the reflection.
-        vec3 ambient=vec3(.174,.323,.484)*sky;
+        vec3 ambient=vec3(.168,.302,.459)*sky;
         vec3 haze=vec3(.40,.49,.48);
-        vec3 pigment=ambient*(1.-haze*fres)+vec3(.368,.673,.615)*scatter*direct;
-        vec3 dome=skyLight(world);
-        vec3 field=vec3(.177,.169,.132);
-        vec3 upper=vec3(.095,.092,.084)+.274*dome;
-        vec3 coat=mix(field,upper,smoothstep(-.18,.18,world.z))+haze*ambient;
+        vec3 pigment=ambient*(1.-haze*fres)+vec3(.356,.679,.617)*scatter*direct;
+        // A glossy cone can cross the low skyline. Sample the sky at
+        // the mean of the visible slopes to avoid carrying light from
+        // below the horizon up into the specular return.
+        vec2 visible=clippedCone(world.z,.024,.060);
+        vec3 upperRay=normalize(world+vec3(0.,0.,visible.y));
+        vec3 dome=skyLight(upperRay);
+        vec3 field=vec3(.209,.187,.124);
+        vec3 upper=vec3(.060,.052,.044)+vec3(.555,.489,.452)*dome;
+        vec3 coat=mix(field,upper,visible.x)+haze*ambient;
 
         // A narrow reflection trades sky for the dark blade back. For
         // the wider sunward lobe, use the guaranteed common fraction of
@@ -447,7 +454,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         coat-=narrow*mirror+(coat-back-narrow)*covered;
         float width=clamp(.035+ew.roughDelta,.016,.095);
         vec3 glint=vec3(1.,.98,.96)*metalSun(np,r,light,width)*direct;
-        return pigment*ew.albedoMult+fres*coat+.62*glint;
+        return pigment*ew.albedoMult+fres*coat+.512*glint;
     }
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
