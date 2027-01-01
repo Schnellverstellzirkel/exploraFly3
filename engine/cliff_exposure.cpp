@@ -153,7 +153,8 @@ bool Exposure::build(const Terrain &field, const Survey *cover, const ContactLak
 // Store 17x17 vertices per active 160 m block. A row is six
 // overlapping words of four bytes. Two aligned loads give each quad,
 // including the last interval of a block. No per-frame weight copies.
-void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offsets) const {
+void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offsets,
+                    uint32_t base) const {
     constexpr int b = 16, pages = side / b;
     for (size_t j = 0; j < grid.size(); ++j) {
         const auto &g = grid[j];
@@ -161,7 +162,7 @@ void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offset
             continue;
         }
         auto start = uint32_t(dst.size());
-        offsets[j] = start;
+        offsets[j] = base + start;
         dst.resize(start + pages * pages);
         for (int y = 0; y < side; y += b) {
             for (int x = 0; x < side; x += b) {
@@ -179,7 +180,7 @@ void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offset
                     }
                 }
                 if (bits) {
-                    dst[start + (y / b) * pages + x / b] = uint32_t(dst.size());
+                    dst[start + (y / b) * pages + x / b] = base + uint32_t(dst.size());
                     dst.insert(dst.end(), std::begin(buf), std::end(buf));
                 }
             }

@@ -1,5 +1,6 @@
 #include "relief.hpp"
 #include <cstdint>
+#include <stdexcept>
 
 namespace fly {
 namespace {
@@ -22,22 +23,27 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask,
     heights.upload(gpu, {uint32_t(field.width), uint32_t(field.height)}, VK_FORMAT_R16_UNORM,
                    field.values.data(), field.values.size() * sizeof(uint16_t));
     auto data = field.grades.payload();
+    const auto limit = gpu.properties.limits.maxStorageBufferRange / sizeof(uint32_t);
+    if (data.size() > limit) {
+        throw std::runtime_error("Terrain directory exceeds the device's storage range");
+    }
     if (lakeMask) {
         outcrop.setup(gpu, field, cover, lakes);
     }
-    std::vector<uint32_t> substrate;
+    // Stream both parts to the staging allocation once. The survey directory
+    // is large enough that growing an intermediate copy dominates peak memory.
+    std::vector<uint32_t> tail;
     if (outcrop.exposure) {
-        substrate.assign(data.begin(), data.end());
-        outcrop.exposure->pack(substrate, outcrop.directory);
-        if (substrate.size() <= gpu.properties.limits.maxStorageBufferRange / sizeof(uint32_t)) {
-            data = substrate;
-        } else {
+        outcrop.exposure->pack(tail, outcrop.directory, data.size());
+        if (tail.size() > limit - data.size()) {
+            tail.clear();
             // The collision surface and the renderer must fall back as a pair.
             outcrop.exposure.reset();
             outcrop.directory = {};
         }
     }
-    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.data(), data.size_bytes());
+    grades.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.data(), data.size_bytes(),
+                  tail.data(), tail.size() * sizeof(uint32_t));
     instances.create(gpu, stride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     uint16_t order[indexCount];
     auto ptr = order;

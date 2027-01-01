@@ -66,7 +66,8 @@ struct Exposure {
         return {data.data() + (x % gridSide) + (y % gridSide) * stride};
     }
 
-    void pack(std::vector<uint32_t> &, std::array<uint32_t, 16> &) const;
+    // Addresses refer to the final two-part upload. Only the tail is materialized here.
+    void pack(std::vector<uint32_t> &, std::array<uint32_t, 16> &, uint32_t base) const;
     bool build(const Terrain &, const Survey *, const ContactLakes *);
 };
 } // namespace joint
