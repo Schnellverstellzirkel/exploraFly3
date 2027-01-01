@@ -175,3 +175,51 @@ make -j2 -f Makefile -f research/resident/lab.mk build/resident-resize
 tools/validate build/resident-resize
 tools/validate build/resident-resize 0 assets/olden.efh
 ```
+
+## Detail near the frame edge
+
+The wave filter used the central angular pitch even at the edge of a
+wide view. For perspective rays, pixel solid angle scales with the
+cube of the cosine to the optical axis. The square root gives the
+scale of an equal-area footprint. In `d5e162d` waves use the same
+scale as the wind and visibility filters before projection onto the
+water. At the left edge of the low pass the old footprint was about
+1.58 times too wide. For how resolved normals and unresolved slope
+statistics share a footprint, see [Bruneton et al.](https://doi.org/10.1111/j.1467-8659.2009.01618.x)
+and [LEADR mapping](https://doi.org/10.1145/2508363.2508422).
+
+[Contrast](contrast.py) takes an image path and the top left corner
+of a 256 × 96 native crop. Normalize linear Y by its local mean,
+subtract one and apply a periodic Hann window. Integrate the 2D
+power spectrum above 1/64 cycles/pixel for contrast, 1/8 for fine
+detail and absolute horizontal frequency 1/16 for variation along
+the shore. Values are RMS percentages. The bands overlap.
+
+| View from the originals above | x, y | Contrast | Fine | Along shore |
+|---|---|---:|---:|---:|
+| Ship | 0, 656 | 29.85 | 27.30 | 22.25 |
+| Calm October water | 1700, 1580 | 21.05 | 16.13 | 12.47 |
+| Ferry | 1750, 1300 | 66.08 | 56.70 | 33.27 |
+| Norddalsfjorden | 18, 615 | 21.80 | 15.46 | 9.63 |
+| Low pass, far | 32, 439 | 18.76 → 20.47 | 16.53 → 18.19 | 3.57 → 5.38 |
+| Low pass, nearer | 32, 536 | 23.72 → 28.59 | 20.87 → 25.38 | 9.67 → 13.93 |
+| Low pass, foreground | 176, 622 | 44.12 → 48.03 | 38.73 → 42.44 | 20.22 → 25.14 |
+
+At fixed time and pose, the far crop's fine contrast increased from
+3.58 to 13.00, 18.19 and 23.16% for 1.2, 2.4, 4.8 and 9.2 m/s.
+At zero wind the old and new values both measured 2.47%. Horizontal
+detail in distant water remains low. View angle, camera height, wave
+direction and photographic sharpening vary across references. Two
+and three samples along the elongated footprint each added under
+half a percentage point of distant horizontal detail while costing
+.42 and .49 ms extra in the 9° land pass. The area correction adds
+no fetches.
+
+The increased detail also increased adjacent p99 on the moving low
+pass to 7.21 at the distant bank and 16.86 nearer the eye. At 9° the
+lower crop changed from 16.62 to 16.64. Peak zoom steps stayed at
+2.7 codes. Glint p99 stayed at 247.21 with the sun at 15° over open
+sea. The final 28-frame export retained .146 relative row RMS and
+18.21 adjacent p99 under the cloud. The 72-frame Radeon 780M runs
+measured 10.56 ms total GPU median in chase, 6.69 at 9° and 8.78
+on the low pass.
