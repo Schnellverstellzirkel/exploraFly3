@@ -48,13 +48,13 @@ float latchInk(vec2 mm){
     // PUSH, arrow, TO, UNLOCK. Dimensions on the moulding in millimetres.
     const int stencilID[12]=int[12](4843,31597,31183,23533,9367,31599,31597,24573,29257,31599,29263,23277);
     vec2 p=mm-vec2(8.,-25.);
-    p=mat2(1.,.108,-.108,1.)*p;
-    float inside=1.-smoothstep(-.2,.2,max(abs(p.x)-22.5,abs(p.y)-20.5));
+    p=mat2(.997,.081,-.081,.997)*p;
+    float inside=1.-smoothstep(-.2,.2,max(abs(p.x)-21.8,abs(p.y)-21.5));
     if(inside<.01)return -1.;
     bool title=p.y< -6.;
     bool pre=p.y<12.;
-    vec2 q=title?p-vec2(-4.,-11.):p-vec2(-5.4,pre?7.2:15.);
-    q/=title?1.98:1.13;
+    vec2 q=title?p-vec2(.1,-11.):p-vec2(-2.2,pre?7.2:15.);
+    q/=title?1.83:1.04;
     float count=title?4.:(pre?2.:6.);
     float x=(q.x+2.*count+.5)/4.;
     int k=int(floor(x));
@@ -63,7 +63,7 @@ float latchInk(vec2 mm){
         text=stencilMask(stencilID[k+(title?0:(pre?4:6))],vec2(4.*fract(x)-2.,q.y));
     }
     vec2 arrow=p-vec2(-12.,-1.);
-    float bar=max(abs(arrow.y)-1.9,abs(arrow.x+2.)-5.8);
+    float bar=max(abs(arrow.y)-2.3,abs(arrow.x+2.)-5.8);
     float head=max(-arrow.x-1.,abs(arrow.y)+.69*arrow.x-3.7);
     return inside*(1.+max(text,1.-smoothstep(-.22,.22,min(bar,head))))-1.;
 }
@@ -204,10 +204,20 @@ float receiverOcclusion(vec3 p,vec3 light){
     return smoothstep(.0,1.5*radioRadius,end-start);
 }
 
+// Near-field occlusion of the headlining by the lock and its strike.
+// The two broad contact footprints are in cabin space, in metres.
+float latchShade(vec3 p){
+    vec3 q=p-vec3(.181,.464,.241);
+    vec3 lid=abs(vec3(q.x+.061*q.y+.082*q.z,q.y-.30*q.z,q.z+.30*q.y-.096*q.x));
+    vec3 edge=max(lid-vec3(.053,.068,.023),0.);
+    vec3 rail=max(abs(p-vec3(.181,.542,.206))-vec3(.060,.007,.018),0.);
+    return .54+.46*smoothstep(0.,.042,min(length(edge),length(rail)));
+}
+
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==CanopyPost||part==RoofPad){
         TrimGrain trim=moldedTrimGrain(local,n);
-        if(part==RoofPad)return vec3(.155,.156,.136)*(.94+.08*trim.toneMult);
+        if(part==RoofPad)return vec3(.155,.156,.136)*(.94+.08*trim.toneMult)*latchShade(local);
         float high=smoothstep(-.13,.14,local.z);
         vec3 vinyl=mix(vec3(.138,.161,.172),vec3(.202,.226,.228),high);
         return vinyl*trim.toneMult;
@@ -234,19 +244,38 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
 
     if(part>=TopCover){
         vec3 r=reflect(-v,n);
-        float sky=smoothstep(-.1,.94,dot(r,normalize(vec3(-.25,.78,-.60))));
+        float sky=smoothstep(-.1,.94,dot(r,cowlBounce));
+        float side=smoothstep(.03,.97,dot(r,normalize(vec3(-.88,.18,-.44))));
+        float window=max(0.,dot(n,normalize(vec3(-.78,.11,-.62))));
+        // The underside is sheltered from the sun, but sees the lit
+        // dashboard and cowling through the gap below the guide.
+        float bounce=max(0.,dot(airframe()[2],light));
         if(part==TopCover){
             TrimGrain tg=moldedTrimGrain(local,n);
             float ink=latchInk(tex);
-            vec3 marking=mix(vec3(.002,.003,.006),vec3(.080,.086,.092),max(0.,ink));
-            float end=1.-smoothstep(24.,74.,tex.y);
-            vec3 paint=vec3(.175,.143,.090)*(.52+.48*end)*tg.toneMult;
-            return mix(paint,marking,smoothstep(-1.,0.,ink))+.014*sky;
+            vec3 marking=mix(vec3(.001,.002,.004),vec3(.071,.077,.089),max(0.,ink));
+            // Self-shadow towards the catch. The port edge of the
+            // moulding sees daylight through the side window.
+            float end=1.-smoothstep(17.,62.,tex.y+.37*tex.x);
+            float rim=1.-smoothstep(-58.,-16.,tex.x);
+            float screw=smoothstep(2.6,6.2,length(tex-vec2(-35.,1.)));
+            vec3 paint=vec3(.167,.154,.117)*(.34+.66*end)*tg.toneMult;
+            paint*=(.73+.40*window+.32*rim)*(.53+.47*screw);
+            paint*=1.-.44*smoothstep(23.,49.,fill.x);
+            return mix(paint,marking,smoothstep(-1.,0.,ink))*(.22+2.10*bounce)
+                   +.007*sky+.027*side*(.21+fres);
         }
-        if(part==Indicator)return vec3(.019,.003,.006)+.002*sky;
-        if(part==Lever)return vec3(.002,.003,.006)+.004*sky;
-        vec3 alloy=part==Backing?vec3(.045,.054,.058):vec3(.109,.13,.142);
-        return alloy*(.46+.40*sky)+vec3(.19,.21,.23)*pow(sky,5.)*fres;
+        if(part==Indicator)return vec3(.014,.002,.005)*(.50+.95*bounce+.36*window)+.002*sky;
+        if(part==Lever)return vec3(.001,.003,.005)+.004*sky+.003*side+.005*fres;
+        AnodizedWeather an=anodizedFinish(local*2.,n);
+        // The channel shades the inboard part of the strike.
+        float shade=smoothstep(.14,.17,local.x)*smoothstep(.529,.538,local.y);
+        vec3 metal=vec3(.79,.94,1.05)*fill.x*an.toneMult;
+        if(part==Backing)metal*=1.-.44*shade;
+        float diffuse=.11+2.95*bounce;
+        float gloss=pow(sky,5.)+.72*pow(side,4.);
+        return metal*diffuse*(.71+.28*sky+.14*window)
+               +vec3(.17,.18,.19)*gloss*(.063+fres);
     }
     if(part==CompassCase){
         AnodizedWeather an=anodizedFinish(local,n);
@@ -576,11 +605,11 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
             // the windscreen, the upper edge tucks under the header.
             float aperture=1.-smoothstep(.007,.053,fill.x);
             float rim=1.-smoothstep(.0,.004,fill.x);
-            vec3 tint=mix(vec3(.179,.204,.212),vec3(.243,.266,.253),aperture);
-            return tint*tg.toneMult+.046*rim+.042*fres;
+            vec3 tint=mix(vec3(.161,.180,.191),vec3(.232,.259,.252),aperture);
+            return tint*tg.toneMult*latchShade(local)+.046*rim+.042*fres;
         }
         float seamAO=(.54+.46*smoothstep(.0,.08,tex.y))*(.67+.33*smoothstep(.10,.39,tex.x));
-        return vec3(.155,.156,.136)*seamAO*(.94+.08*tg.toneMult);
+        return vec3(.155,.156,.136)*seamAO*(.94+.08*tg.toneMult)*latchShade(local);
     }
     vec3 h=normalize(v+light);
     if(part==Fastener){
