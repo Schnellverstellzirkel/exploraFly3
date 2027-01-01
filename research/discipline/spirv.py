@@ -35,7 +35,7 @@ def verify(module, expected):
     # Follow the display descriptor's actual variable, pointer and image types.
     # A sampled texture can also say Unknown, so a plain text search is insufficient.
     stem = module.name.split(".")[0]
-    displays = {"print": 2, "optics": 3, "flightdeck": 0}
+    displays = {"print": 2, "optics": 3, "flightdeck": 0, "glasses": 6, "playback": 1}
     if stem in displays:
         native = ".native." in module.name
         read = stem == "flightdeck"
@@ -66,7 +66,7 @@ if __name__ == "__main__":
     results = [verify(module, layouts) for module in modules]
     blocks = sum(block for block, _ in results)
     variants = sum(display for _, display in results)
-    if not blocks or variants != 6:
-        raise SystemExit("Expected camera blocks and all six display variants")
+    if not blocks or variants != 10:
+        raise SystemExit("Expected camera blocks and all ten display variants")
     print(f"{len(modules)} modules valid, {blocks} scene layouts match C++, "
           f"{variants} display variants match format and access")

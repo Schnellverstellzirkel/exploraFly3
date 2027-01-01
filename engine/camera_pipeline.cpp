@@ -101,11 +101,12 @@ void CameraPipeline::createOptics(const Gpu &gpu) {
         for (uint32_t f = 0; f < framesInFlight; ++f) {
             boundHistory[i][f] = optics.history[i].view;
         }
-        footage[i].compute(gpu, "glasses.comp",
-                           {texture(optics.history[i], gpu.linear), output(recording[i]),
-                            texture(recording[i ^ 1], gpu.linear), texture(glareTight, gpu.linear),
-                            texture(glareWide, gpu.linear), texture(detailGuide, gpu.linear)},
-                           sizeof(ResolveFrame));
+        footage[i].compute(
+            gpu, gpu.nativeBgra ? "glasses.native.comp" : "glasses.comp",
+            {texture(optics.history[i], gpu.linear), output(recording[i]),
+             texture(recording[i ^ 1], gpu.linear), texture(glareTight, gpu.linear),
+             texture(glareWide, gpu.linear), texture(detailGuide, gpu.linear), output(final)},
+            sizeof(ResolveFrame));
         playback[i].compute(gpu, gpu.nativeBgra ? "playback.native.comp" : "playback.comp",
                             {texture(recording[i], gpu.linear), output(final)});
     }
@@ -192,13 +193,25 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             if (projection == Projection::wide && parameters.filter.z > 0.f) {
                 prepareRecordingMotion(parameters, size);
             }
+            // Only a display taller than the recording needs playback's
+            // bilinear resampling. At 1:1, defer the prediction reference's
+            // read transition until the next recording begins.
+            const bool resample = recording[index].extent.height != size.height;
+            if (resample) {
+                // The inactive display binding still requires GENERAL.
+                final.transition(cmd, storeOnly);
+            } else {
+                prepareDisplay(cmd, frame, footage[index], 6, final, timer);
+            }
             footage[index].bind(cmd, frame, &parameters);
             run(cmd, recording[index].extent);
             predicting = true;
-            recording[index].transition(cmd, sampled);
-            prepareDisplay(cmd, frame, playback[index], 1, final, timer);
-            playback[index].bind(cmd, frame);
-            run(cmd, size);
+            if (resample) {
+                recording[index].transition(cmd, sampled);
+                prepareDisplay(cmd, frame, playback[index], 1, final, timer);
+                playback[index].bind(cmd, frame);
+                run(cmd, size);
+            }
         }
     } else {
         display.bind(cmd, frame);
