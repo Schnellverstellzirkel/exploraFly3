@@ -158,6 +158,19 @@ void planeShift(Wall &wall) {
     auto eye = origin + east * 10.;
     auto lift = cameraGroundLift(field, target, eye, .6, surface);
     require(std::abs(lift - (grade * 10. + .6)) < 1.e-6, "projected face clearance");
+    auto stored = wall.lakes.cliffs;
+    auto pinned = std::make_shared<joint::Exposure>();
+    pinned->charts = &wall.charts;
+    wall.lakes.cliffs = pinned;
+    Point nominal = field.origin + anchor;
+    auto aim = nominal - east * 10. + zenith * 10.;
+    auto desired = nominal + east * 10.;
+    auto bare = cameraGroundEye(field, aim, desired, .6);
+    require(std::abs(bare.z - crest - (grade * 10. + .6)) < 1.e-6, "ordinary camera lift");
+    auto adjusted = cameraGroundEye(field, aim, desired, .6, surface);
+    auto clear = cliff::probe(field, surface, aim - field.origin, adjusted - field.origin, .19);
+    require(clear.end == 1., "lens clearance on a pinned steep face");
+    wall.lakes.cliffs = stored;
     double error = 0.;
     for (int i = 0; i < 4; ++i) {
         Airframe a, b;

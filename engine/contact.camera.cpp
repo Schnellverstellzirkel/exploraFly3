@@ -132,11 +132,28 @@ double correct(const Terrain &field, Point target, Point eye, double margin,
         }
         return cliffCamera(field, surface, a, b, margin, rockLift, replacement);
     }
+    // Even a pinned patch adjoining an exposed wall can be almost
+    // vertical. Its 60 cm vertical margin may leave a corner of the
+    // near plane inside the rock. Check the corrected boom only when
+    // the survey bound reaches the lens. The 75 mm near plane at the
+    // widest exterior setting fits within a 20 cm radius.
+    auto finish = [&](double lift) {
+        if (cliffs && replacement) {
+            double aperture = std::min(.2, margin);
+            auto end = b + zenith * lift;
+            auto box = contact::Bounds::sweep(a, end, aperture);
+            if (box.low.z < contact::relief(field, box).high &&
+                contact::cliff::probe(field, surface, a, end, aperture).end < 1.) {
+                return cliffCamera(field, surface, a, b, margin, lift, replacement);
+            }
+        }
+        return lift;
+    };
     if (std::min(target.z, eye.z) >= region.high + margin) {
-        return rockLift;
+        return finish(rockLift);
     }
     if (region.flat) {
-        return std::max(rockLift, region.high + margin - eye.z);
+        return finish(std::max(rockLift, region.high + margin - eye.z));
     }
 
     contact::VertexCache vertices(field, surface);
@@ -153,7 +170,7 @@ double correct(const Terrain &field, Point target, Point eye, double margin,
     for (;;) {
         double t = std::min({x.next, y.next, diagonal.next});
         if (t >= 1.) {
-            return lift;
+            return finish(lift);
         }
         if (t > 0.) {
             double gap = level(a + d * t) - start;
