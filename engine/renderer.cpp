@@ -111,7 +111,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     cover.upload(gpu, vegetation);
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
-                  std::move(cover), erosionCache.ground);
+                  std::move(cover), erosionCache.ground, vegetation);
     if (forest.substrate.influence.view) {
         understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
                            forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);

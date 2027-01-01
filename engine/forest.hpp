@@ -113,7 +113,8 @@ struct Forest {
                  bool enabled, const Point *aircraft = nullptr);
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
-                const Image &cloudLayer, Survey &&cover, const Image &ground);
+                const Image &cloudLayer, Survey &&cover, const Image &ground,
+                const Image &vegetation);
     bool drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth);
     bool drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
                       Image &depth, const ContactLakes &lakes, bool clear);

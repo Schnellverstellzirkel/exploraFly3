@@ -8,7 +8,10 @@
 #endif
 layout(location=0) BOUGH_IO vec4 boughCrown;      // xyz = crown-space q, w = per-corner lit
 layout(location=1) flat BOUGH_IO vec4 boughEye;   // xyz = eye in crown space, w = nearFactor
-layout(location=2) flat BOUGH_IO uvec4 boughPack; // x = c0|(c1<<6)|(c2<<12)|(species<<18)|(multi<<20)|(layer<<21), y = unorm4x8(w0,w1,close,fadeOut), z = snorm2x16(axis), w = half2x16(radius,height)
+// x = c0|(c1<<6)|(c2<<12)|(species<<18)|(multi<<20)|(layer<<21)
+// y = unorm4x8(w0,w1,close,unused), z = snorm2x16(axis), w = half2x16(radius,height)
+// forest.vert also carries relative height in x[25:31] and cover in y[24:31].
+layout(location=2) flat BOUGH_IO uvec4 boughPack;
 #undef BOUGH_IO
 
 // Conservative depth factor so gl_FragDepth <= gl_FragCoord.z (depth_less) always holds

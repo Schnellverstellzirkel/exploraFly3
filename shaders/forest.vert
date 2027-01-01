@@ -7,6 +7,7 @@
 #define CLOUD_LIGHT_BINDING 4
 #include "cloudlight.glsl"
 #include "mist.glsl"
+#include "survey.glsl"
 layout(binding=3) uniform sampler2D occlusion;
 layout(binding=5) uniform sampler3D scatter;
 layout(binding=6) uniform sampler3D through;
@@ -14,10 +15,7 @@ layout(binding=6) uniform sampler3D through;
 #define BOUGH_ATLAS_VERTEX
 #include "bough_atlas.glsl"
 
-// Ultra-compact 4-location (16-scalar: 4 smooth + 12 flat) packed vertex outputs —
-// 27% smaller than baseline's 7-location / 22-scalar TRAM footprint while carrying full
-// vertex-evaluated terrain/cloud shadow, cloud ambient, and aerial froxel lighting!
-layout(location=3) flat out uvec4 treeEnv; // x = unorm4x8(tr,fadeIn), y = half2x16(ambTr.rg), z = half2x16(ambTr.b,scatter.r), w = half2x16(scatter.gb)
+layout(location=3) flat out uvec4 treeEnv;
 
 void main(){
     uvec2 group=groups[gl_InstanceIndex];
@@ -69,6 +67,21 @@ void main(){
     // Clamp corner height to the actual tree vertical span [root, top] so bottom billboard padding
     // never probes terrain shadow underground beneath the root.
     float rootH=grid.eye.z+p.z+dropAt(p.xy);
+    vec2 rootCell=gridPoint(grid,p.xy);
+    int region=regionAt(rootCell);
+    vec4 survey=region<=OLDEN?landSurvey(rootCell,region):vec4(0.);
+    // canopyHeight in landscape.glsl estimates the outer envelope. Compare
+    // this stem to its upper live layer, keeping low outliers partly open.
+    float reach=mix(9.5,21.5,sqrt(survey.b))*mix(1.,.42,smoothstep(280.,920.,rootH));
+    float relativeHeight=clamp(t.height/(.72*reach),.82,1.35);
+    // A broad reflectance residual from forested cells. Keep the influence
+    // low because the 10 m sample also contains ground, rock and shadow.
+    float relativeAlbedo=clamp(.4*survey.a*survey.a/.03,.5,1.6);
+    float value=mix(1.,relativeAlbedo,.32*survey.b);
+    // Current-year versus older shoot contrast at 665, 560 and 490 nm.
+    // Dilute it over the full crown to account for bark and mixed ages.
+    float cohort=t.kind==2u?0.:float(t.seed>>27u)*(2./31.)-1.;
+    vec3 gain=value*(1.+cohort*vec3(.029,.080,.040));
     float cornerH=clamp(grid.eye.z+relative.z+dropAt(relative.xy),rootH+.1*t.height,rootH+t.height);
     vec2 cell=gridPoint(grid,relative.xy);
     boughCrown.w=airLight(occlusion,cell,cornerH)*cloudLight(relative.xy,cornerH);
@@ -78,12 +91,15 @@ void main(){
     float fogDepth=textureSize(scatter,0).z;
     float fogZ=(.5+(fogDepth-1.)*sqrt(clamp(d/volumeRange,0.,1.)))/fogDepth;
     vec3 fogPtr=vec3(midUv,fogZ);
-    vec3 tr=textureLod(through,fogPtr,0.).rgb;
+    vec3 tr=textureLod(through,fogPtr,0.).rgb*gain;
     vec3 inscatter=textureLod(scatter,fogPtr,0.).rgb;
     vec3 ambTr=cloudAmbient(mid.xy,midH)*tr;
-    // Pack fadeOut into byte 3 of boughPack.y (already 255 for non-fading trees).
-    boughPack.y=(boughPack.y&0x00ffffffu)|(uint(clamp(fadeOut,0.,1.)*255.+.5)<<24);
-    treeEnv=uvec4(packUnorm4x8(vec4(tr,fadeIn)),
+    // Both fades use the same noise comparison. Store the tighter one,
+    // leaving a byte for survey cover. The top 7 bits of x hold H/Hstand.
+    boughPack.x|=uint(64.*relativeHeight+.5)<<25;
+    boughPack.y=(boughPack.y&0x00ffffffu)|(uint(255.*survey.b+.5)<<24);
+    // Reserve room in UNORM for the maximum stand gain of 1.192 * 1.08.
+    treeEnv=uvec4(packUnorm4x8(vec4(.75*tr,min(fadeIn,fadeOut))),
                   packHalf2x16(ambTr.rg),
                   packHalf2x16(vec2(ambTr.b,inscatter.r)),
                   packHalf2x16(inscatter.gb));

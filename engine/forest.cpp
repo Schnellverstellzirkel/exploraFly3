@@ -52,7 +52,8 @@ constexpr size_t closeScratchCap = Forest::liveLimit + Forest::liveLimit / 4;
 
 void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                     const Image &cloudShade, const Image &scatter, const Image &through,
-                    const Image &cloudLayer, Survey &&cover, const Image &ground) {
+                    const Image &cloudLayer, Survey &&cover, const Image &ground,
+                    const Image &vegetation) {
     if (!field.surveyPath.empty() || (cover.cells[0].empty() && cover.cells[1].empty())) {
         return;
     }
@@ -104,6 +105,8 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     vertices.buffer.range = indexOffset;
     Raster raster{format, VK_FORMAT_D32_SFLOAT, VK_CULL_MODE_NONE};
     crowns.create(gpu, library, geometry, atlas);
+    grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     sprigs.create(gpu, library, scene, storage(stems), storage(groups, stride), vertices);
     auto data = {scene,
                  storage(stems),
@@ -118,7 +121,9 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  texture(crowns.surface, gpu.linear),
                  texture(crowns.detail, gpu.linear),
                  storage(sprigs.links),
-                 storage(sprigs.stream)};
+                 storage(sprigs.stream),
+                 texture(grove, gpu.repeatNearest),
+                 slot(17, texture(vegetation, gpu.linear))};
     canopy.graphics(gpu, "forest.vert", "forest.frag", raster, data, sizeof(Packet));
     boughs.graphics(gpu, "boughs.vert", "boughs.frag", raster, data, sizeof(Packet));
     auto plates = std::make_unique<branches::RootPlate>();
@@ -132,8 +137,6 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                     {scene, storage(stems), storage(groups, stride), texture(ground, gpu.repeat),
                      stock, slot(8, vertices), slot(9, texture(atlas, gpu.linear))},
                     sizeof(Packet));
-    grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
-                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     stand.depth.create(gpu, {Stand::side, Stand::side}, VK_FORMAT_D16_UNORM,
                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
