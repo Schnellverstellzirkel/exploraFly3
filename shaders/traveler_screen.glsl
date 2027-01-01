@@ -25,6 +25,43 @@ float ribbon(vec2 delta,vec2 axis,vec2 radius,float bend,vec2 q,float blur2){
     return footprint*exp2(-dot(d*d,1./width2))/(1.+12.*along*along);
 }
 
+// Sparse rough deposits on the outer face. The ellipses are in surface
+// millimetres. Integrating their blurred sections preserves covered area.
+// For each unit of extinguished flux use a Gaussian density over changes
+// in tangential direction, normalized by ln(2)/(pi * rx * ry).
+vec2 inclusion(vec2 d,vec2 q,vec2 radii,float fraction,vec2 slope,vec2 width,float aperture){
+    vec2 v=vec2(dot(d,vec2(.963,.270)),dot(d,vec2(-.270,.963)));
+    vec2 s=radii*radii+aperture;
+    float peak=fraction*radii.x*radii.y*inversesqrt(s.x*s.y);
+    float cover=peak*exp2(-dot(v*v,1./s));
+    vec2 scatter=(q-slope)/width;
+    float phase=.2206356*exp2(-dot(scatter,scatter))/(width.x*width.y);
+    return vec2(cover,phase);
+}
+
+// Three persistent glints identified from their parallax across the
+// moving exterior. Both the incident and exit angles can change.
+vec3 lowerWear(Pane p,vec2 q,vec3 point,vec3 lamp,float incidence,vec2 scan,vec3 passing){
+    vec2 mm=p.uv*1000.;
+    vec2 delta=mm-vec2(64.5,-172.3);
+    vec2 bead=mm-vec2(467.5,-319.3);
+    vec2 tip=mm-vec2(514.3,-262.8);
+    float aperture=.18e6*p.footprint*p.footprint;
+    float margin=144.+18.*aperture;
+    vec2 mark;
+    if(dot(delta,delta)<margin)
+        mark=inclusion(delta,q,vec2(.69,1.58),.039,vec2(-.555,.444),vec2(.05,.134),aperture);
+    else if(dot(bead,bead)<margin)
+        mark=inclusion(bead,q,vec2(.81,2.1),.061,vec2(-.925,.224),vec2(.05,.101),aperture);
+    else if(dot(tip,tip)<margin)
+        mark=inclusion(tip,q,vec2(.76,1.76),.036,vec2(-1.,.15),vec2(.054,.065),aperture);
+    else return passing;
+    // The solar disc subtends about 9 mrad. Its shadow moves across
+    // these marks independently of a blade crossing the pilot's ray.
+    float lit=max(0.,incidence)*(1.-blade(point,lamp,scan,.0093));
+    return mix(passing,vec3(lit*mark.y),mark.x);
+}
+
 // Worn areas of the front sheet and the edge of its bonded arch.
 vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing){
     vec2 mm=p.uv*1000.;
