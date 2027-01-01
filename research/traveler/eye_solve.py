@@ -76,7 +76,7 @@ def change(track, x):
     return adjusted
 
 
-def patches(data, seed):
+def patches(data, seed, edges=survey.EDGES):
     points = data["points"]
     offset = data["observed"] - survey.project(seed, points)
     j = 0
@@ -94,7 +94,7 @@ def patches(data, seed):
             features,
         )
         j += len(p)
-    for name, weight in survey.EDGES.items():
+    for name, weight in edges.items():
         e = data[name + "_edge"]
         i, s = np.where(np.isfinite(e))
         yield (
@@ -119,12 +119,15 @@ def blocks(values, which, n):
 
 
 class Cabin:
-    def __init__(self, data):
+    def __init__(self, data, edges=None):
         self.seed = data["seed"]
-        items = patches(data, self.seed)
+        self.edges = survey.EDGES if edges is None else edges
+        items = patches(data, self.seed, self.edges)
         names, p, t, j, n, residual, mass = zip(*items, strict=True)
         self.names = names
-        self.labels = np.repeat(names, [len(k) for k in t])
+        self.parts = np.repeat(names, [len(k) for k in p])
+        self.group = np.repeat(np.arange(len(names)), [len(k) for k in t])
+        self.labels = np.array(names)[self.group]
         self.t = np.concatenate(t)
         self.point = np.concatenate(j) + np.repeat(
             np.r_[0, np.cumsum([len(x) for x in p[:-1]])], [len(k) for k in t]
@@ -133,7 +136,7 @@ class Cabin:
         self.xyz = np.vstack(p)
         self.y = np.concatenate(residual)
         self.mass = np.concatenate(mass)[self.point]
-        self.width = np.where(np.isin(self.labels, list(survey.EDGES)), 1.3, 1.1)
+        self.width = np.where(np.isin(self.labels, list(self.edges)), 1.3, 1.1)
 
     def geometry(self, track):
         # Linearize a left perturbation in mrad and mm at exposure centre.
@@ -178,10 +181,9 @@ def robust(A, penalty, y, mass, width, basis=None):
     return x, r
 
 
-def motion(n):
+def motion(n, step=7):
     # Same knot spacing and velocity/acceleration penalties throughout
     # the 31 s recording. Regularize only the correction to the prior.
-    step = 7
     knots = np.arange(-3 * step, n + 4 * step, step)
     B = sparse.kron(
         BSpline.design_matrix(np.arange(n), knots, 3), sparse.eye(6), format="csr"
@@ -341,17 +343,20 @@ def fit(view, data, training, check=False):
     return change(seed, x[: 6 * n].reshape(-1, 6))
 
 
-def score(data, view, answer, training):
+def score(data, view, answer, training, baseline=None, subsets=None):
     test = ~training if not training.all() else training
-    for track in (view.seed, answer):
+    for track in (view.seed if baseline is None else baseline, answer):
         r = view.error(track, training)
         table = {}
         for name in view.names:
             selected = (view.labels == name) & test[view.t]
-            if name in survey.EDGES:
+            if name in view.edges:
                 table[name] = abs(r[selected])
             else:
                 table[name] = np.linalg.norm(r[selected].reshape(-1, 2), axis=1)
+        if subsets:
+            for name, mask in subsets.items():
+                table[name] = abs(r[mask & test[view.t]])
         a = abs(blade(data, track))
         k = len(data["blade"])
         table["blade"] = a[:k][test[data["blade"]]]
