@@ -2,7 +2,7 @@
 -include $(wildcard $(BUILD)/research/villages/*.d)
 $(BUILD)/villages-fit: $(BUILD)/research/villages/fit.o
 	$(CXX) $(LDFLAGS) $^ -ltiff -o $@
-$(BUILD)/villages-pack: $(BUILD)/research/villages/pack.o $(GROUND)
+$(BUILD)/villages-pack: $(BUILD)/research/villages/pack.o $(GROUND) $(BUILD)/engine/lakes.o
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 VILLAGES_BASE := $(filter-out $(BUILD)/engine/renderer.o,$(RENDER))
 .cache/villages/renderer.cpp: engine/renderer.cpp research/villages/hook.py

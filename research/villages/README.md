@@ -109,15 +109,28 @@ done
 The decoded columns are east and north relative to the island centre
 (E 379200 N 6845000), radians counterclockwise from east, full length and
 width, eave and ridge heights over local terrain, and original category code.
-Distances are metres. The packer resolves the half-turn ambiguity toward
-the downhill entrance using the game height field.
+Distances are metres. The ridge leaves a choice of two entrance sides.
+Prefer the downhill side, then evaluate the quantized doorway on all 17
+terrain transition samples with the actual lake mask. Reverse it if the
+stair descent cannot be encoded and fail if both sides are unsuitable.
 
-| Input or output on 2026-12-26 | SHA-256 |
+Repacking on 2027-01-01 changed four half-turns. Three follow the current
+terrain gradients. One prevents a 2.409 m descent exceeding the 1.992 m
+stair range. The 120 footprints, 64 entry envelopes and road corridors
+remain mutually clear in the nominal and measured-width tests. The
+16,037-cell exclusion used by the plots bake is identical. The existing
+crown bake predates these entrances. Its nearest crown clears the current
+landings by 0.363 m and the nearest root flare clears a doorway approach
+by 0.505 m. The revised runtime routes one connection to the opposite side.
+Counts of drives, fields, props and planted trees remain unchanged.
+
+| Input or output | SHA-256 |
 |---|---|
-| Extracted points | `0ca4cbb58d087da3b932c012cd355b94d21a889c5b48f0da7150d8792522d98e` |
-| Nominal lanes | `6179a5f7a1411189929dc3178ce7de2710e65efa63599d3c3615bbc3445ea4c5` |
-| Decoded roofs | `88feccea9c6ddb266afed2c3705625cf1c891e17fcd36d9020e6ee5024de34b5` |
-| `assets/olden.efb` | `b0571d1dbd90e410e3a2b1d63c3f172043645967798b31c3408aeaf280d3346c` |
+| Extracted points, 2026-12-26 | `0ca4cbb58d087da3b932c012cd355b94d21a889c5b48f0da7150d8792522d98e` |
+| Nominal lanes, 2026-12-26 | `6179a5f7a1411189929dc3178ce7de2710e65efa63599d3c3615bbc3445ea4c5` |
+| Game height field | `ebc80dd8097f19a8bbd89dc6f0855e83f26171ec11b9132520ed0d75a168395c` |
+| Decoded roofs | `a96708581b33c959599fa095872ab59f4b665d693ded2ff1cb1428acc572b261` |
+| `assets/olden.efb` | `9f09e1a24b100b82d55aa4239137132e110c86e105c9ba1b3d6b7a8f3d718ab2` |
 
 ## Runtime
 

@@ -1,5 +1,6 @@
 #include "classes.hpp"
 #include "terrain.hpp"
+#include "villages_footing.hpp"
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
@@ -27,10 +28,32 @@ uint8_t variation(int x, int y) {
     return uint8_t(v);
 }
 
+// A gable fixes a ridge line but leaves the entrance side unresolved.
+// Sample all 17 terrain levels using the renderer's quantized axes. A
+// door above the stair range would float when the relief coarsens.
+bool supported(const Terrain &field, const ContactLakes &lakes, Roof r) {
+    if ((r.use != Use::home && r.use != Use::cabin) || r.length < 22 || r.eave < 32) {
+        return true;
+    }
+    Point p{r.east / 64., r.north / 64., 0.};
+    double turn = r.turn * pi / 32768.;
+    auto axis = [](double x) { return std::round(x * 32767.) / 32767.; };
+    V3 u{axis(std::cos(turn)), axis(std::sin(turn)), 0.};
+    auto base = footing(field, &lakes, p, u, cross(zenith, u), r.length * .125,
+                        r.width * .125, r.eave / 16., r.use);
+    return std::all_of(base.descent.begin(), base.descent.end(),
+                       [](double d) { return d >= 0. && d <= 255. / 128.; });
+}
+
 void packRoofs(const char *source, const char *dest, const char *report) {
     const char *path = "assets/olden.efh";
     Terrain t;
     t.load({&path, 1}, 1);
+    resident::Runs runs;
+    std::vector<Lake> bodies;
+    runs.find(t, bodies);
+    ContactLakes lakes;
+    lakes.assign(t, runs.spans);
     std::ifstream in(source);
     if (!in) {
         throw std::runtime_error("Expected reconstruction records");
@@ -64,6 +87,13 @@ void packRoofs(const char *source, const char *dest, const char *report) {
                   variant};
         if (!roof.valid()) {
             throw std::runtime_error("Implausible roof");
+        }
+        if (!supported(t, lakes, roof)) {
+            roof.turn ^= 32768u;
+            angle += pi;
+            if (!supported(t, lakes, roof)) {
+                throw std::runtime_error("No buildable landing for surveyed gable");
+            }
         }
         rows.push_back(roof);
         ++counts[unsigned(use)];
