@@ -24,16 +24,14 @@ float archScatter(ScreenHit hit,vec3 ray,vec3 lamp,float mu,float pitch){
     float alignment=1./(1.+30.*offset*offset);
     float angle=forwardLobe(mu,10.)*smoothstep(.776,.904,mu);
     float exposed=smoothstep(-.046,.048,hit.position.z);
-    return 1.72*exposed*angle*alignment*roll;
+    return 1.16*exposed*angle*alignment*roll;
 }
 
-// Anisotropic scatter from horizontal wear on the formed sheet.
-// 1 - mu is half the squared angular chord. Scale its vertical part
-// by .36 in cabin space and keep the narrow solar response round.
-AirColumn frontVeil(float mu,float dz) {
-    float q=1./(1.+11.28*max(0.,1.-mu-.32*dz*dz));
+// Keep the narrow solar response round.
+AirColumn frontVeil(float mu,float chord) {
+    float q=1./(1.+11.28*chord);
     float cone=1.88*q*q;
-    vec3 scatter=vec3(.052,.073,.104)+cone*vec3(.2624,.3548,.2847);
+    vec3 scatter=vec3(.059,.078,.106)+cone*vec3(.209,.296,.289);
     scatter+=forwardLobe(mu,190.)*vec3(.125,.222,.224);
     return AirColumn(scatter,1.-.4*cone);
 }

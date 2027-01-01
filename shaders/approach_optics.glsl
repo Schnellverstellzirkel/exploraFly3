@@ -70,7 +70,11 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     ScreenHit hit=screenHit(windshieldShape,eye,cabinRay);
     vec2 q;
     Pane p=frontScreen(hit,cabinRay,lamp,pixelWidth,q);
-    AirColumn veil=frontVeil(mu,lamp.z-cabinRay.z);
+    // Horizontal wear broadens the vertical scatter. The angular term
+    // 1 - mu is half the squared chord. Scale its vertical part by .36.
+    float dz=lamp.z-cabinRay.z;
+    float chord=max(0.,1.-mu-.32*dz*dz);
+    AirColumn veil=frontVeil(mu,chord);
     vec3 passing=transmit(veil,radiance*paneTransmission(p.cosine));
     float edge=archScatter(hit,cabinRay,lamp,mu,p.footprint);
 
@@ -97,10 +101,13 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     if(mu>.62) {
         float cone=sqrt(p.footprint*p.footprint+1.4e-6);
         Abrasion marks=abrasion(paneMarks,p.uv,cone,q);
-        float beam=forwardLobe(mu,18.)*smoothstep(.62,.8,mu);
+        // Worn side returns also collect light from the aperture.
+        float beam=forwardLobe(1.-chord,18.)*(1.+.68*joint);
         // Each sheet has its own metre chart. Fade wear at their joint
         // so shots through a gap never interpolate between unrelated marks.
-        float direct=beam*(1.-4.*joint*(1.-joint))*(21.*marks.glint+14.*marks.dust+.35*marks.area);
+        float exposed=smoothstep(.62,.8,mu)*(1.-4.*joint*(1.-joint));
+        float direct=beam*exposed*(21.*marks.glint+14.*marks.dust+.35*marks.area);
+        passing*=1.-min(.27,marks.area+marks.dust)*joint*exposed;
         passing+=vec3(.98,1.,1.)*direct;
         passing+=vec3(.82,.99,.96)*edge*(1.-joint)*(.96+32.*min(.012,marks.area));
     }

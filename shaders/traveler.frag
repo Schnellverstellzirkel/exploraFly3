@@ -560,7 +560,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float width=sqrt(radius*radius+.18*projected*projected);
         float vSpan=(offset-.058-.085*upper)/width;
         float bevel=radius/width*exp2(-vSpan*vSpan);
-        vec3 glint=vec3(1.20,1.,.53)*bevel*flare*(5.68+27.4*polish);
+        vec3 glint=vec3(1.20,1.,.53)*bevel*flare*(4.44+22.5*polish);
         vec3 finish=mix(rubber,trim,land)*grime+vec3(.053,.046,.017)*bend;
         return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }
