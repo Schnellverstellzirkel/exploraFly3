@@ -14,7 +14,7 @@ void SunField::allocate(const Gpu &gpu, V3 light, V3 centre, double span, uint32
 
 void SunField::capture(const Gpu &gpu, const HeightMesh &ground, const Buffer &points,
                        const Buffer &faces, const Buffer &buildings,
-                       std::span<const SiteVertex> structures, const Stand &forest,
+                       const SiteGeometry &geometry, const Stand &forest,
                        std::span<const Stand::Tree> canopy) {
     struct Projection {
         F4 light, plane, lattice, origin;
@@ -22,7 +22,7 @@ void SunField::capture(const Gpu &gpu, const HeightMesh &ground, const Buffer &p
     };
 
     SolarPages split;
-    split.build(sun, ground, structures, forest.params.origin, canopy);
+    split.build(sun, ground, geometry.vertices, forest.params.origin, canopy);
     layout = split.layout;
     used = split.allocated;
     triangles = split.triangles.size();
@@ -65,7 +65,7 @@ void SunField::capture(const Gpu &gpu, const HeightMesh &ground, const Buffer &p
                    sizeof(data));
 
     Pass solid, crownsPass;
-    solid.graphics(gpu, "solar_patch.vert", nullptr, raster,
+    solid.graphics(gpu, "solar_patch.vert", "solar_patch.frag", raster,
                    {storage(refs), storage(buildings), storage(points), storage(faces)},
                    sizeof(data));
     crownsPass.graphics(gpu, "solar_crown.vert", "solar_tree.frag", raster,
@@ -80,7 +80,9 @@ void SunField::capture(const Gpu &gpu, const HeightMesh &ground, const Buffer &p
         vkCmdDrawIndexed(cmd, n, 1, first, base, 0);
     });
     site.bind(cmd, 0, &data);
-    vkCmdDraw(cmd, structures.size(), 1, 0, 0);
+    // Only the tiled capture has the resolution and coverage storage
+    // to distinguish a thin mesh from a solid wall.
+    vkCmdDraw(cmd, geometry.firstThin, 1, 0, 0);
     trees.bind(cmd, 0, &data);
     vkCmdBindIndexBuffer(cmd, forest.geometry.handle, forest.indexOffset, VK_INDEX_TYPE_UINT16);
     const auto &quad = forest.batches.back().command;

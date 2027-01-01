@@ -91,8 +91,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     auto crowns = woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
                                   {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
                                   readPack("assets/kerrville.stand.zst", 9u << 20), regional);
-    sun.capture(gpu, ground, groundPoints, groundFaces, props, {site.vertices.data(), propCount},
-                woodland, crowns);
+    sun.capture(gpu, ground, groundPoints, groundFaces, props, site, woodland, crowns);
     GlassWear(0x15df20).upload(gpu, glass);
     auto film = slot(5, texture(glass, gpu.repeat));
     windscreen::prepare(gpu, screen, windscreen::traveler::support);

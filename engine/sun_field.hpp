@@ -14,7 +14,7 @@ struct SunField {
     void allocate(const Gpu &gpu, V3 light, V3 centre, double span, uint32_t samples);
     void capture(const Gpu &gpu, const HeightMesh &ground, const Buffer &points,
                  const Buffer &faces, const Buffer &buildings,
-                 std::span<const SiteVertex> structures, const Stand &forest,
+                 const SiteGeometry &geometry, const Stand &forest,
                  std::span<const Stand::Tree> canopy);
 };
 } // namespace fly
