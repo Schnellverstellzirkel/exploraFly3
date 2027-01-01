@@ -60,10 +60,13 @@ git show 4095524:engine/traveler_sections.inc > "$D/control.inc"
 python3 -m research.traveler.post "$SOURCE" "$BEFORE" "$D/control.inc" "$D/stage" \
     --cache "$D/observations.npz"
 python3 research/traveler/header.py "$D/stage"
-cmp "$D/stage/traveler_sections.inc" engine/traveler_sections.inc
-cmp "$D/stage/kerrville.shell.zst" assets/kerrville.shell.zst
+git show 9b910dc:engine/traveler_sections.inc | cmp "$D/stage/traveler_sections.inc" -
+git show 9b910dc:assets/kerrville.shell.zst | cmp "$D/stage/kerrville.shell.zst" -
 python3 -m research.traveler.rebate "$SOURCE" "$BEFORE" "$AFTER" --sections "$D/control.inc"
 ```
+
+For the later [upper clips](tabs.md), stage the assembled sections
+directly with the header generator.
 
 Keep seconds 1, 4, …, 28 and alternate frames in 458–478 out of the
 least-squares fit. In these 310 frames the median and 90th percentile
