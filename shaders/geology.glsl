@@ -213,13 +213,8 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     vec3 g=grad*gscale;
     vec3 dnormal=g-macro*dot(macro,g);
     vec3 n=normalize(macro+dnormal);
-    // Fractional vegetation from July NDVI. Near the camera, crevices
-    // have the first opportunity to shelter soil and small alpine plants.
-    float F=geologyGreen(survey.r)*smoothstep(-.06,.40,macro.z);
-    float occupant=geologyOccupant(deposit,dnormal.z,shape.a);
-    float softness=mix(.08,.44,smoothstep(.15,4.,footprint));
-    float cover=smoothstep(-softness,softness,F-occupant);
-    float coverage=mix(F,cover,3.56*F*(1.-F)*(1.-smoothstep(.15,5.,footprint)));
+    float F=rootedGround(survey,macro.z,shape.a);
+    float coverage=vegetationCover(F,deposit,dnormal.z,shape.a,footprint);
     float lichen=1.-smoothstep(.24,.8,survey.r+.28*(deform.z-.5*deform.x));
     vec3 grass=mix(vec3(.059,.102,.039),vec3(.148,.136,.049),lichen);
     vec3 rock=mix(vec3(.124,.123,.116),vec3(.185,.174,.144),smoothstep(.27,.72,facies.relief));
@@ -227,9 +222,17 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // Modulate each endmember relative to the measured spectral median.
     float reflectance=survey.a*survey.a*.4;
     float correction=clamp(reflectance/mix(.13,.056,F),.46,1.68);
-    vec3 color=mix(rock,grass,coverage);
+    // Reserve the standing sward's area for the separate grass shader.
+    // Mixing it in here too would count it twice on the same fragment.
+#ifdef GEOLOGY_INPUT
+    const float grassArea=0.;
+#else
+    float grassArea=coverage*standingGrass(macro.z,p.z);
+#endif
+    float mat=(coverage-grassArea)/max(1.e-5,1.-grassArea);
+    vec3 color=mix(rock,grass,mat);
     color*=mix(1.,correction,.5);
-    float contrast=.96*mix(1.,.66,coverage);
+    float contrast=.96*mix(1.,.66,mat);
     contrast*=mix(1.,.88,smoothstep(.65,4.,footprint));
     float deltaValue=contrast*(sqrt(max(.0,ratio))-1.);
     float modulation=1.+deltaValue/(1.+(.16+.48*max(0.,deltaValue))*abs(deltaValue));

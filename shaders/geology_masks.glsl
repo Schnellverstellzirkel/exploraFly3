@@ -45,9 +45,50 @@ float geologyGreen(float ndvi) {
     return F*mix(1.,F,.34);
 }
 
-float geologyOccupant(float deposit,float vertical,float relief) {
-    float rank=deposit-.5-.21*vertical+.06*(relief-.5);
-    return smoothstep(-.26,.26,rank);
+// A 10 m nadir sample cannot decide which face carries the plants.
+// Project the standing crop onto rootable ground. Subtract the part of
+// the green return that an adjacent canopy can contribute over a wall.
+// The shelter estimate comes from the signed landform, before texturing.
+float rootedGround(vec4 survey,float up,float landform) {
+    float green=geologyGreen(survey.r);
+    float ledge=up+.23*(.5-landform);
+    float soil=smoothstep(.15,.80,ledge);
+    float woody=survey.b*(1.-smoothstep(.24,.74,up));
+    return green*soil*(1.-.72*woody);
+}
+
+// On a flat slab the 177 m bed has mean .5 and RMS .126 after removal
+// of the mean. Compare relative elevation in that bed and local tilt to
+// a uniformly ranked area. Lower surfaces and upward returns fill first.
+float occupancyRank(float deposit,float vertical,float landform) {
+    float r=deposit-.5-.183*vertical+.064*(landform-.5);
+    float s=.252+.068*min(1.,abs(vertical));
+    return smoothstep(-s,s,r);
+}
+
+// Convolve a binary order statistic with a compact symmetric filter.
+// Mirror its tails around both ends of [0,1] so integrating over a
+// uniform rank always recovers exactly the incoming fraction. Without
+// this step even an entirely bare face acquires a thin strip of grass.
+float rankCover(float fraction,float rank,float width) {
+    float edge=fraction-rank;
+    float tails=fraction+rank;
+    return clamp(smoothstep(-width,width,edge)
+               +smoothstep(-width,width,tails-2.)
+               -smoothstep(-width,width,-tails),0.,1.);
+}
+
+float vegetationCover(float fraction,float deposit,float vertical,float landform,float footprint) {
+    float rank=occupancyRank(deposit,vertical,landform);
+    float edge=.048+.27*smoothstep(.12,2.4,footprint);
+    float local=rankCover(fraction,rank,edge);
+    return mix(local,fraction,smoothstep(.85,7.,footprint));
+}
+
+// Green growth can be a short rooted mat between mineral facets or a
+// standing grass layer. Only the latter delegates light to the grass BSDF.
+float standingGrass(float up,float h) {
+    return smoothstep(.49,.88,up)*(1.-smoothstep(490.,960.,h));
 }
 
 float geologySurvival(float elevation,vec4 survey) {
@@ -91,9 +132,8 @@ vec2 geologyPlacement(sampler2D strata,vec3 p,vec3 macro,vec4 shape,vec4 survey)
     g=geologyFrame*(geologyFrequency*g);
     float scale=.75*(1.-smoothstep(.72,.98,macro.z))+.64;
     float vertical=(g.z-macro.z*dot(macro,g))*scale;
-    float F=geologyGreen(survey.r);
-    float occupant=geologyOccupant(chip.a,vertical,shape.a);
-    float plants=mix(F,smoothstep(-.21,.21,F-occupant),3.56*F*(1.-F));
+    float F=rootedGround(survey,macro.z,shape.a);
+    float plants=rankCover(F,occupancyRank(chip.a,vertical,shape.a),.21);
     float fraction=geologySurvival(p.z,survey);
     float edge=geologyMargin(fraction,chip.a,vertical,macro,shape.a);
     return vec2(smoothstep(-.13,.13,edge),plants);

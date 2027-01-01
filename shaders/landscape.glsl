@@ -161,10 +161,12 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         // response. Skip the entire rock model under it. A nonzero snow
         // fraction needs the deposit solver even on a flat valley floor.
         float growth=smoothstep(.31,.88,survey.r);
-        float alpine=smoothstep(490.,960.,h);
-        float sward=max((1.-alpine)*growth*smoothstep(.48,.88,macro.z),grassSoil(h,macro.z,survey));
-        if(survey.g==0. && sward>=1.)g=Geology(vec3(0.),macro,0.,0.,0.);
+        float soil=grassSoil(h,macro.z,survey);
+        float grassTier=standingGrass(macro.z,h);
+        if(survey.g==0. && (soil>=1.||(grassTier>=1. && survey.r>=.84)))
+            g=Geology(vec3(0.),macro,0.,1.,0.);
         else g=geology(p,macro,shape,view,footprint,survey,cell);
+        float sward=max(soil,grassTier*g.tundra);
         float openLand=1.-g.snow;
 #ifndef MIRRORED
         float exposed=openLand*(1.-g.tundra)*(1.-sward)*(1.-survey.b);
@@ -177,7 +179,11 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
 #endif
         // A stand viewed from the side fills a larger share of the
         // image than the same footprint viewed from above.
-        cover=survey.b;
+        // Canopy is measured from above. Its projected footprint spans
+        // unsupported walls even where the crown generator finds no roots.
+        // Test both the coarse rooting cell and the visible shelf beneath it.
+        float roots=smoothstep(.35,.62,broad.z);
+        cover=survey.b*roots*smoothstep(.15,.55,macro.z);
         stand=openLand*(1.-pow(max(0.,1.-cover),min(2.4,1./cosine)));
         vec4 farm=(region==OLDEN&&footprint<48.)?farmReflectance(region,p.xy,footprint,cosine):vec4(0.);
         bool arable=h<680. && macro.z>.78 && openLand>.01 && cover<.55;
