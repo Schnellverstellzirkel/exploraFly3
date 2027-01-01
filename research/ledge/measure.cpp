@@ -2,13 +2,11 @@
 // separate from CPU timings and use the exact camera that wrote each ray.
 #include "buffer_dependency.hpp"
 #include "chase.hpp"
-#include "contact.cliff.ray.hpp"
 #include "eyewear.hpp"
 #include "frames.hpp"
 #include "optics.hpp"
 #include "relief.hpp"
-#include "resident_lakes.hpp"
-#include "survey.hpp"
+#include "world.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -23,6 +21,8 @@
 namespace {
 using namespace fly;
 using namespace fly::contact::cliff;
+using ledge::World;
+using ledge::vegetation;
 using Clock = std::chrono::steady_clock;
 
 struct Site {
@@ -70,15 +70,6 @@ Camera observer(const Terrain &field, const Airframe &a, ContactSurface surface,
     }
     auto vertical = actionFov(aspect, rad(72));
     return {eye, followFrame(look, vertical, true), vertical, .075};
-}
-
-Survey vegetation(const Terrain &field) {
-    Survey cover;
-    cover.read(field);
-    if (!cover.cells[unsigned(Region::olden)].empty()) {
-        cover.observed = readCrowns();
-    }
-    return cover;
 }
 
 void capture(const char *file, const char *map) {
@@ -183,31 +174,6 @@ struct Sample {
         auto q = [&](double f) { return data[size_t(f * double(data.size() - 1))]; };
         std::printf("%-26s n %5zu p50 %.5g p95 %.5g p99 %.5g max %.5g\n", label, data.size(),
                     q(.5), q(.95), q(.99), data.back());
-    }
-};
-
-struct World {
-    Terrain field;
-    ContactLakes guard;
-    joint::Charts charts;
-
-    explicit World(const char *map, bool exposed) {
-        field.load({&map, 1}, 1);
-        std::vector<Lake> lakes;
-        resident::Runs runs;
-        runs.find(field, lakes);
-        guard.assign(field, runs.spans);
-        auto p = std::make_shared<joint::Exposure>();
-        p->charts = &charts;
-        if (exposed) {
-            auto cover = vegetation(field);
-            if (!p->build(field, &cover, &guard)) {
-                throw std::runtime_error("Missing cliff survey");
-            }
-        } else {
-            p->gain = {};
-        }
-        guard.cliffs = std::move(p);
     }
 };
 
