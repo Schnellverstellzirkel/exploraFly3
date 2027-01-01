@@ -38,8 +38,9 @@ int main(int argc, char **argv) try {
         auto body = shore::fractures();
         return std::fwrite(&body, sizeof(body), 1, stdout) == 1 ? 0 : 1;
     }
-    if (argc != 6) {
-        throw std::runtime_error("blocks mesh | output-folder survey views eye|photo|f4 still|move");
+    if (argc != 6 && argc != 7) {
+        throw std::runtime_error(
+            "blocks mesh | output-folder survey views eye|photo|f4 still|move [scale]");
     }
     std::ifstream input(argv[3]);
     std::string mode(argv[4]), action(argv[5]);
@@ -49,7 +50,11 @@ int main(int argc, char **argv) try {
     }
     const int frames = action == "move" ? 32 : 1;
     const int skip = frames > 1 ? 8 : 0;
-    constexpr VkExtent2D size{1120, 700};
+    int scale = argc == 7 ? std::stoi(argv[6]) : 1;
+    if (scale < 1 || scale > 3) {
+        throw std::runtime_error("expected scale between one and three");
+    }
+    const VkExtent2D size{1120u * unsigned(scale), 700u * unsigned(scale)};
     Gpu gpu;
     gpu.open();
     Terrain field;

@@ -34,40 +34,53 @@ def exposed(triangle):
     return np.asarray(polygon)
 
 
-def heath(triangles, ids):
+def support():
     # Root and packed support for the nearest block in the measured s6
     # stream at 85bbbb4. Keep these fixed when swapping mesh libraries.
-    eye = np.array([4385.14666, -15084.95376, 954.27580])
     root = np.array([4392.083008, -15083.184570, 956.162698])
     n, t = unit(np.array([-24., -82., 94.])), np.array([121., 8., 37.])
     t = unit(t - (t @ n) * n)
-    support = np.stack((t, np.cross(n, t), n))
-    az, el = np.radians([76.3, 17.7])
+    return root, np.stack((t, np.cross(n, t), n)), 3.71113515
+
+
+def camera(azimuth, elevation):
+    az, el = np.radians([azimuth, elevation])
     right = np.array([np.cos(az), -np.sin(az), 0.])
     fwd = np.array([np.sin(az) * np.cos(el), np.cos(az) * np.cos(el), np.sin(el)])
-    view = np.stack((right, np.cross(fwd, right), fwd))
+    return np.stack((right, np.cross(fwd, right), fwd))
+
+
+def heath(triangles, ids):
+    root, axes, diameter = support()
+    eye = np.array([4385.14666, -15084.95376, 954.27580])
+    view = camera(76.3, 17.7)
     area = np.zeros(14)
     for tri, index in zip(triangles, ids):
         face = exposed(tri)
         if len(face) < 3:
             continue
-        p = (3.71113515 * face @ support + (root - eye)) @ view.T
+        p = (diameter * face @ axes + (root - eye)) @ view.T
         x, y = (p[:, :2] / p[:, 2, None]).T
         area[index] += max(0, y @ np.roll(x, -1) - x @ np.roll(y, -1))
     return area.max() / area.sum()
 
 
-def report(path):
+def library(path):
     raw = Path(path).read_bytes()
     count = len(raw) // (40 * 16)
     vertices = np.frombuffer(raw, '<i2', count * 24 * 8).reshape(count, 24, 8)
     planes = np.frombuffer(raw, '<f4', count * 14 * 4, count * 24 * 16).reshape(count, 14, 4)
     indices = np.frombuffer(raw, '<u2', 132, count * 40 * 16).reshape(44, 3)
+    return vertices[:, :, :3] / 32767., planes.astype(float), indices
+
+
+def report(path):
+    vertices, planes, indices = library(path)
     az = np.radians(np.arange(0, 360, 10))
     views = np.stack([np.sin(az), np.cos(az), np.full_like(az, .28)])
     metrics = []
-    for i, points in enumerate(vertices[:48, :, :3] / 32767.):
-        n = planes[i, :, :3].astype(float)
+    for i, points in enumerate(vertices[:48]):
+        n = planes[i, :, :3]
         c, _, a = dimensions(points, n)
         triangles = points[indices]
         p, q, r = triangles.transpose(1, 0, 2)
