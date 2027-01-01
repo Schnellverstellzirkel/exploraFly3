@@ -96,10 +96,11 @@ void Outcrops::prepare(VkCommandBuffer cmd, uint32_t frame, const void *params, 
                      indirect | read);
 }
 
-void Outcrops::draw(VkCommandBuffer cmd, uint32_t frame, const void *params) const {
+void Outcrops::draw(VkCommandBuffer cmd, uint32_t frame, const void *params,
+                    const Pass *alternate) const {
     // One ordinary terrain draw covers the full set in case of overflow.
     vkCmdDrawIndexedIndirect(cmd, stream.handle, bins * sizeof(Command), 1, 0);
-    dice.bind(cmd, frame, params);
+    (alternate ? *alternate : dice).bind(cmd, frame, params);
     vkCmdBindIndexBuffer(cmd, indices.handle, 0, VK_INDEX_TYPE_UINT16);
     vkCmdDrawIndexedIndirect(cmd, stream.handle, 0, bins, sizeof(Command));
 }

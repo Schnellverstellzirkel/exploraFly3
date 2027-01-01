@@ -89,6 +89,9 @@ void layout() {
     scene("bedX", offsetof(Uniforms, bedX));
     scene("bedY", offsetof(Uniforms, bedY));
     scene("jointPages", offsetof(Uniforms, jointPages));
+    scene("ridgeRight", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, right));
+    scene("ridgeUp", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, up));
+    scene("ridgeCentre", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, centre));
     std::printf("Lens right %zu\nLens forward %zu\nLens up %zu\nLens offset %zu\n",
                 offsetof(Lens, right), offsetof(Lens, forward), offsetof(Lens, up),
                 offsetof(Lens, offset));
@@ -171,7 +174,7 @@ bool capabilities() {
     // Largest known workgroups are 128x1 and 16x16, wave and cloud reduction
     // use five storage images. Compare the sampled-image threshold with the
     // live descriptor peak printed by discipline-scene after renderer changes.
-    constexpr unsigned landSamplers = 31;
+    constexpr unsigned landSamplers = 32;
     bool ok = limits.maxComputeWorkGroupInvocations >= 256 &&
               limits.maxComputeWorkGroupSize[0] >= 128 &&
               limits.maxPerStageDescriptorStorageImages >= 5 &&

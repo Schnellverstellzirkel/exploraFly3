@@ -47,7 +47,7 @@ vec3 transportedPlane(vec3 point,float h,vec3 prior,float radius,float gain) {
     return normalize(n);
 }
 
-float jointFacet(RockSample s,vec3 point,vec2 cell,float h,inout vec4 host) {
+float jointFacet(RockSample s,vec3 point,vec2 cell,float h,inout vec4 host,inout vec3 plane) {
 #ifdef PANORAMA
     const float lower=96.;
 #else
@@ -59,6 +59,7 @@ float jointFacet(RockSample s,vec3 point,vec2 cell,float h,inout vec4 host) {
     float gain=jointWeight(cell)*(1.-smoothstep(.53,.71,d/range));
     if(gain<=0.)return 0.;
     vec3 geometric=measuredPlane(depthTex,s.pixel,s.size,s.camera,s.z,s.ray);
+    plane=geometric;
     float pitch=2.*d*s.camera.up.w/float(s.size.y);
     float footprint=pitch*inversesqrt(max(.20,-dot(s.ray,host.xyz)));
     vec3 tangent=transportedPlane(point,h,host.xyz,footprint,gain);

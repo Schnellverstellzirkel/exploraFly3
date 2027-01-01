@@ -4,7 +4,7 @@
 namespace fly {
 namespace {
 constexpr int indexCount = patchCells * patchCells * 6;
-constexpr VkDeviceSize stride = 3 * maxPatches * sizeof(Patch);
+constexpr VkDeviceSize stride = RidgeLight::storageCount * sizeof(Patch);
 
 struct Params {
     Lens lens;
@@ -55,6 +55,8 @@ void Relief::create(const Gpu &gpu, const Terrain &field, const Image *lakeMask,
     if (hasWater) {
         outcrop.create(gpu, texture(heights, gpu.linear), storage(instances, stride),
                        texture(*lakeMask, gpu.linear), storage(grades));
+        ridge.create(gpu, outcrop, texture(heights, gpu.linear), storage(instances, stride),
+                     texture(*lakeMask, gpu.linear), storage(grades));
     }
 }
 
@@ -67,7 +69,7 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
                                   : tiles.clearance2(field, camera.eye);
     // Separate mapped ranges for all three frusta until this slot's fence signals.
     int offset = (rear.width ? 2 : int(reflection)) * maxPatches;
-    auto data = static_cast<Patch *>(instances.ptr) + frame * 3 * maxPatches + offset;
+    auto data = static_cast<Patch *>(instances.ptr) + frame * RidgeLight::storageCount + offset;
     MeshLimits limits;
     int count = tiles.select(field, camera, aspect, density, clearance, {data, maxPatches}, true,
                              selected ? selected : &limits, outcrop.dice.pipeline ? 12. : 0.);

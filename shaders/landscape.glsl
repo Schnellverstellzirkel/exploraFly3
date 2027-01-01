@@ -9,6 +9,7 @@
 #endif
 #include "cloudlight.glsl"
 #include "terrain_light.glsl"
+#include "ridge_shadow.glsl"
 #ifdef MIRRORED
 #define GRADE_BINDING 30
 #include "erosion.glsl"
@@ -150,8 +151,9 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     if(region<=OLDEN)host=subfacet(cell,broad,rawFootprint);
 #endif
     float fracture=0.;
+    vec3 plane=host.xyz;
 #ifdef JOINT_DEPTH
-    if(region<=OLDEN)fracture=jointFacet(hit,point,cell,h,host);
+    if(region<=OLDEN)fracture=jointFacet(hit,point,cell,h,host,plane);
 #endif
     vec3 macro=host.xyz;
     vec3 view=-normalize(point);
@@ -295,6 +297,8 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     float clearSky;
     vec3 dome=cloudAmbient(point.xy,h,clearSky);
     vec3 diffuse=slopeFlux(g.normal,broad,shape.b,dome,clearSky,cloud,max(g.tundra,cover),g.snow);
+    if(litBase>.001&&region<=OLDEN)
+        litBase*=ledgeLight(vec3(point.xy,h-grid.eye.z),plane,host.w,rawFootprint);
     float litGround=litBase*treeSun*tangentVisibility(macro,g.normal,sun.xyz);
     vec3 beam=direct.rgb*(litGround/pi);
     vec3 surface=g.albedo*(diffuse*response.y+beam*max(0.,dot(g.normal,sun.xyz))*response.x)

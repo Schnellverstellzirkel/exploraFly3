@@ -3,6 +3,7 @@
 #include "waves.hpp"
 #include "terrain.hpp"
 #include "pilot_pose.hpp"
+#include "ridge_frame.hpp"
 
 namespace fly {
 // std140 layout shared by all camera passes in scene.glsl.
@@ -24,6 +25,7 @@ struct Uniforms {
     PilotFrame pilot;
     F4 forestBed, bedX, bedY;
     std::array<uint32_t, 16> jointPages{};
+    RidgeFrame ridge{};
 };
 
 constexpr VkDeviceSize sceneStride = 1024;

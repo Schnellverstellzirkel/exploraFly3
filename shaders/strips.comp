@@ -20,6 +20,10 @@ vec4 node(vec4 tile,int i) {
     ivec2 ij=ivec2(i%17,i/17);
     vec2 cell=tile.xy+vec2(ij)*tile.z;
     vec2 xy=relativeXY(grid,cell);
+    if(limits.z<0.) {
+        float h=erosionHeight(heights,grid,cell,lakeMask);
+        return vec4(xy,h,jointWeight(cell));
+    }
     float d=sqrt(max(limits.x,dot(xy,xy)));
     float collapse=smoothstep(.75,.9998,d/tile.w);
     cell-=vec2(ij&1)*tile.z*collapse;
@@ -31,6 +35,12 @@ vec4 node(vec4 tile,int i) {
 }
 
 bool inView(vec3 p,float extent) {
+    if(limits.z<0.) {
+        p.z-=grid.eye.z;
+        return abs(dot(lens.right.xyz,p))<=lens.right.w+extent &&
+               abs(dot(lens.up.xyz,p))<=lens.up.w+extent &&
+               abs(dot(lens.forward.xyz,p))<=lens.forward.w+extent;
+    }
     p.z-=grid.eye.z+dropAt(p.xy);
     float d=dot(lens.forward.xyz,p)+extent;
     return d>0. && abs(dot(p,lens.right.xyz))<d*lens.right.w*(1.+abs(lens.offset.x))+extent
@@ -48,7 +58,8 @@ void storeStrip(vec4 a,vec4 b,vec4 c,bool flip) {
     p.z-=grid.eye.z;
     float d=max(.1,length(p)-reach);
     float factor=2.5/(d*detail.w);
-    int level=max(a.w,max(b.w,c.w))>0.?int(clamp(ceil(log2(factor)),0.,5.)):0;
+    int level=limits.z<0.?int(limits.x):
+              max(a.w,max(b.w,c.w))>0.?int(clamp(ceil(log2(factor)),0.,5.)):0;
     uint id=atomicAdd(command[level].instances,1);
     uint base=atomicAdd(allocated,1);
     if(base<maxStrips && id<maxStrips) {

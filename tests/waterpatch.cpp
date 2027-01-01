@@ -122,7 +122,9 @@ int main() try {
                         slot(23, black),
                         optics,
                         slot(28, storage(lanes)),
-                        slot(30, storage(lanes)), slot(37, black)});
+                        slot(30, storage(lanes)),
+                        slot(37, black),
+                        slot(38, black)});
     shade.compute(gpu, "land.comp",
                   {inputs,
                    black,
@@ -154,6 +156,7 @@ int main() try {
                    slot(29, array),
                    slot(30, storage(lanes)),
                    slot(37, black),
+                   slot(38, black),
                    slot(31, black),
                    slot(32, black),
                    slot(33, black),

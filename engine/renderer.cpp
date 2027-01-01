@@ -149,7 +149,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       slot(24, texture(basins.optics, gpu.linear)),
                       slot(28, storage(villages.cover)),
                       slot(30, storage(relief.grades)),
-                      slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat))},
+                      slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat)),
+                      slot(38, texture(relief.ridge.depth.view ? relief.ridge.depth : shadow.field,
+                                       gpu.nearest))},
                      rear ? sizeof(RearFrame) : 0);
     };
     illumination(reflection, "mirror.comp", texture(mirrorZ, gpu.nearest), mirror, mirrorMips);
@@ -259,6 +261,8 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
         slot(29, texture(erosionCache.atlas, gpu.repeat)),
         slot(30, storage(relief.grades)),
         slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat)),
+        slot(38, texture(relief.ridge.depth.view ? relief.ridge.depth : shadow.field,
+                         gpu.nearest)),
         slot(31, texture(forest.grove.view ? forest.grove : shadow.field, gpu.nearest)),
         forest.substrate.fieldBinding(gpu, rock),
         forest.substrate.grainBinding(gpu, rock),
@@ -328,6 +332,11 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     data.tilt = sky.irradiance.tilt(source);
     data.regions = field.regions;
     data.jointPages = relief.outcrop.directory;
+    if (relief.ridge.update(cmd, frame, field, relief.tiles, state.camera,
+                            viewDensity(state.camera, size.height, state.density), state.light.sun,
+                            relief.outcrop, relief.instances, relief.indices, data.ridge)) {
+        measure(timer, "ridge light");
+    }
     data.weather = state.weather.phase(state.camera.eye, state.time);
     state.weather.lighting(sky, state.light.sun, data.cloudBeam, data.cloudDiffuse);
     V3 wind = state.wind.direction * state.wind.speed;

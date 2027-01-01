@@ -22,6 +22,6 @@ struct Outcrops {
     void create(const Gpu &, Binding, Binding, Binding, Binding);
     void prepare(VkCommandBuffer, uint32_t, const void *, uint32_t count, uint32_t offset,
                  uint32_t indexCount);
-    void draw(VkCommandBuffer, uint32_t, const void *) const;
+    void draw(VkCommandBuffer, uint32_t, const void *, const Pass *alternate = nullptr) const;
 };
 } // namespace fly

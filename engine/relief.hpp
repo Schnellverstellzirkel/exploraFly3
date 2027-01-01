@@ -1,7 +1,7 @@
 #pragma once
 #include "pass.hpp"
 #include "patches.hpp"
-#include "outcrops.hpp"
+#include "ridge_light.hpp"
 
 namespace fly {
 struct Relief {
@@ -10,6 +10,7 @@ struct Relief {
     Buffer indices, instances, grades;
     Pass pipeline;
     Outcrops outcrop;
+    RidgeLight ridge;
     bool hasWater{};
     void create(const Gpu &gpu, const Terrain &field, const Image *lakeMask = nullptr,
                 const Survey *cover = nullptr, const ContactLakes *lakes = nullptr);
