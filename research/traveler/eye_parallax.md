@@ -87,3 +87,6 @@ coordinates. Omit `--movie` to reuse a previous wide survey.
 python3 research/traveler/eye_parallax.py "$D/eye.npz" "$D/wide.npz" \
     --movie "$SOURCE" --world "$GROUND/observations.npy"
 ```
+
+The [joint eye and rotor test](eye_joint.md) checks a physical update
+against these observations, the runway and the aircraft motion.
