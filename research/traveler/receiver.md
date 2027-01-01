@@ -185,3 +185,62 @@ Aerial Y′ error improved from 18.63 to 17.26 while its first-difference
 error rose from 7.28 to 7.64. On the 780M the cabin pass in the same
 A–B–B–A test averaged .305 → .319 ms in F4 and .338 → .333 ms clean.
 Whole-frame medians varied by .48 ms in F4.
+
+## Fitting the covered face and the foot
+
+The [installation drawing, A-1](https://static.garmin.com/pumac/190-02087-10_03.pdf#page=32)
+gives an 86.7 mm housing length. [Figures 1 and 5 and section 3.3.2](https://static.garmin.com/pumac/190-02087-02_B.pdf#page=9)
+show a tapered hinge fairing, a blade folding across the back and an
+anti-slip pad. Use these as shape priors. As discussed in
+[Kouros et al., WACV 2026](https://openaccess.thecvf.com/content/WACV2026/papers/Kouros_Spec-Gloss_Surfels_and_Normal-Diffuse_Priors_for_Relightable_Glossy_Objects_WACV_2026_paper.pdf),
+specular structure can leave multiple plausible combinations of shape
+and illumination. Separate the silhouette and active lamps from the
+glints before estimating the surface response.
+
+With the `8f30ae4` camera fixed, measure the negative horizontal Y′
+gradient across the silver to black seam at 3 mm intervals from 3 to
+24 mm below the lid. Use a 4 px difference after a one-pixel Gaussian
+and reject contrast below 50. Also measure the rear, crown and front
+edges and centroids of isolated lamp pulses. Fit one rigid pose, shell
+dimensions and light pipe spacing on even seconds, regularized by the
+outline and mat height. Keep the 123.8 mm width. This gives 86.69 mm
+length, 36.24 mm height and 13.97 mm lamp pitch. On odd seconds the
+median horizontal seam error fell from 2.53 to 1.57 px. Over 78 matched
+lit apertures the horizontal median fell from 4.21 to 1.41 px and the
+vertical median from 1.41 to 1.07 px. Vertical p90 rose from 2.46 to
+2.82 px. The large early head turns still leave errors near 10 px.
+
+The light pipes and printing sit behind an estimated 1.05 mm clear
+cover of index 1.49. Trace the refracted view ray inside the cover
+and shade the printing with cabin fill and any direct beam. The
+case, cable sleeve, crimp and folding blade use the moving propeller
+shadow. Reflected light on the crimp comes mostly from the upper
+window. Project the rubber and cable onto the felt triangles once
+during assembly for the existing [pile coverage](pile.md) model.
+All 99 rays on an 11 × 9 grid over the pad footprint meet the deck,
+with a gap of 4.75–9.15 mm between the case and the deck mesh.
+
+Compare `8f30ae4` and `365b066` on all 930 native 1080p30 poses
+before encoding. Use the same four [capture windows](compass.md#native-image-and-gpu-checks)
+and label 12 below row 552 in the original [class map](gaps.cpp).
+790 frames contribute after exclusions. Change MAE measures the first
+difference of Y′ residuals at the same native pixels on adjacent frames.
+
+| Sample | Pixels | RGB MAE | RGB RMS | Change MAE |
+|---|---:|---:|---:|---:|
+| Receiver | 9,362,864 | 22.27 → 19.61 | 36.45 → 31.77 | 18.19 → 16.56 |
+| Odd seconds | 4,408,640 | 22.20 → 19.42 | 36.19 → 31.34 | 18.45 → 16.60 |
+| Including 16 px around it | 15,199,200 | 19.00 → 16.92 | 32.43 → 28.19 | 15.91 → 14.54 |
+
+Inspect 256 × 244 from (1664,748) at 131 s and 244 × 208 from
+(1676,872) at 142 s. The same receiver mask on single game captures at 13 s and
+24 s gave RGB MAE 37.90 / 37.20 in `56196c0`, 37.85 / 37.20 in
+`118a3ce` and 16.75 / 16.91 here. On overlapping [moving probes](receiver.py)
+in the 930 receiver crops, face pulse correlation rose from
+.207 to .431 and the lead Y′ MAE fell from 32.46 to 29.15. Base Y′
+MAE rose from 17.86 to 18.23. The wire bend, hinge and rubber thickness
+remain estimates. On a Radeon 780M, alternating the two builds in
+A–B–B–A order over 192 matched poses gave median cabin times .393 →
+.395 ms recorded and .407 → .410 ms clean. The mesh grew by 195
+vertices and 336 triangles. The additional material tests run only
+on the relevant surfaces.
