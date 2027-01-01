@@ -105,8 +105,12 @@ void main(){
         RoadFace street=roadFinish(worldPos,J,true);
         paint=mix(vec3(.28,.266,.245),street.base,street.coverage);
         float visibility=structureVisibility(worldPos,n);
-        vec3 light=vec3(.35,.410,.49)+vec3(1.07,.979,.847)*(.14+1.57*ndl)*visibility;
-        hdr=vec4(aerialPerspective(paint*light,dir,dist),1.);
+        vec3 sky=vec3(.35,.410,.49);
+        vec3 direct=vec3(1.07,.979,.847)*(1.04*ndl*visibility);
+        vec3 diffuse=paint*(sky+direct);
+        float ndv=clamp(dot(n,v),0.,1.);
+        diffuse+=street.coverage*roadReflection(dir,diffuse,sky,direct,ndl,ndv);
+        hdr=vec4(aerialPerspective(diffuse,dir,dist),1.);
         return;
     }else if(part==10){
         paint=vec3(.356,.347,.321)*(.76+.25*h+.19*(grain-.5));

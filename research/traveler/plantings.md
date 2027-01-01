@@ -79,3 +79,37 @@ and 2.836 to 2.813 temporal Y MAE. Over 22 full native frames through
 frames within that interval drop from 9.340 to 9.279. Exposure
 adaptation is active throughout. The camera output is read before
 video encoding and includes the sensor and window effects.
+
+## Road and crossing
+
+The highway remained more than twenty code values dark at some
+off-sun angles. The crossing also shaded its road differently from the
+approaches. Surveyed visible brightness provides a relative check.
+On the arterial through the inspected retail area, sample at 35% and
+65% of each half-width. The central 80% of 2024 ortho luma samples
+spans 165–187 codes. The fitted diffuse values for the weathered
+aggregate are estimates. Photographic codes alone cannot give absolute
+reflectance.
+
+Following [dry and wet asphalt measurements](https://www.nads-sc.uiowa.edu/dscna/2005/papers/Rendering_complex_materials_driving_simulators.pdf#page=4),
+use different light integrals for the sun and sky. The weathered
+[binder](pavement.md) model fitted at roughness 0.512 supplies both.
+For the sky, integrate its directional reflectance over a unit-radiance
+hemisphere. Fit a two-term approximation to 81 elevations by cosine.
+The independent comparison uses 192 × 192 Gauss–Legendre nodes at
+the 80 intermediate cosines. Maximum absolute error is 0.00232.
+Run from this directory with NumPy and SciPy installed.
+
+```sh
+python3 -c 'from asphalt import sky_fit; sky_fit()'
+```
+
+Approximate exposed binder at 60% of the projected area. Reflect part
+of the sky and subtract the corresponding diffuse exit. Compute the
+direct lobe separately. Deck and ground share this approximation.
+Allow a footprint three times longer along a road than across it before
+returning to the coarser material survey. At 1280 × 720 the existing
+[bridge traversal](crossing.cpp) checked 63,720 marking samples over
+360 frames. Normalized temporal change was 0.96% median, 6.12% at p95
+and 8.74% at p99. The fitted sky term assumes diffuse lighting and
+does not reconstruct a reflected skyline.

@@ -7,6 +7,39 @@ import numpy as np
 from scipy.optimize import least_squares
 
 
+def reflection(alpha, light, view, h2):
+    # Same dielectric and height-correlated visibility as binderGGX.
+    a = alpha**2
+    d = 1 - (1 - a) * (light + view) ** 2 / h2
+    nv = np.sqrt(a + (1 - a) * view**2)
+    nl = np.sqrt(a + (1 - a) * light**2)
+    fresnel = 0.04 + 0.96 * (1 - 0.5 * np.sqrt(h2)) ** 5
+    return 0.5 * a * fresnel / (np.pi * d**2 * (light * nv + view * nl))
+
+
+def sky_reflectance(view, order):
+    """Integrate the rough dielectric over a unit-radiance upper hemisphere."""
+    x, w = np.polynomial.legendre.leggauss(order)
+    light = 0.5 * (x[:, None] + 1)
+    view = view[:, None, None]
+    tangent = np.sqrt((1 - light**2) * (1 - view**2))
+    h2 = 2 * (1 + light * view + tangent * np.cos(np.pi * (1 + x)))
+    sample = reflection(0.512, light, view, h2)
+    return 0.5 * np.pi * np.sum(sample * light * w[:, None] * w, axis=(1, 2))
+
+
+def sky_fit():
+    # The quartic needs only two products per pixel. Reserve intermediate
+    # directions and increase quadrature order for an independent error test.
+    view = np.linspace(0, 1, 81)
+    basis = np.column_stack([np.ones_like(view), (1 - view) ** 4])
+    coeff = np.linalg.lstsq(basis, sky_reflectance(view, 128), rcond=None)[0].round(4)
+    check = 0.5 * (view[1:] + view[:-1])
+    estimate = coeff[0] + coeff[1] * (1 - check) ** 4
+    error = np.max(np.abs(estimate - sky_reflectance(check, 192)))
+    print("Sky reflection", coeff, "max midpoint error", round(error, 6))
+
+
 def fit(path):
     with open(path, newline="") as stream:
         rows = [r for r in csv.DictReader(stream) if r["material_name"] == "asphalt"]
@@ -19,19 +52,10 @@ def fit(path):
     backscatter = np.maximum(0, tangent) / np.maximum(light, view)
     h2 = 2 * (1 + light * view + tangent)
 
-    def reflection(alpha):
-        # Same dielectric and height-correlated visibility as binderGGX.
-        a = alpha**2
-        d = 1 - (1 - a) * (light + view) ** 2 / h2
-        nv = np.sqrt(a + (1 - a) * view**2)
-        nl = np.sqrt(a + (1 - a) * light**2)
-        fresnel = 0.04 + 0.96 * (1 - 0.5 * np.sqrt(h2)) ** 5
-        return 0.5 * a * fresnel / (np.pi * d**2 * (light * nv + view * nl))
-
     def residual(p, select):
         prediction = p[0] + p[1] * backscatter
         if len(p) > 2:
-            prediction += p[2] * reflection(p[3])
+            prediction += p[2] * reflection(p[3], light, view, h2)
         return (prediction - observed)[select]
 
     # Reserve the entire highest incidence ring, including the off-axis points.
@@ -54,3 +78,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("brdf_data_am15g_csv")
     fit(parser.parse_args().brdf_data_am15g_csv)
+    sky_fit()
