@@ -31,7 +31,7 @@ struct View {
 };
 
 struct Error {
-    double ref{}, pred{}, same{}, y0{}, y{}, drift2{};
+    double ref{}, pred{}, same{}, y0{}, y{}, drift2{}, edge0{}, edge{};
     int count{};
 
     static double luma(uint32_t p) {
@@ -43,7 +43,14 @@ struct Error {
         int n0 = 0, n1 = 0;
         for (int j = 0; j < h; ++j) {
             for (int i = 0; i < w; ++i) {
-                auto a = p[j * stride + i], b = q[j * stride + i];
+                int k = j * stride + i;
+                auto a = p[k], b = q[k];
+                if (i && j) {
+                    for (int step : {1, stride}) {
+                        edge0 += (a == blank) != (p[k - step] == blank);
+                        edge += (b == blank) != (q[k - step] == blank);
+                    }
+                }
                 if (a != blank) {
                     ++n0;
                     y0 += luma(a);
@@ -64,8 +71,9 @@ struct Error {
     }
 
     void print() const {
-        printf(" area %.3f rms %.3f Y %.3f IoU %.3f", pred / ref, std::sqrt(drift2 / count),
-               y * ref / (y0 * pred), same / (ref + pred - same));
+        printf(" area %.3f rms %.3f Y %.3f IoU %.3f edge %.3f", pred / ref,
+               std::sqrt(drift2 / count), y * ref / (y0 * pred), same / (ref + pred - same),
+               edge / edge0);
     }
 };
 
@@ -179,7 +187,7 @@ struct Lab {
     }
 
     void stats() {
-        int w = extent.width / 4, h = extent.height / 3;
+        int w = extent.width / 5, h = extent.height / 3;
         for (double height : {16., 7.33}) {
             for (double pixels : {height > 10. ? 8. : 12., 3., 1.}) {
                 Error err[5][3]{};
@@ -189,26 +197,25 @@ struct Lab {
                     double pitch =
                         std::array<double, 8>{0., 14., 28., 43., 58., 72., 88., -25.}[k % 8];
                     for (int i = 0; i < 12; ++i) {
-                        for (int mode = 0; mode < 5; mode += mode ? 1 : 2) {
-                            int col = mode == 0 ? 0 : mode - 1;
-                            panel(cmd, mode, col * 4 + i % 4, i / 4, w / 4, h, i, 137.51 * k + 4.,
+                        for (int mode = 0; mode < 5; ++mode) {
+                            panel(cmd, mode, mode * 4 + i % 4, i / 4, w / 4, h, i, 137.51 * k + 4.,
                                   pitch, height, pixels, std::fmod(k * .73, 1.));
                         }
                     }
                     save(cmd, "");
                     auto *p = static_cast<uint32_t *>(rgba.ptr);
                     for (int s = 0; s < 3; ++s) {
-                        for (int m = 2; m <= 4; ++m) {
+                        for (int m = 1; m <= 4; ++m) {
                             auto *ref = p + s * h * extent.width;
-                            err[m][s].add(ref, ref + (m - 1) * w, w, h, extent.width, p[0]);
+                            err[m][s].add(ref, ref + m * w, w, h, extent.width, p[0]);
                         }
                     }
                 }
                 printf("height %.2f density %.1f px/m\n", height, pixels);
                 for (int s = 0; s < 3; ++s) {
                     printf("s%d", s);
-                    for (int m = 2; m <= 4; ++m) {
-                        printf(" %s", m == 2 ? "fine" : m == 3 ? "main" : "oval");
+                    for (int m = 1; m <= 4; ++m) {
+                        printf(" %s", m == 1 ? "game" : m == 2 ? "fine" : m == 3 ? "main" : "oval");
                         err[m][s].print();
                     }
                     puts("");
@@ -232,8 +239,7 @@ struct Lab {
             random = 1664525u * random + 1013904223u;
             return (random >> 8) / 16777216.;
         };
-        int count = 0, fine = 0;
-        double area = 0., aDetail = 0.;
+        int count = 0, multi = 0, fine = 0;
         auto *trees = static_cast<Tree *>(instances.ptr);
         constexpr double spacing = 4.8;
         for (double y = 95.; y < 2400.; y += spacing) {
@@ -251,20 +257,15 @@ struct Lab {
                     throw std::runtime_error("instance limit");
                 }
                 double px = r * focal / d;
-                fine += px > 5.;
-                double projected = 2. * h * r * std::pow(focal / p.y, 2);
-                area += projected;
-                if (px > 5.) {
-                    aDetail += projected;
-                }
+                multi += px >= 3.2;
+                fine += px > 4.5;
                 uint32_t seed = uint32_t(next() * 134217728.);
                 trees[count++] = {
                     pack(pos, h),
                     {float(r), 0, std::bit_cast<float>(seed), float(int(next() * 3.))}};
             }
         }
-        printf("%d trees %d with detail, est %.3f samples per footprint\n", count, fine,
-               1. + aDetail / area);
+        printf("%d trees, %d multi-view, %d detail eligible\n", count, multi, fine);
         for (int mode : {4, 1, 3}) {
             v.config.x = float(mode);
             auto submit = [&](VkCommandBuffer cmd) {
@@ -325,7 +326,7 @@ int main(int argc, char **argv) {
         Lab p(lib, {1536, 960});
         p.gallery();
     } else {
-        Lab p(lib, {1536, 480});
+        Lab p(lib, {1920, 480});
         p.stats();
     }
 }

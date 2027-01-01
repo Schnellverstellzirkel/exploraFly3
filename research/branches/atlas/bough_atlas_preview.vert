@@ -16,7 +16,8 @@ void main(){
     float height=t.base.w,r=t.shape.x;
     vec3 base=t.base.xyz-eye.xyz;
     vec3 center=base+vec3(0.,0.,.5*height);
-    vec3 V=eye.w>0.?-center:-forward.xyz*1e6;
+    vec3 V=eye.w>0.?-center:-forward.xyz*4096.;
+    vec3 boughPosition;
     if(config.x<.5) {
         BranchVertex v=unpackBranch(vertices[gl_VertexIndex]);
         float angle=float((seed>>16)&2047u)*(boughTau/2048.);
@@ -44,16 +45,16 @@ void main(){
         vec3 v=normalize(e);
         vec3 u=normalize(cross(v,abs(v.z)>.99999?vec3(0.,1.,0.):vec3(0.,0.,1.)));
         vec3 w=cross(u,v);
-        boughPlane=(corner.x*u+corner.y*w)*inversesqrt(1.-1./dot(e,e));
-        boughView=vec4(e,0.);
-        boughTree=vec4(1./axis,float(s));
-        boughPosition=c+boughPlane*axis;
+        boughCrown=vec4((corner.x*u+corner.y*w)*inversesqrt(1.-1./dot(e,e)),1.);
+        boughEye=vec4(e,0.);
+        boughPack=uvec4(s,0u,0u,packHalf2x16(axis.xz));
+        boughPosition=c+boughCrown.xyz*axis;
     }else{
         vec2 corner=vec2(gl_VertexIndex&1,(gl_VertexIndex>>1)&1)*2.-1.;
         float pixels=eye.w>0.?r*config.y/length(V):r*config.y;
         if(config.x==2.)pixels=20.;
         if(config.x==3.)pixels=1.;
-        boughProject(base,r,height,s,seed,corner,V,pixels);
+        boughPosition=boughProject(base,r,height,s,seed,corner,V,pixels,1./1080.);
     }
     vec3 p=vec3(dot(boughPosition,right.xyz),-dot(boughPosition,up.xyz),dot(boughPosition,forward.xyz));
     gl_Position=vec4(p.x/right.w,p.y/up.w,.5-p.z/48.,1.);
