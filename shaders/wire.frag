@@ -20,10 +20,11 @@ void main(){
     vec3 v=-worldRel/max(.0001,d);
     // Project the circular wire section onto the fence plane. Only
     // the component across a strand enlarges its apparent diameter.
-    float across=dot(v,vec3(-n.y,n.x,0.))/max(.02,abs(dot(n,v)));
-    float up=v.z/max(.02,abs(dot(n,v)));
+    float cosine=max(.02,abs(dot(n,v)));
+    float across=dot(v,vec3(-n.y,n.x,0.))/cosine;
+    float up=v.z/cosine;
     vec2 slope=.707107*vec2(across+up,across-up);
-    float opening=h>2.2?.0254:.0508;
+    float opening=h>2.2&&h<2.65?.0254:.0508;
     float pitch=opening+.00376;
     vec2 duty=min(vec2(1.),(.00376/pitch)*sqrt(1.+slope*slope));
     vec2 thread=vec2(uv.x+uv.y,uv.x-uv.y)*(.707107/pitch);
@@ -32,8 +33,19 @@ void main(){
     float b=stripes(thread.y,duty.y,fw.y);
     float postWidth=.075*sqrt(1.+across*across);
     float post=stripes(uv.x/coords.w,min(1.,postWidth/coords.w),footprint.x/coords.w);
-    float rail=segment(uv.y,h-.064*sqrt(1.+up*up),h,footprint.y);
-    float cover=1.-(1.-a)*(1.-b)*(1.-post)*(1.-rail);
+    float top=h>2.65?2.44:h;
+    float stretch=sqrt(1.+up*up);
+    float rail=segment(uv.y,top-.064*stretch,top,footprint.y);
+    float cloth=1.-(1.-a)*(1.-b);
+    if(h>2.65){
+        // The tall posts carry three tensioned strands above the fabric.
+        float rise=h-top;
+        float gap=rise/3.;
+        float strand=stripes((uv.y-top)/gap,min(1.,.004*stretch/gap),footprint.y/gap);
+        float upper=segment(uv.y,top,h,footprint.y);
+        cloth=mix(cloth,strand,upper);
+    }
+    float cover=1.-(1.-cloth)*(1.-post)*(1.-rail);
     // The projected sunlit fraction of round stock falls in backlight.
     float phase=max(0.,.5+.5*dot(v,sunlight.xyz));
     vec3 wire=vec3(.062,.066,.071)*(.60+1.12*phase*sqrt(phase));

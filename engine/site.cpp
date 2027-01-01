@@ -204,6 +204,21 @@ struct Site {
         }
     }
 
+    // The automatic straight-edge detector missed this bend along the
+    // perimeter road. Lateral residuals of the 173 inlier returns are
+    // under .26 m at p95. Stop at the last measured post.
+    void perimeter() {
+        constexpr V3 line[] = {
+            {95.28, -124.21}, {113.67, -25}, {135.18, 90}, {152.47, 190},
+            {161.26, 255},    {166.54, 318}, {167.56, 355}, {168.35, 418},
+            {166.37, 494},    {162.81, 580}, {146.62, 900}, {129.78, 1248},
+        };
+        for (size_t i = 1; i < std::size(line); ++i) {
+            V3 a = line[i - 1], b = line[i];
+            barrier({float(a.x), float(a.y), float(b.x), float(b.y), 2.82f});
+        }
+    }
+
     void box(Surface s, V3 c, double width, double along, double high, V3 axis = east) {
         V3 x = axis * (width * .5), y = cross(zenith, axis) * (along * .5), z = zenith * high;
         V3 p[] = {c - x - y, c + x - y, c + x + y, c - x + y};
@@ -377,6 +392,7 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
     site.localizer();
     site.windCone();
     uint32_t firstThin = site.mesh.size();
+    site.perimeter();
     for (uint32_t i = 0; i < header.barriers; ++i) {
         Barrier f;
         take(f);
