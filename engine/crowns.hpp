@@ -66,7 +66,7 @@ struct alignas(8) PackedCrown {
 static_assert(sizeof(PackedCrown) == 8);
 
 struct CrownRange {
-    static constexpr int morphReach = 32; // metres, shared by culling and billboard placement
+    static constexpr int morphReach = 64; // metres, shared by culling and billboard placement
     uint32_t count{};
     float minZ{}, maxZ{-1};
 };
