@@ -49,6 +49,32 @@ int main() {
             }
         }
     }
+    Camera zoom{{}, orientation(rad(41), rad(-7), rad(58))};
+    for (double wind : {0., 1., 4.8, 12.}) {
+        double previous = 0.;
+        for (int step = 1; step <= 1200; ++step) {
+            zoom.verticalFov = rad(.1 * step);
+            Camera base = reflectionOf(zoom);
+            Camera capture = waterReflection(zoom, wind);
+            if (!(capture.verticalFov >= base.verticalFov && capture.verticalFov >= previous) ||
+                (wind == 0. && base.verticalFov != capture.verticalFov) ||
+                (wind >= 4.8 && capture.verticalFov < 2. * std::atan(.4) - 1.e-12)) {
+                return 8;
+            }
+            if (previous > 0. && capture.verticalFov - previous > rad(.1121)) {
+                return 9;
+            }
+            previous = capture.verticalFov;
+            Lens mirror = capture.lens(16. / 9.);
+            V3 ray = zoom.lens(16. / 9.).ray(.93, -.95);
+            V3 flat{ray.x, ray.y, -ray.z};
+            V3 uv = mirror.project(flat);
+            if (std::abs(uv.x) > 1 || std::abs(uv.y) > 1 ||
+                length(mirror.ray(uv.x, uv.y) - flat) > 2.e-7) {
+                return 10;
+            }
+        }
+    }
     // A millimetre displacement at 489 km should survive its trip to a shader.
     Point eye{489000, -210000, 11};
     if (std::abs(pack((eye + east * 1e-3) - eye).x - 1e-3) > 1e-9) {

@@ -50,4 +50,22 @@ inline Camera reflectionOf(Camera c, double overscan = 1.12) {
     c.verticalFov = 2 * std::atan(overscan * std::tan(c.verticalFov * .5));
     return c;
 }
+
+// A narrow field of view still sees rough water reflecting light far
+// outside the frame. Reserve a cone of about 2.4 times the RMS surface
+// slope (0.17 at 4.8 m/s). Only the capture depends on this open-water
+// estimate. The water shader uses the actual local slope distribution.
+inline Camera waterReflection(Camera c, double windSpeed) {
+    Camera mirror = reflectionOf(c);
+    double cone = .4 * std::sqrt(std::clamp(windSpeed / 4.8, 0., 2.25));
+    double half = std::tan(.5 * mirror.verticalFov);
+    // Round the corner of max(half, cone) so zooming through the
+    // change of scale leaves the angular velocity continuous.
+    double band = .15 * cone;
+    if (half < cone + band) {
+        double d = std::max(0., half - (cone - band));
+        mirror.verticalFov = 2. * std::atan(cone + .25 * d * d / band);
+    }
+    return mirror;
+}
 } // namespace fly

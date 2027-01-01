@@ -310,7 +310,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "cloudlight");
     }
     Plane plane = mirrorView(lakes, state.camera, double(size.width) / size.height);
-    auto reflected = reflectionOf(state.camera);
+    auto reflected = waterReflection(state.camera, state.wind.speed);
     reflected.eye.z += 2 * plane.level;
     Uniforms data{
         source,
