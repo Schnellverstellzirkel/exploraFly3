@@ -190,7 +190,10 @@ def crossing(q, s, level):
 
 
 def measure(paths, frames):
-    s, y = paths.scan(frames)
+    return measure_profiles(paths.radius, *paths.scan(frames))
+
+
+def measure_profiles(radius, s, y):
     left, right = [z.mean(axis=1) for z in (y[:, 4:23], y[:, -23:-4])]
     darkness = 0.5 * (left + right)[:, None] + (right - left)[:, None] * s[None, :] / 251 - y
     sm = gaussian_filter1d(darkness, 2.0, axis=1)
@@ -216,9 +219,9 @@ def measure(paths, frames):
     rise = np.mean(abs(curves[:, 2] - curves[:, 0]), axis=-1) * 2.0
     # Reject background structure while allowing for taper, blade pitch,
     # motion blur and displacement from the initial rotor estimate.
-    nominal = 120.0 - 60 * np.clip((paths.radius - 0.43) / 0.49, 0, 1.0) ** 1.6
+    nominal = 120.0 - 60 * np.clip((radius - 0.43) / 0.49, 0, 1.0) ** 1.6
     e = np.maximum(0.0, abs(width - nominal) - 14.0)
     w *= np.exp(-0.5 * (e / 11) ** 2 - 0.5 * ((centres[:, 1] - centres[:, 2]) / 6.0) ** 2)
     w *= np.exp(-0.5 * (np.maximum(0.0, abs(center) - 14.0) / 20.0) ** 2)
-    ok = (w > 0.021) & (left > 100) & (right > 100) & (paths.radius < 0.917) & (abs(center) < 50.0)
+    ok = (w > 0.021) & (left > 100) & (right > 100) & (radius < 0.917) & (abs(center) < 50.0)
     return center, width, rise, w * ok

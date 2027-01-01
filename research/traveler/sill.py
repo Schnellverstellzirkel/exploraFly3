@@ -58,7 +58,7 @@ def run(reference, movies):
                 print(f"{name} median / p90 {q[0]:.3f} / {q[1]:.3f} px")
             valid = region[..., None] & bead & (source > 0)
             y = movie[valid].astype(float) - source[valid]
-            print(f"bead Y' MAE {abs(y).mean():.3f} RMS {np.sqrt(np.mean(y*y)):.3f}")
+            print(f"bead Y' MAE {abs(y).mean():.3f} RMS {np.sqrt(np.mean(y * y)):.3f}")
 
         check = held[:, None] & center & np.isfinite(delta)
         print(f"held measured mean {abs(delta[check]).mean():.3f} px")

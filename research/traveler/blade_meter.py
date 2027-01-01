@@ -10,9 +10,9 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import rotor_scan as scan
 from scipy.spatial.transform import Rotation
 
-import rotor_scan as scan
 from research.optics.chromatic import frames
 from research.traveler import compare
 
@@ -43,9 +43,7 @@ class Shaft(scan.Camera):
             return self.residual(track, t, q + step, self.change, curved=True)[0]
 
         for _ in range(3):
-            g = np.column_stack(
-                [offset(d) - offset(-d) for d in 0.5 * np.eye(2)]
-            )
+            g = np.column_stack([offset(d) - offset(-d) for d in 0.5 * np.eye(2)])
             denom = np.maximum(0.05, np.sum(g * g, axis=1))
             q -= g * (offset(0) / denom)[:, None]
 
@@ -55,21 +53,26 @@ class Shaft(scan.Camera):
         keep[keep] = np.isin(ids, [4, 5])  # blade or sweep, clear of cabin edges
         scale = np.linalg.norm(g, axis=1)
         normal = scan.unit(g)
-        probes = q[:, None] + np.array([-140, 0, 140])[:, None] * (
-            normal / scale[:, None]
-        )[:, None]
+        probes = (
+            q[:, None]
+            + np.array([-140, 0, 140])[:, None] * (normal / scale[:, None])[:, None]
+        )
         for early, frame in [(False, 135), (True, 0)]:
             k = keep & ((t < 135) == early)
             x, y = probes[k].astype(int).transpose(2, 0, 1)
             mask = compare.support(frame)
             keep[k] = np.all(mask[y.clip(0, 1079), x.clip(0, 1919)] > 0, axis=1)
         x, y = self.hit(t, q, self.change)
-        return scan.Strips(t[keep], q[keep], np.hypot(x, y)[keep], normal[keep], scale[keep])
+        return scan.Strips(
+            t[keep], q[keep], np.hypot(x, y)[keep], normal[keep], scale[keep]
+        )
 
 
 def measure(args):
     n = compare.FRAMES
-    track = np.fromfile("assets/kerrville.track", dtype="<f4").astype(float).reshape(n, 16)
+    track = (
+        np.fromfile("assets/kerrville.track", dtype="<f4").astype(float).reshape(n, 16)
+    )
     labels = np.memmap(args.classes, "u1", "r", shape=(n, 270, 480))
     strips = Shaft(track, args.probe).strips(track, labels)
     t = strips.frame
@@ -87,18 +90,23 @@ def measure(args):
     ok = (pilot[3] > 0.3) & (control[3] > 0.3) & (r >= 0.415) & (r < 0.835)
     speed = track[t, 15] * r
     duration = 310 + 1000 * (pilot[2] - control[2]) / speed
-    target = np.array([np.median(duration[ok & (t // 30 == i)]) for i in range(n // 30)])
+    target = np.array(
+        [np.median(duration[ok & (t // 30 == i)]) for i in range(n // 30)]
+    )
     print("Exposure strips", ok.sum())
     print("Estimated microseconds", np.round(target, 1))
     readings = np.loadtxt(args.meter, skiprows=2)
     if not np.array_equal(readings[:, 0], np.arange(n)):
         raise ValueError("Expected complete meter output from frame zero")
     shutter = 1e6 * readings[:, 2].reshape(-1, 30).mean(axis=1)
-    for name, gate in [("all", np.arange(n // 30) >= 0), ("held", np.arange(n // 30) % 3 == 1)]:
+    for name, gate in [
+        ("all", np.arange(n // 30) >= 0),
+        ("held", np.arange(n // 30) % 3 == 1),
+    ]:
         y = target[gate]
         p = shutter[gate]
         print(
-            f"{name} fixed MAE {abs(y-310).mean():.2f} us, metered {abs(y-p).mean():.2f} us,"
+            f"{name} fixed MAE {abs(y - 310).mean():.2f} us, metered {abs(y - p).mean():.2f} us,"
             f" r {np.corrcoef(y, p)[0, 1]:.3f}"
         )
     for path in [args.control, *args.candidates]:
