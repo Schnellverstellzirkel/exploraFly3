@@ -45,7 +45,7 @@ vec3 expandColor(vec3 c) {
     return vec3(r+c.y,c.x+c.z,r-c.y)/max(.001,1.-referenceExposure*max(0.,c.x));
 }
 
-// Approximate separable cubic convolution with five bilinear reads.
+// Approximate separable four-tap reconstruction with five bilinear reads.
 // Keep both one-dimensional corrections, omitting only their product.
 vec3 previousColor(vec2 pos,vec2 scale,out float variance) {
     vec2 grid=floor(pos-.5)+.5;

@@ -112,14 +112,10 @@ two rows estimates the centred value. Summing those two one-dimensional
 corrections avoids a 3 × 3 kernel. Monotone bounds contain the resulting
 colour. Pick the closest surface for motion and compare its expected axial
 depth against the preceding surface. Compare against neighbourhood bounds
-again after five bilinear reads approximating cubic convolution of history
-with coefficient −0.75. This discards the product of the distant X and Y
-corrections. The temporal blend uses the larger of the two one-dimensional
-interpolation variances `f(1-f)`, where `f` is fractional texel phase.
-Use more of the fresh sample at half-texel displacement where interpolation
-attenuates the most detail. With the new sample weight increasing from 1/8
-to 1/3, the infinite exponential sum's effective sample count drops from 15
-to 5. Fast motion additionally reduces reliance on history.
+again after five bilinear reads of history. The original measurements below
+used a cubic coefficient of −0.75 and new sample weights of 1/8 to 1/3.
+See [history sampling](phase.md) for the current phase-dependent weights,
+their derivation, performance and updated measurements.
 
 ### Controlled experiment
 
