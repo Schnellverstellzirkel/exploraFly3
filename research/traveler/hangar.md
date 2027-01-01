@@ -7,7 +7,7 @@ tile `14RMU905150` in the [survey set](canopy.md), resolves two main
 levels, a separate steeply pitched entry and a long asymmetric rear roof.
 The [20 August 2024 USDA NAIP survey](https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/tx_m_2909908_nw_14_060_20240820)
 confirms the stepped outline beside the [newer parking area](traffic.md).
-The pilots' views serve only as an independent appearance check.
+The pilot's views serve only as an independent appearance check.
 
 ## Geometry
 
@@ -95,3 +95,91 @@ instead of 3,573. The prop pass averaged 0.081 ms on the Radeon 780M
 over the 930-frame film. Geometry alone raised whole-frame RGB MAE
 from 7.134 to 7.138 and temporal luma MAE from 3.605 to 3.607. The
 newly visible sunlit sheets exposed a separate lighting problem.
+
+## The metal roof at low sight lines
+
+The [pilot's video](https://youtu.be/SvJ_o_QdmI0?t=118) shows muted
+sheets near the horizon. Radically different brightness on neighbouring
+planes is plausible in one building. [Meister et al.](https://censis.informatik.uni-hamburg.de/publications/igarss98.roof.pdf)
+measured roof reflectance at different angles and modelled the
+corrugation as geometry. Recent [rough diffuse work](https://jcgt.org/published/0014/01/06/paper.pdf)
+helps distinguish scattering by a rough finish from periodic occlusion.
+For these regular seams it is inexpensive to integrate the visible
+surfaces analytically over the ray footprint.
+
+Take a representative 24 inch pitch and 3 inch height from
+[a commercial metal panel section](https://www.metallic.com/wp-content/uploads/2021/06/MET20_DoubleLok-Data-Sheet-_0112209991101_RevA_MS_1220_WEB.pdf#page=1).
+Use a 27 mm cap and upright folds as a model for this site's unknown
+profile. The tangent in the direction of increasing roof u follows
+each actual triangle. A raised cap projects onto the sheet at a signed
+offset equal to its height times the across-seam component of the ray
+divided by the surface-normal component. The visible front flank
+fills the interval swept by that cap edge. A 3° look across the seam
+can hide the entire pan. Past that limit retain the integrated shares
+of cap and flank. Intersect the visible pan with the sun's visible pan.
+Only the upper visible part of a fold may be sunlit.
+
+[Crossed strings](https://www.mhtlab.uwaterloo.ca/courses/ece309/lectures/notes/S16_chap7_web.pdf#page=7)
+give the long groove's view factor. For pan width w and seam height h,
+the pan sees a fraction (hypot(w,h) − h) / w of the sky. Each upright
+leg sees the remaining aperture times w / (2h). Include an approximate
+bounce from the sheet, GGX reflection from both orientations, and the
+terrain's incident irradiance. Vertical metal siding sees half sky
+and half ground. The surveyed tone indicates a light or dark coating.
+It does not measure reflectance. The rendered pigment range and
+roughness are estimates. Silhouettes remain at mesh resolution.
+
+For 4,096 random footprints from 0.1 mm to 10 m, compare the analytical
+intervals with 16,384 midpoint tests per footprint. Test which of cap,
+vertical face or pan a ray reaches, then whether sunlight can reach
+that point without intersecting the next folded edge. Sweep signed
+view and solar offsets out to two pitches, including both signs.
+Maximum absolute area error was below 0.00064 for any component in double
+precision. This checks coverage independently of the camera pipeline.
+
+### Appearance check
+
+Project the engine's triangle mesh into 22 native stills after six
+frames of camera history. Use one-second steps from 0 to 11 s and
+two-second steps from 12 to 30 s. Restrict the comparison to
+front-facing surfaces outside the cabin and publisher masks, with
+a one-pixel erosion at outer contours. Group by world position and
+surface material. Projected boundaries and intervening objects remain
+sources of measurement error. On sun-facing roofs, mean absolute RGB
+errors in 8-bit codes were as follows.
+
+| Site | Original shading | Flat sheet with revised pigment and light | Trapezoidal leg | Upright fold |
+|---|---:|---:|---:|---:|
+| Stepped hangar | 38.35 | 19.30 | 7.45 | 7.03 |
+| Eastern hangar | 25.65 | 15.42 | 7.41 | 6.96 |
+| Workshop | 36.49 | 13.88 | 27.58 | 14.71 |
+| Hall | 55.95 | 29.01 | 9.14 | 8.20 |
+
+The trapezoidal variant used a 19½ inch pan. It produced a strong
+glint on the workshop and required a third GGX evaluation. The upright
+model has lower error over the four sites, though the flat control
+fits the workshop slightly better. Across 9,896 projected sunlit metal
+pixels, RGB MAE falls from 40.83 to 9.48. Over 87,519 siding and shutter
+pixels it falls from 10.23 to 8.72. The field-only masks use the same
+geometry. The first shading check retained the two older tree echoes.
+
+The [standard 930-frame comparison](compare.py) gives 7.138 to 7.125
+RGB MAE and 3.607 to 3.602 temporal luma MAE with all other geometry
+and camera settings held fixed. The native Radeon 780M prop pass
+averaged 0.0814 to 0.0843 ms over these films. Six close looks with
+much more foreground structure cost 0.426–1.424 ms for this pass.
+
+Projecting a broader fixed box around the hangar, x = 170…312 m and
+y = 885…1047 m, from ground to 10 m above it, includes background,
+grass and passing vehicles. Over 11.01 million native land and horizon
+pixels in this region, the combined shape and lighting changes give
+10.07 to 9.56 RGB MAE and 4.99 to 4.84 temporal luma MAE. Within
+4 × 4 patches the RMS luma variation rises from 5.32 to 5.48 versus
+5.93 measured. The hall and workshop still appear too smooth.
+To check the opposite lighting direction and grazing view, use the
+same camera options as above.
+
+```sh
+build/traveler-probe raised.png 13 3 1920 0 1 290 939 45 -68 -35 58
+build/traveler-probe grazing.png 13 3 1920 0 1 315 1003 11 -91 -7 45
+```
