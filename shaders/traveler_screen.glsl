@@ -274,7 +274,13 @@ vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
     // The retainer screens the deposit from above.
     taper*=clippedCone(-dot(portUp,lamp),-.326,.175).x;
     float clearing=taper*dot(band,vec3(1.,-.45,-.30));
-    float layer=glare*(1.-.251*clearing);
+    // Oriented scores spread the solar halo more strongly across
+    // the grooves. Both Gaussians have the same area in projected
+    // solid angle. Only the scattered light changes direction.
+    const vec2 width=vec2(.048,.14);
+    float oriented=exp2(-dot(q*q,1./(width*width)));
+    float halo=exp2(-dot(q,q)/(width.x*width.y));
+    float layer=glare*(1.-.251*clearing)*(1.+.82*(oriented-halo));
     float through=sheetThrough(p.cosine)*exp2(-(.14+1.46*glare*(1.-.041*clearing))/max(.3,p.cosine));
     vec3 scatter=vec3(.014,.019,.027)+layer*fill
                  +forwardLobe(mu,190.)*vec3(.010,.020,.030);
