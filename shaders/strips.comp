@@ -36,7 +36,12 @@ vec4 node(vec4 tile,int i) {
     return vec4(relativeXY(grid,cell),h,mask);
 }
 
-bool inView(vec3 p,float extent) {
+// All strip vertices, including snapped edges, are convex combinations.
+// Allow for curvature and roundoff in addition to the unwarped radius.
+bool inView(vec3 p,float radius2,vec4 a,vec4 b,vec4 c) {
+    float r=sqrt(radius2)+.12;
+    float slip=fullSlip*max(a.w,max(b.w,c.w));
+    float extent=r+slip;
     if(limits.z<0.) {
         p.z-=grid.eye.z;
         return abs(dot(lens.right.xyz,p))<=lens.right.w+extent &&
@@ -47,15 +52,13 @@ bool inView(vec3 p,float extent) {
     // A side plane with slope t has normal length sqrt(1+t*t).
     float d=dot(lens.forward.xyz,p);
     vec2 side=vec2(lens.right.w,lens.up.w)*(1.+abs(lens.offset.xy));
-    vec2 window=d*side+extent*sqrt(1.+side*side);
+    // The slip disk has zero height. Use the larger horizontal normal
+    // from each pair of side planes, where the z component is smaller.
+    vec2 length2=1.+side*side;
+    vec2 z=abs(vec2(lens.right.z,lens.up.z))-abs(lens.forward.z)*side;
+    vec2 window=d*side+r*sqrt(length2)+slip*sqrt(max(vec2(0.),length2-z*z));
     return d+extent>0. && abs(dot(p,lens.right.xyz))<window.x
              && abs(dot(p,lens.up.xyz))<window.y;
-}
-// Both the diced points and their parent endpoints are convex
-// combinations. Bound their displacement by the largest joint weight.
-// The small extra margin covers Earth curvature and roundoff.
-float span(float radius2,vec4 a,vec4 b,vec4 c){
-    return sqrt(radius2)+fullSlip*max(a.w,max(b.w,c.w))+.12;
 }
 void writePoint(uint k,vec4 p){
     payload[k]=floatBitsToUint(p.xy);
@@ -66,7 +69,7 @@ void storeStrip(vec4 a,vec4 b,vec4 c,uvec2 face) {
     vec3 p=(a.xyz+b.xyz+c.xyz)*(1./3.);
     vec3 va=a.xyz-p,vb=b.xyz-p,vc=c.xyz-p;
     float radius2=max(dot(va,va),max(dot(vb,vb),dot(vc,vc)));
-    if(!inView(p,span(radius2,a,b,c)))return;
+    if(!inView(p,radius2,a,b,c))return;
     if(limits.z<0.){
         // The entire light page has one level. Write its vertices directly.
         uint i=atomicAdd(allocated,1u);
@@ -139,7 +142,7 @@ void splitSlope(uint v,uint side){
     if(a.z>b.z)exchange(a,b,flip,x,y);
     vec3 mid=.5*(a.xyz+c.xyz);
     vec3 ca=a.xyz-mid,cb=b.xyz-mid;
-    if(!inView(mid,span(max(dot(ca,ca),dot(cb,cb)),a,b,c)))return;
+    if(!inView(mid,max(dot(ca,ca),dot(cb,cb)),a,b,c))return;
     int ab=steps(a,b),ac=steps(a,c),bc=steps(b,c);
     int edges=ab+bc+ac;
     if(edges>196){atomicMax(allocated,uint(payload.length())+1u);return;}
