@@ -12,6 +12,12 @@ struct Pasture {
     float sky;
 };
 
+// Approximate visible-band endmembers transformed via the measured
+// grass response from research/plots/colour.py to D65 linear sRGB.
+vec3 grassReflectance(float growth) {
+    return mix(vec3(.068449,.054874,.023955),vec3(.039324,.046434,.006915),growth);
+}
+
 // Ross-Thick phase and its cosine-weighted integral over an isotropic sky.
 // Returned multipliers act on the conventional diffuse direct and sky terms.
 vec2 grassResponse(float nl,float nv,float lv,float cover) {
@@ -84,10 +90,7 @@ Pasture pasture(vec3 p,vec3 macro,vec3 V,float footprint,float vigor,float wetne
         vec3 grad=vec3(slope,0.);
         n=normalize(macro+grad-macro*dot(macro,grad));
     }
-    // Approximate visible-band endmembers transformed via the measured
-    // grass response from research/plots/colour.py to D65 linear sRGB.
-    vec3 mean=mix(vec3(.068449,.054874,.023955),vec3(.039324,.046434,.006915),growth);
-    vec3 albedo=mean*ratio*(1.-.20*clamp(wetness,0.,1.));
+    vec3 albedo=grassReflectance(growth)*ratio*(1.-.20*clamp(wetness,0.,1.));
     vec2 response=grassResponse(max(0.,dot(n,sun.xyz)),max(0.,dot(n,V)),
                                 dot(sun.xyz,V),growth);
     return Pasture(albedo,ratio,n,response.x,response.y);
