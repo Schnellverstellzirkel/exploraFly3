@@ -119,6 +119,9 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         // The survey describes surfaces in their own frame. Keep an
         // unshadowed base under every tree, building and lifted structure.
         vec2 dAir=min(p-airMin,airMin+airSpan-p);
+        float variation=0.;
+        vec2 mowing=tendedField(p);
+        float managed=mowing.x;
         float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
         float access=1.,mineral=0.,water=0.,live=.63;
         vec4 regional=vec4(0.);
@@ -145,6 +148,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
             }
             mineral=smoothstep(-bw,bw,8.*field.b-4.+.72*chips)*wAir*(1.-water);
             float value=field.r;
+            variation=fieldVariation(uvAir,field.rg,foot,managed);
             vec3 pasture=mix(vec3(1.13,.99,.704),vec3(.890,1.01,.580),live);
             vec3 earth=pasture*(.13+.39*value);
             vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
@@ -165,7 +169,6 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         base=mix(base,soil,under);
         base=mix(base,vec3(.298,.267,.191),gravel*.72);
         base=mix(base,street.base,street.coverage);
-        float managed=tendedField(p);
         float apron=(managed*mineral+.36*regional.y)*(1.-water)*(1.-max(gravel,max(under,street.coverage)));
         mineral=mix(mineral,1.,max(gravel,street.coverage));
         water*=1.-max(gravel,street.coverage);
@@ -180,7 +183,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         vec3 light=beamLight*ndl*sunWeight;
         vec3 illumination=sky+light;
         if(grass>.004){
-            vec3 vegetation=pastureLight(strip,p,J,managed,live,length(n.xy),-dir,
+            vec3 vegetation=pastureLight(p,J,mowing,live,length(n.xy),variation,-dir,
                                          ndv,ndl,sunWeight,sky,light);
             illumination=mix(illumination,vegetation,grass);
         }

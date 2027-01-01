@@ -13,9 +13,11 @@ float stripSetback(vec2 p,vec4 axis,float width){
     return length(max(abs(q)-vec2(width,.5*extent),vec2(0.)));
 }
 
-float tendedField(vec2 p){
-    float d=min(stripSetback(p,runway12,halfWidth12),stripSetback(p,runway03,halfWidth03));
-    return 1.-smoothstep(150.,240.,d);
+// Managed fraction and relative influence of the second strip.
+vec2 tendedField(vec2 p){
+    float a=stripSetback(p,runway12,halfWidth12);
+    float b=stripSetback(p,runway03,halfWidth03);
+    return vec2(1.-smoothstep(150.,240.,min(a,b)),smoothstep(-24.,24.,a-b));
 }
 
 // Symmetric 2-tap quadrature along the major axis of the projected
@@ -35,75 +37,139 @@ vec4 fieldSample(vec2 uv,mat2 J){
     return .5*(textureLod(airfield,uv-shift,level)+textureLod(airfield,uv+shift,level));
 }
 
+// The 2 m visible and infrared signals diverge from their 8 m
+// neighbourhood at broken cover. Fade as the footprint approaches
+// the coarser scale, before the difference ceases to be meaningful.
+float fieldVariation(vec2 uv,vec2 cover,float width,float managed){
+    if(managed<=0.||width>=6.)return 0.;
+    vec2 spread=(cover-textureLod(airfield,uv,2.).rg)*vec2(20.,6.);
+    return managed*(1.-smoothstep(2.,6.,width))*smoothstep(.04,1.,dot(spread,spread));
+}
+
 // Symmetric 2x2 covariance, packed xx, yy, xy. The visible cut leaves
 // occupy a vertical interval. At grazing incidence their projected
 // depth contributes as much to the footprint as the lens does.
 vec3 outer2(vec2 v){return vec3(v*v,v.x*v.y);}
 
-// Sparse, randomly rooted clumps. Convolve each Gaussian with the
-// footprint in ground space. The determinant ratio preserves integrated
-// contrast as the ellipse rotates or expands under the moving eye.
-float grassClumps(vec2 p,vec3 footprint,float spacing,vec2 light){
-    const float variance=.0144;
-    vec3 c=footprint/(spacing*spacing)+vec3(variance,variance,0.);
-    float support=c.x+c.y;
-    if(support>=.14)return 0.;
+struct GrassFootprint {
+    vec2 root,light,toSun;
+    vec3 pixel,shape;
+    float area,managed,reach;
+};
+
+// Convolve each Gaussian with the pixel in metres. The determinant
+// ratio preserves its integral as the ellipse turns or expands.
+vec3 grassClumps(GrassFootprint field,float spacing){
+    vec3 pixel=field.pixel/(spacing*spacing);
+    float support=pixel.x+pixel.y;
+    if(support>=.1112)return vec3(0.);
+    vec3 c=pixel+field.shape;
     float det=c.x*c.y-c.z*c.z;
     vec3 k=vec3(c.y,c.x,-2.*c.z)*(-.72134752/det);
-    // A directional derivative of that same lobe puts the bright
-    // stems on the sunward face, their shadow on the opposite face.
-    vec2 dipole=(c.yx*light-c.z*light.yx)*(.12/det);
-    vec2 cell=p/spacing;
+    vec2 cell=field.root/spacing;
     vec2 origin=floor(cell);
     vec2 f=fract(cell);
-    float sum=0.;
+    vec3 sum=vec3(0.);
     for(int i=0;i<4;i++){
         vec2 corner=vec2(i&1,i>>1);
         vec2 seed=hash22(origin+corner+vec2(14.7,51.3));
         vec2 r=f-corner-.84*(seed-.5);
-        // Rare dark rosettes amongst the pale stubble. The amplitude
-        // has zero mean for a uniform seed.
+        // Cut patches have symmetric variations in stem density.
+        // Undisturbed pasture retains scattered dark rosettes.
         float a=fract(17.*seed.x+29.*seed.y);
         float a2=a*a;
-        sum+=(.2-a2*a2+a2*dot(r,dipole))*exp2(dot(outer2(r),k));
+        vec2 amplitude=mix(vec2(.2-a2*a2,a2),vec2(a-.5),field.managed);
+        sum+=vec3(amplitude.x,r*amplitude.y)*exp2(dot(outer2(r),k));
     }
-    return sum*(variance*inversesqrt(det))*(1.-smoothstep(.06,.14,support));
+    // Negative gradient of the filtered density. Its component along
+    // the light gives the incidence change on the side of the tuft.
+    vec2 grad=(c.yx*sum.yz-c.z*sum.zy)/det;
+    float slope=dot(grad,field.light)*mix(.12,field.reach/spacing,field.managed);
+    // Project the shifted Gaussian onto the lobe and its derivatives.
+    // The overlap decays to zero as the two paths become independent.
+    vec2 delta=field.toSun/spacing;
+    float cover=exp2(.5*dot(outer2(delta),k))*(sum.x-dot(grad,delta));
+    float weight=field.area*inversesqrt(det)*(1.-smoothstep(.0312,.1112,support));
+    return vec3(sum.x,slope,cover)*weight;
+}
+
+// Bound deviations symmetrically so even a deep gap has positive leaf area.
+float grassCover(float x){
+    return x*inversesqrt(1.+2.*x*x);
 }
 
 // Optical response of a short porous layer above a lit soil boundary.
 // Integrate the first direct scatter over simultaneous viewing and
 // illumination paths. The view and sun see the same cut-blade lean.
-vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,float grade,
+vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variation,
                   vec3 V,float v,float l,float visible,vec3 sky,vec3 beam){
     vec3 L=sunlight.xyz;
+    float managed=mowing.x;
     // Graded fields retain a short cut. Drainage banks and steep
     // verges retain taller shoots and less cut litter on the soil.
     float rough=managed*smoothstep(.05,.17,grade);
     float cut=managed-rough;
     float height=mix(.19,.084,cut);
     vec2 shift=V.xy*(height/max(.018,v));
-    vec2 root=p+.5*shift;
-    // Residual spread around the mean cut height is 6.5% RMS.
-    vec3 footprint=(outer2(J[0])+outer2(J[1])+.05*outer2(shift))/12.;
+    // An RMS local slope of 0.10 limits the path at grazing angles.
+    vec2 oblique=inversesqrt(vec2(.01)+.99*vec2(v*v,l*l));
+    // Keep upright cut blades above the flattened litter. As the mowing
+    // influence falls, both populations share the same layer again.
+    vec2 side=sqrt(max(vec2(0.),1.-vec2(v*v,l*l)));
+    float upright=.26+.36*live;
+    // A view first crosses the top 55% of the canopy. Its visible
+    // depth follows a truncated exponential. Use its conditional mean
+    // and variance for the displaced root and the projected footprint.
+    float tau=(.42+.52*live)*upright*(.63661977*side.x/max(.018,v));
+    float layer=tau*(8.+tau);
+    float depth=(60.+layer)/(120.+tau*(36.+layer));
+    float mean=mix(.5,1.-.55*depth,managed);
+    float spread=.05*(1.-.7*managed)+managed*.3025/(1.+.065*tau*tau);
+    vec2 root=p+mean*shift;
+    vec2 floorRoot=p+mix(.5,.225,managed)*shift;
+    vec3 footprint=(outer2(J[0])+outer2(J[1])+spread*outer2(shift))/12.;
     float span=footprint.x+footprint.y;
     float patchiness=0.,tufts=0.,lean=0.;
+    vec3 clumps=vec3(0.);
+    float dry=managed*(1.-smoothstep(.15,.55,live));
+    vec2 along12=normalize(runway12.zw-runway12.xy);
+    vec2 along03=normalize(runway03.zw-runway03.xy);
+    bool secondary=mowing.y>.5;
+    vec2 along=secondary?along03:along12;
     if(span<80.){
         float resolved=1.-smoothstep(3.,80.,span);
         patchiness=(vnoise(rot37*root*.097+vec2(8.7,9.3))-.5)*resolved;
         if(cut>0.){
-            vec2 q=strip.local+.5*shift*strip.axes;
+            vec2 axis=vec2(along.y,-along.x);
+            vec2 q=(root-(secondary?runway03.xy:runway12.xy))*mat2(axis,along);
             float warp=vnoise(q*vec2(.055,.014))-.5;
             const float rate=3.14159265/2.85;
-            vec2 axis=strip.axes[0];
             float across=dot(outer2(axis)*vec3(1.,1.,2.),footprint);
             // Alternating mower passes bend stems, changing projected
             // leaf area. Filter their fundamental before evaluating it.
-            lean=.018*resolved*cut*sin(rate*(q.x+1.6*warp))*exp(-.5*rate*rate*across);
+            float alignment=1.-2.*mowing.y;
+            lean=.018*resolved*cut*alignment*alignment*sin(rate*(q.x+1.6*warp))
+                *exp(-.5*rate*rate*across);
         }
-        vec2 sun=L.xy*visible;
-        tufts=.31*grassClumps(root,footprint,1.45,sun)+.51*grassClumps(root,footprint,.51,sun);
+        vec2 sun=L.xy*mix(visible,1.,managed);
+        float reach=height*oblique.y;
+        vec2 shiftToSun=floorRoot-root+L.xy*((mean-.225)*reach);
+        // A 1 m lag in the survey retains twice the correlation
+        // along the strip as across it. Rotate the covariance smoothly
+        // where the two strips meet, keeping the roots in world space.
+        vec2 axis=normalize(mix(along12,-along03,mowing.y));
+        vec2 width=mix(vec2(.12),vec2(.145,.207),managed);
+        vec2 variance=width*width;
+        vec3 shape=vec3(variance.xx,0.)+outer2(axis)*(variance.y-variance.x);
+        GrassFootprint field=GrassFootprint(root,sun,shiftToSun,footprint,shape,
+                                            width.x*width.y,managed,reach);
+        float broad=.66+.15*dry+.12*variation;
+        float fine=mix(.51,.42,managed)+.075*dry+.095*variation;
+        if(managed>0.)clumps=managed*broad*grassClumps(field,2.85);
+        if(managed<1.)clumps+=.31*(1.-managed)*grassClumps(field,1.45);
+        clumps+=fine*grassClumps(field,.51);
         if(span<.17){
-            float litter=vnoise(rot67*root*1.24)-.5;
+            float litter=vnoise(rot67*floorRoot*1.24)-.5;
             tufts+=.285*litter*(1.-smoothstep(.01,.17,span));
         }
         // Keep the finer cut-stem distribution continuous across roots.
@@ -117,32 +183,34 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,float gr
             }
         }
     }
-    vec2 along=strip.axes[1];
-    // An RMS local slope of 0.10 limits the path at grazing angles.
-    vec2 oblique=inversesqrt(vec2(.01)+.99*vec2(v*v,l*l));
-    // Keep upright cut blades above the flattened litter. As the mowing
-    // influence falls, both populations share the same layer again.
-    vec2 side=sqrt(max(vec2(0.),1.-vec2(v*v,l*l)));
-    float upright=.26+.36*live;
     float area=.42+.52*live+.29*patchiness;
+    float contrast=1.+.7*variation+.10*dry;
+    area*=1.-.44*variation-.06*dry;
     float stalk=managed*upright;
     float mixed=(upright-stalk)/(1.-stalk);
+    // The solar ray reaching the litter and the ray observing
+    // the tops traverse correlated, spatially displaced columns.
+    float standing=area*stalk;
+    float topArea=standing*(1.+grassCover(contrast*3.2*clumps.x));
+    float shadeArea=standing*(1.+grassCover(contrast*3.2*clumps.z));
+    float matArea=(area-standing)*(1.+managed*grassCover(contrast*(2.5*tufts+.68*clumps.x)));
     vec2 alongLean=vec2(dot(V.xy,along),dot(L.xy,along))*lean;
     vec2 upper=oblique*max(vec2(0.),.63661977*side+alongLean);
     vec2 projection=mix(vec2(.5),.63661977*side,mixed);
     vec2 lower=projection*oblique;
-    vec2 top=exp(-(area*stalk)*upper);
-    vec2 mat=exp(-(area*(1.-stalk))*lower);
-    vec2 through=top*mat;
+    vec2 top=exp(-topArea*upper);
+    vec2 mat=exp(-matArea*lower);
+    float shade=exp(-shadeArea*upper.y);
+    vec2 through=vec2(top.x,shade)*mat;
     float upperHit=upper.x/max(1.e-5,upper.x+upper.y)*(1.-top.x*top.y);
-    float lowerHit=lower.x/(lower.x+lower.y)*(1.-mat.x*mat.y)*top.x*top.y;
+    float lowerHit=lower.x/(lower.x+lower.y)*(1.-mat.x*mat.y)*top.x*shade;
     // The azimuthal integral for upright blades is 3 sin(view) sin(sun)
     // / 4. Divide by the projected blade area 2 sin(view) / pi.
     float c=clamp(dot(V,L),-1.,1.);
     float product=side.x*side.y;
     float horizontal=clamp((c-v*l)/max(1.e-5,product),-1.,1.);
     vec2 azimuth=botanicalPhase(horizontal);
-    vec2 blades=azimuth*(1.17809725*side.y*upperHit);
+    vec2 blades=azimuth*(1.17809725*side.y*upperHit*max(0.,1.+clumps.y));
     vec2 litter=mix(.5*botanicalPhase(c),.75*product*azimuth,mixed)*(lowerHit/projection.x);
     vec3 passing=mix(vec3(.360,.301,.181),vec3(.385,.310,.158),managed)*(1.-.22*live-.18*rough);
     vec3 reflected=vec3(1.13,1.35,1.36)*blades.x
@@ -150,17 +218,20 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,float gr
     vec3 first=vec3(1.91,1.95,1.44)*(visible*(reflected+passing*(blades.y+litter.y)));
     // Diffuse sky integrates a shorter path than the low solar beam.
     // The dark organic boundary is only visible through both strata.
-    float upperSky=exp(-.83*area*stalk);
+    float upperSky=exp(-.83*topArea);
     vec3 bottom=mix(vec3(1.65,1.63,1.32),vec3(1.86,1.71,1.47),managed);
+    // The older, exposed thatch absorbs more of the blue skylight.
+    bottom-=vec3(.04,.12,.29)*(managed*(1.-smoothstep(.33,.68,live)));
     vec3 fill=sky*(vec3(1.67,1.63,1.40)*(1.-top.x)
                   +bottom*(top.x*upperSky*(1.-mat.x)));
     vec3 boundary=mix(vec3(.89,.81,.67),vec3(.44,.36,.28),managed);
-    vec3 under=boundary*through.x*(sky*exp(-.83*area)+through.y*beam);
+    vec3 under=boundary*through.x*(sky*exp(-.83*(topArea+matArea))+through.y*beam);
     // Interreflection from exposed straw under cut stems. Sum diffuse
     // returns with a mean escape probability for the cut litter layer.
     vec3 recollision=cut*vec3(.094,.108,.038);
     vec3 tint=(vec3(1.)+vec3(.21,.12,-.07)*patchiness)/(1.-recollision);
-    return (first+fill+under)*tint*max(.28,1.+tufts);
+    float surface=mix(clumps.x+clumps.y+tufts,.51*tufts+.26*clumps.x,managed);
+    return (first+fill+under)*tint*max(.28,1.+surface);
 }
 
 // Broken caliche and drying grass either side of the graded pavement.
