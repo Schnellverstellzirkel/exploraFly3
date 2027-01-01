@@ -36,11 +36,16 @@ void main() {
         pixel+=.25*(vec2((k-2u)%5u,(k-2u)/5u)-1.5);
         footprint*=.25;
     }
-    vec3 p=anchor.xyz+(t*(pixel.x/cosine)+b*pixel.y)*optics.y;
-    if(k==22u)p+=period.xyz;
+    vec3 offset=(t*(pixel.x/cosine)+b*pixel.y)*optics.y;
+    vec3 p=anchor.xyz+offset;
+    vec2 local=mod(anchor.xy,64.)+offset.xy;
+    if(k==22u) {
+        p+=period.xyz;
+        local+=period.xy;
+    }
     vec2 response;
     Geology g=geology(p,n,vec4(.5,.5,.75,slope.w),v,
-                      footprint*inversesqrt(max(.18,cosine)),survey,p.xy*.1,response);
+                      footprint*inversesqrt(max(.18,cosine)),survey,p.xy*.1,local,response);
     float y=dot(g.albedo,vec3(.2126,.7152,.0722));
     float l=y*(.3*response.y+.7*response.x*max(0.,dot(g.normal,sun.xyz)))+2.19911486*g.specular;
     bool valid=all(greaterThanEqual(g.albedo,vec3(0.))) && all(lessThanEqual(g.albedo,vec3(1.)))

@@ -183,7 +183,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float grassTier=standingGrass(macro.z,h);
         if(survey.g==0. && (pit.a>=1. || soil>=1. || (grassTier>=1. && survey.r>=.84)))
             g=Geology(vec3(0.),macro,0.,1.,0.);
-        else g=geology(p,macro,shape,view,footprint,survey,cell,response);
+        else g=geology(p,macro,shape,view,footprint,survey,cell,point.xy,response);
         float sward=max(soil,grassTier*g.tundra);
         float openLand=1.-g.snow;
 #ifndef MIRRORED

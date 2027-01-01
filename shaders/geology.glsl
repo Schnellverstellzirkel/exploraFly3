@@ -69,6 +69,51 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
 #include "joints.glsl"
 
 #ifndef MIRRORED
+// Split weathered grains from the smooth host pigment at walking scale.
+// Reuse the rubble tile at mineral scale. Its slope and pigment share a
+// footprint, so its dark grains light differently as the sun moves.
+void rockGrains(vec3 p,vec3 macro,float phase,float footprint,float amount,
+                inout vec3 color,inout vec3 n) {
+    // Let the same folds that broke the host disturb the grain boundaries.
+    vec3 t=p+phase*vec3(.47,-.39,.24);
+    float level=log2(max(.01,1024.*footprint))-.08;
+    // A broad shelf needs only the map projection. Roll over to the
+    // wall charts before the projected area collapses. Normalise in
+    // quadrature to preserve contrast through the transition.
+    float shelf=smoothstep(.37,.69,abs(macro.z));
+    vec3 w=vec3(smoothstep(.38,.77,abs(macro.xy))*(1.-shelf),shelf);
+    w*=inversesqrt(dot(w,w));
+    const vec3 mean=vec3(.5,.5,.477);
+    vec3 slope=vec3(0.);
+    float pigment=mean.b;
+    if(w.z>0.) {
+        vec3 c=(talusSample(t.xy,level).rgb-mean)*w.z;
+        pigment+=c.b;
+        slope.xy+=c.rg;
+    }
+    if(w.y>0.) {
+        vec3 c=(talusSample(t.xz,level).rgb-mean)*w.y;
+        pigment+=c.b;
+        slope.xz+=c.rg;
+    }
+    if(w.x>0.) {
+        vec3 c=(talusSample(t.yz,level).rgb-mean)*w.x;
+        pigment+=c.b;
+        slope.yz+=c.rg;
+    }
+    // Preserve the host hemisphere. Joint visibility and specular response
+    // below both see the resolved mineral slope.
+    vec3 tangent=2.*(slope-macro*dot(macro,slope));
+    n=normalize(n+tangent*amount*1.68);
+    // Two bright host layers can compound in the same square metre. Give
+    // resolved inclusions part of that return, leaving dark seams intact.
+    float lum=dot(color,vec3(.2126,.7152,.0722));
+    float gain=.16+.84*(.14/max(.14,lum));
+    float pale=smoothstep(.65,1.33,pigment*2.);
+    vec3 grain=mix(vec3(.06,.085,.13),vec3(1.86,1.89,2.01),pale);
+    color*=mix(vec3(1.),gain*grain,amount);
+}
+
 // Alpine melt hollows, 0.27 by 0.39 m nominal lattice. The soft minimum
 // of smoothly joined depressions gives both the local slope and the
 // position relative to the rim. Scatter and ground exposure vary inside.
@@ -101,7 +146,7 @@ vec3 meltCups(vec2 p) {
 #include "ice.glsl"
 
 Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,vec2 cell,
-                out vec2 response) {
+                vec2 pointXY,out vec2 response) {
     const mat3 R=geologyFrame;
     vec3 q=p*R;
     vec3 N=macro*R;
@@ -440,9 +485,22 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         iceMask=blueIce*snow;
         wet=max(iceMask,rim*(1.-snow));
     }
+    float bareRock=(1.-coverage)*(1.-snow);
+#ifndef MIRRORED
+    float grains=bareRock*(1.-talus*.8)*(1.-wet*.5)*(1.-smoothstep(.006,.055,footprint));
+    if(grains>0.) {
+        // Absolute world coordinates can cost several mm per ulp. Reduce
+        // the integer grid origin by whole tile periods before adding the
+        // subcell eye offset and the high-precision camera-relative hit.
+        vec2 local=pointXY;
+#ifndef GEOLOGY_INPUT
+        local=mod(grid.anchor.xy*grid.eye.w,64.)+(grid.eye.xy+pointXY);
+#endif
+        rockGrains(vec3(local,p.z),macro,facies.relief,footprint,grains,color,n);
+    }
+#endif
     // Concave seepage gullies darken bare rock subtly and lift its sheen.
     float concaveGully=1.-smoothstep(.26,.44,shape.a);
-    float bareRock=(1.-coverage)*(1.-snow);
 #ifndef MIRRORED
     float accessibility=mix(mix(jointSky,blockSky,talus),heath.b,clump);
     float incidence=max(.0,dot(n,sun.xyz));
