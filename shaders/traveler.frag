@@ -558,12 +558,15 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float along=dot(delta-.20*tg.normalPerturb,tangent)+.048*brush;
         float scatter=1./(1.+13.*dot(delta,delta)+125.*along*along);
         float polish=smoothstep(-.33,.28,.8*brush+.35-20.*tg.roughDelta-.7*tg.grime);
-        float flare=(.019+.981*upper)*max(0.,incidence)*scatter;
-        float radius=.018+.034*upper;
+        // The small return flares into a wider flange above the bend.
+        float rolled=smoothstep(.002,.016,uv.y);
+        float approach=smoothstep(-.046,-.018,uv.y);
+        float flare=(.016+.12*approach+.50*upper+.364*rolled)*max(0.,incidence)*scatter;
+        float radius=.020+.014*upper+.040*rolled;
         float width=sqrt(radius*radius+.18*projected*projected);
-        float vSpan=(offset-.058-.085*upper)/width;
+        float vSpan=(offset-.044-.055*upper-.125*rolled)/width;
         float bevel=radius/width*exp2(-vSpan*vSpan);
-        vec3 glint=vec3(1.20,1.,.53)*bevel*flare*(4.44+22.5*polish);
+        vec3 glint=vec3(1.09,1.,.34)*bevel*flare*(4.45+21.0*polish);
         vec3 finish=mix(rubber,trim,land)*grime+vec3(.053,.046,.017)*bend;
         return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }
