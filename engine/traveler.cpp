@@ -709,16 +709,43 @@ struct Mesh : Geometry {
         // Strain relief, retaining strap and the free loop over the felt.
         // Keep all supports in the case frame so they follow a remount.
         stock(ReceiverPad, {at(plugCentre.x, plugCentre.y, plugCentre.z), axes, plugHalf, .0018});
-        V3 loop[]{at(.010, .043, .040),   at(-.003, .019, .038),   at(-.015, .001, .034),
+        V3 loop[]{at(.014, .043, .040),   at(-.003, .019, .038),   at(-.015, .001, .034),
                   at(-.022, -.006, .031), at(-.025, -.005, .028),  at(-.025, .001, .0248),
                   at(-.024, .008, .022),  at(-.0215, .014, .0203), at(-.014, .023, .0200),
                   at(-.006, .026, .020)};
-        cable(loop, .00098, ReceiverPad);
-        cable(Profile(loop).subspan(3), .00265, ReceiverPad);
-        bead(loop[7], loop[8], .00318, .66);
         V3 strap[]{at(-.004, .032, .0196), at(-.006, .041, .020), at(-.008, .055, .0245),
-                   at(-.006, .064, .029),  at(-.002, .071, .033), at(.008, .076, .038)};
-        cable(strap, .00235, ReceiverPad);
+                   at(-.006, .064, .029),  at(-.002, .071, .033), at(.013, .076, .039)};
+        // Sweep one continuous skin through the boot and ferrule. The
+        // tangents here stay clear of the vertical, including in the bend.
+        auto jacket = [&](Profile path, int begin, int end, int part, auto radius) {
+            size_t first = vertices.size();
+            auto along = [&](double u) { return begin + u * (end - begin); };
+            parametric(part, (end - begin) * 6, 12, [&](double u, double v) {
+                double t = along(u), angle = 2. * pi * v;
+                auto axis = unit(spline(path, t + .001) - spline(path, t - .001));
+                auto side = unit(cross(axis, radioUp));
+                auto radial = std::cos(angle) * side + std::sin(angle) * cross(side, axis);
+                return spline(path, t) + radius(t) * radial;
+            });
+            // Unlike a sheet the far half of the tube faces away.
+            for (size_t i = first; i < vertices.size(); ++i) {
+                auto &v = vertices[i];
+                auto radial = v.point.xyz() - spline(path, along(v.coordinates.x));
+                if (dot(radial, v.normal.xyz()) < 0.)
+                    v.normal = pack(-v.normal.xyz());
+                if (part == RolledEdge)
+                    v.coordinates.x = .66f;
+            }
+        };
+        auto relief = [](double t) {
+            double boot = std::clamp(t - 2.6, 0., 1.);
+            double band = std::clamp(4. * (1. - std::abs(t - 7.5)), 0., 1.);
+            return .00098 + .00167 * boot + .00053 * band;
+        };
+        jacket(loop, 0, 7, ReceiverPad, relief);
+        jacket(loop, 7, 8, RolledEdge, relief);
+        jacket(loop, 8, 9, ReceiverPad, relief);
+        jacket(strap, 0, 5, ReceiverPad, [](double) { return .00235; });
     }
 
     // The liner is a single sheet. Its perimeter shares the exact samples

@@ -212,19 +212,21 @@ float indicatorPower(){
 // when the two-millimetre symbols no longer resolve into strokes.
 float indicatorLegend(vec2 p,float lamp,float fw){
     p.y-=5.3;
-    float width=lamp==1.?1.6:(lamp==0.?3.7:4.);
-    float box=max(abs(p.y)-1.,abs(p.x)-width);
+    float width=lamp==1.?1.9:(lamp==2.?2.4:3.7);
+    float box=max(abs(p.y)-1.2,abs(p.x)-width);
     float band=1.-smoothstep(-fw,fw,box);
     if(band<=0.)return 0.;
     float d;
     if(lamp==0.){
         d=min(abs(max(abs(p.x)-2.9,abs(p.y)-.8)),length(p-vec2(3.55,0.)));
     }else if(lamp==1.){
-        d=abs(length(p)-.84);
+        d=abs(length(vec2(abs(p.x)-.68,p.y))-.96);
+    }else if(lamp==2.){
+        d=min(abs(length(p)-.86),abs(p.y)+max(0.,2.-abs(p.x)));
     }else{
-        // A striped mark or a signal strength scale.
+        // Received signal strength.
         float bar=round(clamp(p.x,-3.,3.));
-        float h=lamp==2.?1.:.65+.11*bar;
+        float h=.65+.11*bar;
         d=max(abs(p.x-bar),abs(p.y+h-1.)-h);
     }
     float stroke=1.-smoothstep(.19-fw,.19+fw,d);
@@ -429,7 +431,18 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float diffuse=.105+.18*sky;
         float beam=.94*nl+1.35*metalSun(np,r,light,.107);
         vec3 shell=vec3(.69,.85,1.08)*(diffuse+direct*beam)*an.toneMult;
-        if(part==ReceiverTop)return shell;
+        if(part==ReceiverTop){
+            // Clearance in the lid for the folded aerial. The exposed
+            // edge catches the beam, the opposite wall sees the sky.
+            vec2 hinge=1000.*p.xy;
+            float bed=length(vec2(hinge.x,hinge.y-clamp(hinge.y,3.,48.)))-9.8;
+            float aa=max(.12,.45*length(fwidth(hinge)));
+            float lid=smoothstep(-.002,-.001,p.z);
+            float groove=lid*(1.-smoothstep(.0,.48+aa,abs(bed)));
+            float recess=lid*(1.-smoothstep(-aa,aa,bed));
+            float glaze=.55*direct*smoothstep(-1.,1.,hinge.x);
+            return shell*(1.-.085*recess+(.44*glaze-.28)*groove);
+        }
         float side=max(0.,dot(np,-radioRight));
         shell+=vec3(.078,.096,.135)*side*side;
         shell*=1.-.79*smoothstep(.34,.9,tex.x);
@@ -447,6 +460,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float edge=1.-smoothstep(.20,1.,abs(slot-1.6));
         shell=mix(shell,vec3(.007,.011,.014),1.-smoothstep(.25,1.15,slot));
         shell+=vec3(.21,.26,.34)*direct*edge;
+        // Parting line and openings in the rolled lower return.
+        float aa=max(.1,.45*length(fwidth(uv)));
+        float joint=1.-smoothstep(0.,.39+aa,abs(uv.y-18.7));
+        float repeat=clamp(round((uv.x-18.)/3.6),0.,14.);
+        vec2 cut=abs(uv-vec2(18.+3.6*repeat,32.7));
+        float grille=length(vec2(cut.x,max(0.,cut.y-1.)))-.86;
+        shell*=1.-.27*joint*smoothstep(.0,1.3,opening);
+        shell*=.39+.61*smoothstep(-aa,aa,grille);
         return shell;
     }
     if(part==ReceiverPad){
@@ -477,10 +498,21 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec2 p=mm-vec2(22.6+lamp*pitch,0.);
         float radius=length(p);
         float fw=max(.1,.45*length(fwidth(mm)));
+        vec2 window=abs(mm-vec2(500.*radioSize.x,0.))-vec2(47.,1.4);
+        float seal=length(max(window,0.))-7.9;
+        float rim=1.-smoothstep(.0,.6+fw,abs(seal));
+        smoked+=vec3(.002,.003,.004)*rim*smoothstep(.0,7.,mm.y);
+        smoked*=1.-.22*rim;
         float lensMask=1.-smoothstep(1.34-fw,1.34+fw,radius);
-        smoked+=vec3(.063,.086,.092)*indicatorLegend(p,lamp,fw);
-        vec3 colour=lamp==1.?vec3(.006,.009,.21):vec3(.80,1.58,1.44);
-        return smoked+lensMask*(.006+colour*indicatorPower());
+        smoked+=vec3(.053,.081,.090)*indicatorLegend(p,lamp,fw);
+        vec3 colour=lamp==1.?vec3(.003,.005,.14):vec3(.87,1.53,1.44);
+        // A shallow convex light pipe with a reflective retaining ring.
+        float ring=1.-smoothstep(.0,.32+fw,abs(radius-1.53));
+        float dome=sqrt(max(0.,1.-.49*radius*radius));
+        vec3 pane=normalize(np+.39*(p.x*radioRight-p.y*radioUp));
+        float catchlight=smoothstep(.08,.72,reflect(-v,pane).z);
+        smoked*=1.-.35*ring;
+        return smoked+lensMask*(.001+.005*catchlight+colour*indicatorPower()*(.61+.56*dome));
     }
     if(part==Aerial){
         TrimGrain tg=moldedTrimGrain(local*1.6,n);
