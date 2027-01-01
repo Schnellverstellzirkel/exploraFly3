@@ -82,13 +82,13 @@ void quarrySurface(vec4 field,vec2 uv,vec3 p,vec3 macro,float footprint,
 #ifndef MIRRORED
             // Compact surfaces retain fine grit but suppress coarse talus.
             float grit=(.21+.26*loose-.11*pad)*(1.-.62*road)*fade;
-            vec4 stones=textureLod(geologyBlocks,(m+speck.rg*.92)/21.,lod-log2(21.));
+            vec4 stones=talusSample((m+speck.rg*.92)/21.,lod-log2(21.));
             slope.xy+=(stones.rg*2.-1.)*grit;
             float b=stones.b*(255./128.);
             fill*=1.+(b*b-1.)*grit;
             if(footprint<.47){
                 float fine=(.31+.20*loose-.12*road)*(1.-smoothstep(.046,.47,footprint));
-                vec4 gravel=textureLod(geologyBlocks,(m.yx+.13*stones.gr)/4.3,lod-log2(4.3));
+                vec4 gravel=talusSample((m.yx+.13*stones.gr)/4.3,lod-log2(4.3));
                 slope.xy+=(gravel.gr*2.-1.)*fine;
                 float chip=gravel.b*(255./128.);
                 fill*=1.+(chip*chip-1.)*fine;
