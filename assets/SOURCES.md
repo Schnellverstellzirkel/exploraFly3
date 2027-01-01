@@ -58,6 +58,12 @@ from the Norwegian Mapping Authority [© Kartverket](https://www.kartverket.no/)
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The newer
 terrain was reprojected, aligned, fused with the older DTM and resampled.
 See [survey processing](../research/geology/README.md).
+The `fjord.bands.zst` and `olden.bands.zst` terrain refinements adapt
+the same [© Kartverket DTM](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+game samples 2.5 m ground controls, clips corrections against the coarser
+grid and quantizes their shared edges and interiors into a dictionary.
+The island shaping and all material interpretations are fictional.
 
 Contains modified Copernicus Sentinel data 2018. [Conditions](https://dataspace.copernicus.eu/terms-and-conditions)
 and [licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel).
