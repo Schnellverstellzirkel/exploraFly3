@@ -35,12 +35,25 @@ struct Stand {
         uint32_t xy, shape;
         float base;
         uint32_t seed;
+
+        // Radius uses at most 14 bits. Use the high bit for a double
+        // width position grid centred on the same measured origin.
+        static constexpr uint32_t outer = 1u << 31;
+        int coordinate(uint32_t code) const {
+            int k = int(code & 65535u);
+            return shape & outer ? 2 * k - 32768 : k;
+        }
+        float radius() const { return ((shape & ~outer) >> 16) / 256.f; }
+        float height() const { return (shape & 65535) / 256.f; }
+        V3 centre() const {
+            return {coordinate(xy) / 16., coordinate(xy >> 16) / 16., base + .5 * height()};
+        }
     };
 
     // Hand the transient CPU measurements to static lighting, then release.
     std::vector<Tree> create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
                              VkExtent2D size, const HeightMesh &ground,
-                             std::span<const uint8_t> data);
+                             std::span<const uint8_t> data, std::span<const uint8_t> region);
     void prepare(VkCommandBuffer cmd, uint32_t frame) const;
     void draw(VkCommandBuffer cmd, uint32_t frame) const;
 };

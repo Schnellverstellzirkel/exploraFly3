@@ -31,6 +31,7 @@ struct Instruments {
 } // namespace
 
 void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
+    std::vector<uint8_t> regional;
     {
         auto survey = AirfieldSurvey::load();
         elevation = survey.header.originElevation;
@@ -65,6 +66,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         valley.upload(gpu, {AirfieldSurvey::valleySide, AirfieldSurvey::valleySide},
                       VK_FORMAT_R8G8B8A8_UNORM, survey.valley.data(), survey.valley.size(),
                       AirfieldSurvey::valleyLevels);
+        regional = std::move(survey.valley);
     }
 
     parameters.create(gpu, sizeof(ExposureSample) * framesInFlight,
@@ -88,7 +90,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     auto shadow = slot(7, texture(sun.surface, gpu.nearest));
     auto crowns = woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
                                   {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
-                                  readPack("assets/kerrville.stand.zst", 9u << 20));
+                                  readPack("assets/kerrville.stand.zst", 9u << 20), regional);
     sun.capture(gpu, ground, groundPoints, groundFaces, props, {site.vertices.data(), propCount},
                 woodland, crowns);
     GlassWear(0x15df20).upload(gpu, glass);

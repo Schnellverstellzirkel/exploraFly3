@@ -162,9 +162,9 @@ void SolarPages::build(V3 light, const HeightMesh &terrain, std::span<const Site
     }
     for (uint32_t i = 0; i < canopy.size(); ++i) {
         auto t = canopy[i];
-        float h = float(t.shape & 65535u) / 256, r = float(t.shape >> 16) / 256;
-        UV q = project(origin.x + (t.xy & 65535u) / 16.f, origin.y + (t.xy >> 16) / 16.f,
-                       t.base + h * .5f);
+        float h = t.height(), r = t.radius();
+        V3 centre = origin.xyz() + t.centre();
+        UV q = project(centre.x, centre.y, centre.z);
         // Enclose a rotated atlas quad of half extents 1.25 by 1.34
         // in normalized tree space, including the depth correction.
         auto extent = [&](V3 axis) {

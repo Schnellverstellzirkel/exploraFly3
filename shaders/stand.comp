@@ -20,6 +20,12 @@ uint classify(uint id,out float weight){
     // Stagger the transition between neighbours, with exactly complementary
     // coverage for the two representations of one tree.
     px*=.92+float((t.seed>>4)&255u)*(.16/255.);
+    // The valley already integrates unresolved canopy in the
+    // terrain material. Transfer each estimated crown to that layer
+    // once it subtends a few pixels. A fixed per-tree rank staggers
+    // the transition without changing the rank when the eye moves.
+    float limit=1.35+1.85*(float((t.seed>>8)&511u)/511.);
+    if((trees[id].y&0x80000000u)!=0u&&px<limit)return absent;
     uint base=3*((t.seed&3u)*4+((t.seed>>12)&3u));
     if(px<38.){
         weight=smoothstep(26.,38.,px);

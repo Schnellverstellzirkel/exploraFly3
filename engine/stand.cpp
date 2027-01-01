@@ -1,4 +1,5 @@
 #include "stand.hpp"
+#include "airfield_survey.hpp"
 #include "buffer_dependency.hpp"
 #include <algorithm>
 #include <cmath>
@@ -24,23 +25,114 @@ uint32_t mix(uint32_t x) {
     return x ^ (x >> 16);
 }
 
+uint32_t habit(uint32_t xy, float h, float r) {
+    // Classify growth habit by crown spread and height, with a small
+    // deterministic scatter where the envelopes overlap.
+    uint32_t seed = mix(xy);
+    float jitter = float((seed >> 8) & 255u) / 255.f;
+    unsigned type = h < 5.4f + 3.1f * jitter ? 0u : (r / h < .25f + .18f * jitter ? 1u : 2u);
+    return (seed & ~3u) | type;
+}
+
+// Fit the size distribution of trees in the lidar survey as a function
+// of the measured woody fraction, then sample outside the survey.
+constexpr int extension = 128;
+constexpr float pitch = 6.4f;
+constexpr int width = 640;
+static_assert(int(width * pitch) == 4096);
+
+void extend(std::vector<Stand::Tree> &stand, const HeightMesh &ground,
+            std::span<const uint8_t> region, const Header &header) {
+    constexpr int n = AirfieldSurvey::valleySide;
+    if (region.size() < 4 * n * n) {
+        throw std::runtime_error("Missing valley cover");
+    }
+    auto coverage = [&](float x, float y) {
+        // Match the runway-to-UTM map and 6/12 m cells in valley.glsl.
+        auto index = [](float offset) {
+            return .5f * (n - 1) + (offset + std::clamp(offset, -3072.f, 3072.f)) / 12;
+        };
+        float a = index(-.65060322f * x + .75941784f * y - 65.1482f);
+        float b = index(-.75941784f * x - .65060322f * y + 207.2032f);
+        if (a < 0 || a >= n - 1 || b < 0 || b >= n - 1) {
+            return 0.f;
+        }
+        // Interpolating a wooded bank can place trunks in the river.
+        // Reject candidate centres on water or predominantly hard ground.
+        auto cell = region.data() + 4 * (int(a + .5f) + n * int(b + .5f));
+        if (cell[2] >= 51 || cell[1] + cell[2] >= 128) {
+            return 0.f;
+        }
+        auto p = region.data() + 4 * (int(a) + n * int(b));
+        auto row = [&](const uint8_t *q) {
+            return std::lerp(float(q[0]), float(q[4]), a - int(a));
+        };
+        return std::lerp(row(p), row(p + 4 * n), b - int(b)) / 255.f;
+    };
+
+    // Jitter a candidate inside each 6.4 m cell. Keep neighbouring
+    // candidates in the same culling groups and thin the outer edge.
+    auto sample = [&](int i, int j) {
+        auto key = mix((i + extension) | ((j + extension) << 16));
+        int a = int(std::lround((i + .16f + .68f * (key & 65535) / 65535.f) * pitch * 8));
+        int b = int(std::lround((j + .16f + .68f * (key >> 16) / 65535.f) * pitch * 8));
+        float x = header.x + a / 8.f, y = header.y + b / 8.f;
+        float wood = coverage(x, y);
+        int outer = std::max({-a, -b, a - 32768, b - 32768});
+        float edge = std::clamp((outer / 8.f - 190.f) / (extension * pitch - 190.f), 0.f, 1.f);
+        float density = std::min(.82f, 1.03f * wood) * (1 - edge * edge * (3 - 2 * edge));
+        if (float(mix(key)) * (1.f / 4294967296.f) >= density) {
+            return;
+        }
+
+        auto random = mix(key ^ 0x65869275u);
+        float u = (random & 65535) / 65535.f, v = (random >> 16) / 65535.f;
+        float square = wood * wood, fourth = square * square;
+        float spread = 1.85f + 1.13f * wood + 3.99f * fourth * fourth;
+        float r = 1.52f + u * (.9f + .9f * wood + u * u * spread);
+        float h = 2.85f + 6.35f * v * v + .76f * std::max(0.f, r - 2.8f);
+        auto xy = uint32_t(a + 16384) | (uint32_t(b + 16384) << 16);
+        auto shape = uint32_t(std::lround(256 * h)) | (uint32_t(std::lround(256 * r)) << 16);
+        auto base = float(ground.height(x, y));
+        if (!std::isfinite(base) || stand.size() >= 1u << 20) {
+            throw std::runtime_error("Invalid valley tree");
+        }
+        stand.push_back({xy, shape | Stand::Tree::outer, base, habit(xy, h, r)});
+    };
+
+    constexpr int block = 16;
+    static_assert(width % block == 0 && extension % block == 0);
+    for (int j = -extension; j < width + extension; j += block) {
+        for (int i = -extension; i < width + extension; i += block) {
+            if (i >= 0 && i < width && j >= 0 && j < width) {
+                continue;
+            }
+            for (int y = j; y < j + block; ++y) {
+                for (int x = i; x < i + block; ++x) {
+                    sample(x, y);
+                }
+            }
+        }
+    }
+}
+
 // Estimate the diffuse sky hidden by *other* crowns at half height. The
 // maximum envelope respects overlapping lobes of the same measured tree.
 // Retain the winning index so a solitary crown never darkens itself.
 void crownHorizons(std::span<Stand::Tree> stand) {
-    // The survey spans 4096 m. Pad the 2 m cells by the maximum accepted
-    // radius (32 m), including at the four corner positions.
-    constexpr int pad = 16, side = 2048 + 2 * pad;
+    // Cover the outer band too. The 2 m grid needs at least 16 more
+    // cells on every edge for the maximum accepted radius of 32 m.
+    constexpr int pad = 17 + int(extension * pitch * .5f), side = 2048 + 2 * pad;
     constexpr uint32_t mask = (1u << 20) - 1;
     std::vector<uint32_t> top(side * side);
-    auto centre = [](uint32_t xy) {
-        return pad + ((xy & 65535) >> 5) + side * (pad + (xy >> 21));
+    auto centre = [](const Stand::Tree &t) {
+        return pad + (t.coordinate(t.xy) >> 5) + side * (pad + (t.coordinate(t.xy >> 16) >> 5));
     };
     for (unsigned i = 0; i < stand.size(); ++i) {
         const auto &t = stand[i];
-        float h = (t.shape & 65535) / 256.f;
-        float r = (t.shape >> 16) / 512.f; // in cells
-        int c = centre(t.xy);
+        float h = t.height();
+        float r = .5f * t.radius(); // in cells
+        int c = centre(t);
         float falloff = .32f * h / (r * r);
         for (int y = -int(r); y <= int(r); ++y) {
             for (int x = -int(r); x <= int(r); ++x) {
@@ -58,8 +150,8 @@ void crownHorizons(std::span<Stand::Tree> stand) {
     }
     for (unsigned i = 0; i < stand.size(); ++i) {
         auto &t = stand[i];
-        int c = centre(t.xy);
-        float z = std::max(0.f, t.base + (t.shape & 65535) / 512.f + 192.f);
+        int c = centre(t);
+        float z = std::max(0.f, t.base + .5f * t.height() + 192.f);
         auto rise = [&](int delta) {
             unsigned cell = top[c + delta];
             uint32_t code = (cell >> 20) * ((cell & mask) != i);
@@ -90,9 +182,8 @@ std::vector<F4> envelopes(std::span<const Stand::Tree> trees, V3 origin) {
         std::array<F4, 128> volumes;
         size_t used = 0;
         for (auto &t : block) {
-            double h = (t.shape & 65535) / 256.;
-            double r = (t.shape >> 16) / 256.;
-            auto centre = origin + V3{(t.xy & 65535) / 16., (t.xy >> 16) / 16., t.base + .5 * h};
+            double h = t.height(), r = t.radius();
+            auto centre = origin + t.centre();
             lo = {std::min(lo.x, centre.x), std::min(lo.y, centre.y), std::min(lo.z, centre.z)};
             hi = {std::max(hi.x, centre.x), std::max(hi.y, centre.y), std::max(hi.z, centre.z)};
             volumes[used++] = pack(centre, std::sqrt(1.51 * 1.51 * r * r + .63 * .63 * h * h));
@@ -119,7 +210,8 @@ constexpr auto drawStages =
 
 std::vector<Stand::Tree> Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
                                        VkExtent2D size, const HeightMesh &ground,
-                                       std::span<const uint8_t> data) {
+                                       std::span<const uint8_t> data,
+                                       std::span<const uint8_t> region) {
     Header header{};
     if (data.size() >= sizeof(header)) {
         std::memcpy(&header, data.data(), sizeof(header));
@@ -143,13 +235,10 @@ std::vector<Stand::Tree> Stand::create(const Gpu &gpu, Binding scene, Binding sh
         }
         t.xy = code[0] | (uint32_t(code[1]) << 16);
         t.shape = code[2] | (uint32_t(code[3]) << 16);
-        uint32_t seed = mix(t.xy);
-        // Classify growth habit by crown spread and height, with a
-        // small deterministic scatter where the envelopes overlap.
-        float jitter = float((seed >> 8) & 255u) / 255.f;
-        unsigned type = h < 5.4f + 3.1f * jitter ? 0u : (r / h < .25f + .18f * jitter ? 1u : 2u);
-        t.seed = (seed & ~3u) | type;
+        t.seed = habit(t.xy, h, r);
     }
+    extend(stand, ground, region, header);
+    count = uint32_t(stand.size());
     crownHorizons(stand);
     auto bounds = envelopes(stand, {double(header.x), double(header.y), 0.});
     trees.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,

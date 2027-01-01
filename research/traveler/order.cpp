@@ -62,9 +62,8 @@ struct Audit {
         for (unsigned i = 0; i < s.count; ++i) {
             require(!companion[i]);
             auto &t = trees[i];
-            double h = (t.shape & 65535) / 256., r = (t.shape >> 16) / 256.;
-            V3 d = s.params.origin.xyz() +
-                   V3{(t.xy & 65535) / 16., (t.xy >> 16) / 16., t.base + .5 * h} - eye.xyz();
+            double h = t.height(), r = t.radius();
+            V3 d = s.params.origin.xyz() + t.centre() - eye.xyz();
             double z = dot(d, l.forward.xyz()),
                    pad = std::sqrt(1.51 * 1.51 * r * r + .63 * .63 * h * h);
             double x = dot(d, l.right.xyz()) - z * l.offset.x * l.right.w;
@@ -75,8 +74,11 @@ struct Audit {
             double px =
                 std::max(r, .33 * h) / std::max(.001, length(d) * 2 * l.up.w * s.params.pixel.y);
             px *= .92 + ((t.seed >> 4) & 255u) * (.16 / 255.);
+            double limit = t.shape & Stand::Tree::outer
+                               ? 1.35 + 1.85 * ((t.seed >> 8) & 511u) / 511.
+                               : 0.;
             // Ignore possible classification ties only at the float comparisons.
-            if (std::abs(edge) < .002 ||
+            if (std::abs(edge) < .002 || (limit > 0 && std::abs(px - limit) < .00001) ||
                 (edge >= 0 && (std::abs(px - 26) < .001 || std::abs(px - 38) < .001 ||
                                std::abs(px - 78) < .001 || std::abs(px - 103) < .001 ||
                                std::abs(px - 175) < .001 || std::abs(px - 220) < .02))) {
@@ -85,7 +87,7 @@ struct Audit {
             }
             unsigned base = 3 * ((t.seed & 3u) * 4 + ((t.seed >> 12) & 3u));
             uint64_t mask = 0;
-            if (edge >= 0) {
+            if (edge >= 0 && px >= limit) {
                 if (px < 38) {
                     mask |= 1ull << Stand::draws;
                 }
@@ -163,6 +165,21 @@ int main(int argc, char **) {
             VkBufferCopy part{0, 0, s.stride};
             vkCmdCopyBuffer(cmd, s.stream.handle, list.handle, 1, &part);
             gpu.finish(cmd);
+            if (!audit.frames) {
+                unsigned outer = 0;
+                for (auto &t : std::span(static_cast<const Stand::Tree *>(trees.ptr), s.count)) {
+                    V3 p = t.centre();
+                    bool valley = p.x < 0 || p.y < 0 || p.x >= 4096 || p.y >= 4096;
+                    require(valley == bool(t.shape & Stand::Tree::outer));
+                    if (valley) {
+                        auto root = s.params.origin.xyz() + p;
+                        require(std::abs(approach.ground.height(root.x, root.y) - t.base) < .0001);
+                        ++outer;
+                    }
+                }
+                std::printf("%u surveyed and %u regional crowns\n", s.count - outer, outer);
+                require(outer > 0 && outer < s.count);
+            }
             audit.verify(s, static_cast<const Stand::Tree *>(trees.ptr), list, sample.lens,
                          sample.eye);
         }
