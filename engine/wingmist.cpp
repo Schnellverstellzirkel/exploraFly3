@@ -3,6 +3,7 @@
 #include "renderer.hpp"
 #include "sweep.hpp"
 #include "wing.hpp"
+#include <cstring>
 
 namespace fly {
 namespace vapor {
@@ -35,6 +36,7 @@ double cell(V3 p) {
 struct Moisture {
     V3 parcel;
     double deficit;
+    V3 stretch;
 
     double margin(V3 offset, double cooling) const {
         V3 p = parcel + offset;
@@ -91,10 +93,11 @@ int sheet(const AirView &craft, const Moisture &air, Point eye, double side, dou
         forward = cross(normal, along);
         double height = .065 + .58 * foil.chord() * wet;
         V3 centre = surface(x, chord, side, craft.boost) + normal * (side * .68 * height);
+        double reach = foil.chord() * (.21 + .63 * wet);
         out[count++] = {pack((craft.centre - eye) + craft.axes.world(centre), sigma),
-                        pack(craft.axes.world(along) * (.99 + .71 * wet)),
-                        pack(craft.axes.world(forward) * (foil.chord() * (.21 + .63 * wet))),
-                        pack(craft.axes.world(normal) * height)};
+                        pack(craft.axes.world(along) * (.99 + .71 * wet), air.stretch.x),
+                        pack(craft.axes.world(forward) * reach, air.stretch.y),
+                        pack(craft.axes.world(normal) * height, air.stretch.z)};
     }
     return count;
 }
@@ -210,17 +213,23 @@ int Field::update(const AirView &craft, const Weather &weather, double time, Poi
     double loadDrop = cooling * std::min(lift, .19 * pressure);
     double dynamicDrop = cooling * std::min(q * (.078 + .105 * transonic), .13 * pressure);
     Moisture air{(craft.centre - Point{}) - weather.offset - weather.wind * time,
-                 .008 * std::max(0., gap) + 8. * std::max(0., .45 - weather.cover)};
+                 .008 * std::max(0., gap) + 8. * std::max(0., .45 - weather.cover), {}};
     if (!possible || air.deficit > loadDrop + dynamicDrop + 3.33) {
         gain = 0.;
     }
     if (!pending && gain == 0.) {
         return 0;
     }
-    V3 descent = craft.axes.up *
-                 (-side * std::min(.10 * craft.speed, .42 * craft.speed * lift /
-                                                          (std::max(1., q) * pi *
-                                                           Wyvern::efficiency * Wyvern::aspect)));
+    // Bernoulli gives the local velocity ratio sqrt(1 + deltaP/q).
+    // Compress the inverse flow map by its reciprocal. Use a single
+    // value across adjacent stations so the same eddy crosses both.
+    double suction = (.655 * loadDrop + dynamicDrop) / std::max(.01, cooling * q);
+    air.stretch = unit(craft.velocity - weather.wind, craft.axes.forward) *
+                  (1. - 1. / std::sqrt(1. + suction));
+    double induced = lift / (std::max(1., q) * pi * Wyvern::efficiency * Wyvern::aspect);
+    V3 descent = craft.axes.up * (-side * craft.speed * std::min(.10, .42 * induced));
+    V3 drift = weather.wind + descent;
+    V3 tangent = craft.velocity - drift;
     int count = 0;
     for (int k = 0; k < 2; ++k) {
         double span = k ? 1. : -1.;
@@ -229,8 +238,6 @@ int Field::update(const AirView &craft, const Weather &weather, double time, Poi
         double sigma = gain * extinction(margin);
         double radius = .045 + .066 * ramp(.0, 2.8, margin);
         auto &wake = wakes[k];
-        V3 drift = weather.wind + descent;
-        V3 tangent = craft.velocity - drift;
         tip += (craft.axes.up * side + craft.axes.right * span) * (.58 * radius);
         advance(wake, {craft.centre + tip, drift, tangent, time, radius, sigma}, craft, reset,
                 pending);
@@ -257,7 +264,14 @@ void WingMist::create(const Gpu &gpu, Binding scene, const Image &depth, const I
     VkDeviceSize alignment = gpu.properties.limits.minStorageBufferOffsetAlignment;
     stride =
         (sizeof(vapor::Volume) * vapor::Field::capacity + alignment - 1) / alignment * alignment;
-    volumes.create(gpu, framesInFlight * stride, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    // Share vertices so each instance needs just eight light probes.
+    // The static cube indices follow the two per-frame storage ranges.
+    constexpr uint16_t cube[] = {1, 3, 7, 1, 7, 5, 4, 6, 2, 4, 2, 0,
+                                 2, 6, 7, 2, 7, 3, 1, 5, 4, 1, 4, 0,
+                                 4, 5, 7, 4, 7, 6, 2, 3, 1, 2, 1, 0};
+    volumes.create(gpu, framesInFlight * stride + sizeof cube,
+                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true);
+    std::memcpy(static_cast<char *>(volumes.ptr) + framesInFlight * stride, cube, sizeof cube);
     Raster mode{VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_UNDEFINED, VK_CULL_MODE_FRONT_BIT, false,
                 true};
     pass.graphics(gpu, "wingmist.vert", "wingmist.frag", mode,
@@ -278,7 +292,8 @@ bool WingMist::draw(VkCommandBuffer cmd, uint32_t frame, const Scene &scene, Ima
     depth.transition(cmd, sampled);
     beginDrawing(cmd, &hdr, nullptr, false);
     pass.bind(cmd, frame);
-    vkCmdDraw(cmd, 36, count, 0, 0);
+    vkCmdBindIndexBuffer(cmd, volumes.handle, framesInFlight * stride, VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(cmd, 36, count, 0, 0, 0);
     vkCmdEndRendering(cmd);
     return true;
 }

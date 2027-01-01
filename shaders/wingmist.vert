@@ -14,25 +14,25 @@ layout(location=1) flat out vec4 origin;
 layout(location=2) flat out mat3 inverseShape;
 layout(location=5) flat out vec4 skylight;
 layout(location=6) flat out vec3 ground;
+layout(location=7) flat out vec4 flow;
 
 void main(){
     Volume v=volumes[gl_InstanceIndex];
     // Outward winding. Rasterize the exit faces only, so inside views
     // and ellipsoids straddling the eye plane still get a single ray.
-    const vec2 quad[6]=vec2[](vec2(-1,-1),vec2(1,-1),vec2(1,1),
-                             vec2(-1,-1),vec2(1,1),vec2(-1,1));
-    int axis=gl_VertexIndex/12;
-    float signZ=gl_VertexIndex%12<6?1.:-1.;
-    vec2 uv=quad[gl_VertexIndex%6];
-    vec3 b=vec3(uv.x,signZ*uv.y,signZ);
-    b=axis==0?b.zxy:axis==1?b.yzx:b;
+    vec3 b=2.*vec3((ivec3(gl_VertexIndex)>>ivec3(0,1,2))&1)-1.;
     vec3 p=v.centre.xyz;
+    vec3 stretch=vec3(v.x.w,v.y.w,v.z.w);
+    float amount=length(stretch);
+    flow=vec4(stretch/max(amount,.0001),amount);
+    // Bound the deformed pressure lobes. Tip cores retain exact support.
+    float dilation=amount>0.?1.18:1.;
     mat3 shape=mat3(v.x.xyz,v.y.xyz,v.z.xyz);
-    relative=p+shape*b;
+    relative=p+shape*(b*dilation);
     gl_Position=project(lens,relative);
     inverseShape=transpose(mat3(v.x.xyz/dot(v.x.xyz,v.x.xyz),
                                 v.y.xyz/dot(v.y.xyz,v.y.xyz),
-                                v.z.xyz/dot(v.z.xyz,v.z.xyz)));
+                                v.z.xyz/dot(v.z.xyz,v.z.xyz)))/dilation;
     origin=vec4(inverseShape*(-p),v.centre.w);
 
     // Probe broad illumination once per primitive. The opaque airframe

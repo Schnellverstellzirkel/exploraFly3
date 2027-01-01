@@ -12,6 +12,8 @@ struct Weather;
 namespace vapor {
 // Three orthogonal semiaxes, in metres. The centre is relative to the
 // current eye only at upload. Its fourth component is extinction in m^-1.
+// The fourth components of x, y and z encode the pressure-induced
+// streamline stretch. Detached wake volumes have zero stretch.
 struct Volume {
     F4 centre, x, y, z;
 };
