@@ -111,9 +111,11 @@ and relative vertical datum at 479.525 m. The data start at cell centres.
 - The 1856 × 1856 local surface spans x = −2321.25…2318.75 m,
   y = −1296.25…3343.75 m and z = −64…192 m. Its 2.5 m samples
   combine lidar, elevation grids, runway profile and road grades.
-- The 1024 × 1024 regional surface spans x = −20480…20480 m,
-  y = −6000…34960 m and z = −192…320 m. About 16.7% of that
-  extent lies beyond the available data and uses extrapolated heights.
+- The original 1024 × 1024 regional layer spans x = −20480…20480 m,
+  y = −6000…34960 m and z = −192…320 m. About 16.7% used extrapolated
+  heights. At load time [the valley survey](skyline.md) replaces these
+  corners and extends the mesh to a 61.44 km square. The same study
+  covers the outer canopy, finite air paths and sky lighting.
 - The 2048 × 2048 material field spans x = −2048…2048 m and
   y = −1024…3072 m. The four channels describe reflectance,
   vegetation or water, compacted ground boundaries and sky visibility.
