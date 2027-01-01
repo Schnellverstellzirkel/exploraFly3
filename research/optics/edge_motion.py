@@ -6,11 +6,12 @@ to the independent whole-frame comparison in research.traveler.compare.
 """
 import argparse
 from pathlib import Path
+import subprocess
 
 import cv2 as cv
 import numpy as np
 
-from research.optics import chromatic
+from research.optics import chromatic, delivery
 from research.traveler import compare
 
 
@@ -137,29 +138,45 @@ def adjacent(now, before):
     return result
 
 
-def still(path):
-    """Treat a native RGB capture as a single centred 4:2:0 frame."""
-    bgr = cv.imread(str(path))
-    if bgr is None or bgr.shape != (1080, 1920, 3):
-        raise ValueError(f"{path} must be a native 1920x1080 capture")
-    rgb = bgr[:, :, ::-1].astype(np.float32)
-    y = cv.transform(rgb, np.array([[.2126, .7152, .0722]], np.float32))
+def subsampled(rgb):
+    """Pool an RGB capture over the same centred cells as the F4 shader."""
+    rgb = rgb.astype(np.float32)
+    y = cv.transform(rgb, delivery.Y709)
 
     def subsample(delta):
         return cv.resize(delta + 128., (960, 540), interpolation=cv.INTER_AREA)
 
     cb = subsample((rgb[:, :, 2] - y) * (224 / 255 / 1.8556))
     cr = subsample((rgb[:, :, 0] - y) * (224 / 255 / 1.5748))
-    yield tuple(np.rint(q).astype(np.uint8) for q in (y * (219 / 255) + 16., cb, cr))
+    return tuple(np.rint(q).astype(np.uint8) for q in (y * (219 / 255) + 16., cb, cr))
 
 
-def gather(path, source, start, count, fit):
+def frames(path, start, count):
+    if path.suffix.lower() == ".png":
+        bgr = cv.imread(str(path))
+        if bgr is None or bgr.shape != (1080, 1920, 3):
+            raise ValueError(f"{path} must be a native 1920x1080 capture")
+        yield subsampled(bgr[:, :, ::-1])
+        return
+    if path.suffix.lower() == ".mkv":
+        # A lossless RGB export isolates the effects of distribution.
+        info = subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=codec_name,pix_fmt", "-of", "csv=p=0", str(path)])
+        if info.strip() == b"ffv1,bgra":
+            delivery.check_size(path)
+            for rgb in delivery.decode(path, start, count):
+                yield subsampled(rgb)
+            return
+    yield from chromatic.frames(path, start, count)
+
+
+def gather(path, source, start, count, fit, clips=False):
     rows = []
     masks = [cv.erode(compare.support(i), np.ones((11, 11), np.uint8)) for i in [135, 0]]
     previous = [None, None]
-    captured = path.suffix.lower() == ".png"
-    frames = still(path) if captured else chromatic.frames(path, 118 + start if source else start, count)
-    for j, frame in enumerate(frames):
+    first = 118 + start if source else (0 if clips else start)
+    for j, frame in enumerate(frames(path, first, count)):
         index = 30 * start + j
         second = 118 + index // 30
         if fit and second not in compare.FIT:
@@ -230,12 +247,13 @@ if __name__ == "__main__":
     parser.add_argument("--fit", action="store_true", help="restrict to six calibration seconds")
     parser.add_argument("--start", type=int, default=0, help="first game second")
     parser.add_argument("--count", type=int, default=compare.FRAMES, help="number of frames")
+    parser.add_argument("--clips", action="store_true", help="game films begin at --start")
     args = parser.parse_args()
     if not 0 <= args.start * 30 < args.start * 30 + args.count <= compare.FRAMES:
         parser.error("Choose an interval inside the 930-frame approach")
     if any(film.suffix.lower() == ".png" for film in args.films) and args.count != 1:
         parser.error("Use --count 1 when comparing native PNG captures")
-    settings = args.start, args.count, args.fit
+    settings = args.start, args.count, args.fit, args.clips
     ref = report(gather(args.reference, True, *settings), args.reference)
     for film in args.films:
         report(gather(film, False, *settings), film, ref)
