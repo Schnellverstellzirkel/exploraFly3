@@ -14,6 +14,23 @@
 
 int main(int argc, char **argv) try {
     using namespace fly;
+    const auto number = [argv](int i) { return std::stod(argv[i]); };
+    bool glasses = argc > 14 && std::string_view(argv[argc - 1]) == "--glasses";
+    if (glasses) {
+        --argc;
+    }
+    bool match = argc >= 18 && std::string_view(argv[argc - 4]) == "--match";
+    int height = 0;
+    double roll = 0., cover = 0.;
+    if (match) {
+        height = std::stoi(argv[argc - 3]);
+        roll = number(argc - 2);
+        cover = number(argc - 1);
+        if (height < 36 || height > 4096 || !std::isfinite(roll) || !(cover >= 0. && cover <= 1.)) {
+            throw std::invalid_argument("Invalid image height, roll or cloud cover");
+        }
+        argc -= 4;
+    }
     bool cross = argc >= 16 && std::string_view(argv[argc - 2]) == "--cross";
     double fov = cross ? std::stod(argv[argc - 1]) : 55.;
     if (cross) {
@@ -22,9 +39,9 @@ int main(int argc, char **argv) try {
     if (!(fov >= 1.5 && fov <= 110.) || (argc != 14 && argc != 16)) {
         throw std::invalid_argument(
             "uplands-probe out-dir region x y z heading pitch sunHeading "
-            "sunPitch width frames speed save-interval [windEast windNorth] [--cross verticalFov]");
+            "sunPitch width frames speed save-interval [windEast windNorth] [--cross verticalFov] "
+            "[--match height roll cloudCover] [--glasses]");
     }
-    const auto number = [argv](int i) { return std::stod(argv[i]); };
     const int width = std::stoi(argv[10]);
     const int frames = std::stoi(argv[11]);
     const int every = std::stoi(argv[13]);
@@ -36,7 +53,7 @@ int main(int argc, char **argv) try {
     Terrain field;
     field.load({&path, 1}, 1);
 
-    const VkExtent2D size{unsigned(width), unsigned(width * 9 / 16)};
+    const VkExtent2D size{unsigned(width), unsigned(match ? height : width * 9 / 16)};
     Gpu gpu;
     gpu.open();
     Renderer renderer;
@@ -55,10 +72,11 @@ int main(int argc, char **argv) try {
             state.wind.direction = unit(wind);
         }
     }
-    state.weather.cover = 0.;
+    state.weather.cover = cover;
+    state.sensor.glasses = glasses;
     state.sensor.automatic = true;
     state.light.sun = orientation(rad(number(8)), rad(number(9))).forward;
-    state.camera.axes = orientation(rad(number(6)), rad(number(7)), 0.);
+    state.camera.axes = orientation(rad(number(6)), rad(number(7)), rad(roll));
     state.camera.verticalFov = rad(fov);
     Point eye{number(3), number(4), number(5)};
     double elevation = field.elevation(eye.x, eye.y);
