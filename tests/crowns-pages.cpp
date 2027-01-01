@@ -85,6 +85,22 @@ struct RegionTest {
         check(caught, "Missing capacity check");
     }
 
+    void stencils() {
+        // Visit all cell offsets in 40 m pages, across dictionary, full
+        // resolution and empty regions, using a deterministic stride.
+        for (int j = 0; j < atlas.height - 1; j += 13) {
+            for (int i = 0; i < atlas.width - 1; i += 17) {
+                auto tile = atlas.grades.stencil(i, j);
+                for (int v = 0; v <= 4; ++v) {
+                    for (int u = 0; u <= 4; ++u) {
+                        check(tile.at(u, v) == atlas.grades.at(4 * i + u, 4 * j + v),
+                              "Mismatch decoding a shared grade edge");
+                    }
+                }
+            }
+        }
+    }
+
     void planted() {
         // A farm near the east side of Oldevatnet, outside the measured swath.
         constexpr unsigned page = (20480 + 4882) / 128 + 320 * ((20480 - 2202) / 128);
@@ -220,6 +236,7 @@ int main(int argc, char **argv) try {
     shelves();
     RegionTest data;
     data.unsupported();
+    data.stencils();
     data.planted();
     bool full = argc > 1 && std::string_view(argv[1]) == "full";
     data.run(Region::olden, full);

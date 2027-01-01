@@ -65,5 +65,79 @@ struct Grades {
         unsigned code = (hi << 4) | (lo >> 12);
         return half(header + edgeWords + 5 * code, 3 * (v - 1) + u);
     }
+
+    // One 10 m terrain cell with both shared edges, in quarter steps.
+    // Decode the dictionary once for all trees in this cell.
+    struct Stencil {
+        std::array<uint16_t, 25> data;
+
+        unsigned at(int u, int v) const { return data[u + 5 * v]; }
+    };
+
+    Stencil stencil(int i, int j) const {
+        if (unsigned(i) >= 16384u || unsigned(j) >= 16384u) {
+            return {};
+        }
+        Stencil result;
+        int x = i * 4, y = j * 4;
+        auto half = [&](unsigned base, unsigned k) {
+            return uint16_t(words[base + k / 2] >> ((k & 1) * 16));
+        };
+        auto edge = [&](unsigned p, unsigned cell, unsigned dst, unsigned stride, unsigned bit) {
+            unsigned lo = half(p ^ band, cell);
+            unsigned offset = header + 2 * ((lo >> bit) & 63);
+            for (unsigned k = 0; k < 4; ++k) {
+                result.data[dst + k * stride] = half(offset, k);
+            }
+        };
+        auto p = pageOffset(x, y);
+        if (p & band) {
+            unsigned key = (j & 3) * 4 + (i & 3);
+            auto first = p ^ band;
+            unsigned lo = half(first, key);
+            unsigned hi = (words[first + 8 + key / 4] >> ((key & 3) * 8)) & 255;
+            unsigned start = header + edgeWords + 5 * ((hi << 4) | (lo >> 12));
+            edge(p, key, 0, 5, 6);
+            edge(p, key, 0, 1, 0);
+            for (unsigned v = 1; v <= 3; ++v) {
+                for (unsigned u = 1; u <= 3; ++u) {
+                    result.data[5 * v + u] = half(start, 3 * (v - 1) + u);
+                }
+            }
+        } else if (p) {
+            for (int v = 0; v < 4; ++v) {
+                for (int u = 0; u < 4; ++u) {
+                    result.data[5 * v + u] = half(p, ((y & 15) + v) * 16 + (x & 15) + u);
+                }
+            }
+        } else if ((i & 3) != 3 && (j & 3) != 3) {
+            return {};
+        } else {
+            result.data.fill(0);
+        }
+
+        // North and east are owned by adjacent cells. A neighbour can
+        // live on a different page and even use a different encoding.
+        auto right = (i & 3) == 3 ? pageOffset(x + 4, y) : p;
+        auto top = (j & 3) == 3 ? pageOffset(x, y + 4) : p;
+        if (right & band) {
+            edge(right, (j & 3) * 4 + ((i + 1) & 3), 4, 5, 6);
+            // at() takes a corner's blend code from its horizontal edge.
+            result.data[4] = uint16_t(at(x + 4, y));
+        } else {
+            for (int k = 0; k < 4; ++k) {
+                result.data[4 + 5 * k] = uint16_t(at(x + 4, y + k));
+            }
+        }
+        if (top & band) {
+            edge(top, ((j + 1) & 3) * 4 + (i & 3), 20, 1, 0);
+        } else {
+            for (int k = 0; k < 4; ++k) {
+                result.data[20 + k] = uint16_t(at(x + k, y + 4));
+            }
+        }
+        result.data[24] = uint16_t(at(x + 4, y + 4));
+        return result;
+    }
 };
 } // namespace fly
