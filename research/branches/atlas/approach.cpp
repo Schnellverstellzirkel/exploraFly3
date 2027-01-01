@@ -12,7 +12,7 @@ using namespace fly;
 int main(int argc, char **argv) try {
     if (argc < 3 || argc > 5) {
         throw std::runtime_error("crown-flight FILE.rgba bank|dense|gully|quarry|rim|slope|zoom|"
-                                 "coast|fjord|inlet "
+                                 "coast|fjord|inlet|hoven|valley "
                                  "[FRAMES [raw|grid2|grid4|glasses]]");
     }
     std::string_view mode = argv[2];
@@ -53,6 +53,18 @@ int main(int argc, char **argv) try {
         scene.camera = {{4750., 4920., 535.},
                         orientation(rad(mode == "zoom" ? 4. : -12.55), rad(-17.78)),
                         rad(40.)};
+    } else if (mode == "hoven" || mode == "valley") {
+        // Two crops of the May 2025 panorama from Hoven. See windows.md
+        // for the registration and limitations of the comparison.
+        bool near = mode == "hoven";
+        size = near ? VkExtent2D{794, 723} : VkExtent2D{977, 729};
+        scene.light.exposure = 9.35;
+        scene.light.sun = orientation(rad(254.52186), rad(33.67108)).forward;
+        scene.camera = {{6770.93978, 18286.87313, 997.},
+                        near ? orientation(rad(175.65533), rad(-7.23272), rad(1.45620))
+                             : orientation(rad(179.71487), rad(-5.01960), rad(.94926)),
+                        rad(near ? 2.70872716 : 2.78432156)};
+        velocity = {-18., -36., 1.};
     } else if (mode == "coast") {
         map = "assets/fjord.efh";
         size = {2194, 758};
