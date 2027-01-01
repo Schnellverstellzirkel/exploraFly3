@@ -49,9 +49,10 @@ void main(){
     float volume=smoothstep(0.,14.,s.origin.w);
     local.z*=volume;
     vec4 hinge=unpackSnorm4x8(s.parent.w);
-    // A two-triangle parent folds across its diagonal. The longer
-    // four-triangle strip folds at its middle row instead.
+    // The two-triangle parent folds diagonally. Longer strips fold
+    // along the conifer spine or at the middle row of a birch twig.
     float crease=hinge.w>0.? 2.*abs(local.y-.5+.5*local.x/hinge.w)-1.
+                : hinge.w<0.? abs(local.x/hinge.w)
                           : 1.-2.*abs(local.y-.5);
     kind=(id>=6u?id-6u:id)/2u;
     // Straighten the diagonal fold as the branching conifer stem emerges.

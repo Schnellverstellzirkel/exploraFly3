@@ -86,7 +86,7 @@ struct Field {
     }
 
     void solve(const Sample *vertices, const uint16_t *idx, size_t countIndices,
-               const Cover &cover) {
+               const Cover &cover, double clumping) {
         std::fill_n(density, count, 0.f);
         std::fill_n(light, count, F4{});
         double area = 0., areaZ = 0.;
@@ -104,6 +104,9 @@ struct Field {
             double size = length(normal) * fill;
             double depth = .25 * size / (step * step);
             if (a.tint > 0) {
+                // Neighbouring tufts on one shoot share gaps. Calibrate
+                // this unresolved overlap against the projected union.
+                depth *= clumping;
                 sprayDepth += depth;
                 // The first triangle of each spray starts at its left root.
                 sprays += a.v == 0. && a.u < .5;
@@ -177,9 +180,10 @@ template <class Position> V3 centre(Position point, double t, int spans) {
 
 struct Limb {
     V3 a, b, bend, width;
+    V3 curl{};
 
     V3 point(double side, double t) const {
-        return a + (b - a) * t + 4. * t * (1. - t) * bend + width * side;
+        return a + (b - a) * t + 4. * t * (1. - t) * (bend + (2. * t - 1.) * curl) + width * side;
     }
 
     V3 stem(double t, int spans) const {
@@ -228,6 +232,11 @@ struct Builder {
     // A transported frame avoids cracks between rings on leaning trunks.
     template <class Position, class Taper>
     void tube(Position at, Taper thickness, int sides, int spans, bool main = false) {
+        // A conifer limb can be a metre long and only centimetres across.
+        // Match the bark texel scale around the limb to the span along it.
+        bool limb = !main && !hillCountry && species != birch;
+        double scale = limb ? std::min(1., pi * thickness(0.) * spans / length(at(1.) - at(0.))) : 1.;
+        double phase = limb ? (.5 + .5 * std::sin(at(0.).z * 35.)) * (1. - scale) : 0.;
         V3 x = east;
         int previous = 0;
         for (int j = 0; j <= spans; ++j) {
@@ -237,9 +246,9 @@ struct Builder {
             V3 y = unit(cross(z, x), north);
             x = unit(cross(y, z));
             int first = int(points.size());
-            double tint = main ? -.8 : -.4;
+            double tint = main ? -.8 : limb ? -.33 - .09 * t : -.4;
             if (j == spans) {
-                points.push_back({p, z, .5, double(j % 2), tint, bark(species)});
+                points.push_back({p, z, phase + .5 * scale, double(j % 2), tint, bark(species)});
                 for (int i = 0; i < sides; ++i) {
                     triangle(previous + i, previous + i + 1, first);
                 }
@@ -250,8 +259,12 @@ struct Builder {
                 double angle = (2 * pi / sides) * (i % sides);
                 V3 normal = x * std::cos(angle) + y * std::sin(angle);
                 double lobe = main ? 1. + .069 * std::cos(5. * angle + 2. * t) : 1.;
-                points.push_back({p + r * lobe * normal, normal, double(i) / sides, double(j % 2),
-                                  tint, bark(species)});
+                double u = double(i) / sides;
+                if (limb) {
+                    u = phase + scale * (1. - std::abs(2. * u - 1.));
+                }
+                points.push_back({p + r * lobe * normal, normal, u, double(j % 2), tint,
+                                  bark(species)});
                 if (i && j) {
                     triangle(previous + i - 1, previous + i, first + i - 1);
                     triangle(previous + i, first + i, first + i - 1);
@@ -262,14 +275,56 @@ struct Builder {
     }
 
     void woody(Limb l, double r, int sides, int spans) {
-        tube([&](double t) { return l.point(0., t); }, [&](double t) { return r * (1. - t); },
-             sides, spans);
+        auto taper = [&](double t) {
+            double growth = !hillCountry && species != birch ? 1. + .43 * t : 1.;
+            return r * (1. - t) * growth;
+        };
+        tube([&](double t) { return l.point(0., t); }, taper, sides, spans);
+    }
+
+    // Bend two sides of the same shoot down from a central twig. Keep
+    // the original four triangles, area and socket endpoint ordering.
+    void folded(Limb l, V3 outward, int tile, double tint) {
+        int i = int(points.size());
+        double half = cover[tile].half;
+        V3 axis = unit(l.b - l.a);
+        V3 down = unit(cross(l.width, axis));
+        if ((down.z > 0.) == (species == spruce)) {
+            down = -down;
+        }
+        double sine = species == spruce ? .53 : .42;
+        V3 fall = down * (half * length(l.width) * sine);
+        V3 wing = l.width * std::sqrt(1. - sine * sine);
+        auto row = [&](double side, double t) {
+            double u = side * half;
+            V3 lateral = u * wing + std::abs(side) * fall;
+            V3 p = (t > .5 ? l.b : l.a) + lateral;
+            V3 probe = l.a + (l.b - l.a) * ((1. + t) / 3.) + .42 * lateral;
+            V3 n = unit(outward + (.64 * t - .27) * axis + zenith * (.15 + .35 * t));
+            points.push_back({p, n, u + .5, t, tint * (.86 + .24 * t), tile, probe});
+        };
+        row(-1., 0.);
+        row(1., 0.);
+        row(0., 0.);
+        row(0., 1.);
+        row(-1., 1.);
+        row(1., 1.);
+        // Start each triangle on an outer edge so the optical integral
+        // sees the full supported width, including at the crease.
+        triangle(i, i + 2, i + 4);
+        triangle(i + 4, i + 2, i + 3);
+        triangle(i + 1, i + 5, i + 2);
+        triangle(i + 5, i + 3, i + 2);
     }
 
     void blade(Limb l, V3 outward, int tile, double tint, int bands) {
         if (!hillCountry && lod == 0 && (tile & 3) < 2) {
             lib.sockets.push_back({uint32_t(lib.vertices.size() + points.size()),
                                    uint16_t(2 * (bands + 1)), uint16_t(tile)});
+            if (species != birch && bands == 2) {
+                folded(l, outward, tile, tint);
+                return;
+            }
         }
         V3 w = unit(l.width), tip = unit(l.b - l.a);
         for (int j = 0; j <= bands; ++j) {
@@ -307,6 +362,11 @@ struct Builder {
 
     void bough(Limb main, V3 radial, double weight, uint32_t seed) {
         Random random{seed};
+        Random habit{seed ^ 0xc54358d7u};
+        // A coarser branch skips these terminal shoots. Keep their
+        // stream separate so the next branch still ends at the same tip.
+        Random hanging{seed ^ 0xa82df691u};
+        bool conifer = !hillCountry && species != birch;
         double lengthMain = length(main.b - main.a);
         double drop = species == spruce ? .15 : species == birch ? .19 : .021;
         double brightness = .8 + .083 * random.signedUnit();
@@ -317,6 +377,9 @@ struct Builder {
         }
 
         int mainSpans = lod == 0 ? 3 : lengthMain > 1.11 ? 2 : 1;
+        if (conifer && lod == 0) {
+            mainSpans += int(lengthMain > 1.10) + int(lengthMain > 1.90);
+        }
         int mainSides = lod == 0 && lengthMain > 1.5 ? 4 : 3;
         woody(main, weight, mainSides, mainSpans);
         Random bud{seed ^ 0x31a69c3u};
@@ -327,22 +390,72 @@ struct Builder {
             double sag = (species == spruce ? .039 : species == birch ? -.05 : .018) * lengthMain;
             Limb branch = main.child(fan, roll, drift, sag, mainSpans);
             branch.b.z -= drop * lengthMain * std::min(.82, 3. * std::abs(fan.x));
+            bool axial = conifer && fan.y == 1.;
+            if (conifer) {
+                if (axial) {
+                    branch.b = main.b;
+                } else {
+                    branch.b += (.084 * lengthMain * habit.signedUnit()) * radial;
+                    branch.b.z += (.10 * habit.signedUnit() - (species == spruce ? .056 : 0.)) *
+                                  lengthMain;
+                }
+                branch.bend += (.062 * habit.signedUnit()) * main.width;
+                branch.curl = (-.043 * lengthMain * habit()) * zenith;
+            }
             double shade = brightness * (.985 + .07 * random.signedUnit());
             if (lod == 1) {
                 blade(branch, radial, fan.tile, shade, 1);
                 continue;
             }
             int spans = lengthMain > 1.18 ? 2 : 1;
-            woody(branch, weight * .39, 3, spans);
+            if (!axial) {
+                woody(branch, weight * .39, 3, spans);
+            }
             for (auto shoot : sprigs(species)) {
                 double angle = .76 * bud.signedUnit();
                 double offset = .059 * lengthMain * bud.signedUnit();
                 double droop = .011 * lengthMain * (1. + bud.signedUnit());
                 Limb sprig = branch.child(shoot, angle, offset, droop, spans);
-                if (species == spruce || species == birch) {
+                if (conifer) {
+                    // The middle fan grows on the leader itself. Map
+                    // both ends onto that curve, avoiding a second stem
+                    // and a bare spike between the two profiles.
+                    if (axial) {
+                        auto at = [&](double t) {
+                            return main.stem(std::lerp(fan.start, 1., t), mainSpans);
+                        };
+                        sprig.a = at(shoot.start);
+                        sprig.b += at(shoot.y) - branch.point(0., shoot.y);
+                    }
+                    // The terminal shoot belongs to the actual tip. Only
+                    // lateral shoots hang below their parent leader.
+                    if (shoot.y == 1.) {
+                        sprig.b = branch.b;
+                    } else {
+                        // Older secondary growth in spruce hangs below
+                        // the leader. Pine retains ascending tip clusters.
+                        V3 ray = sprig.b - sprig.a + (.064 * hanging.signedUnit()) * main.width;
+                        V3 planar = unit(V3{ray.x, ray.y}, radial);
+                        double age = 1. - main.a.z / height;
+                        double pitch = species == spruce ? -.72 - .24 * hanging()
+                                                         : .18 + .52 * hanging();
+                        double load = species == spruce ? .55 + .52 * age - .24 * shoot.start
+                                                        : .19 + .52 * shoot.start;
+                        double blend = std::min(1., load * (.59 + .48 * hanging()));
+                        double z = std::lerp(unit(ray).z, pitch, blend);
+                        sprig.b = sprig.a + length(ray) * (planar * std::sqrt(1. - z * z) +
+                                                          zenith * z);
+                    }
+                    V3 axis = unit(sprig.b - sprig.a);
+                    sprig.width = length(sprig.width) *
+                                  unit(sprig.width - axis * dot(sprig.width, axis));
+                } else if (species == spruce || species == birch) {
                     sprig.b.z -= (.015 + .09 * bud()) * lengthMain;
                 }
-                int bands = norm2(sprig.b - sprig.a) > .23 ? 2 : 1;
+                bool wide = conifer ? length(cross(sprig.b - sprig.a, sprig.width)) >
+                                          (species == spruce ? .133 : .156)
+                                     : norm2(sprig.b - sprig.a) > .23;
+                int bands = wide ? 2 : 1;
                 blade(sprig, radial, shoot.tile, shade * (.96 + .11 * bud.signedUnit()), bands);
             }
         }
@@ -520,7 +633,16 @@ struct Builder {
                 double sag = species == spruce ? -.087 : species == pine ? -.103 : .089;
                 V3 bend = (zenith * sag + side * (.137 * rnd.signedUnit())) * reach;
                 double thick = std::min(trunk.at(z) * .62, .006 + .0085 * length(end - start));
-                bough({start, end, bend, width}, radial, thick, rnd.state);
+                V3 curl{};
+                if (species != birch) {
+                    Random habit{rnd.state ^ 0x7f42c031u};
+                    double age = 1. - t;
+                    bend.z -= reach * age * (.032 + .089 * habit());
+                    curl = reach * ((-.042 - .079 * habit()) * zenith +
+                                    (.061 * habit.signedUnit()) * side);
+                    thick *= .95 + .24 * habit.signedUnit();
+                }
+                bough({start, end, bend, width, curl}, radial, thick, rnd.state);
             }
         }
         for (int i = 0; i < 3; ++i) {
@@ -575,8 +697,9 @@ struct Builder {
         }
         draw.indexCount = uint32_t(lib.indices.size()) - draw.firstIndex;
         if (lod == 0) {
+            double clumping = hillCountry || species == birch ? 1. : species == pine ? .80 : .87;
             field.solve(points.data(), lib.indices.data() + draw.firstIndex, draw.indexCount,
-                        cover);
+                        cover, clumping);
         }
         for (const Sample &v : points) {
             lib.vertices.push_back(

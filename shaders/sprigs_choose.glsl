@@ -88,6 +88,14 @@ void main(){
     if(last==j+2u){
         fold=.25*(a.point-b.point-c.point+d.point);
         halfWidth=(b.uv.x-a.uv.x)*(512./224.);
+    }else if(t.kind!=2u){
+        // A conifer's inner pair follows the physical spine. Negative
+        // half width selects a transverse crease in sprigs.vert.
+        vec3 root=unpackBranch(vertices[j+2u]).point;
+        fold=base-root;
+        base=root;
+        axis=unpackBranch(vertices[j+3u]).point-root;
+        halfWidth=-(b.uv.x-a.uv.x)*(512./224.);
     }else{
         vec3 mid=.5*(unpackBranch(vertices[j+2u]).point+unpackBranch(vertices[j+3u]).point);
         fold=mid-base-.5*axis;
