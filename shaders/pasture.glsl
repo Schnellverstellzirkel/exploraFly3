@@ -268,9 +268,11 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
     float lowerHit=lower.x/(lower.x+lower.y)*(1.-mat.x*mat.y)*top.x*shade;
     vec2 blades=bladePhase*(incidence*upperHit*max(0.,1.+clumps.y));
     vec2 litter=mix(.5*botanicalPhase(c),.75*product*azimuth,mixed)*(lowerHit/projection.x);
-    vec3 passing=mix(vec3(.360,.301,.181),vec3(.385,.310,.158),managed)*(1.-.22*live-.18*rough);
-    vec3 reflected=vec3(1.13,1.35,1.36)*blades.x
-                  +(1.+vec3(.24,.59,.58)*managed)*litter.x;
+    // Cut upright stems return more green in reflection. Their lower
+    // mat transmits less blue light through the dried litter.
+    vec3 passing=mix(vec3(.360,.301,.181),vec3(.364,.224,.081),managed)*(1.-.22*live-.18*rough);
+    vec3 reflected=vec3(1.45,2.34,2.12)*blades.x
+                  +(1.+vec3(.57,1.49,1.21)*managed)*litter.x;
     vec3 first=vec3(1.91,1.95,1.44)*(visible*(reflected+passing*(blades.y+litter.y)));
     // Diffuse sky integrates a shorter path than the low solar beam.
     // The dark organic boundary is only visible through both strata.
@@ -290,21 +292,26 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
     return (first+fill+under)*tint*max(.28,1.+surface);
 }
 
-// Broken caliche and drying grass either side of the graded pavement.
-vec3 gradedShoulder(Pavement strip,vec2 p,float width,vec3 base){
+// Compacted earth and drying grass either side of the graded pavement.
+// Keep sealed crossings open. Bare soil replaces both grass and binder.
+vec3 gradedShoulder(Pavement strip,vec2 p,float width,vec3 base,float paved,
+                    inout float grass,inout float apron){
     vec2 q=strip.local;
     float edge=abs(q.x)-strip.halfWidth;
     float end=min(q.y,strip.extent-q.y);
     if(edge<-.4||edge>4.5||end< -18.)return base;
     float warp=(vnoise(vec2(q.y*.065,sign(q.x)*4.3))-.5)*1.25
               +(vnoise(vec2(q.y*.32,q.x*.55))-.5)*.45*bandAtten(.45*width);
-    float d=edge+warp;
-    float w=smoothstep(-18.,10.,end)*smoothstep(-.4,.08,edge)*(1.-smoothstep(.4,2.,width));
+    float d=edge+.5*warp;
+    float w=smoothstep(-18.,10.,end)*smoothstep(-.4,-.01,edge)*(1.-paved)*(1.-smoothstep(.4,2.,width));
     float grit=(vnoise(rot67*p*5.4+vec2(9.1,23.7))-.5)*bandAtten(5.4*width);
     float clod=(vnoise(rotN41*p*1.4+vec2(2.3,41.1))-.5)*bandAtten(1.4*width);
-    vec3 caliche=vec3(.315,.296,.232)*(1.+clod*.22+grit*.30);
-    vec3 thatch=vec3(.265,.270,.192)*(1.+clod*.18+grit*.24);
-    base=mix(base,thatch,w*.48*(1.-smoothstep(.95,3.25,d)));
-    return mix(base,caliche,w*.72*(1.-smoothstep(.15,1.35,d)));
+    vec3 compacted=vec3(.170,.177,.161)*(1.+clod*.48+grit*.58);
+    vec3 thatch=vec3(.274,.289,.207)*(1.+clod*.36+grit*.52);
+    float soil=w*(1.-smoothstep(.15,1.40,d));
+    apron*=1.-soil;
+    grass*=1.-soil;
+    base=mix(base,thatch,w*.66*(1.-smoothstep(2.4,4.,d)));
+    return mix(base,compacted,soil);
 }
 #endif

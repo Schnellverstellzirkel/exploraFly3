@@ -119,7 +119,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         // The survey describes surfaces in their own frame. Keep an
         // unshadowed base under every tree, building and lifted structure.
         vec2 dAir=min(p-airMin,airMin+airSpan-p);
-        float variation=0.,binder=0.;
+        float variation=0.,binder=0.,paved=0.;
         vec2 mowing=tendedField(p);
         float managed=mowing.x;
         float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
@@ -162,6 +162,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
             compact=mix(exposed,compact,sealed)*(1.+stone);
             // Pale stone interrupts polished binder inside sealed areas.
             binder=sealed*(1.15-.95*stone);
+            paved=sealed*smoothstep(.72,.93,field.b);
             base=mix(base,earth,wAir);
             base=mix(base,compact,mineral);
             base=mix(base,vec3(.033,.077,.064),water);
@@ -183,7 +184,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         water*=1.-max(gravel,street.coverage);
 
         float grass=max(0.,1.-mineral-water);
-        base=gradedShoulder(strip,p,max(span.x,span.y),base);
+        base=gradedShoulder(strip,p,max(span.x,span.y),base,paved,grass,apron);
         // Diffuse sky is blocked by nearby geometry. Beam visibility
         // depends separately on the sun and the receiver's current slope.
         float ndl=max(0.,dot(n,sunlight.xyz));
