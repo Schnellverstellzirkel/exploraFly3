@@ -14,8 +14,7 @@ uint gradePage(uvec2 p) {
     uint tile=gradeWords[(p.y>>14u)*4u+(p.x>>14u)];
     if(tile==0u)return 0u;
     uvec2 q=(p>>4u)&1023u;
-    uint page=gradeHalf(tile,q.y*1024u+q.x);
-    return page==0u?0u:tile+524288u+(page-1u)*128u;
+    return gradeWords[tile+q.y*1024u+q.x];
 }
 uint gradePoint(uint page,uvec2 p) {
     return page==0u?0u:gradeHalf(page,(p.y&15u)*16u+(p.x&15u));
