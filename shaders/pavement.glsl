@@ -8,15 +8,37 @@ float fifthPower(float x){
     return y*y*x;
 }
 
-// GGX with height-correlated Smith visibility for unit directions.
+// Dielectric Fresnel and height-correlated Smith visibility.
+float smithGGX(float L,float V,float sum2,float D,float light,float view){
+    float F=.04+.96*fifthPower(1.-.5*sqrt(sum2));
+    return .5*D*F/max(1.e-5,L*view+V*light);
+}
+
 float binderGGX(float L,float V,float sum2,float alpha2){
     float h2=clamp((L+V)*(L+V)/max(1.e-8,sum2),0.,1.);
     float d=1.-(1.-alpha2)*h2;
     float D=alpha2/(3.14159265*d*d);
     float v=sqrt(alpha2+(1.-alpha2)*V*V);
     float l=sqrt(alpha2+(1.-alpha2)*L*L);
-    float F=.04+.96*fifthPower(1.-.5*sqrt(sum2));
-    return .5*D*F/max(1.e-5,L*v+V*l);
+    return smithGGX(L,V,sum2,D,l,v);
+}
+
+// Sliding tyres smooth the aggregate more in the direction of travel.
+// In the local tangent frame x is across the wheel path. Recover the
+// longitudinal squared component from the other two projections.
+float trackGGX(vec2 across,vec3 n,vec3 ray,float L,float V,float sum2){
+    const float ax=.52,ay=.34;
+    vec3 tangent=vec3(across,0.);
+    tangent=normalize(tangent-n*dot(n,tangent));
+    float u=dot(tangent,sunlight.xyz),v=dot(tangent,-ray);
+    float h2=max(sum2,1.e-8);
+    float hz=L+V,hx=u+v;
+    float d=h2-(1.-ay*ay)*hz*hz+(ay*ay/(ax*ax)-1.)*hx*hx;
+    float inv=h2/max(d,ay*ay*h2);
+    float D=ay*ay*ay/(3.14159265*ax)*inv*inv;
+    float light=sqrt(ay*ay+(1.-ay*ay)*L*L+(ax*ax-ay*ay)*u*u);
+    float view=sqrt(ay*ay+(1.-ay*ay)*V*V+(ax*ax-ay*ay)*v*v);
+    return smithGGX(L,V,sum2,D,light,view);
 }
 
 // Broad specular reflection from the compacted taxiway binder. The
@@ -51,27 +73,34 @@ float touchdown(Pavement strip){
 // have different lateral offsets, run lengths, tread widths and headings.
 // Keep support strictly inside the cell including the filtered shoulders.
 // The two staggered populations are independent in survey space.
-float tread(vec2 p,mat2 J,vec2 spacing,float skew,vec2 seed){
+vec2 tread(vec2 p,mat2 J,vec2 spacing,float skew,vec2 seed){
     vec2 g=vec2(1.,skew);
-    float span=length(g*J);
     vec2 cell=vec2(dot(g,p),p.y)/spacing+seed;
     vec2 id=floor(cell);
     vec2 h=hash22(id+seed);
     vec2 local=fract(cell)-.5;
     float start=(h.x-.5)*.28;
-    float travel=abs(local.y-start);
-    float pressure=1.-smoothstep(.07,.34,travel);
+    float travel=local.y-start;
+    float pressure=1.-smoothstep(.07,.34,abs(travel));
     float width=mix(.125,.33,h.y);
-    float x=local.x-(fract(h.x*79.)-.5)*.34;
-    float footprint=span/spacing.x;
+    float bend=(h.x-.5)*.24;
+    float steer=(fract(h.y*31.)-.5)*.32+bend*travel;
+    float x=local.x-(fract(h.x*79.)-.5)*.25-steer*travel;
+    g.y-=(steer+bend*travel)*spacing.x/spacing.y;
+    float footprint=length(g*J)/spacing.x;
     float soft=sqrt(.006+footprint*footprint);
     float across=band(x,width,min(soft,.25));
-    float filterWeight=1.-smoothstep(.15,.55,footprint);
+    float lengthwise=length(vec2(J[0].y,J[1].y))/spacing.y;
+    float filterWeight=1.-smoothstep(.15,.55,max(footprint,lengthwise));
     // A trace can remove material as well as lay it down. Age and
     // wheel slip determine how much of the polished surface remains.
     float age=fract(h.y*39.+h.x*23.);
     float s=2.*age-1.;
-    return across*pressure*s*filterWeight;
+    // Narrow, burnished ribs have a harder boundary than the tyre mark.
+    float a=clamp(footprint,.018,.25);
+    float ridge=band(x-.25*width,(.30+.19*s)*width,a)
+               +band(x+.25*width,(.30-.19*s)*width,a);
+    return vec2(across*s,ridge*(.38+.62*age))*pressure*filterWeight;
 }
 
 // A value field at a physical scale, damped along both projected axes.
@@ -126,37 +155,49 @@ vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
     // entrances. The main gear carries most of the load after touchdown.
     float ax=abs(p.x);
     float taxi=exp2(-p.x*p.x/(2.45*2.45));
-    float gear=exp2(-(ax-1.9)*(ax-1.9)/(1.75*1.75));
+    float gear=exp2(-(ax-2.22)*(ax-2.22)/(1.1*1.1));
     float apron=turnPressure(strip);
-    float contact=mix(.26*taxi,.185*exp2(-p.x*p.x/(6.45*6.45))+.26*gear,load)
+    float contact=mix(.26*taxi,.178*exp2(-p.x*p.x/(4.55*4.55))+.31*gear,load)
                   +.39*apron;
 
     float footprint=length(strip.span);
     float grain=stoneVariation(p,footprint);
-    float tire=tread(p,strip.J,vec2(.59,26.),.0022,vec2(.37,5.62))
-              +tread(p,strip.J,vec2(.41,18.),-.0013,vec2(13.71,.24));
+    vec2 tire=tread(p,strip.J,vec2(.59,26.),.0022,vec2(.37,5.62))
+             +tread(p,strip.J,vec2(.41,18.),-.0013,vec2(13.71,.24));
     float rolling=exp2(-p.x*p.x/(3.8*3.8));
     float traffic=(vnoise(p*vec2(2.55,.026))-.5)*bandAtten(2.55*strip.span.x);
     float lanes=(vnoise(p*vec2(6.6,.059)+.5)-.5)*bandAtten(6.6*strip.span.x);
-    float deposit=clamp(tire+.55*traffic+.38*lanes,-.85,.85);
+    float deposit=clamp(tire.x+.55*traffic+.38*lanes,-.85,.85);
 
     // Broad aggregate scatter and a separate forward lobe for wear.
-    float stone=azimuthDiffuse(L,V,sum2,.68);
-    float polished=azimuthDiffuse(L,V,sum2,.99);
-    vec3 body=vec3(.066,.081,.093);
-    vec3 direct=vec3(.356,.344,.392);
-    vec3 worn=vec3(.82,1.08,1.05);
+    float stone=azimuthDiffuse(L,V,sum2,mix(.68,.79,load));
+    float polished=azimuthDiffuse(L,V,sum2,.994);
+    vec3 body=mix(vec3(.066,.081,.093),vec3(.047,.076,.081),load);
+    vec3 direct=mix(vec3(.356,.344,.392),vec3(.427,.414,.498),load);
+    vec3 worn=vec3(.82,1.08,1.05+.12*load);
     float variance=1.+grain+traffic*.06;
-    float pressure=mix(.14*rolling,.52*gear+.18*rolling,load);
+    float pressure=mix(.14*rolling,.52*gear+.22*rolling,load);
     float polish=max(0.,contact*variance+pressure*.46*deposit);
     // Rubber and soot absorb the aggregate return underneath a smoothed
     // track. They do not extinguish its reflection of the sun.
-    float exposed=variance-load*(.16*rolling+.08*gear);
-    vec3 road=body*(exposed-.32*pressure*deposit)
-             +beam*(direct*(stone*exposed)+worn*(polished*polish));
+    float slip=smoothstep(0.,.09,load)*exp2(-(ax-3.3)*(ax-3.3)/(1.26*1.26));
+    float covered=load*(.09*rolling+.22*gear)+.10*slip;
+    float rubber=slip*clamp(tire.x+.24*traffic+.45*lanes,-.4,.8);
+    vec3 road=body*(variance-.46*covered-.32*pressure*deposit)
+             +beam*(direct*(stone*(variance-1.20*covered))+worn*(polished*polish))
+                  *(1.-.30*rubber);
+    // The heavier, wider wheel paths can leave a directional dielectric
+    // sheen on top of the broader marking as they spin up.
+    if(tire.y*slip>0.){
+        vec2 chips=vec2(19.,1.6);
+        float wear=(vnoise(chips*p)-.5)*bandAtten(length(chips*strip.span));
+        float glaze=.77*min(1.,tire.y*slip*(1.+1.86*wear));
+        float gleam=beam*trackGGX(strip.axes[0],n,ray,L,V,sum2);
+        road+=glaze*(vec3(4.93,4.52,4.01)*gleam-.25*road);
+    }
     if(tape>0.){
-        float covered=clamp(rolling*(.30+.43*load)+pressure*.65*deposit+.25*grain,0.,.94);
-        road=mix(road,roadMarking(L,V,sum2,sunWeight)*(1.+.82*grain),tape*(1.-covered));
+        float wear=clamp(rolling*(.30+.43*load)+pressure*.65*deposit+.25*grain,0.,.94);
+        road=mix(road,roadMarking(L,V,sum2,sunWeight)*(1.+.82*grain),tape*(1.-wear));
     }
     return road;
 }

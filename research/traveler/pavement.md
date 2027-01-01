@@ -196,3 +196,44 @@ pavement and from 6.10 to 4.48 within 1.5 m of centre beyond station
 6.79 to 6.38, with little change on the rollout alone (5.82 to 5.79).
 The sunward tyre tracks still lack the extreme brightness variations
 visible in the film.
+
+## Sunward wheel tracks
+
+The film shows short silver streaks amongst dark rubber. Their contrast
+depends strongly on direction. Use [anisotropic Smith-GGX](https://jcgt.org/published/0007/04/01/paper.pdf#page=2)
+in a tangent frame aligned to each runway. The reflection has a wider
+spread across the wheel path than along it. Against the full three-axis
+formula in double precision, the reduced two-projection calculation in
+single precision agreed to 4.2 × 10⁻⁶ relative on 200,000 random pairs
+of unit directions above the horizon (cosines ≥ 0.001).
+
+[Recent work on glints](https://researchportal.ip-paris.fr/en/publications/evaluating-and-sampling-glinty-ndfs-in-constant-time/)
+models discrete facets in position and angle. Here the resolved features
+are centimetre-wide burnished ribs. Filter their coverage on the curved
+tyre path and fade the microstructure as the footprint approaches the
+track dimensions. Age, slip, local break-up and bend vary per path.
+Estimate loaded lane widths and colour using seconds 19, 21, 22, 24,
+27 and 29. The local geometry and colour remain estimates.
+
+Within 85 m of the eye, on unmarked pavement up to 5 m from the centre
+and beyond station 270, compare luma eight pixels apart horizontally at
+whole seconds 18–30. For rays over 9° towards the sun from the runway
+heading, the 95th / 99th percentiles are 22.0 / 41.1 levels on film,
+5.2 / 9.4 before these pavement changes, and 13.8 / 29.8 with glints.
+Over 7° the other way the corresponding numbers are 3.9 / 6.7,
+2.9 / 4.0 and 4.0 / 6.6.
+
+Check ten-frame sequences starting at frames 245, 299, 377, 409, 462,
+496, 525, 558, 594, 650, 735, 813 and 877, with the same pavement
+sampling as above. Across 8.32 million visible samples, the combined
+changes including arrows lower RGB error from 6.83 to 6.33 and temporal
+luma error from 3.70 to 3.31. On the sunward subset including paint,
+the changes increase
+RGB error from 9.01 to 9.25. The procedural highlights do not coincide
+with the photographed ones. Their mean frame-to-frame brightness change
+is still only 2.94 levels against 5.82 on film.
+
+On a Radeon 780M, alternate original / revised / revised / original
+materials with identical markings, 160 frames from 453 at 1920×1080.
+The airport compute pass took 1.045 / 1.042 / 1.063 / 1.009 ms.
+Other stages also vary with host load.
