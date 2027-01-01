@@ -78,6 +78,10 @@ establish species accuracy, transfer to other sites, or rendered pixel parity.
 
 ## Structures and openings
 
+After the original fit and [regrowth](regrowth.md), apply the
+[measured hangar sections](hangar.md) and their local sky correction.
+The survey counts below refer to the original fit.
+
 [Airborne boundary extraction](https://www.mdpi.com/2073-445X/6/3/60)
 motivates recovering isolated linear objects separately from roofs.
 `linear.py` groups narrow elevated strips, accumulates direction votes,

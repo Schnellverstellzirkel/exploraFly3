@@ -153,8 +153,8 @@ def protect(found, paths, walls):
     return found[dist > 0.60 + 1.50 * found[:, 3]]
 
 
-def aperture(raw, previous, added, walls):
-    """Update only the diffuse sky directions newly blocked by the young stand."""
+def update_exposure(raw, before, after, window):
+    """Integrate the change in visible sky from surveyed crowns and buildings."""
     magic, side, far, n, levels, w, e, s, north, z0, z1, *rest = struct.unpack_from(
         "<8sIIII6f6f4f2f", raw
     )
@@ -167,7 +167,7 @@ def aperture(raw, previous, added, walls):
 
     # A local 1 m lattice, aligned to the 2 m exposure grid. The outer
     # margin exceeds the longest horizon ray plus crown and filter support.
-    xmin, ymin, size = -400, -700, 800
+    xmin, ymin, size = window
     relative = np.array([ymin - SOUTH, xmin - WEST])
     y, x = np.mgrid[:size, :size]
     rows = (ymin + y + 0.5 - s) * side / (north - s) - 0.5
@@ -176,19 +176,18 @@ def aperture(raw, previous, added, walls):
     field = grid.cumsum(axis=0, dtype=np.uint16)
     ground = nd.map_coordinates(field, (rows, cols), output=np.float32, order=1)
     ground = ground * ((z1 - z0) / 65535.0) + z0
-    buildings = walls.copy()
-    buildings[:, :2] -= relative[::-1]
 
-    def heights(stems):
+    def aperture(stems, walls):
+        buildings = walls.copy()
+        buildings[:, :2] -= relative[::-1]
         local = stems.copy()
         local[:, :2] -= relative
         inside = ((local[:, :2] >= -25) & (local[:, :2] < size + 25)).all(axis=1)
-        return envelope(local[inside], ground.shape)
+        high = envelope(local[inside], ground.shape)
+        return sky_fraction(ground, high, buildings)
 
-    old = heights(previous)
-    new = np.maximum(old, heights(added))
-    loss = sky_fraction(ground, old, buildings) - sky_fraction(ground, new, buildings)
-    delta = np.rint(np.maximum(0, loss) * 255.0).astype(np.int16)
+    loss = aperture(*before) - aperture(*after)
+    delta = np.rint(loss * 255.0).astype(np.int16)
 
     # Discard any near-field DEM reconstruction bias shared by the two
     # aperture estimates. The other three material channels remain intact.
@@ -196,7 +195,7 @@ def aperture(raw, previous, added, walls):
     sky = encoded.cumsum(axis=0, dtype=np.uint8)
     i, j = relative // 2
     region = sky[i : i + size // 2, j : j + size // 2]
-    region[:] = np.maximum(0, region - delta)
+    region[:] = np.clip(region - delta, 0, 255)
     encoded = np.diff(sky, axis=0, prepend=np.zeros_like(sky[:1]))
     return raw[: -n * n] + encoded.tobytes()
 
@@ -232,9 +231,12 @@ def main():
     )
     if len(added) == 0:
         raise ValueError("No compatible crowns")
-    ground = aperture(unpack(args.source / terrain), previous, added, buildings)
+    updated = np.vstack([previous, added])
+    ground = update_exposure(
+        unpack(args.source / terrain), (previous, buildings), (updated, buildings), (-400, -700, 800)
+    )
     args.out.mkdir(parents=True, exist_ok=True)
-    write_crowns(args.out / stand, np.vstack([previous, added]))
+    write_crowns(args.out / stand, updated)
     subprocess.run(
         ["zstd", "-q", "-14", "--check", "-f", "-o", str(args.out / terrain)],
         input=ground,
