@@ -271,7 +271,17 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         jointSky=mix(jointMean,joint.sky,resolved);
     }
 #endif
-    vec3 color=mix(rock*pigment,grass*mineral,mat)*mix(1.,correction,.5);
+    // A metre-scale footprint integrates many chipped grains. Resolve
+    // their mean around the survey median and the larger host bed.
+    // See research/granite for the measured variation at 10 to 80 m.
+    vec3 outcrop=vec3(.147,.138,.118);
+#ifndef MIRRORED
+    outcrop*=1.+.62*(wall.relief-.5);
+#endif
+    float spread=max(0.,footprint-.5);
+    float retain=.10+.90/(1.+2.*spread*spread);
+    vec3 stoneColor=mix(outcrop,rock*pigment,retain);
+    vec3 color=mix(stoneColor,grass*mineral,mat)*mix(1.,correction,.5);
     color=clamp(color,vec3(.008),vec3(.70));
 #if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
     // The highest meadow plants give way to a short alpine sward.
