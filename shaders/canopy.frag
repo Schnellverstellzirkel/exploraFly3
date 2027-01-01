@@ -22,8 +22,18 @@ void main(){
     vec2 axis=unpackSnorm2x16(boughPack.z);
     mat2 yaw=mat2(axis,vec2(-axis.y,axis.x));
     vec3 V=normalize((boughEye.xyz-boughCrown.xyz)*vec3(rh.x,rh.x,.5*rh.y));
-    Botanical b=boughShadeSmooth(hit,V,yaw,rh,unpackUnorm4x8(boughPack.y).z,
+    float close=unpackUnorm4x8(boughPack.y).z;
+    Botanical b=boughShadeSmooth(hit,V,yaw,rh,close,
                                 sunlight.xyz,int(min(seed&3u,1u)));
+    if((seed&3u)!=0u&&close>0.&&hit.detail.z>.18){
+        float wood=close*smoothstep(.18,.54,hit.detail.z);
+        float stem=smoothstep(.54,.91,hit.detail.z);
+        float h=.5+.5*hit.z;
+        vec3 pine=mix(branchBark(1,h,-.4),branchBark(1,h,-.8),stem);
+        vec3 gain=mix(vec3(1.),hardwood(seed&3u,stem)/pine,wood);
+        b.beam*=gain;
+        b.sky*=gain;
+    }
     b.beam*=beamVisibility(observer.xyz+relative*hit.factor,vec3(0.,0.,1.),.10+.16*rh.x);
     hdr=vec4(air.rgb+air.a*woodLight(b.beam,b.sky,seed,.5+.5*hit.z),1.);
 }

@@ -1,6 +1,16 @@
 // Both the branch mesh and the projected canopy use the same local light
 // and per-tree reflectance. Composite layers in camera radiance before
 // applying the rotating propeller and windshield response.
+// D65 factors from the alder and oak stem curves of Juola et al.
+// The regional species labels indicate growth habit. These two hardwood
+// spectra replace the pine colour shared by the generic branch shader.
+vec3 hardwood(uint kind,float stem){
+    vec3 mature=kind==1u?vec3(.166,.131,.094):vec3(.194,.152,.104);
+    // Fine branches are darker than mature bark. Use the measured
+    // spruce twig/stem brightness ratio to approximate this change.
+    return mature*mix(.63,1.,stem);
+}
+
 vec3 woodLight(vec3 beam,vec3 sky,uint seed,float height){
     float age=float((seed>>19)&255u)/255.;
     vec3 tint=mix(vec3(.86,.95,1.),vec3(1.22,1.08,.91),age);
