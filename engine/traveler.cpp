@@ -531,8 +531,8 @@ struct Mesh : Geometry {
         // Survey along the windshield foot, 10% to 70% in 2% increments.
         // Drop of the rounded trim, exposed rubber, and pile lift in mm.
         constexpr V3 foot[]{
-            {3.6, 16,  .8}, {2.0,  4, 1.2}, { .8,  6, 1.5}, { .6,  8, 1.0},
-            { .0,  3, 1.8}, { .0,  8, 1.8}, { .0,  3, 3.5}, { .0,  4, 2.2},
+            {3.6, 16,  .8}, {2.0,  4, 1.2}, { .6,  6, 1.5}, { .3,  8, 1.0},
+            {-.4,  3, 1.8}, {-.1,  8, 1.8}, { .0,  3, 3.5}, { .0,  4, 2.2},
             {-.2,  3, 2.5}, { .0,  3, 1.0}, { .6,  3, 1.5}, { .6, 13,  .8},
             { .0, 26,  .8}, {-.1, 17, 2.0}, { .0,  6,  .8}, { .0, 26,  .8},
             { .2, 28, 1.0}, { .4, 37,  .8}, { .1, 39, 2.8}, { .3,  4, 1.2},
@@ -555,8 +555,12 @@ struct Mesh : Geometry {
         };
         auto bead = [&](double u, double v) {
             double a = v * .5 * pi;
-            V3 centre = seat(u) - (.0015 + margin(u).x) * zenith;
-            return centre + .003 * ((1. - std::sin(a)) * north + std::cos(a) * zenith);
+            V3 centre = seat(u) - (.00170 + margin(u).x) * zenith;
+            // Turn the circular section with the windshield at the shoulders.
+            V3 tangent = unit(seat(u + .0001) - seat(u - .0001));
+            V3 front = unit(cross(body.up, tangent));
+            V3 high = cross(tangent, front);
+            return centre + .00325 * ((1. - std::sin(a)) * front + std::cos(a) * high);
         };
         // Preserve the first full row of the loft behind the cut edge.
         auto row = [](V3 a, V3 b) {
