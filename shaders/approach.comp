@@ -107,12 +107,19 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
             // Reconstruct packed-soil boundaries from signed metres. Only
             // sharpen within resolved footprints, before derivatives collapse.
             float foot=max(span.x,span.y);
-            float bw=clamp(.65+.55*foot,.65,4.);
-            mineral=smoothstep(-bw,bw,8.*field.b-4.)*wAir*(1.-water);
+            float bw=min(4.,.55*foot+mix(.22,.65,smoothstep(.15,2.4,foot)));
+            // Hardstanding and service entrances are separate from surveyed
+            // lane centrelines. The exposed chips also break up their edges.
+            float chips=0.;
+            if(field.b>0.&&foot<3.){
+                chips=stoneVariation(p,foot)*(1.-smoothstep(1.,3.,foot));
+            }
+            mineral=smoothstep(-bw,bw,8.*field.b-4.+.72*chips)*wAir*(1.-water);
             float value=field.r;
             vec3 pasture=mix(vec3(1.13,.99,.704),vec3(.890,1.01,.580),live);
             vec3 earth=pasture*(.13+.39*value);
             vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
+            compact*=1.+1.45*chips;
             base=mix(valley,earth,wAir);
             base=mix(base,compact,mineral);
             base=mix(base,vec3(.033,.077,.064),water);

@@ -142,3 +142,48 @@ They have no local leaf spectrometer calibration. Isolated trees
 also receive an estimate of reflected ground light from below.
 The [blocked sky fraction](field_light.md#woods-and-haze) reduces this
 contribution where neighbouring crowns shade the ground.
+
+## Combined checks
+
+The unmarked service drives also showed an unrealistically broad
+transition into grass when viewed from above the road. Narrow the
+signed-distance filter only for resolved edges and use the same
+footprint-filtered stone variation as the other pavement. This
+contributes little during landing. Check it from 24 m above the
+entrance at (198, 284) m looking 11° right, pitched 12° down, and
+43 m above (104, 138) m looking 41° right, pitched 15° down.
+
+These measurements compare `892f465` with the full field revision.
+Both use trajectory `91c16da`, fence `3d16333` and 12 warmup draws.
+No traffic or later skyline revisions are included. Run all 930
+1920 × 1080 frames at 30 Hz, reading camera RGB before video encoding.
+Sample native pixels at (4 + 8i, 4 + 8j) over the whole view with
+the [same exclusions and temporal metric](compare.py). The two crops
+use every pixel with no registration.
+
+| Measurement | Before | Revised |
+| --- | ---: | ---: |
+| 930-frame lattice RGB MAE | 9.537 | 9.346 |
+| 930-frame temporal Y MAE | 4.081 | 4.072 |
+| Eight check views, lattice RGB MAE | 9.060 | 8.919 |
+| All three channels within 8 codes | 46.02% | 47.21% |
+| 623 × 221 at (1260, 391), 131 s RGB MAE | 9.344 | 7.765 |
+| 660 × 200 at (1260, 408), 125–135 s RGB MAE | 10.143 | 8.617 |
+| Same 300 frames, temporal Y MAE | 2.754 | 2.797 |
+
+The moving crop still has a temporal penalty. Repeating the revised
+render with the earlier tree inventory gives 8.572 RGB and 2.705
+temporal Y there, consistent with the residual projection error
+of the rows. The bridge pigment contrast also falls from 24.31 to
+17.22 codes. Its normalized p95 change rises from 5.79% to 6.12%.
+
+Alternating 96-frame runs before and after the revision on a shared
+Radeon 780M gave the following GPU times at 1920 × 1080. The columns
+report the range across two runs. Clock variation also affected
+unmodified passes, so the ranges are more informative than a single
+percentage.
+
+| First frame | Earlier airport mean | Revised airport mean | Earlier full median | Revised full median |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 1.29–1.38 ms | 1.28–1.34 ms | 5.85–6.10 ms | 5.89–6.12 ms |
+| 350 | 1.10–1.17 ms | 1.17–1.21 ms | 4.36–4.74 ms | 4.63–4.82 ms |
