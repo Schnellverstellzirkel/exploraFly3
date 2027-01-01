@@ -2,22 +2,35 @@
 #define FLY_PAVEMENT_GLSL
 #include "azimuth.glsl"
 
-// Visibility of the white binder through its dielectric interface.
-// The specular term uses a height-correlated Smith distribution.
+// Both aggregate binder and paint have dielectric interfaces.
 float fifthPower(float x){
     float y=x*x;
     return y*y*x;
 }
 
-vec3 roadMarking(float L,float V,float sum2,float visibility){
-    const float alpha2=.378*.378;
+// GGX with height-correlated Smith visibility for unit directions.
+float binderGGX(float L,float V,float sum2,float alpha2){
     float h2=clamp((L+V)*(L+V)/max(1.e-8,sum2),0.,1.);
     float d=1.-(1.-alpha2)*h2;
     float D=alpha2/(3.14159265*d*d);
     float v=sqrt(alpha2+(1.-alpha2)*V*V);
     float l=sqrt(alpha2+(1.-alpha2)*L*L);
     float F=.04+.96*fifthPower(1.-.5*sqrt(sum2));
-    float specular=.5*D*F/max(1.e-5,L*v+V*l);
+    return .5*D*F/max(1.e-5,L*v+V*l);
+}
+
+// Broad specular reflection from the compacted taxiway binder. The
+// roughness comes from the fit in research/traveler/asphalt.py.
+vec3 taxiwayGlint(vec3 normal,vec3 ray,float visibility){
+    vec3 h=sunlight.xyz-ray;
+    float L=clamp(dot(normal,sunlight.xyz),0.,1.);
+    float V=clamp(dot(normal,-ray),0.,1.);
+    float reflection=binderGGX(L,V,dot(h,h),.512*.512);
+    return vec3(1.80,2.03,2.05)*(L*visibility*reflection);
+}
+
+vec3 roadMarking(float L,float V,float sum2,float visibility){
+    float specular=binderGGX(L,V,sum2,.378*.378);
     float entering=1.-.64*fifthPower(1.-L);
     float leaving=1.-.64*fifthPower(1.-V);
     vec3 fill=vec3(.542,.727,.866);
