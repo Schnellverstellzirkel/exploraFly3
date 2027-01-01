@@ -87,16 +87,34 @@ struct Model {
             q.z = std::max(q.z, 0.);
             bool leaf = int8_t(a.normalTint >> 24) > 0;
             V3 incoming = axis.forward;
-            bool tall = variant >= 8;
+            bool tall = (variant & 8) != 0;
             V3 radii{1. / .41, 1. / .41, 1. / (tall ? .32 : .22)};
             auto ray = hadamard(incoming, radii);
             auto from = hadamard(q - zenith * (tall ? .34 : .24), radii);
             from = from / std::max(1., length(from));
             double A = norm2(ray), B = dot(ray, from);
             double d = (std::sqrt(std::max(0., B * B + A * (1. - norm2(from)))) - B) / A;
-            double first = std::exp2(-(tall ? 3.5 : 4.9) * d);
+            double first = std::exp2(-(tall ? 3.0 : 4.3) * d);
             double z = incoming.z;
-            double light = std::lerp(first, 1., .08 + z * (.67 - .54 * z));
+            double light =
+                std::lerp(first, 1., tall ? .04 + z * (.68 - .51 * z) : .11 + z * (.72 - .61 * z));
+            if (variant >= bushes && leaf) {
+                double path = 0.;
+                V3 scale{1., 1., .20 / .14};
+                auto dir = hadamard(incoming, scale);
+                double l = length(dir);
+                dir = dir / l;
+                for (int j = 0; j < stems; ++j) {
+                    V3 off = hadamard(shape.centres[variant * stems + j].xyz() - q, scale);
+                    double fwd = dot(dir, off);
+                    double radius = std::sqrt(std::max(0., .20 * .20 - norm2(off) + fwd * fwd));
+                    double cut = j == i / (bushVertices / stems) ? .124 * z : 0.;
+                    path += std::max(0., fwd + radius - cut) - std::max(0., fwd - radius - cut);
+                }
+                double k = 3.2 + z * (1.92 * z - 1.68);
+                first = std::exp2(-k * path / l);
+                light = .022 + .978 * first;
+            }
             auto uv = [](uint32_t val) {
                 return (val & 65535u) * (branches::Library::width / 65535.) - .5;
             };
@@ -174,7 +192,7 @@ struct Score {
 };
 
 Score fit(const Observations &data, double a, double b, int low, int high, bool whole = false,
-          bool print = false, bool angular = false) {
+          bool print = false, bool angular = false, bool dwarf = false) {
     // At a fixed projected radius, accumulate a histogram of chord lengths
     // and ground-truth coverage. All trial densities share this histogram.
     struct Bin {
@@ -226,7 +244,9 @@ Score fit(const Observations &data, double a, double b, int low, int high, bool 
         for (int i = 1; i < bins; ++i) {
             for (int l = 0; l < 7; ++l) {
                 double mu = std::pow(std::sin(l * pi / 12.), 2);
-                double k = b > .3 ? 2.4 + mu * (mu - .71) : 3.68 + mu * (1.86 * mu - 1.18);
+                double k = dwarf    ? 3.2 + std::sqrt(mu) * (1.92 * std::sqrt(mu) - 1.68)
+                           : b > .3 ? 2.11 + mu * (.82 * mu - .55)
+                                    : 3.18 + mu * (1.47 * mu - .83);
                 double opacity = 1. - std::exp2(-(angular ? k : density) * i / 256.);
                 auto p = hist[l][i];
                 coverage[l] += p.count * opacity;
@@ -277,15 +297,15 @@ int main(int argc, char **) try {
     m.shape = coppice();
     auto elapsed = std::chrono::steady_clock::now() - start;
     branches::detail::makeAtlas(m.atlas);
-    printf("%d variants %d vertices %d triangles %zu bytes, %.3f ms build\n", bushes, bushVertices,
+    printf("%d variants %d vertices %d triangles %zu bytes, %.3f ms build\n", forms, bushVertices,
            bushIndices / 3, sizeof m.shape,
            std::chrono::duration<double, std::milli>(elapsed).count());
     double bound = 0.;
-    for (int variant = 0; variant < bushes; ++variant) {
+    for (int variant = 0; variant < forms; ++variant) {
         for (int i = 0; i < bushVertices; ++i) {
             auto a = m.shape.vertices[variant * bushVertices + i];
             V3 q{1.5 * snorm(a.xy), 1.5 * snorm(a.xy >> 16), 1.125 * snorm(a.heightLight)};
-            auto r = length(q - zenith * (variant >= 8 ? .34 : .24)) + .152 * q.z * q.z;
+            auto r = length(q - zenith * ((variant & 8) != 0 ? .34 : .24)) + .152 * q.z * q.z;
             bound = std::max(bound, r);
         }
     }
@@ -293,7 +313,8 @@ int main(int argc, char **) try {
     if (bound > maskSpan * .5 * (1. - 2. / maskSide)) {
         throw std::runtime_error("shadow projection clipped");
     }
-    for (int tall = 0; tall < 2; ++tall) {
+    for (int form = 0; form < forms / 8; ++form) {
+        bool dwarf = form == 2, tall = form == 1;
         double angles[7][2]{};
         Observations sets[2];
         double energy = 0.;
@@ -301,8 +322,8 @@ int main(int argc, char **) try {
             double width = 0., height = 0., centre = 0., raw = 0., initial = 0., light = 0.;
             for (int i = 0; i < 8; ++i) {
                 for (int a = 0; a < 6; ++a) {
-                    auto k = m.sample(tall * 8 + i, a * pi / 3. + i * .013, angle * pi / 12.);
-                    observe(sets[a % 2], m, tall * 8 + i, a * pi / 3. + i * .013, angle * pi / 12.);
+                    auto k = m.sample(form * 8 + i, a * pi / 3. + i * .013, angle * pi / 12.);
+                    observe(sets[a % 2], m, form * 8 + i, a * pi / 3. + i * .013, angle * pi / 12.);
                     angles[angle][a % 2] += k.area / 24.;
                     width += k.width / 48.;
                     height += k.height / 48.;
@@ -313,19 +334,22 @@ int main(int argc, char **) try {
                 }
             }
             double approx = projected(angle * pi / 12., .41, tall ? .32 : .22,
-                                      (tall ? 3.5 : 4.9) * std::log(2.));
+                                      (tall ? 3.0 : 4.3) * std::log(2.));
             printf("%s %2d degrees area %.4f/%.4f sigma_r x2 %.4f/%.4f centre %.4f model %.4f\n",
-                   tall ? "tall" : "low", angle * 15, angles[angle][0], angles[angle][1], width,
-                   height, centre, approx);
+                   dwarf  ? "dwarf"
+                   : tall ? "tall"
+                          : "low",
+                   angle * 15, angles[angle][0], angles[angle][1], width, height, centre, approx);
             double expected = (angles[angle][0] + angles[angle][1]) * .5;
             printf("   relative flux  unattenuated %.4f  chord %.4f  fitted %.4f\n", raw / expected,
                    initial / expected, light / expected);
             energy += std::pow(light / expected - 1., 2);
         }
-        int d = tall ? 35 : 49;
+        int d = tall ? 30 : 43;
         describe("single", fit(sets[1], .41, tall ? .32 : .22, d, d, true));
-        auto fitted =
-            fit(sets[1], .2, tall ? .32 : .20, tall ? 24 : 38, tall ? 24 : 38, false, false, true);
+        auto fitted = dwarf ? fit(sets[1], .20, .14, 31, 31, false, false, true, true)
+                            : fit(sets[1], .2, tall ? .32 : .20, tall ? 21 : 33, tall ? 21 : 33,
+                                  false, false, true);
         describe("six angular", fitted);
         if (fitted.area > .035 || fitted.rms > .455) {
             throw std::runtime_error("shadow moments drift");
@@ -345,29 +369,35 @@ int main(int argc, char **) try {
             int k = int(match.k * 10 + .5);
             describe("six held out", fit(sets[1], match.r, match.z, k, k));
         }
-        auto score = [&](double a, double b, double density, int partition) {
-            double e2 = 0.;
-            for (int angle = 0; angle <= 6; ++angle) {
-                auto delta = projected(angle * pi / 12., a, b, density * std::log(2.)) /
-                                 angles[angle][partition] -
-                             1.;
-                e2 += delta * delta;
+        auto evaluateProfile = [&] {
+            auto score = [&](double a, double b, double density, int partition) {
+                double e2 = 0.;
+                for (int angle = 0; angle <= 6; ++angle) {
+                    auto delta = projected(angle * pi / 12., a, b, density * std::log(2.)) /
+                                     angles[angle][partition] -
+                                 1.;
+                    e2 += delta * delta;
+                }
+                return std::sqrt(e2 / 7.);
+            };
+            double best = 1.e10, aa = .41, bb = tall ? .32 : .22, dd = 0.;
+            for (int k = 12; k <= 100; ++k) {
+                auto e = score(aa, bb, k * .1, 0);
+                if (e < best) {
+                    best = e;
+                    dd = k * .1;
+                }
             }
-            return std::sqrt(e2 / 7.);
+            printf(
+                "fit %.2f %.2f %.2f training RMS %.3f%% held-out RMS %.3f%% initial RMS %.3f%%\n",
+                aa, bb, dd, 100. * best, 100. * score(aa, bb, dd, 1),
+                100. * score(.425, tall ? .37 : .265, 2.9, 1));
+            if (score(aa, bb, tall ? 3.0 : 4.3, 1) > .05) {
+                throw std::runtime_error("crown extinction drift");
+            }
         };
-        double best = 1.e10, aa = .41, bb = tall ? .32 : .22, dd = 0.;
-        for (int k = 12; k <= 100; ++k) {
-            auto e = score(aa, bb, k * .1, 0);
-            if (e < best) {
-                best = e;
-                dd = k * .1;
-            }
-        }
-        printf("fit %.2f %.2f %.2f training RMS %.3f%% held-out RMS %.3f%% initial RMS %.3f%%\n",
-               aa, bb, dd, 100. * best, 100. * score(aa, bb, dd, 1),
-               100. * score(.425, tall ? .37 : .265, 2.9, 1));
-        if (score(aa, bb, tall ? 3.5 : 4.9, 1) > .05) {
-            throw std::runtime_error("crown extinction drift");
+        if (!dwarf) {
+            evaluateProfile();
         }
         // All azimuths and elevations of this partition are interleaved
         // with the initial directions, so an opposite ray cannot recur.
@@ -376,7 +406,7 @@ int main(int argc, char **) try {
             double area = 0., light = 0.;
             for (int i = 0; i < 8; ++i) {
                 for (int a = 0; a < 6; ++a) {
-                    auto k = m.sample(tall * 8 + i, (a + .5) * pi / 3. + i * .013,
+                    auto k = m.sample(form * 8 + i, (a + .5) * pi / 3. + i * .013,
                                       (angle + .5) * pi / 12.);
                     area += k.area;
                     light += k.light;
