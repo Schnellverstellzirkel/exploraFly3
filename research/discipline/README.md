@@ -85,3 +85,30 @@ done
 ```
 
 The numerical model deliberately prints old floating-point omissions even after the shader is fixed. It fails only if the new interval no longer fits the dispatch. The `--gpu` test exercises the compiled production shader and fails if any prior-frame dependence remains.
+
+## Aircraft markings on partially covered pixels
+
+On the Radeon 780M, the 24-frame scene check at `118a3ce` could
+disagree even across successive *serial* runs. In a reproduction with
+the meter and temporal history disabled, tracing opaque RGBA16F before
+postprocessing isolated 72 changing samples on the fuselage over four
+runs. Marking each material and replaying the positions showed no
+changes in the position, the depth or the derivatives of the continuous
+local position. Replacing the markings with flat colour was stable.
+
+The fuselage code selected the forward number, rear lettering or no ink
+*before* differentiating the label coordinates. With a distant aircraft
+a single fragment quad can straddle these branches, or either sign of
+the side used to reflect the lettering. [The GLSL derivative rules](https://docs.vulkan.org/glsl/latest/chapters/builtinfunctions.html#derivative-functions)
+leave derivatives in nonuniform flow undefined. Requesting the fine
+derivative inside the same branches did not fix the issue.
+
+Take both derivatives in local metres before choosing a chart. Apply
+the chart's linear map to each, using the side of the current fragment.
+Keep the existing elliptical integration and the same number of texture
+reads. No shader interlock or postprocess changes are needed. Repeating
+the debug runs with the original camera, with history off, and with
+translucency and mist disabled gave zero changing opaque samples.
+After removing the probes, three runs of the unmodified
+`tools/validate build/discipline-scene` agreed on all 5,577,696 output
+bytes per run. Each comparison is within one device and driver.
