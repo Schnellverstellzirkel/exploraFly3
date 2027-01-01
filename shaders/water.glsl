@@ -273,17 +273,20 @@ vec3 water(vec3 p,vec3 ray,float footprint,float level,out float historyDistance
     vec2 cell=gridPoint(grid,p.xy);
     // Evaluate terrain occlusion before wave intermediates are live.
     float axial=max(.1,dot(lens.forward.xyz,ray));
-    float sunlight=waterLight(occlusion,cell,level,ray,footprint*axial*sqrt(axial));
+    // A pinhole pixel subtends axial^3 times the central solid angle.
+    // Use the area-equivalent side before projection onto the water.
+    float side=footprint*axial*sqrt(axial);
+    float sunlight=waterLight(occlusion,cell,level,ray,side);
     float mpp=footprint*inversesqrt(max(.18,-ray.z));
     WaterSite site=basinAt(cell);
-    float span=footprint*axial*sqrt(axial)/max(.005,-ray.z);
+    float span=side/max(.005,-ray.z);
     float convergence,hs;
     vec4 gain=waveGain(cell,site,true,span,convergence,hs);
     float seaGain=.35*gain.x+.50*gain.y+.35*gain.z;
     float langGain=.5*(gain.y+gain.z);
     // Resolve wave geometry against the projected pixel area. Keep the
     // original cross-ray footprint for the glint kernel and bed filtering.
-    float waveFootprint=footprint*inversesqrt(max(.025,-ray.z));
+    float waveFootprint=side*inversesqrt(max(.025,-ray.z));
     Ripples ripple=ripples(p.xy,waveFootprint,gain);
     ripple.mpp=mpp;
     vec3 n=normalize(vec3(-ripple.slope,1.));
