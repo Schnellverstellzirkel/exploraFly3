@@ -55,12 +55,12 @@ int main() {
     require(!mask.at(640, 640).weight(2, 2), "planted tree root");
     require(!mask.at(320, 320).weight(1, 1), "standing water");
     require(!mask.at(0, 0) && !mask.at(gridSide, 0) && !mask.at(-4, 0), "missing data");
-    auto gpu = words;
+    std::vector<uint32_t> tail;
     std::array<uint32_t, 16> directory{};
-    mask.pack(gpu, directory);
-    require(directory[0] == words.size() && directory[1] == 0 &&
-                std::equal(words.begin(), words.end(), gpu.begin()),
-            "grade header changed");
+    mask.pack(tail, directory, words.size());
+    require(directory[0] == words.size() && directory[1] == 0, "grade prefix missing");
+    auto gpu = words;
+    gpu.insert(gpu.end(), tail.begin(), tail.end());
     // Match joint_support.glsl for the inclines, including every shared
     // edge, the last partial word of a row and both sides of a page.
     size_t tested = 0, nonzero = 0;
