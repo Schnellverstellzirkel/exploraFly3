@@ -38,12 +38,13 @@ vec4 fieldSample(vec2 uv,mat2 J){
 }
 
 // The 2 m visible and infrared signals diverge from their 8 m
-// neighbourhood at broken cover. Fade as the footprint approaches
-// the coarser scale, before the difference ceases to be meaningful.
-float fieldVariation(vec2 uv,vec2 cover,float width,float managed){
-    if(managed<=0.||width>=6.)return 0.;
+// neighbourhood at broken cover. Keep the signed visible difference
+// for the exposed substrate, with a soft limit at 30% contrast.
+vec2 fieldVariation(vec2 uv,vec2 cover,float width,float managed){
+    if(managed<=0.||width>=6.)return vec2(0.);
     vec2 spread=(cover-textureLod(airfield,uv,2.).rg)*vec2(20.,6.);
-    return managed*(1.-smoothstep(2.,6.,width))*smoothstep(.04,1.,dot(spread,spread));
+    float contrast=.4*spread.x*inversesqrt(1.+1.778*spread.x*spread.x);
+    return managed*(1.-smoothstep(2.,6.,width))*vec2(smoothstep(.04,1.,dot(spread,spread)),contrast);
 }
 
 // Symmetric 2x2 covariance, packed xx, yy, xy. The visible cut leaves
@@ -113,7 +114,8 @@ vec3 shoots(vec2 root,vec2 light,float variance,float spacing,float rise,float d
         uint h=(cell.x+c.x)*dx+(cell.y+c.y)*dy+2891336453u;
         h=((h>>((h>>28u)+4u))^h)*277803737u;
         h^=h>>22u;
-        vec2 tilt=vec2(uvec2(h,h>>8u)&255u)*(1.12/255.)-.56;
+        // Match slope variance at a vertex to its mean over the cell.
+        vec2 tilt=vec2(uvec2(h,h>>8u)&255u)*(2.956/255.)-1.478;
         vec2 r=f-vec2(c);
         r=vec2(r.x+.5*r.y,.866025404*r.y);
         float z=float(h>>16u)*(1./65535.)-.5+dot(tilt,r);
@@ -125,9 +127,9 @@ vec3 shoots(vec2 root,vec2 light,float variance,float spacing,float rise,float d
     // Match the second spectral moments of the profile and its
     // gradient. The same density moment sets the correlation with
     // the column traversed by light reaching the litter.
-    vec2 resolvedPair=vec2(density,lightSlope)*exp(-vec2(2.65,6.62)*resolved);
-    resolvedPair*=1.-smoothstep(.055,.23,resolved);
-    return vec3(resolvedPair,resolvedPair.x*exp(-2.65*delta2/(spacing*spacing)));
+    vec2 resolvedPair=vec2(density,lightSlope)*exp(-vec2(3.85,8.72)*resolved);
+    resolvedPair*=.742*(1.-smoothstep(.055,.23,resolved));
+    return vec3(resolvedPair,resolvedPair.x*exp(-3.85*delta2/(spacing*spacing)));
 }
 
 // A short blade section seen between its neighbours can still resolve
@@ -181,10 +183,11 @@ float grassCover(float x){
 // Optical response of a short porous layer above a lit soil boundary.
 // Integrate the first direct scatter over simultaneous viewing and
 // illumination paths. The view and sun see the same cut-blade lean.
-vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variation,
+vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,vec2 growth,
                   vec3 V,float v,float l,float visible,vec3 sky,vec3 beam){
     vec3 L=sunlight.xyz;
     float managed=mowing.x;
+    float variation=growth.x;
     // Graded fields retain a short cut. Drainage banks and steep
     // verges retain taller shoots and less cut litter on the soil.
     float rough=managed*smoothstep(.05,.17,grade);
@@ -244,8 +247,8 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
         vec3 shape=vec3(variance.xx,0.)+outer2(axis)*(variance.y-variance.x);
         GrassFootprint field=GrassFootprint(root,L.xy,shiftToSun,footprint,shape,
                                             width.x*width.y,managed,reach);
-        float broad=.68+.15*dry+.63*variation;
-        float fine=mix(.20,.66,managed)+.08*dry+.16*variation;
+        float broad=.53+.15*dry+.25*variation;
+        float fine=mix(.20,.66,managed)+.08*dry+.15*variation;
         if(managed>0.)clumps=managed*broad*grassClumps(field,2.85);
         if(managed<1.)clumps+=.165*(1.-managed)*grassClumps(field,1.45);
         field.shape*=1.32;
@@ -265,10 +268,10 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
             vec2 path=V.xy*(mean*oblique.x);
             float slope2=dot(path,path);
             vec2 next=root+path*(.047*cluster.x);
-            float middle=(1.+.0064*slope2)*trace+.06*blur;
+            float middle=(1.+.0093*slope2)*trace+.06*blur;
             vec3 young=shoots(rot67*next,rot67*toward,middle,.092,.022,delta2);
             next+=path*(.022*young.x);
-            float small=(1.+.0223*slope2)*trace+.01*blur;
+            float small=(1.+.0324*slope2)*trace+.01*blur;
             cluster+=young+shoots(rot37*next,rot37*toward,small,.031,.010,delta2);
             // Standing shoots displace some of the fallen straw.
             tufts-=.065*cluster.x;
@@ -334,8 +337,15 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
     bottom-=vec3(.04,.12,.29)*(managed*(1.-smoothstep(.33,.68,live)));
     vec3 fill=sky*(vec3(1.67,1.63,1.40)*(1.-top.x)
                   +bottom*(top.x*upperSky*(1.-mat.x)));
-    vec3 boundary=vec3(.89,.81,.67);
-    vec3 under=boundary*through.x*(sky*exp(-.83*(topArea+matArea))+through.y*beam);
+    // See the pale substrate through a gap in the darker, compressed
+    // straw. The gap must also admit light from the source. Integrate
+    // the same overlap over the sky hemisphere for the diffuse term.
+    vec2 window=exp(-.067*(oblique*oblique-1.));
+    vec2 hidden=managed*(1.-vec2(.852,window.y)*window.x);
+    vec3 floorLight=vec3(.89,.81,.67)*(1.+growth.y);
+    vec3 floorShadow=floorLight-vec3(.44,.36,.28);
+    vec3 under=through.x*((floorLight-hidden.x*floorShadow)*sky*exp(-.83*(topArea+matArea))
+              +(floorLight-hidden.y*floorShadow)*through.y*beam);
     // Interreflection from exposed straw under cut stems. Sum diffuse
     // returns with a mean escape probability for the cut litter layer.
     vec3 recollision=cut*vec3(.094,.108,.038);

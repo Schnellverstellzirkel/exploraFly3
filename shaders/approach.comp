@@ -120,7 +120,8 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         // The survey describes surfaces in their own frame. Keep an
         // unshadowed base under every tree, building and lifted structure.
         vec2 dAir=min(p-airMin,airMin+airSpan-p);
-        float variation=0.,binder=0.,paved=0.;
+        vec2 variation=vec2(0.);
+        float binder=0.,paved=0.;
         vec2 mowing=tendedField(p);
         float managed=mowing.x;
         float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
