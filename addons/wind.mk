@@ -1,6 +1,6 @@
 .SECONDEXPANSION:
 WIND := $(BUILD)/engine/wind.o
-CONTACT := $(BUILD)/engine/contact.o $(BUILD)/engine/contact.hull.o $(BUILD)/engine/contact.recovery.o $(BUILD)/engine/contact.camera.o
+CONTACT := $(BUILD)/engine/contact.o $(BUILD)/engine/contact.cliff.o $(BUILD)/engine/contact.hull.o $(BUILD)/engine/contact.recovery.o $(BUILD)/engine/contact.camera.o
 ADDON_OBJECTS += $(WIND) $(CONTACT)
 check: $(BUILD)/wind.ok $(BUILD)/contact.ok
 $(BUILD)/wind: $(BUILD)/tests/wind.o $(WIND) $(GROUND) $$(FLIGHT)
@@ -48,3 +48,6 @@ $(BUILD)/contact-camera: $(BUILD)/research/wind/camera.o $(CONTACT) $(GROUND) $(
 	$(CXX) $(LDFLAGS) $^ -lzstd -o $@
 $(BUILD)/contact-prune: $(BUILD)/research/wind/prune.o
 	$(CXX) $(LDFLAGS) $^ -o $@
+check: $(BUILD)/contact-cliff.ok
+$(BUILD)/contact-cliff: $(BUILD)/tests/contact_cliff.o $(CONTACT) $(GROUND) $(BUILD)/engine/joint.o $$(PLANE)
+	$(CXX) $(LDFLAGS) $^ -lzstd -o $@

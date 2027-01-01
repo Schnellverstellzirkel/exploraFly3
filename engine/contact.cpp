@@ -1,5 +1,6 @@
 #include "contact.hpp"
 #include "contact.arc.hpp"
+#include "contact.cliff.hpp"
 #include "contact.detail.hpp"
 #include "contact.cull.hpp"
 #include "contact.plane.hpp"
@@ -204,9 +205,15 @@ struct Trace {
             }
             return;
         }
-        auto region = relief(field, box);
-        if (box.low.z <= region.high) {
-            near(start, end, region);
+        auto cliffs = cliff::enabled(surface);
+        if (cliffs && cliff::nearby(field, *cliffs, box)) {
+            Body body(before, after, origin);
+            cliff::sweep(field, surface, body, body.segment(start, end), hit);
+        } else {
+            auto region = relief(field, box);
+            if (box.low.z <= region.high) {
+                near(start, end, region);
+            }
         }
         auto chart = shore::chartFor(surface);
         if (chart && start < hit.time) {
@@ -243,7 +250,11 @@ double contactHeight(const Terrain &field, Point point, ContactSurface surface) 
     int i = int(x), j = int(y);
     auto p = field.values.data() + j * field.width + i;
     double z = 0.;
-    if (x == i && y == j) {
+    auto cliffs = contact::cliff::enabled(surface);
+    auto q = point - field.origin;
+    if (cliffs && contact::cliff::nearby(field, *cliffs, {q, q})) {
+        z = contact::cliff::height(field, surface, q);
+    } else if (x == i && y == j) {
         z = std::max(0., altitude(*p));
     } else if (altitude(std::max({p[0], p[1], p[field.width], p[field.width + 1]})) > 0.) {
         auto source = contact::read(field, i, j, surface);
