@@ -1,19 +1,14 @@
-#include "frames.hpp"
-#include "optics.hpp"
-#include <array>
+#include "camera_pipeline.hpp"
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using namespace fly;
 
 namespace {
-constexpr VkExtent2D extent{137, 83};
-constexpr size_t pixels = extent.width * extent.height;
-constexpr size_t bytes = pixels * 4;
 constexpr size_t stride = 1024;
-constexpr unsigned iterations = 32;
 
 void require(bool ok, const char *why) {
     if (!ok) {
@@ -44,6 +39,8 @@ bool bgraSupported(VkPhysicalDevice device) {
 }
 
 void input(VkCommandBuffer cmd, Image &hdr, Buffer &stage, unsigned tick) {
+    auto extent = hdr.extent;
+    size_t pixels = size_t(extent.width) * extent.height;
     auto *dst = static_cast<_Float16 *>(stage.ptr);
     for (size_t i = 0; i < pixels; ++i) {
         unsigned x = i % extent.width, y = i / extent.width;
@@ -78,10 +75,15 @@ VkImageMemoryBarrier2 prepare(const Image &image) {
 
 using Bytes = std::vector<uint8_t>;
 
-Bytes run(const Gpu &gpu, bool serial) {
+Bytes run(const Gpu &gpu, bool serial, bool glasses, VkExtent2D extent, unsigned iterations) {
+    const size_t pixels = size_t(extent.width) * extent.height;
+    const size_t bytes = pixels * 4;
     const auto format = gpu.nativeBgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
     constexpr auto outputUsage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-    Image hdr, fallback, target[framesInFlight];
+    CameraPipeline imager;
+    auto &hdr = imager.hdr;
+    auto &fallback = imager.final;
+    Image target[framesInFlight];
     hdr.create(gpu, extent, VK_FORMAT_R16G16B16A16_SFLOAT,
                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     fallback.create(gpu, extent, VK_FORMAT_R8G8B8A8_UNORM, outputUsage);
@@ -96,8 +98,8 @@ Bytes run(const Gpu &gpu, bool serial) {
     Pass display;
     display.compute(gpu, gpu.nativeBgra ? "print.native.comp" : "print.comp",
                     {uniform(uniforms, stride), texture(hdr, gpu.linear), output(fallback)});
-    Optics optics;
-    optics.create(gpu, hdr, fallback);
+    auto &optics = imager.optics;
+    imager.createOptics(gpu);
     Bytes outputBytes(iterations * bytes);
     VkImageMemoryBarrier2 begins[framesInFlight]{};
     Frames queue; // Must drain before any referenced image, buffer or pass is destroyed.
@@ -138,11 +140,8 @@ Bytes run(const Gpu &gpu, bool serial) {
                         pack(light.sun, .1),
                         {.5f, .4f, .35f, 0},
                         {.05f, .07f, .09f, float(light.exposure)}};
-        optics.expose(slot, source, {.automatic = automatic}, seconds);
+        optics.expose(slot, source, {.automatic = automatic, .glasses = glasses}, seconds);
         std::memcpy(static_cast<char *>(uniforms.ptr) + slot * stride, &source, sizeof source);
-        bool measured = optics.measure(cmd, slot);
-        require(measured == automatic, "Unexpected meter pass state");
-        meter += measured;
         auto &destination = target[slot];
         auto &begin = begins[slot];
         begin = prepare(destination);
@@ -151,17 +150,19 @@ Bytes run(const Gpu &gpu, bool serial) {
         auto size = extent;
         size.height += scaled;
         frame.screen = {&begin, capture ? VK_NULL_HANDLE : destination.view, size, false};
-        prepareDisplay(cmd, slot, temporal ? optics.target() : display, temporal ? 3 : 2, fallback,
-                       &frame);
+        const auto lens = tick / 11 == 1 ? Projection::rectified : Projection::wide;
+        imager.resolve(cmd, slot, temporal, glasses, display, &frame, lens);
+        require(imager.predicting == (glasses && temporal), "Incorrect prediction state");
+        if (frame.queries) {
+            const auto &r = frame.report;
+            require(r.count == 1u + automatic &&
+                        (std::string_view(r.names[0]) == "meter") == automatic,
+                    "Unexpected meter pass state");
+        }
+        meter += automatic;
+        resolve += temporal;
         require(frame.screen.direct == (!capture && !scaled), "Incorrect direct display routing");
         direct += frame.screen.direct;
-        if (temporal) {
-            optics.draw(cmd, slot);
-            ++resolve;
-        } else {
-            display.bind(cmd, slot);
-            vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
-        }
         if (frame.screen.direct) {
             destination.use = storeOnly;
         }
@@ -178,13 +179,13 @@ Bytes run(const Gpu &gpu, bool serial) {
     }
     require(std::memcmp(outputBytes.data(), outputBytes.data() + bytes, bytes) != 0,
             "Expected frame-varying input");
-    std::printf("%s %s: %u frames, %u direct, %u resolved, %u metered\n",
-                gpu.nativeBgra ? "BGRA" : "RGBA", serial ? "serial" : "pipelined", iterations,
-                direct, resolve, meter);
+    std::printf("%s %s %s, %u frames, %u direct, %u resolved, %u metered\n",
+                gpu.nativeBgra ? "BGRA" : "RGBA", serial ? "serial" : "pipelined",
+                glasses ? "F4" : "regular", iterations, direct, resolve, meter);
     return outputBytes;
 }
 
-void compare(const Bytes &reference, const Bytes &test) {
+void compare(const Bytes &reference, const Bytes &test, size_t bytes) {
     for (size_t i = 0; i < reference.size(); ++i) {
         if (reference[i] != test[i]) {
             std::fprintf(stderr, "mismatch frame %zu pixel %zu channel %zu: %u vs %u\n", i / bytes,
@@ -199,21 +200,30 @@ void compare(const Bytes &reference, const Bytes &test) {
 int main() try {
     Gpu gpu;
     gpu.open();
-    const auto reference = run(gpu, true);
-    compare(reference, run(gpu, false));
+    Gpu native;
     if (bgraSupported(gpu.physical)) {
         // Opt into formatless read/write features only on the same supported
         // physical device. No desktop or real swapchain is involved.
-        Gpu native;
         native.nativeBgra = true;
         native.open();
         require(native.nativeBgra && native.properties.deviceID == gpu.properties.deviceID &&
                     native.properties.vendorID == gpu.properties.vendorID,
                 "Unexpected device for native BGRA");
-        compare(reference, run(native, false));
     } else {
         std::puts("BGRA skipped because device lacks formatless image support");
     }
+    auto check = [&](VkExtent2D size, unsigned count, bool glasses) {
+        std::printf("%u × %u\n", size.width, size.height);
+        const auto reference = run(gpu, true, glasses, size, count);
+        compare(reference, run(gpu, false, glasses, size, count), reference.size() / count);
+        if (native.nativeBgra) {
+            compare(reference, run(native, false, glasses, size, count), reference.size() / count);
+        }
+    };
+    check({137, 83}, 32, false);
+    check({137, 83}, 32, true);
+    check({1920, 1080}, 8, true); // Guide quads aligned with history tiles.
+    check({267, 1083}, 8, true);  // Resample the recording onto a taller display.
     return 0;
 } catch (const std::exception &error) {
 

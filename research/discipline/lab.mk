@@ -4,8 +4,7 @@ $(BUILD)/discipline-coverage: $(BUILD)/tests/discipline-coverage.o $(BUILD)/engi
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(BUILD)/discipline-caps: $(BUILD)/tests/discipline-caps.o $(BUILD)/engine/gpu.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
-$(BUILD)/discipline-screen: $(BUILD)/tests/discipline-screen.o $(BUILD)/engine/frames.o $(BUILD)/engine/optics.o $(GPU) | \
-    $(addprefix $(BUILD)/shaders/,print.comp.spv optics.comp.spv optics_meter.comp.spv print.native.comp.spv optics.native.comp.spv)
+$(BUILD)/discipline-screen: $(BUILD)/tests/discipline-screen.o $(BUILD)/engine/frames.o $(BUILD)/engine/optics.o $(BUILD)/engine/camera_pipeline.o $(GPU) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(BUILD)/discipline-scene: $(BUILD)/tests/discipline-scene.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) -Wl,--wrap=vkCreateDescriptorSetLayout $^ $(LDLIBS) -lpng -lzstd -o $@
