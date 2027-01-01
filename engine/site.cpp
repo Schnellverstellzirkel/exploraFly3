@@ -418,19 +418,30 @@ struct Site {
                      V3{318.70, 836.89}, V3{323.32, 840.21}}) {
             tank(p, 4.72, 4.88, .68);
         }
+    }
 
+    void poles() {
         // Isolated transverse support clusters at the roadside and
-        // beside the service entry. The sparse scan resolves no spans.
+        // beside the service entries. The sparse scan resolves no spans.
         auto support = [&](V3 p, double h, double angle) {
             p.z = height(p);
             V3 axis{std::cos(angle), std::sin(angle)};
             rim(p - zenith * .14, {steel}, h + .14, .164, .095);
-            V3 q = p + zenith * (h - .66);
+            V3 q = p + zenith * (h - .36);
             box({steel}, q, 2.26, .12, .14, axis);
             for (double offset : {-.93, .93}) {
                 box({siding, .58}, q + axis * offset + zenith * .14, .125, .125, .22, axis);
             }
         };
+        support({193.54, 226.84}, 7.49, .08);
+        support({198.65, 252.93}, 8.45, .05);
+        support({221.12, 258.04}, 8.39, 2.15);
+        support({200.65, 290.87}, 7.81, .16);
+        support({202.66, 306.22}, 8.12, .07);
+        support({206.21, 359.53}, 8.16, -.09);
+        support({204.10, 410.24}, 8.21, .03);
+        support({200.12, 485.57}, 8.82, -.07);
+        support({196.80, 548.83}, 7.93, .06);
         support({184.15, 793.70}, 9.72, 1.86);
         support({203.86, 799.70}, 10.46, 2.33);
         support({213.35, 824.30}, 9.91, 2.55);
@@ -506,6 +517,7 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
     site.localizer();
     site.windCone();
     site.yard();
+    site.poles();
     uint32_t firstThin = site.mesh.size();
     site.perimeter();
     for (uint32_t i = 0; i < header.barriers; ++i) {
