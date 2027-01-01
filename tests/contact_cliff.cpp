@@ -104,6 +104,38 @@ void chartBounds(const joint::Charts &charts) {
     }
 }
 
+// A collapsed edge can leave three samples on a single line. They
+// become an overlapping flap after nonlinear deformation. Check each
+// pinned corner combination on both sides of the height thresholds.
+void surfacePartition() {
+    constexpr double levels[] = {-22.5, -5.5, -2.5, 0., .25, 2.5, 2.51, 5., 15.};
+    for (double z : levels) {
+        for (double h : levels) {
+            for (int mask = 0; mask < 8; ++mask) {
+                cliff::Node a{{0., 0., 0.}, double(mask & 1)};
+                cliff::Node b{{2.5, 0., z}, double((mask >> 1) & 1)};
+                cliff::Node c{{2.5, 2.5, h}, double(mask >> 2)};
+                double area = 0.;
+                int count = 0;
+                cliff::split(a, b, c, [&](cliff::Strip t) {
+                    double face = cross(t.b.p - t.a.p, t.c.p - t.a.p).z;
+                    require(face > 1.e-10, "pre-slip winding and nondegenerate area");
+                    area += face;
+                    ++count;
+                });
+                auto intervals = [](cliff::Node p, cliff::Node q) {
+                    return p.w + q.w > 0.
+                               ? std::max(1, int(std::ceil(std::abs(q.p.z - p.p.z) / 2.5)))
+                               : 1;
+                };
+                require(count == intervals(a, b) + intervals(b, c) + intervals(c, a) - 2,
+                        "shared edge interval count");
+                require(std::abs(area - 6.25) < 1.e-10, "conserve horizontal area before slip");
+            }
+        }
+    }
+}
+
 void finite() {
     // All vertices miss the opposite footprint. Only two long edges
     // meet. Then repeat with a coplanar sweep past a vertical wall.
@@ -242,6 +274,7 @@ void pocket(Wall &wall) {
 } // namespace
 
 int main() {
+    surfacePartition();
     finite();
     Wall wall;
     chartBounds(wall.charts);

@@ -84,8 +84,8 @@ struct Limits {
             };
             auto at = [&](int j) {
                 auto p = pyramid[k].data() + (j & (n - 1)) * n;
-                return line(p[x & (n - 1)].lo, p[(x + 1) & (n - 1)].lo, p[a & (n - 1)].lo,
-                            u.lo - x, u.hi - x, a - x == 2);
+                return line(p[x & (n - 1)].lo, p[(x + 1) & (n - 1)].lo, p[a & (n - 1)].lo, u.lo - x,
+                            u.hi - x, a - x == 2);
             };
             auto l = at(y), m = at(y + 1), h = b - y == 2 ? at(b) : m;
             auto low = line(l.lo, m.lo, h.lo, v.lo - y, v.hi - y, b - y == 2);
@@ -164,8 +164,8 @@ struct Strip {
     }
 };
 
-// Matching the order in strips.comp matters. A horizontal cut can meet
-// either of the short edges, and an unmoved edge has only two vertices.
+// Match the two boundary chains in strips.comp. Both neighbours
+// choose the same division count on their shared edge, including pinned land.
 template <class Emit> inline void split(Node a, Node b, Node c, Emit emit) {
     bool flip = false;
     auto sort = [&](Node &p, Node &q) {
@@ -182,43 +182,59 @@ template <class Emit> inline void split(Node a, Node b, Node c, Emit emit) {
             emit(flip ? Strip{p, r, q} : Strip{p, q, r});
         }
     };
-    auto cut = [](Node p, Node q, double z) {
-        double f = (z - p.p.z) / (q.p.z - p.p.z);
+    auto segments = [](Node p, Node q) {
         if (p.w == 0. && q.w == 0.) {
-            return f < .5 ? p : q;
+            return 1;
         }
-        return Node{{p.p.x + (q.p.x - p.p.x) * f, p.p.y + (q.p.y - p.p.y) * f, z},
-                    p.w + (q.w - p.w) * f};
+        return std::max(1, int(std::ceil(std::abs(q.p.z - p.p.z) / spacing)));
     };
-    double start = (std::floor(a.p.z / spacing) + 1.) * spacing;
-    if (start >= c.p.z || c.p.z - start > 96 * spacing || !(a.w + b.w + c.w)) {
+    auto vertex = [](Node p, Node q, int i, int count) {
+        if (i == count) {
+            return q;
+        }
+        if (p.p.z > q.p.z) {
+            std::swap(p, q);
+            i = count - i;
+        }
+        double f = double(i) / count;
+        return Node{p.p + (q.p - p.p) * f, p.w + (q.w - p.w) * f};
+    };
+    if (c.p.z - a.p.z <= spacing || !(a.w + b.w + c.w)) {
         part(a, b, c);
         return;
     }
-    Node l = a, r = a;
-    bool passed = false;
-    for (double z = start;; z += spacing) {
-        bool last = z >= c.p.z;
-        auto p = last ? c : cut(a, c, z);
-        auto q = last ? c : z < b.p.z ? cut(a, b, z) : cut(b, c, z);
-        if (!passed && z >= b.p.z) {
-            part(l, r, b);
-            part(l, b, p);
-            if (!last && z > b.p.z) {
-                part(p, b, q);
-            }
-            passed = true;
-        } else {
-            part(l, r, q);
-            if (!last) {
-                part(l, q, p);
-            }
-        }
-        if (last) {
-            return;
-        }
-        l = p;
-        r = q;
+    int ab = segments(a, b), ac = segments(a, c), bc = segments(b, c);
+    int edges = ab + ac + bc;
+    if (edges == 3 || edges > 196) {
+        part(a, b, c);
+        return;
     }
+    // A fully pinned longest edge may have lost every interior knot.
+    if (ab > ac && ab >= bc) {
+        std::swap(b, c);
+        std::swap(ab, ac);
+        flip = !flip;
+    } else if (bc > ac) {
+        std::swap(a, b);
+        std::swap(bc, ac);
+        flip = !flip;
+    }
+    int end = ab + bc;
+    Node l = vertex(a, c, 1, ac), r = vertex(a, b, 1, ab);
+    part(a, r, l);
+    int i = 2, j = 2;
+    for (int k = 4; k < edges; ++k) {
+        if (j == end || (i < ac && i * end <= j * ac)) {
+            Node q = vertex(a, c, i++, ac);
+            part(l, r, q);
+            l = q;
+        } else {
+            Node q = j <= ab ? vertex(a, b, j, ab) : vertex(b, c, j - ab, bc);
+            part(l, r, q);
+            r = q;
+            ++j;
+        }
+    }
+    part(l, r, c);
 }
 } // namespace fly::contact::cliff

@@ -71,56 +71,57 @@ void storeStrip(vec4 a,vec4 b,vec4 c,bool flip) {
 void sortByZ(inout vec4 a,inout vec4 b,inout bool flip) {
     if(a.z>b.z){ vec4 t=b;b=a;a=t;flip=!flip; }
 }
-vec4 crossAt(vec4 a,vec4 b,float z) {
-    float w=(z-a.z)/(b.z-a.z);
-    if(max(a.w,b.w)<=0.)return w<.5?a:b;
-    precise vec4 p=a+(b-a)*w;
-    p.z=z;
+// Both neighbours use equal intervals on their shared edge. A fully
+// pinned edge still has to meet a patch outside the strip generator.
+int steps(vec4 a,vec4 b){
+    return max(a.w,b.w)>0.?max(1,int(ceil(abs(b.z-a.z)*.4))):1;
+}
+vec4 knot(vec4 a,vec4 b,int i,int count){
+    if(i==count)return b;
+    if(a.z>b.z){ vec4 t=a;a=b;b=t;i=count-i; }
+    precise vec4 p=a+(b-a)*(float(i)/float(count));
     return p;
 }
-
 void splitSlope(vec4 a,vec4 b,vec4 c){
     bool flip=false;
     sortByZ(a,b,flip);
     sortByZ(b,c,flip);
     sortByZ(a,b,flip);
-    vec3 p=vec3(.5*(a.xy+c.xy),.5*(a.z+c.z));
-    if(!inView(p,.5*(c.z-a.z)+16.))return;
-    if(max(a.w,max(b.w,c.w))<=0.) {
+    if(!inView(.5*(a.xyz+c.xyz),.5*(c.z-a.z)+16.))return;
+    if(c.z-a.z<=2.5 || max(a.w,max(b.w,c.w))<=0.){
         storeStrip(a,b,c,flip);
         return;
     }
-    float start=(floor(a.z/2.5)+1.)*2.5;
-    if(start>=c.z){
-        storeStrip(a,b,c,flip);
-        return;
+    int ab=steps(a,b),ac=steps(a,c),bc=steps(b,c);
+    int edges=ab+bc+ac;
+    if(edges>196){atomicMax(allocated,maxStrips+1u);return;}
+    if(edges==3){storeStrip(a,b,c,flip);return;}
+    // Traverse the most finely divided edge against the other two.
+    // Always advance both sides at the endpoints. A triangle made of
+    // three knots from the same edge would open under nonlinear slip.
+    if(ab>ac && ab>=bc) {
+        vec4 t=b;b=c;c=t;flip=!flip;
+        int n=ab;ab=ac;ac=n;
+    }else if(bc>ac){
+        vec4 t=a;a=b;b=t;flip=!flip;
+        int n=bc;bc=ac;ac=n;
     }
-    if(c.z-start>2.5*96.){
-        atomicMax(allocated,maxStrips+1u);
-        return;
-    }
-    // Intersect both boundary chains with the same world elevation
-    // planes. An edge always uses its low endpoint first, independent
-    // of which of the two faces processes it.
-    vec4 L=a,R=a;
-    bool passed=false;
-    for(int k=0;k<=96;k++) {
-        float z=start+float(k)*2.5;
-        bool last=z>=c.z;
-        vec4 l=last?c:crossAt(a,c,z);
-        vec4 r=last?c:(z<b.z?crossAt(a,b,z):crossAt(b,c,z));
-        if(!passed && z>=b.z) {
-            if(k!=0)storeStrip(L,R,b,flip);
-            storeStrip(L,b,l,flip);
-            if(!last && z>b.z)storeStrip(l,b,r,flip);
-            passed=true;
+    int end=ab+bc;
+    vec4 l=knot(a,c,1,ac),r=knot(a,b,1,ab);
+    storeStrip(a,r,l,flip);
+    int i=2,j=2;
+    for(int k=4;k<edges;k++){
+        if(j==end || (i<ac && i*end<=j*ac)){
+            vec4 q=knot(a,c,i,ac);
+            storeStrip(l,r,q,flip);
+            l=q; ++i;
         }else{
-            if(k!=0)storeStrip(L,R,r,flip);
-            if(!last)storeStrip(L,r,l,flip);
+            vec4 q=j<=ab?knot(a,b,j,ab):knot(b,c,j-ab,bc);
+            storeStrip(l,r,q,flip);
+            r=q; ++j;
         }
-        if(last)break;
-        L=l; R=r;
     }
+    storeStrip(l,r,c,flip);
 }
 void main() {
     vec4 tile=patches[uint(limits.w)+gl_WorkGroupID.x];
