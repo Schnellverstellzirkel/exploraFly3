@@ -2,26 +2,33 @@
 #define FLY_AIRFIELD_LIGHT
 #include "scattering.glsl"
 
-// Clear Hill Country daylight. Partition the apparent column by the
-// number of scattering events. The long slant saturates into a diffuse
-// horizon while the first orders retain a directional solar aureole.
-// All sources are fitted scene-linear radiances, prior to the glazing.
+// Exponential density above a spherical Earth. Interpolate the reciprocal
+// of the slant column between its finite tangent and its zenith value.
+// The tangent scales as sqrt(pi*R/(2*H)) and its reciprocal has slope
+// 2/pi. Components use 4.9 km and 32 m density scale heights.
+vec2 skyColumn(float elevation) {
+    float z=max(elevation,0.);
+    vec2 column=vec2(.1406,.0144)*exp2(-max(observer.z,0.)*vec2(1./3400.,1./22.18));
+    vec2 reciprocal=.64*z+sqrt(.1296*z*z+vec2(.0004901,.000003198));
+    return column/reciprocal;
+}
+
+// Effective scene-linear RGB sources under the local sun. Split out
+// first-order scatter in the dry surface layer. The two paths share
+// extinction and converge to the same diffuse source on long slants.
 vec3 daylight(float mu,float elevation) {
-    float broad=1./(1.+11.68*(1.-mu));
-    float high=exp2(-max(observer.z,0.)/3400.);
-    float rise=max(elevation,0.);
-    float tau=.155*high*inversesqrt(.0008+rise*rise);
+    vec2 slant=skyColumn(elevation);
+    float tau=slant.x+slant.y;
     float incident=exp(-tau);
     float first=tau*incident;
     float layer=1.-incident-first;
     float phase=.84+.26*mu*mu;
     float back=(1.-mu)*(1.-mu);
-    vec3 ambient=vec3(.333,.563,.409)+vec3(.215,.094,.325)*back/(.64+back);
-    vec3 sky=vec3(.071,.224,.506)*(incident*phase)
-            +vec3(.022,.378,.635)*first+ambient*layer;
-    sky+=vec3(.005,.145,.658)*(.5*tau*first);
-    sky+=mix(vec3(.005,.096,.540),vec3(.02,1.37,4.34),layer)*broad*broad;
-    return sky+vec3(0.,6.34,5.8)*layer*forwardLobe(mu,33.63);
+    vec3 ambient=vec3(.316,.517,.513)+vec3(.263,.070,.072)*back/(.64+back);
+    vec3 beam=vec3(.8,10.207,13.382)*forwardLobe(mu,36.);
+    vec3 thin=vec3(.056,.245,.525)*phase+vec3(.944,.892,1.117)*slant.y;
+    vec3 orders=vec3(.012,.304,.648)+vec3(.0075,.198,.2845)*tau;
+    return incident*thin+first*orders+layer*(ambient+beam);
 }
 
 vec3 skyLight(vec3 dir) {
