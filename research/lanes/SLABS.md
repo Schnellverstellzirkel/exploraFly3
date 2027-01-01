@@ -122,3 +122,12 @@ The three additional spans use 2,152 triangles and 95,856 packed GPU
 bytes. On synthetic dry ground the five short spans together add 31
 segments (248 bytes) during upload. Generating all eight bridges took
 0.51–0.75 ms per iteration over three runs of 256 on this host.
+
+At the Bakyri camera above, move at (−19,6,−0.25) m/s for 24 frames
+at 24 Hz after six warm-ups. Toggling only the three additional spans
+and their road trim on a Radeon 780M raised the median villages timestamp
+from 0.051 to 0.126 ms, and the frame median from 12.60 to 12.87 ms.
+Using the same corner test on the central 960 × 540 pixels, 9,087 of
+9,200 tracks passed with 0.044 px p95 return error. The old open gap
+had 9,081 passes with 0.012 px p95. The thin rails remain prone to
+high-contrast subpixel aliasing.

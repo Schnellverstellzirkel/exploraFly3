@@ -65,8 +65,11 @@ gameplay constraints. Of 208,057 interior samples, 191,174 are over 1.4 m
 above ground and within 0.65 m of the fitted surface. With one in five
 cells withheld from search and selection (fold 0), 37,988 of 41,647 held
 interior samples pass the same test and mean absolute height error is
-0.245 m. Correlated interpolated cells cannot measure site recall. Connected
-roofs, flat buildings, vegetation and changed sites remain limitations.
+0.245 m. Repeating with folds 0–4 gives 91.12–91.21% agreement and
+0.245–0.248 m mean absolute error. Refit for each fold. The accepted
+buildings and their interior samples vary between folds. Correlated
+interpolated cells cannot measure site recall. Connected roofs, flat
+buildings, vegetation and changed sites remain limitations.
 
 The N50 raster uses even-odd intersection of compound rings, including holes,
 at 8 m cell centres. Its classes in increasing priority are cultivated land,
@@ -81,6 +84,34 @@ east exclusive and class), then 16-byte EFB roof records. A zero length
 denotes an unmeasured point with all shape fields zero. The two island
 windows overlap geographically. A building may therefore appear once on
 each island. Municipal coverage ends before some island edges.
+
+## Placing buildings
+
+[Émilien et al.](https://perso.liris.cnrs.fr/egalin/Articles/2012-villages.pdf)
+describe how terrain, access and nearby buildings interact in a village.
+Recent [semantic and structural layout research](https://arxiv.org/abs/2509.23804)
+and [RoBus](https://www.mdpi.com/2073-431X/15/8/488) treat land use and
+the road graph together. For these real valleys we can use measured
+constraints directly. A road through a gravel pit carries no evidence of
+a farm.
+
+1. Accept an eligible measured gable at its fitted position before trying
+   other points. A failed measurement excludes the point. Keep the existing
+   Oldedalen core and check every additional footprint against the land
+   raster, water, mapped roads, surveys and other accepted buildings.
+2. Elsewhere, borrow the dimensions of a local example of the same family.
+   Keep the registered centre and choose frontage from the nearest lane
+   and terrain gradient. A dwelling can reverse its entrance. On constrained
+   ground test one other sample if it has less area. Enforce the same
+   road, slope, eave, stair and foundation checks. A boathouse may retreat
+   up to 3 m from a measured centre or 6 m from an unmeasured one to
+   account for the simplified bank.
+3. Derive drives, service details, planted trees and field nuclei around
+   accepted buildings. Reserve room for entrances. Limit pasture fences
+   to mapped cultivated land near occupied sites. Public road delineators
+   and stone guards remain independent. Industry and extraction uses
+   exclude settlement detail. Specialized industrial structures would
+   require separate assets.
 
 ## Forest contact
 
@@ -104,3 +135,65 @@ radius is 255/32 m, within the 8 m lookup halo. The independent check
 compares circles with the decoded oriented eave rectangles. It allows
 4 mm for the quantized clearance lookup. A crown circle is a nominal plan
 envelope. It cannot certify every moving needle during wind gusts.
+
+## Validation
+
+At Sandnes the [wide aerial](https://www.norgeibilder.no/?wkid=25832&is3d=false&xmin=385233.3203125&xmax=386026.6796875&ymin=6852603.37890625&ymax=6853211.62109375)
+and [yard detail](https://www.norgeibilder.no/?wkid=25832&is3d=false&xmin=385437.66015625&xmax=385834.33984375&ymin=6852638.439453125&ymax=6852942.560546875)
+show open ground on both sides of the road. Comparison only. No aerial
+pixels enter the game. The white house and red barn in 56196c0, 118a3ce
+and 11d003b came from road-based growth, along with another home and a
+store. Shoreline placement supplied the red boathouse. The only eligible
+register point in the local 400 × 660 m check window, (6200,7580) to
+(6600,8240), failed roof support. Within that window five roofs, four
+field nuclei and 16 planted trees become zero. The public road retains
+21 snow poles. Check at 940 × 553 around (140,237), (278,245) and
+(218,446) in the following render.
+
+```sh
+make -s -j2 build/look
+build/look .cache/zoning/site.png 6834.83131 5677.19712 642.43768 -9.84566 -15.65442 -2.56694 193.1 51.4 5.74508 940 168 9.35 553 assets/olden.efh
+```
+
+Instrument the full layout with mapped lakes. Count registered positions
+by nearest eligible point before and after the change from 11d003b.
+Exclude only the pre-existing 120 core roofs for this distance check.
+Distance measures fidelity to the source used for placement. It cannot
+establish independent accuracy.
+
+| Island | All roofs | Additional fitted + inferred | Median point distance | Within 15 m | Clearance table |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Geiranger | 653 → 1,507 | 912 + 595 | 79.7 → 0.7 m | 32 → 1,507 | 983,912 bytes |
+| Olden | 681 → 1,267 | 804 + 343 | 75.5 → 1.1 m | 19 → 1,147 | 759,216 bytes |
+
+The full layout checks 1,775 crown pages near roofs, with 774,973 trees
+and 32,017 pairs within 12 m of the eaves. No crown envelope penetrated a
+roof by over 4 mm. Minimum root flare margins were 1.018 and 0.989 m.
+These counts use the vegetation tiles of 11d003b. CPU layout medians over
+six runs with survey data resident, measured up to GPU upload, changed
+from 323 to 255 ms for Geiranger and 286 to 204 ms for Olden.
+
+In the [Oldevatnet preview](https://norwayabove.com/clips/98373def-1ca5-4d65-8275-70173f04222a),
+follow the 692 × 287 crop from (72,113) at 5–8 s in the 1280 × 720
+version. Grouped roofs sit beside a shared curved access lane and leave
+most pasture open. The nearby banks also have retaining walls and
+terracing beyond what our terrain represents. Compare this arrangement
+with a pass over a reconstructed farm, then revisit the gravel yard.
+These are different flights, lighting and vegetation seasons.
+
+Capture the middle 960 × 540 of 1920 × 1080 frames. Advance at 24 Hz
+for 24 frames after six warm-up frames. Positions use island metres,
+angles use degrees, sun azimuth 193.1, elevation 51.4 and exposure 9.35.
+On a shared Radeon 780M, compare medians of the Vulkan villages stage
+and complete frame. The former includes roadsides and bridge geometry.
+
+| Flight | Start, velocity in m/s | Yaw, pitch, vertical field | Villages ms | Frame ms |
+| --- | --- | --- | ---: | ---: |
+| Farm | (4770,−2684,103), (31,27,2) | 29, −29, 46 | 0.121 → 0.089 | 8.73 → 9.14 |
+| Sandnes | (6178,7780,117), (38,18,2) | 61, −26, 50 | 0.042 → 0.017 | 14.12 → 14.14 |
+
+Over 23 frame pairs, track 400 Shi–Tomasi corners per pair with 23 × 23
+pyramidal Lucas–Kanade windows. With a 0.75 px forward–backward threshold,
+9,180 and 9,198 of 9,200 tracks passed. Their 95th percentile return errors
+were 0.020 and 0.019 px respectively. These tracks favour textured surfaces
+and can miss shimmers on thin objects. Overall times vary under load.

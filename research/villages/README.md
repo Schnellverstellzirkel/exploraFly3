@@ -6,6 +6,10 @@ measurements. The architecture is a reconstruction for flight, with original
 timber, slate, metal, glass and masonry details. It is unsuitable for
 navigation. Keep the [source credits](CREDIT.md) with the scene and images.
 
+Beyond this core, [settlement evidence](holdings/README.md) covers the
+two Norwegian islands with registered sites, additional height fits
+and land use. Both share the dominant-gable solver and renderer.
+
 ## What the survey supports
 
 [Matrikkelen Bygningspunkt](https://data.norge.no/nn/datasets/1709665c-99c0-30bf-8d16-bb821ebdc0bc/matrikkelen-bygningspunkt)
@@ -136,6 +140,8 @@ Counts of drives, fields, props and planted trees remain unchanged.
 
 The [reader](../../engine/villages.cpp) looks for an optional per-region
 `.efb` sibling of the terrain file. Oldedalen requires its packaged file.
+The two Norwegian regions also read the separate
+`assets/holdings.efz` when their road network is installed.
 Independent surveys opt out through `Terrain::surveyPath`. The current
 packer fits Oldedalen. Another island can reuse the renderer by supplying
 its region ID, local coordinates and measured dimensions in the same format.
