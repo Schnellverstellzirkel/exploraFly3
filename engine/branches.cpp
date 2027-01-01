@@ -481,9 +481,14 @@ struct Builder {
         V3 fork = height * (base + .11) * zenith + lean * axis;
         double calibre = r * (scrub ? .048 : tall ? .079 : .092);
         int trunkSteps = lod == 0 ? 8 : lod == 1 ? 4 : 3;
+        V3 curve = r * .32 * cross(zenith, axis);
+        constexpr double foot = -.04;
+        if (lod == 0) {
+            lib.stems[species][variant] = {fork.x / r, fork.y / r, curve.x / r, curve.y / r,
+                                           foot, fork.z / height, calibre / r};
+        }
         auto trunk = [&](double t) {
-            return -.04 * height * (1 - t) * zenith + t * fork +
-                   r * .32 * t * (1. - t) * cross(zenith, axis);
+            return foot * height * (1 - t) * zenith + t * fork + t * (1. - t) * curve;
         };
         tube(
             trunk,
@@ -505,6 +510,11 @@ struct Builder {
             V3 joint = out * lobe + zenith * (height * split) + .5 * lean * axis;
             Limb arm{
                 origin, joint, r * (.13 * side * rnd.signedUnit() - .12 * out + .10 * zenith), {}};
+            if (lod == 0) {
+                lib.stems[species][variant].limbs[i] = {joint.x / r, joint.y / r, joint.z / height,
+                                                        arm.bend.x / r, arm.bend.y / r,
+                                                        arm.bend.z / height};
+            }
             woody(arm, .48 * calibre, lod == 0 ? 7 : 3, steps);
             for (int j = 0; j < 3; ++j) {
                 double theta = angle + .52 * (j - 1 + .35 * rnd.signedUnit());

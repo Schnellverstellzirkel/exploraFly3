@@ -19,7 +19,7 @@ struct Stand {
 
     static_assert(sizeof(Batch) == 24);
     std::array<Batch, draws + 1> batches{};
-    Buffer trees, geometry, stream;
+    Buffer trees, geometry, stream, stems;
     VkDeviceSize indexOffset{}, stride{};
     uint32_t count{};
     bool multi{};
@@ -52,7 +52,7 @@ struct Stand {
 
     // Hand the transient CPU measurements to static lighting, then release.
     std::vector<Tree> create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
-                             VkExtent2D size, const HeightMesh &ground,
+                             VkExtent2D size, const HeightMesh &ground, V3 light, F4 plane,
                              std::span<const uint8_t> data, std::span<const uint8_t> region);
     void prepare(VkCommandBuffer cmd, uint32_t frame) const;
     void draw(VkCommandBuffer cmd, uint32_t frame) const;

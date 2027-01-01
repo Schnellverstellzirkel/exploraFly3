@@ -92,6 +92,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     auto shadow = slot(7, texture(sun.surface, gpu.nearest));
     auto crowns = woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
                                   {imager.hdr.format, depth.format}, imager.hdr.extent, ground,
+                                  sun.sun, sun.plane,
                                   readPack("assets/kerrville.stand.zst", 9u << 20), regional);
     sun.capture(gpu, ground, groundPoints, groundFaces, props, site, woodland, crowns);
     GlassWear(0x15df20).upload(gpu, glass);
@@ -124,7 +125,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                     slot(8, texture(sun.directory, gpu.nearest)),
                     slot(9, texture(sun.tiles, gpu.nearest)), slot(10, storage(roads)),
                     slot(11, texture(screen, gpu.linear)), slot(12, storage(markings)),
-                    slot(13, texture(valley, gpu.linear))},
+                    slot(13, texture(valley, gpu.linear)), slot(14, storage(woodland.stems))},
                    sizeof(ResolveFrame));
 }
 

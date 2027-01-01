@@ -7,6 +7,7 @@
 #include "roadway.glsl"
 #include "solar.glsl"
 #include "solar_receiver.glsl"
+#include "stem_shadow.glsl"
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=1,rgba16f) uniform image2D target;
 layout(binding=6) uniform sampler2D opaqueDepth;
@@ -189,7 +190,9 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         // depends separately on the sun and the receiver's current slope.
         float ndl=max(0.,dot(n,sunlight.xyz));
         float ndv=clamp(dot(n,-dir),0.,1.);
-        vec3 sky=vec3(.35,.410,.49)*(.26+.74*access);
+        vec2 stem=stemVisibility(pos,n,J,sunWeight);
+        sunWeight*=stem.x;
+        vec3 sky=vec3(.35,.410,.49)*(.26+.74*access)*stem.y;
         vec3 light=beamLight*ndl*sunWeight;
         vec3 illumination=sky+light;
         if(grass>.004){

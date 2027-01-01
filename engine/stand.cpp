@@ -2,6 +2,7 @@
 #include "airfield_survey.hpp"
 #include "buffer_dependency.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -201,6 +202,116 @@ std::vector<F4> envelopes(std::span<const Stand::Tree> trees, V3 origin) {
     return result;
 }
 
+// In the global solar chart a 20 cm bole can fall entirely between
+// texels. Index the analytic main stems once, including trees outside
+// the camera frustum. The receiver can then filter them at pixel scale.
+void indexStems(Buffer &buffer, const Gpu &gpu, const branches::Library &library,
+                std::span<const Stand::Tree> trees, V3 origin, V3 light, F4 plane) {
+    constexpr int side = 1024;
+    constexpr int words = 5, models = branches::speciesCount * branches::variants;
+    constexpr int offset = models * 15;
+    static_assert(offset == 180); // stem_shadow.glsl
+    struct Range {
+        int x0, y0, x1, y1;
+        std::array<uint32_t, words> record;
+        uint32_t model;
+    };
+    auto pair = [](double x, double y) {
+        return std::bit_cast<uint32_t>(std::array<_Float16, 2>{_Float16(x), _Float16(y)});
+    };
+    auto cell = [&](double x) {
+        return std::clamp(int(std::floor(side * (.5 + x * plane.z))), -1, side);
+    };
+    // One shared profile per species and variant. Scales are relative to
+    // the crown radius and height, just as in the actual branch draws.
+    std::vector<uint32_t> data(offset + side * side + 1);
+    for (int model = 0; model < models; ++model) {
+        const auto &s = library.stems[model / branches::variants][model % branches::variants];
+        auto out = data.begin() + 15 * model;
+        *out++ = pair(s.x, s.y);
+        *out++ = pair(s.bendX, s.bendY);
+        *out++ = pair(s.fork - s.foot, s.calibre);
+        for (auto &limb : s.limbs) {
+            *out++ = pair(limb.x, limb.y);
+            *out++ = pair(limb.bendX, limb.bendY);
+            *out++ = pair(limb.z - s.foot, limb.bendZ);
+        }
+    }
+    std::vector<Range> ranges;
+    ranges.reserve(trees.size());
+    V3 shear = light / light.z;
+    for (const auto &t : trees) {
+        const auto &s = library.stems[t.seed & 3u][(t.seed >> 12) & 3u];
+        double yaw = ((t.seed >> 16) & 2047u) * (2 * pi / 2048);
+        V3 u = t.radius() * V3{std::cos(yaw), std::sin(yaw)};
+        V3 v = cross(zenith, u);
+        double z = t.base + s.foot * t.height(), rise = (s.fork - s.foot) * t.height();
+        V3 base = t.centre() + origin - V3{plane.x, plane.y} - z * shear;
+        V3 span = s.x * u + s.y * v - rise * shear, bend = s.bendX * u + s.bendY * v;
+        // t(1-t) <= 1/4. Enclose the bend, contact sky occlusion and
+        // the sun filter at the coarsest supported receiver footprint.
+        double r = s.calibre * t.radius();
+        double pad = .25 * length(bend) + std::max(5 * r, 1.4 * r + .62);
+        V3 lo{std::min(span.x, 0.) - pad, std::min(span.y, 0.) - pad};
+        V3 hi{std::max(span.x, 0.) + pad, std::max(span.y, 0.) + pad};
+        Range a{};
+        a.model = (t.seed & 3u) * branches::variants + ((t.seed >> 12) & 3u);
+        a.record = {std::bit_cast<uint32_t>(float(base.x)), std::bit_cast<uint32_t>(float(base.y)),
+                    std::bit_cast<uint32_t>(float(z)), pair(u.x, u.y), pair(t.height(), t.radius())};
+        double t0 = .54;
+        for (const auto &limb : s.limbs) {
+            V3 tip = limb.x * u + limb.y * v - (limb.z - s.foot) * t.height() * shear;
+            V3 bow = limb.bendX * u + limb.bendY * v - limb.bendZ * t.height() * shear;
+            V3 joint = t0 * (span + (1 - t0) * bend);
+            V3 mid = .5 * (joint + tip) + bow;
+            t0 += .125;
+            double margin = .48 * r + .62;
+            lo.x = std::min(lo.x, std::min(tip.x, mid.x) - margin);
+            lo.y = std::min(lo.y, std::min(tip.y, mid.y) - margin);
+            hi.x = std::max(hi.x, std::max(tip.x, mid.x) + margin);
+            hi.y = std::max(hi.y, std::max(tip.y, mid.y) + margin);
+        }
+        a.x0 = std::max(0, cell(base.x + lo.x));
+        a.y0 = std::max(0, cell(base.y + lo.y));
+        a.x1 = std::min(side - 1, cell(base.x + hi.x));
+        a.y1 = std::min(side - 1, cell(base.y + hi.y));
+        if (a.x0 > a.x1 || a.y0 > a.y1) {
+            continue;
+        }
+        ranges.push_back(a);
+        for (int j = a.y0; j <= a.y1; ++j) {
+            for (int i = a.x0; i <= a.x1; ++i) {
+                ++data[offset + j * side + i];
+            }
+        }
+    }
+    // Count, prefix, then fill backwards. The first pair of offsets for
+    // each cell bounds its list of absolute addresses in this same buffer.
+    // The top four bits select the shared profile.
+    uint32_t first = uint32_t(data.size());
+    for (auto &value : std::span(data).subspan(offset)) {
+        if (value > 64) {
+            throw std::runtime_error("Overfull woodland shadow cell");
+        }
+        first += value;
+        value = first;
+    }
+    if (first + words * ranges.size() > gpu.properties.limits.maxStorageBufferRange / 4) {
+        throw std::runtime_error("Woodland shadow directory too large");
+    }
+    data.resize(first + words * ranges.size());
+    for (const auto &a : ranges) {
+        for (int j = a.y0; j <= a.y1; ++j) {
+            for (int i = a.x0; i <= a.x1; ++i) {
+                data[--data[offset + j * side + i]] = first | (a.model << 28);
+            }
+        }
+        std::copy(a.record.begin(), a.record.end(), data.begin() + first);
+        first += a.record.size();
+    }
+    buffer.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data.data(), data.size() * 4);
+}
+
 constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto writes = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 constexpr auto reads = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
@@ -209,7 +320,7 @@ constexpr auto drawStages =
 } // namespace
 
 std::vector<Stand::Tree> Stand::create(const Gpu &gpu, Binding scene, Binding shadow, Raster raster,
-                                       VkExtent2D size, const HeightMesh &ground,
+                                       VkExtent2D size, const HeightMesh &ground, V3 light, F4 plane,
                                        std::span<const uint8_t> data,
                                        std::span<const uint8_t> region) {
     Header header{};
@@ -246,6 +357,7 @@ std::vector<Stand::Tree> Stand::create(const Gpu &gpu, Binding scene, Binding sh
                  bounds.size() * sizeof(F4));
     multi = gpu.multiIndirect && gpu.properties.limits.maxDrawIndirectCount >= draws;
     auto library = branches::build(branches::Habitat::hillCountry);
+    indexStems(stems, gpu, library, stand, {double(header.x), double(header.y)}, light, plane);
     strips.upload(gpu, {library.width, library.width}, VK_FORMAT_R8G8B8A8_UNORM,
                   library.atlas.data(), library.atlas.size(), library.mips);
     indexOffset = library.vertices.size() * sizeof(branches::Vertex);

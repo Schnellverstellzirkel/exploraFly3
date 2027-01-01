@@ -28,6 +28,17 @@ struct Library {
     std::vector<uint16_t> indices; // Local to the draw. Use VK_INDEX_TYPE_UINT16.
     Draw draw[speciesCount][variants][levels]{};
 
+    // Curve of the Hill Country main stem in the same local coordinates
+    // as the mesh. The horizontal path is t * tip + t * (1 - t) * bend.
+    struct Stem {
+        double x, y, bendX, bendY, foot, fork, calibre;
+        struct Limb {
+            double x, y, z, bendX, bendY, bendZ;
+        };
+        Limb limbs[4];
+    };
+    Stem stems[speciesCount][variants]{};
+
     // Each terminal strip is also a socket for the corresponding 3D shoot.
     // vertex is absolute in vertices, count includes both sides of each row.
     struct Socket {
