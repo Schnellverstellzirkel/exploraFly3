@@ -4,6 +4,7 @@
 #define STRIPS_ACCESS
 #include "strips.glsl"
 layout(local_size_x=1) in;
+const uint triangleLimit=4000000u;
 void main(){
     uint triangles=0,links=allocated;
     bool spill;
@@ -17,17 +18,44 @@ void main(){
         // the total count for the existing counters, even on overflow.
         beginOne=pointOffset(289u*command[6].instances);
         spill=beginOne+allocated>uint(payload.length());
+        int maxLevel=5;
         for(int i=0;i<6;i++){
             uint count=command[i].instances;
             if(i>1){
+                uint space=binStart[i+1]-binStart[i];
+                if(count>space){
+                    // The excess was already counted below. Every
+                    // migrated link must draw the same grid as its peers.
+                    maxLevel=min(maxLevel,i-1);
+                    count=space;
+                    command[i].instances=space;
+                }
                 links+=count;
-                spill=spill||count>binStart[i+1]-binStart[i];
             }
             triangles+=count<<(2*i);
         }
+        // Keep every strip, even if its finest grid would oversubscribe
+        // the vertex budget. At cut k all bins above it use that one
+        // dyadic grid. The stream still uses its original bin address.
+        if(!spill && (maxLevel<5 || triangles>triangleLimit)){
+            int k=5;
+            uint above=0u;
+            while(k>0 && (k>maxLevel || triangles>triangleLimit)){
+                above+=command[k].instances;
+                --k;
+                triangles-=3u*(above<<(2*k));
+            }
+            // Only index count and firstIndex describe the grid.
+            // baseVertex carries the original strip bin. Endpoints
+            // already land on every finer grid used for edge snapping.
+            for(int i=k+1;i<6;i++){
+                command[i].count=command[k].count;
+                command[i].first=command[k].first;
+            }
+        }
         allocated=links;
     }
-    spill=spill||triangles>4000000u;
+    spill=spill||triangles>triangleLimit;
     if(spill) {
         for(int i=0;i<6;i++)command[i].instances=0;
     }else{

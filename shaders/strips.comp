@@ -76,20 +76,28 @@ void storeStrip(vec4 a,vec4 b,vec4 c,uvec2 face) {
     float d=max(.1,length(p)-reach);
     float factor=2.5/(d*detail.w);
     int level=max(a.w,max(b.w,c.w))>0.?int(clamp(ceil(log2(factor)),0.,5.)):0;
+    // A long lens can put a whole cliff in a single grid. If that
+    // bin is full, claim a slot at the next lower level. The finalizer
+    // caps *all* affected grids together, so claim order cannot decide
+    // the edge samples or create a partial break in a wall.
+    while(level>=2) {
+        uint i=level==2?atomicAdd(command[2].instances,1u):atomicAdd(command[level].instances,1u);
+        if(i<binStart[level+1]-binStart[level]) {
+            payload[binStart[level]+i]=face;
+            return;
+        }
+        --level;
+    }
     // Reserve room before claiming an index. Even an overflowing dispatch
     // must keep the opposing writers disjoint until the fallback draw.
     uint first=pointOffset(289u*gl_NumWorkGroups.x);
-    if(level<=1 && atomicAdd(allocated,1u)>=uint(payload.length())-first)return;
-    // Keep the common atomic addresses uniform within each branch.
-    if(level==0){
+    if(atomicAdd(allocated,1u)>=uint(payload.length())-first)return;
+    if(level==0) {
         uint i=atomicAdd(command[0].instances,1u);
         payload[uint(payload.length())-1u-i]=face;
-    }else if(level==1){
+    }else{
         uint i=atomicAdd(command[1].instances,1u);
         payload[first+i]=face;
-    }else{
-        uint i=level==2?atomicAdd(command[2].instances,1u):atomicAdd(command[level].instances,1u);
-        if(i<binStart[level+1]-binStart[level])payload[binStart[level]+i]=face;
     }
 }
 
