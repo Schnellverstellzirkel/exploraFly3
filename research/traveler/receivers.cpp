@@ -11,8 +11,9 @@ using vec3 = V3;
 // Sample the loft interiors away from moving silhouettes.
 int main(int argc, char **argv) {
     bool shoulders = argc == 2 && std::string_view(argv[1]) == "--enamel";
-    if (argc != 1 && !shoulders) {
-        std::fprintf(stderr, "usage: survey-receivers [--enamel]\n");
+    bool deck = argc == 2 && std::string_view(argv[1]) == "--felt";
+    if (argc != 1 && !shoulders && !deck) {
+        std::fprintf(stderr, "usage: survey-receivers [--enamel|--felt]\n");
         return 2;
     }
     for (auto v : {hub, axis, right}) {
@@ -22,6 +23,17 @@ int main(int argc, char **argv) {
                 bladeLead, bladeBreak, wideChord, taper, tipStart, centreSlope, centreBend,
                 pitchShift);
     auto mesh = traveler::interior();
+    if (deck) {
+        // Retain every loft station so we can sample the first cut row
+        // and compare depths along identical bearings across revisions.
+        for (auto &v : mesh.vertices) {
+            if (int(v.point.w) == Felt) {
+                std::printf("%.9g %.9g %.9g %.9g %.9g\n", v.coordinates.x, v.coordinates.y,
+                            v.point.x, v.point.y, v.point.z);
+            }
+        }
+        return 0;
+    }
     for (size_t i = 0; i < mesh.indices.size(); i += 3) {
         auto vertex = [&](size_t j) -> const traveler::Vertex & {
             return mesh.vertices[mesh.indices[i + j % 3]];
