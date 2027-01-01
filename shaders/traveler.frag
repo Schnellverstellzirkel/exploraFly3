@@ -510,15 +510,31 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 p=local-portBend;
         Pane sheet=Pane(vec2(dot(p,portRight),dot(p,portUp)),1.,length(fwidth(local)));
         float bend=rolledEdgeLight(sheet,light);
-        float offset=tex.y+.062*(tg.toneMult-1.);
+        float upper=smoothstep(-.018,.001,dot(p,portUp));
+        float brush=weatherNoise2(sheet.uv*525.)*weatherFilter(sheet.footprint*525.);
+        float offset=tex.y+.062*(tg.toneMult-1.)+.017*brush;
         float rounding=smoothstep(.03,.24,offset);
-        float lip=1.-smoothstep(.025,.079,abs(offset-.062));
-        float land=smoothstep(.185,.225,offset);
+        float land=smoothstep(.192,.232,offset-.085*upper);
         float grime=1.-.26*smoothstep(.84,1.,offset);
-        vec3 rubber=mix(vec3(.005,.009,.014),vec3(.062,.081,.090),rounding);
-        vec3 trim=vec3(.286,.425,.506)*(.97-.13*offset);
-        vec3 bevel=vec3(.63,.67,.65)*lip*(.06+2.7*bend);
-        return (mix(rubber,trim,land)*grime+vec3(.295,.261,.195)*bend)*tg.toneMult+bevel;
+        vec3 rubber=mix(vec3(.042,.057,.063),vec3(.110,.137,.144),rounding);
+        vec3 trim=vec3(.310,.445,.501)*(.97-.13*offset);
+        // The small return facing the sun catches its reflection along
+        // the tangent. Account for the pixel span across the metal strip.
+        float projected=max(.01,fwidth(tex.y));
+        vec3 delta=light+v;
+        vec3 tangent=dFdx(local)*dFdy(tex.y)-dFdy(local)*dFdx(tex.y);
+        tangent*=inversesqrt(max(1.e-24,dot(tangent,tangent)));
+        float along=dot(delta-.20*tg.normalPerturb,tangent)+.048*brush;
+        float scatter=1./(1.+38.*dot(delta,delta)+410.*along*along);
+        float polish=smoothstep(-.33,.28,.8*brush+.35-20.*tg.roughDelta-.7*tg.grime);
+        float flare=(.014+.986*upper)*max(0.,dot(portNormal,light))*scatter;
+        float radius=.018+.035*upper;
+        float width=sqrt(radius*radius+.18*projected*projected);
+        float vSpan=(offset-.058-.041*upper)/width;
+        float bevel=radius/width*exp2(-vSpan*vSpan);
+        vec3 glint=vec3(1.11,1.,.61)*bevel*flare*(3.15+19.5*polish);
+        vec3 finish=mix(rubber,trim,land)*grime+vec3(.053,.046,.017)*bend;
+        return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }
     if(part==PadStitch || part==PadPiping){
         TrimGrain tg=moldedTrimGrain(local*1.5,n);

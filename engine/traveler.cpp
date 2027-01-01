@@ -511,7 +511,16 @@ struct Mesh : Geometry {
         arch(seal, flange);
         liner();
         using survey::side;
-        loft(Reveal, side, Profile(trim).first(std::size(side)), 5, .001);
+        // A folded seal overlaps the clear sheet. Its edge turns with the
+        // surveyed side opening and terminates under both end mouldings.
+        V3 pane = unit(cross(side[11] - side[6], side[6] - side[2]));
+        auto lip = std::to_array(side);
+        for (size_t i = 1; i + 1 < lip.size(); ++i) {
+            V3 tangent = side[i + 1] - side[i - 1];
+            double width = .0015 * std::clamp((side[i].z - .038) / .032, 0., 1.);
+            lip[i] = side[i] + width * unit(cross(tangent, pane));
+        }
+        loft(Reveal, lip, Profile(trim).first(lip.size()), 5, .001);
         using survey::frame;
         using survey::pad;
         using survey::top;
