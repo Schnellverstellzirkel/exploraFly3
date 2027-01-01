@@ -19,6 +19,22 @@ float directShadow(vec3 p,float pixel,float resolution) {
     // Intersect the actual variant at the visible terrain receiver.
     // Two independent reductions avoid dependent branches per plane.
     uint basePlane=uint(axisU.w);
+    if(correction.w==0.) {
+        // Preserve the full projected quad over curved receivers.
+        // Test the compact support of the ambient cap in object space.
+        vec3 q=p;
+        q.z-=axisV.w;
+        if(dot(q,q)>=2.1*axisN.w*axisN.w)discard;
+        // The ambient cap cannot occlude its own surface. Keep only
+        // receivers strictly outside the quantised clast.
+        float outside=-1.;
+        for(uint i=0u;i<14u;++i) {
+            vec4 plane=planes[basePlane+i];
+            outside=max(outside,dot(plane.xyz,p)-plane.w);
+        }
+        if(outside<.00012+2.e-6*resolution)discard;
+        return 0.;
+    }
     float enter=0.,leave=1.98,outside=-1.;
     for(uint i=0u;i<14u;++i) {
         vec4 plane=planes[basePlane+i];
