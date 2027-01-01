@@ -20,6 +20,29 @@ Scene trajectory(int mode, int frame) {
     if (mode == 0) {
         return state;
     }
+    if (mode >= 6) {
+        state = Scene{};
+        state.weather.cover = .4;
+        state.light = {orientation(rad(193.1), rad(51.4)).forward, 9.35};
+        state.density = 168;
+        state.time = 1. + frame / 120.;
+        auto &eye = state.camera;
+        if (mode == 6) {
+            eye.eye = {290.91720, -18738.34364, 25.61336};
+            eye.axes = orientation(rad(47.71912), rad(9.41393), 0.);
+            eye.verticalFov = rad(17.6);
+        } else if (mode == 7) {
+            eye.eye = {4207.73422, -15176.70262, 903.35669};
+            eye.axes = orientation(rad(47.71912), rad(9.41393), 0.);
+            eye.verticalFov = rad(41.);
+        } else {
+            eye.eye = {290.91720, -18738.34364, 25.61336};
+            eye.axes = orientation(rad(83.702405), rad(1.540550), rad(-.776558));
+            eye.verticalFov = rad(35.301003);
+        }
+        eye.eye += unit(V3{eye.axes.right.x, eye.axes.right.y, 0}) * (92. * frame / 120.);
+        return state;
+    }
     double degrees = double(frame);
     double dt = frame / 180.;
     state.time = 3. + dt;
@@ -176,7 +199,8 @@ void compare(Renderer &renderer, const Gpu &gpu, const Terrain &field, int mode,
         raw.add(base, oracle, size.width);
         resolved.add(temporal[i], oracle, size.width);
     }
-    const char *names[] = {"static", "ridge roll", "flypast", "cockpit", "glint", "fast pan"};
+    const char *names[] = {"static",   "ridge roll",   "flypast",    "cockpit",  "glint",
+                           "fast pan", "distant face", "close face", "waterline"};
     printf("%s at %u x %u, %d spp\n", names[mode], size.width, size.height, side * side);
     puts("      Y'     RMSE     edge    delta   p99");
     raw.report("centred");
@@ -188,17 +212,19 @@ int main(int argc, char **argv) try {
     int mode = argc > 1 ? std::atoi(argv[1]) : -1;
     int side = argc > 2 ? std::atoi(argv[2]) : 4;
     int width = argc > 3 ? std::atoi(argv[3]) : 640;
-    if (mode < -1 || mode > 5 || side < 2 || side > 16 || width < 64 || width > 3840) {
-        throw std::runtime_error("optics-quality [mode(-1..5)] [grid(2..16)] [width(64..3840)]");
+    if (mode < -1 || mode > 8 || side < 2 || side > 16 || width < 64 || width > 3840) {
+        throw std::runtime_error("optics-quality [mode(-1..8)] [grid(2..16)] [width(64..3840)]");
     }
     Terrain field;
     field.loadFjord();
     Gpu gpu;
     gpu.open();
     Renderer renderer;
-    renderer.create(gpu, field, {unsigned(width), unsigned(width * 9 / 16)});
-    for (int j = 0; j < 6; ++j) {
-        if (mode == j || mode < 0) {
+    renderer.create(gpu, field,
+                    {unsigned(width),
+                     unsigned(mode == 8 ? std::lround(width * 758. / 2194.) : width * 9 / 16)});
+    for (int j = 0; j < 9; ++j) {
+        if (mode == j || (mode < 0 && j < 8)) {
             compare(renderer, gpu, field, j, side);
         }
     }
