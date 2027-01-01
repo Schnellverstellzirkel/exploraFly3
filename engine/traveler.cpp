@@ -484,9 +484,20 @@ struct Mesh : Geometry {
         auto margin = [&](double u) {
             return .001 * spline(foot, std::clamp(50. * u - 5., 0., 30.));
         };
+        // The bright roll sits ahead of the inner sill. Offsets in mm
+        // at the windshield stations keep its leading edge aft of FS 50.
+        constexpr V3 returnMm[]{
+            {}, {}, {-2.5, 17, -5.6}, {-2.7, 54, -16.0},
+            {1.0, 78, -21.8},  {5.5, 66, -17.4},  {7.3, 56, -14.3}, {9.8, 46, -11.1},
+            {13.2, 47, -11.2}, {17.3, 51, -12.1}, {13.1, 32, -7.6}, {1.9, 4, -.9},
+            {}, {}, {}, {}};
+        static_assert(std::size(returnMm) == std::size(seam));
+        auto seat = [&](double u) {
+            return spline(seam, segments * u) + .001 * spline(returnMm, segments * u);
+        };
         auto bead = [&](double u, double v) {
             double a = v * .5 * pi;
-            V3 centre = spline(seam, segments * u) - (.0015 + margin(u).x) * zenith;
+            V3 centre = seat(u) - (.0015 + margin(u).x) * zenith;
             return centre + .003 * ((1. - std::sin(a)) * north + std::cos(a) * zenith);
         };
         // Preserve the first full row of the loft behind the cut edge.
@@ -510,13 +521,18 @@ struct Mesh : Geometry {
         }
         // A short folded return over the rounded trim at the windscreen
         // foot. The stations follow the bend in millimetres from its seat.
-        constexpr V3 keeper[]{{-2.7, 1.2, .4}, {-.5, -1.6, .9}, {1.8, -4.1, 2.8},
-                              {4.7, -6.5, 5.2}, {6.1, -8.0, 7.4}};
-        // The keeper is sampled forward across the width of the fold.
-        parametric<Facing::UV>(CowlGasket, 12, 4, [&](double u, double v) {
+        constexpr V3 keeper[]{{-3.1, 1.0, .1}, {-.9, -1.6, .9}, {1.8, -4.1, 3.2},
+                              {4.7, -6.5, 6.4}, {6.1, -8.0, 10.1}};
+        // Include the narrow leg visible beneath the raised fold.
+        const V3 base = seat(9. / segments);
+        auto fold = [&](double u, double v) {
             V3 p = spline(keeper, 4. * u);
             double t = 2. * v - 1.;
-            return seam[9] + .001 * (p + 1.8 * t * north + .23 * t * t * (east - zenith));
+            return base + .001 * (p + 2.6 * t * north + .28 * t * t * (east - zenith));
+        };
+        parametric<Facing::UV>(CowlGasket, 12, 4, fold);
+        parametric<Facing::VU>(CowlGasket, 12, 1, [&](double u, double v) {
+            return fold(u, 0.) - .00125 * v * zenith;
         });
 
         // Keep the deck support beneath the radio. The last third rises

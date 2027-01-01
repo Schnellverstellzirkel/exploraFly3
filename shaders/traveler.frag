@@ -452,9 +452,10 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
         if(fill.x>.5){
-            // Compressed seal in the gap between the trim and the pile.
-            float opening=.70+.30*max(0.,n.z);
-            vec3 seal=vec3(.005,.007,.012)*tg.toneMult*opening;
+            // Less fill under the bright roll. The exposed rubber
+            // also picks up the sky at grazing angles.
+            float opening=(.40+.60*max(0.,n.z))*smoothstep(-.25,.57,tex.y);
+            vec3 seal=(vec3(.006,.007,.009)+vec3(.005,.007,.010)*fres)*tg.toneMult*opening;
             return feltBinding(seal,tex.y-1.,v,light);
         }
         vec3 np=normalize(n+tg.normalPerturb*.65);
