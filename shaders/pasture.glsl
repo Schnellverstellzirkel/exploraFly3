@@ -97,12 +97,16 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
             lean=.018*resolved*managed*sin(rate*(q.x+1.6*warp))*exp(-.5*rate*rate*across);
         }
         vec2 sun=L.xy*visible;
-        tufts=.32*grassClumps(root,footprint,1.45,sun)+.54*grassClumps(root,footprint,.51,sun);
+        tufts=.31*grassClumps(root,footprint,1.45,sun)+.51*grassClumps(root,footprint,.51,sun);
+        if(span<.17){
+            float litter=vnoise(rot67*root*1.24)-.5;
+            tufts+=.285*litter*(1.-smoothstep(.01,.17,span));
+        }
         // Keep the finer cut-stem distribution continuous across roots.
         // Its angular response comes from the same layer as the clumps.
         if(span<.012){
             float stems=vnoise(rotN41*root*3.1)-.5;
-            tufts+=.185*stems*(1.-smoothstep(.001,.012,span));
+            tufts+=.225*stems*(1.-smoothstep(.001,.012,span));
             if(span<.001){
                 float grain=vnoise(rot67*root*10.4)-.5;
                 tufts+=.29*grain*(1.-smoothstep(.0001,.001,span));
