@@ -151,7 +151,9 @@ def fitted_sections(roofs):
         raise ValueError("Check stepped workshop against the current scan")
     sections = np.array(
         [
-            [243.82, 197.64, 27.96, 25.37, 0.235, 5.67, 0.55, 0.73, 0],
+            # End the lower section behind the exposed gable so its
+            # 16 cm eave returns against the wall beside the tall bay.
+            [243.66, 197.60, 27.64, 25.05, 0.235, 5.67, 0.55, 0.73, 0],
             [246.10, 198.18, 23.54, 19.19, 0.235, 7.19, 0.42, 0.73, 1],
             # Present in both 2022 and 2024 NAIP, absent in 2018 3DEP.
             [364.72, 836.75, 24.50, 18.40, -0.852, 4.05, 0.40, 0.92, 0],
