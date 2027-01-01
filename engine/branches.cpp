@@ -238,7 +238,8 @@ struct Builder {
 
     // A transported frame avoids cracks between rings on leaning trunks.
     template <class Position, class Taper>
-    void tube(Position at, Taper thickness, int sides, int spans, bool main = false) {
+    void tube(Position at, Taper thickness, int sides, int spans, bool main = false,
+              double socket = 0.) {
         // A conifer limb can be a metre long and only centimetres across.
         // Match the bark texel scale around the limb to the span along it.
         bool limb = !main && !hillCountry && species != birch;
@@ -246,15 +247,19 @@ struct Builder {
         double phase = limb ? (.5 + .5 * std::sin(at(0.).z * 35.)) * (1. - scale) : 0.;
         V3 x = east;
         int previous = 0;
-        for (int j = 0; j <= spans; ++j) {
-            double t = double(j) / spans;
-            V3 p = at(t);
+        // A fork can lie within the final span. Keep a section there
+        // before closing the tip, on the same chord as the daughter.
+        int last = spans + (socket > 0.);
+        for (int j = 0; j <= last; ++j) {
+            bool junction = j == spans && socket > 0.;
+            double t = junction ? socket : double(std::min(j, spans)) / spans;
+            V3 p = junction ? centre(at, t, spans) : at(t);
             V3 z = unit(at(t + .001) - at(t - .001), zenith);
             V3 y = unit(cross(z, x), north);
             x = unit(cross(y, z));
             int first = int(points.size());
             double tint = main ? -.8 : limb ? -.33 - .09 * t : -.4;
-            if (j == spans) {
+            if (j == last) {
                 points.push_back({p, z, phase + .5 * scale, double(j % 2), tint, bark(species)});
                 for (int i = 0; i < sides; ++i) {
                     triangle(previous + i, previous + i + 1, first);
@@ -281,12 +286,22 @@ struct Builder {
         }
     }
 
-    void woody(Limb l, double r, int sides, int spans) {
+    void woody(Limb l, double r, int sides, int spans, double socket = 0.) {
+        // The coarsest level already replaces each group of shoots by
+        // one masked strip. Retain the section only on resolved forks.
+        if (lod == levels - 1) {
+            socket = 0.;
+        }
         auto taper = [&](double t) {
+            // The last daughter carries about half the parent radius.
+            // Vary section area linearly up to that attachment.
+            if (socket > 0.) {
+                return r * std::sqrt(1. - .75 * t);
+            }
             double growth = !hillCountry && species != birch ? 1. + .43 * t : 1.;
             return r * (1. - t) * growth;
         };
-        tube([&](double t) { return l.point(0., t); }, taper, sides, spans);
+        tube([&](double t) { return l.point(0., t); }, taper, sides, spans, false, socket);
     }
 
     // Bend two sides of the same shoot down from a central twig. Keep
@@ -496,7 +511,7 @@ struct Builder {
             lod == 0   ? 10
             : lod == 1 ? 5
                        : 3,
-            trunkSteps, true);
+            trunkSteps, true, .915);
         const int steps = lod == 0 ? 6 : lod == 1 ? 3 : 2;
         const int twigs = lod == 0 ? 4 : lod == 1 ? 2 : 1;
         double phase = rnd() * 2 * pi;
@@ -515,7 +530,7 @@ struct Builder {
                                                         arm.bend.x / r, arm.bend.y / r,
                                                         arm.bend.z / height};
             }
-            woody(arm, .48 * calibre, lod == 0 ? 7 : 3, steps);
+            woody(arm, .48 * calibre, lod == 0 ? 7 : 3, steps, .93);
             for (int j = 0; j < 3; ++j) {
                 double theta = angle + .52 * (j - 1 + .35 * rnd.signedUnit());
                 V3 radial = ray(theta), lateral = cross(zenith, radial);
@@ -535,7 +550,7 @@ struct Builder {
                 V3 elbow = radial * r * plan + zenith * height * (tip - .21 * lengthScale);
                 Limb leader{
                     anchor, elbow, r * (.17 * lateral * rnd.signedUnit() + .10 * radial), {}};
-                woody(leader, .275 * calibre, lod == 0 ? 5 : 3, twigs);
+                woody(leader, .275 * calibre, lod == 0 ? 5 : 3, twigs, .98);
                 for (int k = 0; k < 5; ++k) {
                     double fan = theta + .63 * (k - 2.) + .40 * rnd.signedUnit();
                     double reach = (central ? .34 : .38) * r * (.72 + .35 * rnd());

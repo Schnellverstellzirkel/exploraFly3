@@ -55,7 +55,7 @@ vec2 stemVisibility(vec3 p,vec3 n,mat2 J,float beam){
         delta=v-t*(span+(1.-t)*bend);
         float d=length(delta);
         float flare=max(0.,max(.49-3.24*t,.155-.56*t));
-        float radius=r*min(.9-.27*t+flare,5.31*(1.-t));
+        float radius=r*min(.9-.27*t+flare,7.68*(1.-t));
         // Project both pixel axes through the local receiver plane.
         vec2 normal=delta/max(.00001,d);
         normal+=n.xy*(dot(normal,sunlight.xy)/(sunlight.z*n.z));
@@ -80,7 +80,7 @@ vec2 stemVisibility(vec3 p,vec3 n,mat2 J,float beam){
                 float b=dot(x,x)<dot(y,y)?s:1.+w;
                 float f=sqrt(min(dot(x,x),dot(y,y)));
                 float dz=mix(a*rise,h.x,b)+2.*min(b,1.-b)*h.y-height;
-                float l=.48*r*(1.-b)*smoothstep(0.,.04,dz);
+                float l=.48*r*min(sqrt(1.-.75*b),7.86*(1.-b))*smoothstep(0.,.04,dz);
                 float limb=stemCover(f,l,foot*foot,dz);
                 direct=max(direct,limb*resolution);
             }
