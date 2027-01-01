@@ -2,6 +2,7 @@
 #include "camera_pipeline.hpp"
 #include "sun_field.hpp"
 #include "roadway.hpp"
+#include "vehicles.hpp"
 #include "approach_track.hpp"
 #include "traveler.hpp"
 
@@ -19,6 +20,7 @@ struct Approach {
     HeightMesh ground;
     Buffer roads, markings;
     std::vector<RoadSpan> decks;
+    Vehicles vehicles;
 
     double surface(double x, double y) const {
         double z = ground.height(x, y);

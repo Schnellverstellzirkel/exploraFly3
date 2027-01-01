@@ -140,8 +140,8 @@ $(BUILD)/enamel: $(BUILD)/tools/enamel.o
 	$(CXX) $(LDFLAGS) $^ -lzstd -ljpeg -o $@
 
 # Native and headless flights share camera, controls, trace and rendering.
-GAME := $(addprefix $(BUILD)/engine/,journey.o recorder.o game.o trace.o devices.o flightdeck.o flightdecklayout.o flightdecktype.o telemetry.o film.o approach.o approach_track.o airfield_survey.o markings.o roadway.o height_mesh.o site.o solar_pages.o sun_field.o stand.o traveler.o traveler_flight.o traveler_gear.o traveler_seat.o traveler_run.o)
-GAME_SHADERS := $(addprefix $(BUILD)/shaders/,flightdeck.comp.spv flightdeck.native.comp.spv film.comp.spv approach.comp.spv height_mesh.vert.spv solar_ground.vert.spv solar_site.vert.spv solar_tree.vert.spv solar_tree.frag.spv solar_patch.vert.spv solar_crown.vert.spv solar_resolve.comp.spv solar_share.comp.spv stand.comp.spv stand_prefix.comp.spv stand_emit.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv wire.frag.spv traveler.vert.spv traveler.frag.spv)
+GAME := $(addprefix $(BUILD)/engine/,journey.o recorder.o game.o trace.o devices.o flightdeck.o flightdecklayout.o flightdecktype.o telemetry.o film.o approach.o approach_track.o airfield_survey.o markings.o roadway.o height_mesh.o site.o traffic.o vehicles.o solar_pages.o sun_field.o stand.o traveler.o traveler_flight.o traveler_gear.o traveler_seat.o traveler_run.o)
+GAME_SHADERS := $(addprefix $(BUILD)/shaders/,flightdeck.comp.spv flightdeck.native.comp.spv film.comp.spv approach.comp.spv height_mesh.vert.spv solar_ground.vert.spv solar_site.vert.spv solar_tree.vert.spv solar_tree.frag.spv solar_patch.vert.spv solar_crown.vert.spv solar_resolve.comp.spv solar_share.comp.spv stand.comp.spv stand_prefix.comp.spv stand_emit.comp.spv stand.vert.spv stand.frag.spv canopy.vert.spv canopy.frag.spv airfield_props.vert.spv airfield_props.frag.spv traffic.vert.spv traffic.frag.spv traffic_shadow.vert.spv traffic_shadow.frag.spv wire.frag.spv traveler.vert.spv traveler.frag.spv)
 # The packager needs exactly the shaders used by the game, including both maps.
 .PHONY: runtime-shaders
 runtime-shaders:

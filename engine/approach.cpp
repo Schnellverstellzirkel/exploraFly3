@@ -44,6 +44,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
         auto grid = network.grid();
         roads.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, grid.data(),
                      grid.size() * sizeof(uint32_t));
+        vehicles.traffic.build(network);
         decks = std::move(network.decks);
         auto strokes = prepareMarkings(readPack("assets/kerrville.paint.zst", 1u << 16));
         markings.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, strokes.data(),
@@ -94,6 +95,7 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
     land.graphics(gpu, "height_mesh.vert", nullptr,
                   {.depth = depth.format, .cull = VK_CULL_MODE_NONE},
                   {uniform(parameters, sizeof(ExposureSample)), storage(groundPoints)}, sizeof(F4));
+    vehicles.create(gpu, uniform(parameters, sizeof(ExposureSample)), imager.hdr.format, depth, sun);
     worldProps.graphics(gpu, "airfield_props.vert", "airfield_props.frag",
                         {imager.hdr.format, depth.format, VK_CULL_MODE_BACK_BIT},
                         {uniform(parameters, sizeof(ExposureSample)), storage(props), shadow,
@@ -194,6 +196,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     worldProps.bind(cmd, slot);
     vkCmdDraw(cmd, propCount, 1, 0, 0);
     frame.mark("props");
+    vehicles.draw(cmd, slot, sampledView.eye, sky.lens, seconds, ground, decks);
+    frame.mark("traffic");
     woodland.draw(cmd, slot);
     frame.mark("trees");
     wire.bind(cmd, slot);
@@ -201,6 +205,8 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
     vkCmdEndRendering(cmd);
     frame.mark("wire");
     depth.transition(cmd, sampled);
+    vehicles.shade(cmd, slot, imager.hdr);
+    frame.mark("contacts");
     imager.hdr.transition(
         cmd, {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
               VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
