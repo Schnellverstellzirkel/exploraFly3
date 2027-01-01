@@ -1,5 +1,7 @@
 # Measuring cliffs in three dimensions
 
+See [multi-valued contact and rendering](relief.md) for the jointed surface and current scan protocol.
+
 The ground slope in a square metre of map is a poor measure of exposed
 rock. The square can cover tens of square metres of steep cliff, or even
 intersect several faces. Instead, centre a *sphere* on a return, fit a
