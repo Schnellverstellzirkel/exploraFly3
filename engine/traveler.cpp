@@ -332,6 +332,28 @@ struct Mesh : Geometry {
     void starboard();
     void roof(Profile trim);
 
+    // A small tapered slide and bright rivet emerge through the mat.
+    void slide() {
+        // Cabin x, width and rise over the deck in mm.
+        constexpr V3 tongue[]{
+            {-57, .2, .2}, {-54, 9, 4}, {-46, 15, 6.5}, {-40, 15, 6.8},
+            {-26, 10, 5}, {-10, 7, 3.3}, {6, 4, 2.7}, {24, .3, .3}};
+        auto cover = [&](double u, double v) {
+            V3 m = .001 * spline(tongue, u * (std::size(tongue) - 1));
+            V3 foot{m.x, 1.018 + .12 * m.x, -.3058 + .15 * m.x};
+            double angle = (v - .5) * 1.2 * pi;
+            return foot + (.5 * m.y * std::sin(angle)) * north + m.z * std::cos(angle) * zenith;
+        };
+        parametric(Lever, 21, 8, cover);
+        auto first = vertices.size();
+        // Pin seated on the front slope of the first broad section.
+        button(cover(2. / 7., .25), .0025, {-.24, -.58, .78});
+        for (size_t i = first; i < vertices.size(); ++i) {
+            vertices[i].point.w = Fastener;
+            vertices[i].coordinates = pack({.86, .92});
+        }
+    }
+
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
         using survey::crest;
@@ -386,16 +408,58 @@ struct Mesh : Geometry {
             V3 m = .001 * spline(binding, std::clamp(40. * u - 8., 0., 20.));
             return spline(brow, segments * u) + m.x * north + m.y * height * zenith;
         };
-        loft(CowlGasket, seam, gasket);
+        // Survey along the windshield foot, 10% to 70% in 2% increments.
+        // Drop of the rounded trim, exposed rubber, and pile lift in mm.
+        constexpr V3 foot[]{
+            {3.6, 12, 1}, {2.0, 6, 1}, { .8, 8, 1}, { .6, 7, 1},
+            { .0,  3, 1}, { .0, 3, 2}, { .0, 3, 3}, { .0, 3, 2},
+            {-.2,  3, 2}, { .0, 3, 1}, { .6, 5, 1}, { .6,10, 1},
+            { .0, 24, 1}, {-.1,24, 1}, { .0, 3, 1}, { .0,18, 1},
+            { .2, 27, 1}, { .4,31, 1}, { .1,37, 1}, { .3, 5, 1},
+            { .5,  4, 3}, { .1, 4, 1}, { .1,14, 1}, { .2,19, 1},
+            { .1, 34, 1}, { .3,39, 1}, { .2,36, 1}, { .6,36, 1},
+            { .5, 31, 1}, { .3,13, 1}, { .0, 5, 2}};
+        auto margin = [&](double u) {
+            return .001 * spline(foot, std::clamp(50. * u - 5., 0., 30.));
+        };
+        auto bead = [&](double u, double v) {
+            double a = v * .5 * pi;
+            V3 centre = spline(seam, segments * u) - (.0015 + margin(u).x) * zenith;
+            return centre + .003 * ((1. - std::sin(a)) * north + std::cos(a) * zenith);
+        };
+        // Preserve the first full row of the loft behind the cut edge.
+        auto row = [](V3 a, V3 b) {
+            return (b - a) / 6. - (.016 * 5. / 36.) * north;
+        };
+        auto mat = [&](double u) {
+            V3 m = margin(u);
+            V3 a = spline(gasket, segments * u), b = spline(eyebrow, segments * u);
+            V3 along = row(a, b);
+            return a + std::min(m.y, .84 * length(along)) * unit(along) + m.z * zenith;
+        };
+        parametric(CowlGasket, across, 4, bead);
+        auto first = vertices.size();
+        parametric(CowlGasket, across, 1, [&](double u, double v) {
+            V3 a = bead(u, 1.);
+            return a + v * (mat(u) - a);
+        });
+        for (size_t i = first; i < vertices.size(); ++i) {
+            vertices[i].coordinates.z = 1.f;
+        }
         // Keep the deck support beneath the radio. The last third rises
         // toward the binding where the mat passes onto the overhang.
         parametric(Felt, across, 6, [&](double u, double v) {
             auto a = spline(gasket, segments * u), b = spline(eyebrow, segments * u);
             double bend = std::max(0., v * 3. - 2.);
+            if (v < 1. / 6.) {
+                V3 end = a + row(a, b);
+                V3 start = mat(u);
+                return start + (6. * v) * (end - start);
+            }
             return a + (b - a) * v - .016 * v * (1. - v) * north +
                    (edge(u, 1.) - b) * (bend * bend);
         });
-        auto first = vertices.size();
+        first = vertices.size();
         parametric(PanelLip, across, 1, [&](double u, double v) { return edge(u, 1. - v); });
         for (size_t i = first; i < vertices.size(); ++i) {
             vertices[i].coordinates.z = 1.f;
@@ -415,6 +479,7 @@ struct Mesh : Geometry {
             V3 d = edge(vertices[i].coordinates.x, 1.) - vertices[i].point.xyz();
             vertices[i].coordinates = pack({d.y, d.z, 0.});
         }
+        slide();
         batch();
         panel(lip);
     }

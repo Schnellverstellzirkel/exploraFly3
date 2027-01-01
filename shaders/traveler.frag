@@ -448,10 +448,18 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
-        float edgeJitter=(tg.toneMult-1.)*1.4;
-        float lip=smoothstep(0.,.22,clamp(tex.y+edgeJitter*.09,0.,1.));
-        vec3 col=mix(vec3(1.12,1.38,1.66),vec3(.007,.011,.020),lip)*tg.toneMult;
-        return col;
+        if(fill.x>.5){
+            // Compressed seal in the gap between the trim and the pile.
+            float opening=.70+.30*max(0.,n.z);
+            return vec3(.005,.007,.012)*tg.toneMult*opening;
+        }
+        vec3 np=normalize(n+tg.normalPerturb*.65);
+        vec3 r=reflect(-v,np);
+        float sky=smoothstep(.20,.92,np.z);
+        vec3 ambient=vec3(.002,.003,.006)+sky*(vec3(.575,.65,.71)+.40*skyLight(cabinAxes()*r));
+        float sun=1.-blade(local,light,scan,.0093);
+        float beam=.45*max(0.,dot(np,light))+1.2*metalSun(n,r,light,.118);
+        return (ambient+vec3(.91,.97,.99)*sun*beam)*tg.toneMult;
     }
     if(part==Felt){
         CarpetRelief cf=mattedCarpetFelt(local,tex,n,v);

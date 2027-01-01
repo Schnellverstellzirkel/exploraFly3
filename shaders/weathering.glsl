@@ -332,11 +332,11 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
         }
     }
 
-    // The forward fold is wider. The aft band has its own geometry,
-    // so only the tuft tips taper at that edge.
+    // Both bindings have their own geometry. Only tuft tips taper
+    // at the front and back edges.
     float edgeWave=.030*broad+.012*weatherNoise2(weatherRot37*(xy*83.))*weatherFilter(fpIso*83.)
                  +.008*clump.x*fClump;
-    float fore=smoothstep(.018,.158,uv.y+edgeWave);
+    float fore=smoothstep(.0,.018,uv.y+.20*edgeWave);
     float aft=smoothstep(.0,.018,1.-uv.y+.20*edgeWave);
     float hemMask=fore*aft;
 
