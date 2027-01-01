@@ -190,6 +190,46 @@ float metalSun(vec3 n,vec3 r,vec3 light,float width){
 
 #include "traveler_receiver.inc"
 
+// A common dimmer drives the four light pipes. Integrate a rectangular
+// current pulse over the exposure at this physical sensor row. At 30 Hz
+// the carrier aliases near 10 Hz. A continuous observer sees the mean.
+float indicatorPower(){
+    const float duty=.33,frequency=469.9587;
+    if(lens.offset.w<0.)return duty;
+    vec2 t=2.*scan*vec2(lens.right.w,lens.up.w);
+    float shutter=lens.offset.z;
+    float delay=dot(sensorPosition(t),rotor.yz)*shutter/max(.0001,rotor.w);
+    // Drop whole turns before adding the small oscillator offset.
+    float turns=470.*fract(observer.w)-.0413*observer.w+frequency*delay+.188;
+    float span=max(.0001,frequency*shutter);
+    vec2 phase=fract(turns)+.5*duty+vec2(-.5,.5)*span;
+    vec2 charge=floor(phase)*duty+min(fract(phase),vec2(duty));
+    return clamp((charge.y-charge.x)/span,0.,1.);
+}
+
+// Back-printed legends under the clear face. Average the ink coverage
+// when the two-millimetre symbols no longer resolve into strokes.
+float indicatorLegend(vec2 p,float lamp,float fw){
+    p.y-=5.3;
+    float width=lamp==1.?1.6:(lamp==0.?3.7:4.);
+    float box=max(abs(p.y)-1.,abs(p.x)-width);
+    float band=1.-smoothstep(-fw,fw,box);
+    if(band<=0.)return 0.;
+    float d;
+    if(lamp==0.){
+        d=min(abs(max(abs(p.x)-2.9,abs(p.y)-.8)),length(p-vec2(3.55,0.)));
+    }else if(lamp==1.){
+        d=abs(length(p)-.84);
+    }else{
+        // A three-part legend or a signal strength scale.
+        float bar=round(clamp(p.x,-3.,3.));
+        float h=lamp==2.?1.:.65+.11*bar;
+        d=max(abs(p.x-bar),abs(p.y+h-1.)-h);
+    }
+    float stroke=1.-smoothstep(.19-fw,.19+fw,d);
+    return band*mix(stroke,.43,smoothstep(.15,.55,fw));
+}
+
 // Intersect the ray toward the sun with the fitted housing. A short
 // chord fades across the rolled edge. Diffuse window fill stays visible.
 float receiverOcclusion(vec3 p,vec3 light){
@@ -361,7 +401,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     // One finite beam and one instantaneous rotor phase serve the
     // exposed upper cabin, the portable receiver and the engine cover.
-    bool exposed=part==ReceiverSide||part==ReceiverTop||part==Aerial
+    bool exposed=part==ReceiverSide||part==ReceiverTop||part==ReceiverFace||part==Aerial
                 ||part==ReceiverPad||part==Cowling||part==Felt;
     float direct=exposed?1.-blade(local,light,scan,.0093):1.;
     if(part==ReceiverSide||part==ReceiverTop){
@@ -400,18 +440,26 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     if(part==ReceiverFace){
         AnodizedWeather an=anodizedFinish(local,n);
-        vec3 np=normalize(n+an.normalPerturb*1.0);
-        // Glossy smoked dark charcoal-indigo front bezel with curved upper sky specular rim.
-        float upperBevel=1.-smoothstep(.0,.18,tex.x);
-        float sideBevel=1.-smoothstep(0.,.10,tex.y);
-        float indicator=length(vec2(tex.x-.64,(abs(tex.y-.209)-.061)*1.69));
-        vec3 base=vec3(.002,.003,.006)*(1.-smoothstep(.42,.74,tex.x)*.57)*an.toneMult;
-        // Curved sky specular glaze along the glossy front face top edge.
-        float glaze=cabinGGX(np,v,skyBounce,.20)*.035;
-        base+=vec3(.046,.060,.072)*(pow(upperBevel,1.9)*.73+fres*.22+glaze);
-        base+=vec3(.010,.012,.017)*sideBevel;
-        base+=vec3(.020,.022,.021)*(1.-smoothstep(.01,.036,indicator));
-        return base;
+        vec3 np=normalize(n+an.normalPerturb);
+        vec3 r=reflect(-v,np);
+        float sky=smoothstep(-.4,.7,r.z);
+        vec2 mm=(tex.yx-vec2(0.,.5))*(1000.*radioSize.xz);
+        float lightwell=1.-smoothstep(5.,11.,mm.y);
+        vec3 smoked=vec3(.0019,.008,.017)*(.16+.84*lightwell)*an.toneMult;
+        smoked+=vec3(.019,.032,.057)*(.25*fres+.27*sky*lightwell);
+        smoked+=vec3(.5,.53,.58)*direct*metalSun(np,r,light,.018);
+
+        // The labels and recessed lenses share a physical pitch. Integrate
+        // the edges across the projected footprint of the clear cover.
+        float pitch=13.95;
+        float lamp=clamp(round((mm.x-22.6)/pitch),0.,3.);
+        vec2 p=mm-vec2(22.6+lamp*pitch,0.);
+        float radius=length(p);
+        float fw=max(.1,.45*length(fwidth(mm)));
+        float lensMask=1.-smoothstep(1.34-fw,1.34+fw,radius);
+        smoked+=vec3(.063,.086,.092)*indicatorLegend(p,lamp,fw);
+        vec3 colour=lamp==1.?vec3(.006,.009,.21):vec3(.80,1.58,1.44);
+        return smoked+lensMask*(.006+colour*indicatorPower());
     }
     if(part==Aerial){
         TrimGrain tg=moldedTrimGrain(local*1.6,n);
