@@ -140,3 +140,65 @@ with glasses, frame 390 onwards, 96 warmup and 120 timed frames each,
 gave median GPU times of 4.607 and 4.619 ms. Median combined cabin and
 airport stage means were 1.350 and 1.349 ms. The differences are inside
 the run-to-run spread.
+
+## Elevated sunlight and a moving eye
+
+The [blade shadows](sunlight.md) place the source about 22° above the
+horizon. At that height the isotropic windshield model lost much of
+the light below the sun. For unit sight and light vectors, half their
+squared separation is `1 − μ`. Reducing its vertical component to 36%
+in cabin axes broadens the scattered light across horizontal wear.
+Both the resolved grooves and the unresolved veil use this angular
+distance. The solar core stays round. [Werner et al.](https://arxiv.org/abs/1705.06086)
+explain the directional response of individual scratches. This fit
+leaves out coherent diffraction. The wear orientation and angular width
+are estimates from the images.
+
+The retainer illuminates the shoulder most strongly. A warm component
+peaks toward the sun and a wider component gathers the blue sky. A
+single colour gave the distant terrain a pink cast on a left glance.
+The boundary between panes follows the curved arch and the straight
+post down to the sill. The plane of its lower section contains the
+nominal eye, the midpoint between the first flange and trim stations
+and the midpoint of the two post feet. Sampling 70 points on the side
+edge of the post over 930 recorded poses gave 58,294 of 65,100 rays in
+the blend or on the front chart before the change and zero after.
+In 68 free glances the count fell from 4,326 of 4,760 to zero. These
+geometric probes include positions outside the field of view.
+
+Both movies below use the joint sun, angular response and pre-final
+pavement from the shadow comparison. The second adds the lower post
+boundary, side illumination falloff and tint, warmer forward gasket and
+flared retainer. For the ground sample, `screen.py` takes rays through the
+surveyed port opening with a vertical component below −0.01 at unit
+camera depth. No image colours determine the selection.
+
+| Mean absolute error in codes, 930 frames | Before | After |
+| --- | ---: | ---: |
+| Port ground, 96,505 samples | 17.87 | 11.38 |
+| Lower port | 8.53 | 8.66 |
+| Upper port | 6.68 | 6.76 |
+| Retainer | 30.35 | 28.03 |
+| Forward gasket | 8.90 | 8.39 |
+| Forward bond | 12.49 | 12.51 |
+| Frame RGB | 9.654 | 9.646 |
+| Temporal luma | 4.059 | 4.060 |
+
+The roll into the upper flange shifts and widens the bright strip.
+Changing that response alone reduced retainer RGB error from 30.57
+to 27.82 on the six stills used to fit it and from 28.69 to 27.53 on
+the eight checks. In the two 18-frame bursts the same region improved
+from 28.36 to 24.62 and 30.91 to 23.18. Tracking the strip in cabin
+coordinates gave temporal luma errors of 7.01 and 7.33 against 7.52
+and 7.74 previously. The real strip still varies more with motion.
+
+Repeating the 59° glance gave 99th percentile changes of 6.22 codes
+in glasses and 4.29 unaided. At the 99.9th percentile these reached
+16.57 and 47.05. Every change above 30 occurred in a 12 × 5 mm corner
+of the patch next to the retainer. Six additional airborne attitudes
+per mode tested the beam, opposite wing and view away from the sun.
+
+For timing, the control retained the low-angle glass settings under
+the new sun. The same four-run 780M protocol above gave 4.554 versus
+4.522 ms median GPU time and 1.375 versus 1.385 ms for cabin and
+airport together. Both differences fit the run-to-run spread.

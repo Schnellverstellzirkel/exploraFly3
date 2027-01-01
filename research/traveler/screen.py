@@ -55,10 +55,12 @@ def spline(p, t):
 def curves():
     side, seal = section("side"), section("seal")
     for p, stations, limits, regions in [
+        (side, np.arange(1.2, 11., .021), (1.2, 11.), {"ground": (-315, -30, 3)}),
         (side, np.arange(3, 12, .015), (3.2, 6.4), {"lower": (-125, -20)}),
         (side, np.arange(3, 12, .015), (6.4, 11.2),
          {"upper": (-125, -22), "retainer": (-10, 12), "land": (16, 38)}),
-        (seal, np.arange(5, 15, .013), (6.8, 9.5), {"bond": (3, 25), "sky": (43, 100)}),
+        (seal, np.arange(5, 15, .013), (6.8, 9.5),
+         {"gasket": (-20, -2), "bond": (3, 25), "sky": (43, 100)}),
         (wire(), np.arange(2.2, 8.85, .012), (2.2, 8.85), {"leads": (-4, 6)}),
     ]:
         t = stations[(stations >= limits[0]) & (stations < limits[1])]
@@ -77,8 +79,16 @@ def regions(row, profiles):
         a, b, c = project(points)
         v = c - a
         n = v[:, ::-1] * [-1, 1] / np.linalg.norm(v, axis=1)[:, None]
-        for name, (start, end) in limits.items():
-            yield name, b[:, None] + np.arange(start, end)[:, None] * n[:, None]
+        for name, offsets in limits.items():
+            xy = b[:, None] + np.arange(*offsets)[:, None] * n[:, None]
+            if name == "ground":
+                # Select rays below the horizon from the camera attitude.
+                # This test is independent of the colours in either image.
+                elevation, bank = row[4:6]
+                x, y = (xy - [960, 540]).reshape(-1, 2).T / 1575
+                up = np.sin(elevation) - np.cos(elevation) * (x * np.sin(bank) + y * np.cos(bank))
+                xy = xy.reshape(-1, 2)[up < -.01]
+            yield name, xy
 
     # Reuse the survey bearings from Mesh::compass and header.py.
     tl, bl = station([[1678, 78, .683], [1711, 283, .675]])
