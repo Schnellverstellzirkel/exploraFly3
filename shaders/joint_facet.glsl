@@ -29,8 +29,8 @@ vec4 shearGradient(float a,float z,int k,float radius) {
     vec4 hi=slipTexel(t*scale.z,k);
     float d=dot(gain,vec3(lo.x,mid.x,hi.x));
     vec3 g=mat3(lo.yzw,mid.yzw,hi.yzw)*(gain*scale*keep);
-    return vec4(d,k==0 ? vec2(g.x-.616*g.y,.052407779*g.x+.787*g.y):
-                         vec2(g.x-.433854129*g.y,.140540835*g.x+.898794046*g.y),g.z);
+    return vec4(d,k==0 ? vec2(g.x-.616*g.y,slipU.z*g.x+.787*g.y):
+                         vec2(g.x-.433854129*g.y,slipV.z*g.x+.898794046*g.y),g.z);
 }
 
 // Recover the host point before reconstructing its tangent. Sampling at
