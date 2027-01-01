@@ -99,12 +99,19 @@ void loadGrass(const Gpu &gpu, Image &target, const Terrain *field, Survey *cove
     if (dunes) {
         readAsset("assets/aeolian.mat.zst", std::span(data).subspan(2 * layerBytes, 2 * layerBytes));
     }
-    if (fjords && (!field || field->surveyPath.empty())) {
+    if (fjords) {
         size_t offset = (dunes ? 4 : 2) * layerBytes;
-        auto atlas = std::span(data).subspan(offset, 4 * side * side);
-        readAsset("assets/cascades.zst", atlas);
-        if (cover) {
-            clearStreams(*cover, atlas);
+        auto layer = std::span(data).subspan(offset, layerBytes);
+        // Stream indices are point fetched at level zero. The heath
+        // samples start at level one and never interpolate with the index.
+        constexpr size_t base = 4 * side * side;
+        readAsset("assets/heath.mat.zst", layer.subspan(base));
+        if (!field || field->surveyPath.empty()) {
+            auto atlas = layer.first(base);
+            readAsset("assets/cascades.zst", atlas);
+            if (cover) {
+                clearStreams(*cover, atlas);
+            }
         }
     }
     if (wall) {

@@ -78,6 +78,7 @@ int main() try {
     auto grass = decode("assets/grass.mat.zst", 2 * layer);
     auto dunes = decode("assets/aeolian.mat.zst", 2 * layer);
     auto cascade = decode("assets/cascades.zst", base);
+    auto heath = decode("assets/heath.mat.zst", layer - base);
     auto canyon = decode("assets/wall.mat.zst", layer);
     const Bytes empty(base);
     for (unsigned mask = 0; mask <= 8; ++mask) {
@@ -127,22 +128,39 @@ int main() try {
             throw std::runtime_error("Wrong layer count");
         }
         Buffer copy;
-        copy.create(gpu, base * expected.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+        size_t start = base * expected.size();
+        copy.create(gpu, start + heath.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
         auto cmd = gpu.begin();
         image.transition(cmd, copyFrom);
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, image.range.layerCount};
         region.imageExtent = {512, 512, 1};
         vkCmdCopyImageToBuffer(cmd, image.handle, copyFrom.layout, copy.handle, 1, &region);
+        bool fjords = (mask & 4) || alternate;
+        if (fjords) {
+            region.imageSubresource.baseArrayLayer = (mask & 1) ? 4 : 2;
+            region.imageSubresource.layerCount = 1;
+            region.bufferOffset = start;
+            for (unsigned mip = 1; mip < 10; ++mip) {
+                unsigned size = 512u >> mip;
+                region.imageSubresource.mipLevel = mip;
+                region.imageExtent = {size, size, 1};
+                vkCmdCopyImageToBuffer(cmd, image.handle, copyFrom.layout, copy.handle, 1, &region);
+                region.bufferOffset += size * size * 4;
+            }
+        }
         gpu.finish(cmd);
         auto *bytes = static_cast<const uint8_t *>(copy.ptr);
+        if (fjords && std::memcmp(bytes + start, heath.data(), heath.size())) {
+            throw std::runtime_error("Incorrect heath data below the drainage table");
+        }
         for (unsigned i = 0; i < expected.size(); ++i) {
             if (std::memcmp(bytes + i * base, expected[i], base)) {
                 throw std::runtime_error("Incorrect material layer");
             }
         }
     }
-    std::puts("Nine layouts verified, all mip-zero texels match");
+    std::puts("Nine layouts verified, every base texel and heath mip matches");
 } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());
     return 2;
