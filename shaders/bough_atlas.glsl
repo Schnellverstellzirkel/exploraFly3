@@ -132,10 +132,12 @@ struct BoughHit {
     vec4 surface,detail;
     float factor,z;
 };
-// In the normalized tile one metre on a slender tree spans about
-// 2.5 times as many horizontal texels as vertical. Clamp that axis for
-// multi-view LOD only. Preserve the full footprint on tiny single views.
-const vec2 boughGradientScale=vec2(.40,1.);
+// One metre on a slender tree spans about 2.5 times as many horizontal
+// texels as vertical. Correct that axis as parallax resolves, and use a
+// broader footprint for smaller crowns to limit shimmer and bandwidth.
+vec2 boughGradientScale(float close){
+    return vec2(mix(.64,.40,close),1.);
+}
 
 // Exact precomputed 8x8 octahedral cell basis table (1 KB constant-cache LUT):
 // xyz = boughCellDir(cell), w = 1 / length(dir.xy). Zero poles on even 8x8 grid,
@@ -197,8 +199,8 @@ BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
 
     vec2 uvScale=boughScale*boughGridInv;
     vec2 tileCenter=(vec2(cellCode&7u,(cellCode>>3)&7u)+.5)*boughGridInv;
-    vec2 dx=vec2(dot(dqx.xy,rxy),dot(dqx,up))*uvScale*boughGradientScale;
-    vec2 dy=vec2(dot(dqy.xy,rxy),dot(dqy,up))*uvScale*boughGradientScale;
+    vec2 dx=vec2(dot(dqx.xy,rxy),dot(dqx,up))*uvScale*boughGradientScale(close);
+    vec2 dy=vec2(dot(dqy.xy,rxy),dot(dqy,up))*uvScale*boughGradientScale(close);
 
     vec4 fine=vec4(.5,.5,0.,.5);
     if(close>0.) {
@@ -314,7 +316,7 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
         vec3 refPoint=e+avgFactor*(q-e);
         vec4 refDetail=occSum>1e-5?detailSum/occSum:h0.detail;
         BoughHit h2=boughSampleSurfaceOnly(surfaceTex,c2,layer,close,q,e,dqx,dqy,
-                                           refPoint,refDetail,boughGradientScale);
+                                           refPoint,refDetail,boughGradientScale(close));
         wSum+=w2;
         float occ=w2*h2.surface.a;
         alphaSum+=occ;
