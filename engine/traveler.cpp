@@ -621,68 +621,86 @@ struct Mesh : Geometry {
         auto at = [&](double x, double toward, double down) {
             return radioCorner + axes.world({x, -toward, -down});
         };
-        Fillet body{at(width / 2., length / 2., height / 2.),
-                    axes,
-                    {width / 2., length / 2., height / 2.},
-                    radioRadius};
-        body.surface<3>([&](auto a, auto b, auto c, auto d) {
-            auto mid = .25 * (a.local + b.local + c.local + d.local);
-            int part = ReceiverTop;
-            if (mid.y < -.5 * length + .0045) {
-                part = ReceiverFace;
-            } else if (mid.x < -.5 * width + .008 && mid.z < .5 * height - .001) {
-                part = ReceiverSide;
+        // A rolled extrusion. The shallow return at the back is silver,
+        // the wider chamfer at the front carries the smoked cover.
+        struct Station {
+            double toward, inset, angle;
+        };
+        const Station rings[]{{0., .0017, -.5 * pi},
+                              {.0004, .00052, -.25 * pi},
+                              {.0017, 0., 0.},
+                              {length - .0043, 0., 0.},
+                              {length - .0032, .0002, .14 * pi},
+                              {length - .0004, .0030, .30 * pi},
+                              {length, .0038, .5 * pi}};
+        constexpr int steps = 14;
+        constexpr int count = 2 * (steps + 1);
+        auto rim = [&](Station s, int k, int part) {
+            k %= count;
+            double sign = k <= steps ? 1. : -1.;
+            double theta = pi * (k % (steps + 1) / double(steps) - .5);
+            double ca = sign * std::cos(theta), sa = sign * std::sin(theta);
+            double w = radioRadius - s.inset, h = .5 * height - s.inset;
+            double x = width * .5 + sign * (.5 * width - radioRadius) + w * ca;
+            double z = .5 * height + h * sa;
+            auto edge = unit(h * ca * radioRight - w * sa * radioUp);
+            auto n = std::cos(s.angle) * edge - std::sin(s.angle) * radioForward;
+            return Vertex{
+                pack(at(x, s.toward, z), part), pack(n),
+                pack({z / height, part == ReceiverFace ? x / width : s.toward / length, 0.})};
+        };
+        for (int k = 0; k < count; ++k) {
+            for (size_t j = 1; j < std::size(rings); ++j) {
+                int part = j > 3 ? ReceiverFace
+                                 : (k > steps && k + 1 < count ? ReceiverSide : ReceiverTop);
+                auto a = rings[j - 1], b = rings[j];
+                quad(rim(a, k, part), rim(b, k, part), rim(b, k + 1, part), rim(a, k + 1, part));
             }
+        }
+        for (bool front : {false, true}) {
+            int part = front ? ReceiverFace : ReceiverTop;
+            auto end = front ? rings[std::size(rings) - 1] : rings[0];
+            size_t first = startOfBlock(count + 1);
+            vertices.push_back({pack(at(.5 * width, end.toward, .5 * height), part),
+                                pack(front ? -radioForward : radioForward),
+                                {.5f, .5f}});
+            for (int k = 0; k < count; ++k) {
+                vertices.push_back(rim(end, k, part));
+                auto a = uint16_t(first + 1 + k), b = uint16_t(first + 1 + (k + 1) % count);
+                if (front)
+                    std::swap(a, b);
+                indices.insert(indices.end(), {uint16_t(first), a, b});
+            }
+        }
+        stock(ReceiverPad, {at(.0615, .045, height + .0055), axes, {.052, .037, .007}, .0027});
+
+        // A folding blade with a broad flat cheek, a rolled cap and a
+        // silver hinge. The hinge nests in a shallow crown on the lid.
+        stock(ReceiverTop, {at(.063, .040, .0002), axes, {.051, .031, .00075}, .00056});
+        stock(ReceiverTop, {at(.096, .013, -.002), axes, {.012, .0063, .0052}, .0044});
+        const V3 stem = unit(radioUp - .035 * radioRight);
+        const Axes fold{cross(radioForward, stem), radioForward, stem};
+        Fillet paddle{at(.096, .013, 0.) + .0317 * stem, fold, {.0092, .0028, .0317}, .0027};
+        paddle.surface<2>([&](auto a, auto b, auto c, auto d) {
             auto sample = [&](Fillet::Sample s) {
-                double x = .5 + s.local.x / width, y = .5 - s.local.y / length;
-                double z = .5 - s.local.z / height;
-                return Vertex{
-                    pack(s.position, part), pack(s.normal),
-                    pack({part == ReceiverTop ? x : z, part == ReceiverFace ? x : y, 0.})};
+                return Vertex{pack(s.position, Aerial), pack(s.normal),
+                              pack({s.local.x, .5 + s.local.z / .0634, 0.})};
             };
             quad(sample(a), sample(b), sample(c), sample(d));
         });
-        stock(ReceiverPad, {at(.0615, .047, height + .006), axes, {.054, .038, .007}, .003});
 
-        // Revolve the flared foot and a quarter ellipse around the
-        // canted stem. One vertex closes the tip.
-        V3 start = at(.0829, .034, .001);
-        V3 stem = unit(radioUp - .067 * radioRight);
-        V3 across = cross(axes.forward, stem);
-        constexpr size_t sides = 24, rings = 7;
-        size_t first = startOfBlock(sides * rings + 1), pole = first + sides * rings;
-        for (size_t i = 0; i < sides; ++i) {
-            double q = 2. * pi * i / sides;
-            V3 r = across * std::cos(q) + axes.forward * std::sin(q);
-            auto ring = [&](double z, double radius, V3 normal) {
-                vertices.push_back({pack(start + z * stem + radius * r, Aerial),
-                                    pack(normal),
-                                    {0.f, float(z / .064)}});
-            };
-            ring(0., .0116, r);
-            ring(.003, .0116, unit(r + .36 * stem));
-            ring(.006, .0089, unit(r + .36 * stem));
-            for (size_t j = 0; j < rings - 3; ++j) {
-                double t = .5 * pi * j / (rings - 3);
-                double s = std::sin(t), c = std::cos(t);
-                ring(.060 + .004 * s, .0089 * c, unit(.004 * c * r + .0089 * s * stem));
-            }
-            size_t a = first + i * rings, b = first + (i + 1) % sides * rings;
-            for (size_t j = 1; j < rings; ++j, ++a, ++b) {
-                face(a, b, b + 1, a + 1);
-            }
-            indices.insert(indices.end(), {uint16_t(a), uint16_t(b), uint16_t(pole)});
-        }
-        vertices.push_back({pack(start + .064 * stem, Aerial), pack(stem), {0.f, 1.f}});
-
-        // The sleeved plug and loop are on the exposed left wall.
-        stock(ReceiverPad, {at(-.002, .031, .021), axes, {.0042, .009, .0033}, .0015});
-        V3 cord[]{at(.003, .064, .036),     station(1722, 944, .998), station(1690, 932, .989),
-                  station(1708, 921, .963), at(-.005, .029, .020),    station(1784, 941, .914),
-                  at(.007, .071, .036)};
-        cable(cord, .00093, ReceiverPad);
-        cable(Profile(cord).subspan(3, 3), .00295, ReceiverPad);
-        bead(cord[3], cord[3] + .72 * (cord[4] - cord[3]), .00318, .67);
+        // Strain relief, retaining strap and the free loop over the felt.
+        // Keep all supports in the case frame so they follow a remount.
+        stock(ReceiverPad, {at(-.0048, .026, .0195), axes, {.008, .011, .0036}, .0018});
+        V3 loop[]{at(.010, .043, .040),   at(-.006, .024, .041),  at(-.019, .001, .033),
+                  at(-.023, -.004, .030), at(-.025, -.002, .026), at(-.026, .004, .023),
+                  at(-.024, .014, .0217), at(-.014, .023, .0202), at(-.006, .026, .020)};
+        cable(loop, .00107, ReceiverPad);
+        cable(Profile(loop).subspan(3), .0027, ReceiverPad);
+        bead(loop[6], loop[7], .00304, .94);
+        V3 strap[]{at(-.004, .033, .019), at(-.005, .043, .020), at(-.005, .055, .027),
+                   at(-.001, .069, .034), at(.008, .076, .038)};
+        cable(strap, .00285, ReceiverPad);
     }
 
     // The liner is a single sheet. Its perimeter shares the exact samples
