@@ -10,10 +10,12 @@
 layout(location=0) out vec3 point;
 layout(location=1) out vec3 radiance;
 layout(location=2) out vec3 tex;
+layout(location=3) out vec4 sunray;
+layout(location=4) out vec4 viewer;
 
 float shootSun(vec3 p,vec3 ray,bool tall) {
     // Chord from the visible spray to the outer crown. Correct the
-    // statistical self-shadow of the emitting shoot. See bushes.cpp.
+    // statistical self-shadow of the emitting shoot. See research/shoreflora/bushes.cpp.
     p.z=max(0.,p.z)-(tall?.34:.24);
     float z=clamp(ray.z,0.,1.);
     vec3 scale=vec3(1./.41,1./.41,1./(tall?.32:.22));
@@ -22,28 +24,32 @@ float shootSun(vec3 p,vec3 ray,bool tall) {
     ray*=scale;
     float a=dot(ray,ray),b=dot(ray,p);
     float run=max(0.,(sqrt(max(0.,b*b+a*(1.-dot(p,p))))-b)/a);
-    return mix(exp2(-(tall?3.5:4.9)*run),1.,.08+z*(.67-.54*z));
+    float gap=tall?.04+z*(.68-.51*z):.11+z*(.72-.61*z);
+    return mix(exp2(-(tall?3.:4.3)*run),1.,gap);
 }
 
-// Model a thicket as six local leaf volumes. Optical depth adds along
-// the sunlight path. Skip leaves of the emitting shoot up to half of
-// the mean radius. The weight folds in the intercepted sky below them.
+// Match crownShadow along the incident sunlight path. Start beyond
+// the emitting leaf cluster to exclude its own statistical opacity.
 float thicketBeam(vec3 p,vec3 ray,uint first,uint emitting) {
+    float z=abs(ray.z);
+    const vec3 scale=heathRadii.x/heathRadii;
+    ray*=scale;
+    float inv=inversesqrt(dot(ray,ray));
+    ray*=inv;
     float path=0.;
-    const float r=.19;
     for(uint i=0u;i<6u;++i) {
-        vec3 q=centres[first+i].xyz-p;
-        float z=dot(ray,q);
-        float span=sqrt(max(0.,r*r-dot(q,q)+z*z));
-        float near=i==emitting?.115:.012;
-        path+=max(0.,z+span-near)-max(0.,z-span-near);
+        vec3 q=(centres[first+i].xyz-p)*scale;
+        float b=dot(ray,q);
+        float span=sqrt(max(0.,heathRadii.x*heathRadii.x-dot(q,q)+b*b));
+        if(i==emitting)b-=.124*z;
+        path+=max(0.,b+span)-max(0.,b-span);
     }
-    return exp2(-4.6*path);
+    return exp2(-heathDensity(z)*path*inv);
 }
 
 void main() {
     Clast plant=clasts[bushAddress(uint(gl_InstanceIndex))];
-    uint variant=plant.data.z&15u;
+    uint variant=shrubVariant(plant.data);
     BranchVertex bud=unpackBranch(twigs[variant*234u+uint(gl_VertexIndex)]);
     mat3 axes=growth(support(plant.data),plant.data);
     vec3 local=windBend(bud.point,plant.data.z,axes);
@@ -54,22 +60,24 @@ void main() {
     float beam=unpackSnorm4x8(plant.data.y).w;
     vec3 diffuse=cloudAmbient(point.xy,grid.eye.z+point.z)*
                  (vec3(.155,.14,.12)+vec3(.66,.83,1.08)*sky);
-    float light=shootSun(bud.point,sun.xyz*axes,variant>=8u);
+    sunray=vec4(0.);
+    viewer=vec4(0.);
+    float light=shootSun(bud.point,sun.xyz*axes,(variant&8u)!=0u);
     if(bud.tint<0.) {
         vec3 bark=branchBark(2,height,bud.tint);
         radiance=bark*(diffuse*(bud.sky*(.5+.5*n.z))+
                       direct.rgb*(.318309886*max(0.,dot(n,sun.xyz))*beam*light));
     }else if((plant.data.w&0xff0000u)!=0u){
-        // Light reflected from the top and transmitted from the back.
-        float mass=unpackUnorm4x8(plant.data.w).z;
-        vec3 leaf=mix(vec3(.112,.107,.041),vec3(.103,.163,.043),mass);
-        vec3 up=normalize(n+vec3(0.,0.,.42)+axes[2]*.74);
-        float incidence=dot(up,sun.xyz);
-        float access=.22+.78*bud.sky;
-        vec3 scatter=max(0.,incidence)*leaf+max(0.,-incidence)*leaf*vec3(.41,.57,.17);
+        // Project both the source and viewer into the local leaf basis.
+        vec3 z=normalize(bud.normal+vec3(0.,0.,1.16));
+        vec3 tx=vec3(1.,0.,0.)-z.x/(1.+z.z)*(z+vec3(0.,0.,1.));
+        float roll=(bud.slope*(1./1.5)-.5)*6.28318530718;
+        vec3 x=tx*cos(roll)+cross(z,tx)*sin(roll);
+        mat3 leaf=axes*mat3(x,cross(z,x),z);
         float open=thicketBeam(bud.point,sun.xyz*axes,variant*6u,uint(gl_VertexIndex)/39u);
-        radiance=(leaf*diffuse*access+
-                  scatter*direct.rgb*(.318309886*(.07+.93*open)*beam))*(.94+.54*mass);
+        sunray=vec4(sun.xyz*leaf,(.022+.978*open)*beam*.318309886);
+        viewer=vec4(normalize(-point)*leaf,unpackUnorm4x8(plant.data.w).z);
+        radiance=diffuse*(.14+.86*bud.sky);
     }else{
         vec3 view=-point*inversesqrt(max(.00001,dot(point,point)));
         Botanical leaves=botanicsBranch(n,view,sun.xyz,2u,bud.sky,light);

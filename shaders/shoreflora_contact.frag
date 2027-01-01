@@ -85,7 +85,8 @@ float crownShadow(vec3 p) {
     // At distance use one porous ellipsoid per actual stem. Accumulate
     // optical depths before exponentiating once per receiver.
     bool tall=axisV.w>.3;
-    vec3 scale=vec3(5.,5.,tall?3.125:5.);
+    bool dwarf=detail.y>=16.*6.;
+    vec3 scale=dwarf?1./heathRadii:vec3(5.,5.,tall?3.125:5.);
     vec3 d=beam.xyz*scale;
     float a=dot(d,d),inverse=1./a;
     float path=0.;
@@ -96,7 +97,8 @@ float crownShadow(vec3 p) {
         path+=max(0.,-b+span)-max(0.,-b-span);
     }
     float mu=beam.z*beam.z;
-    float density=tall?2.4+mu*(mu-.71):3.68+mu*(1.86*mu-1.18);
+    float density=dwarf?heathDensity(abs(beam.z)):
+                  tall?2.11+mu*(.82*mu-.55):3.18+mu*(1.47*mu-.83);
     float t=dot(axisV.w*vec3(0.,0.,1.)-p,beam.xyz);
     return (1.-exp2(-density*path*inverse))*(1.-smoothstep(.78,1.42,t*length(beam.xy)));
 }

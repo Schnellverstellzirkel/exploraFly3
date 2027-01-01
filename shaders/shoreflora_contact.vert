@@ -34,7 +34,7 @@ void main() {
     bool sea=bank && grid.eye.z+rock.root.z<6.;
     // Only foliage addresses the crown array. A negative index marks
     // bank pieces, including chips with the same mesh as a dry clast.
-    detail=vec2(sea?-1.:cover.w,bank?-1.:float((variant&15u)*6u));
+    detail=vec2(sea?-1.:cover.w,bank?-1.:float(shrubVariant(rock.data)*6u));
     // The light fraction of sunlight varies by channel. Blend out the
     // largest fraction and restore the difference in reflected skylight.
     // Atmospheric colour from the canopy-free sky, magnitude from the

@@ -21,11 +21,11 @@ double skyAccess(V3 p, bool tall) {
     for (double z : {.1127016653792583, .5, .8872983346207417}) {
         double x = std::sqrt(1. - z * z) / .41, y = z / (tall ? .32 : .22);
         double a = x * x + y * y, weight = (z == .5 ? 8. : 5.) / 54.;
-        double gap = .08 + z * (.67 - .54 * z);
+        double gap = tall ? .04 + z * (.68 - .51 * z) : .11 + z * (.72 - .61 * z);
         for (double cosine : {-.8660254037844386, 0., .8660254037844386}) {
             double b = x * r * cosine + y * v;
             double run = (std::sqrt(std::max(0., b * b + a * (1. - r * r - v * v))) - b) / a;
-            sky += weight * std::lerp(std::exp2(-(tall ? 3.5 : 4.9) * std::max(0., run)), 1., gap);
+            sky += weight * std::lerp(std::exp2(-(tall ? 3.0 : 4.3) * std::max(0., run)), 1., gap);
         }
     }
     return sky;
@@ -46,8 +46,46 @@ branches::Vertex point(V3 p, V3 n, int tile, double u, double v, double tint, bo
     return {xy, z, normal, atlas(tile & 3, u) | (atlas(tile >> 2, v) << 16)};
 }
 
-void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall) {
-    double height = (tall ? .69 : .48) * (1. + .105 * r.signedUnit());
+// The existing six vertices normally follow the shoot length. Turning
+// the same strip across a fork lets two sprays rise out of the plane,
+// with their shared edge exactly on the woody branch.
+void fork(branches::Vertex *&next, V3 base, V3 run, V3 width, V3 out, Random &r) {
+    V3 span = unit(width), axis = unit(run);
+    V3 face = unit(cross(span, axis));
+    if (face.z < 0.) {
+        face = -face;
+    }
+    double fold = .29 + .58 * r();
+    double gain = .89 + .15 * r.signedUnit();
+    double flip = r() > .5 ? 1. : -1.;
+    for (int col = -1; col <= 1; ++col) {
+        double j = col * fold;
+        double twist = .36 * col * r.signedUnit();
+        for (int edge = 0; edge < 2; ++edge) {
+            double t = edge;
+            double a = j + twist * t;
+            V3 lateral = span * std::cos(a) + face * std::sin(a);
+            double bend = .47 + .12 * r.signedUnit();
+            V3 p = base + t * run + lateral * (bend * length(width) * col);
+            V3 n = unit(out * .52 + zenith * (.14 + .53 * t) + lateral * (.41 * col) + face * .28);
+            auto v = point(p, n, 15, .5 + .5 * flip * col, t, gain * (.89 + .10 * t), false);
+            // Roll of the leaf image in the upper-hemisphere frame
+            // used for the optical normal, in the spare vertex byte.
+            V3 z = unit(n + zenith * 1.16);
+            V3 x = east - (z + zenith) * (z.x / (1. + z.z));
+            double roll = std::atan2(flip * dot(lateral, cross(z, x)), flip * dot(lateral, x));
+            uint32_t angle = uint32_t(std::round(255. * (.5 + roll / (2. * pi))));
+            v.heightLight |= angle << 24u;
+            *next++ = v;
+        }
+    }
+}
+
+void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall, bool dwarf) {
+    double height = (tall    ? .69
+                     : dwarf ? .40
+                             : .48) *
+                    (1. + (dwarf ? .201 : .105) * r.signedUnit());
     double lean = .068 * r.signedUnit();
     for (int stem = 0; stem < stems; ++stem) {
         // Six leaders from the same stool. The outer ones lie farther
@@ -68,8 +106,8 @@ void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall) {
             for (int j = 0; j < 3; ++j) {
                 double phi = j * 2. * pi / 3.;
                 auto n = x * std::cos(phi) + y * std::sin(phi);
-                *next++ =
-                    point(centres[i] + n * width, n, bark(branches::birch), 0., 0., -.28, tall);
+                *next++ = point(centres[i] + n * width * (dwarf ? .72 : 1.), n,
+                                bark(branches::birch), 0., 0., -.28, tall);
             }
         }
         // Alternating side shoots connect to the actual polygonal leader.
@@ -98,8 +136,12 @@ void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall) {
                        (.325 + .054 * r.signedUnit());
             // Leaf-bearing shoot centre, weighted by projected ribbon area.
             double mass = length(run) * length(width);
-            mean += (base + run * .5 - zenith * .019) * mass;
+            mean += (base + run * .5 - zenith * (dwarf ? -.014 : .019)) * mass;
             area += mass;
+            if (dwarf) {
+                fork(next, base, run, width, outward, r);
+                continue;
+            }
             auto tile = spray(branches::birch, tip ? 2 : int(r() > .5));
             double shade = .801 + .081 * r.signedUnit();
             for (int i = 0; i <= 2; ++i) {
@@ -121,9 +163,9 @@ void shrub(branches::Vertex *next, F4 *cluster, Random &r, bool tall) {
 Shrubs coppice() {
     Shrubs out{};
     Random random{0x2d531a83u};
-    for (int i = 0; i < bushes; ++i) {
+    for (int i = 0; i < forms; ++i) {
         shrub(out.vertices.data() + i * bushVertices, out.centres.data() + i * stems, random,
-              i >= bushes / 2);
+              i < bushes && i >= bushes / 2, i >= bushes);
     }
     auto next = out.indices.data();
     auto quad = [&](int a, int b, int c, int d) {

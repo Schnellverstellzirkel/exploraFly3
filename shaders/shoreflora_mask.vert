@@ -13,11 +13,11 @@ void main() {
         tex=vec3(0.);
         return;
     }
-    uint variant=plant.data.z&15u;
+    uint variant=shrubVariant(plant.data);
     BranchVertex bud=unpackBranch(twigs[variant*234u+uint(gl_VertexIndex)]);
     mat3 axes=growth(support(plant.data),plant.data);
     vec3 point=windBend(bud.point,plant.data.z,axes)*axes;
-    point.z-=variant>=8u?.34:.24;
+    point.z-=(variant&8u)!=0u?.34:.24;
     vec2 uv=leafMask((plant.data.z>>4u)&2047u,point,sun.xyz*axes);
     gl_Position=vec4(2.*uv-1.,.5,1.);
     tex=vec3(bud.uv,bud.tint);

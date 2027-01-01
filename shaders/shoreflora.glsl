@@ -34,7 +34,7 @@ uint bushAddress(uint i) {
 #ifndef SHORE_PLACE
 #ifdef SHORE_BUSH
 layout(std430,binding=2) readonly buffer Foliage {
-    vec4 centres[16*6];
+    vec4 centres[24*6];
     uvec4 twigs[];
 };
 #else
@@ -49,6 +49,16 @@ mat3 support(uvec4 data) {
     vec3 x=unpackSnorm4x8(data.x).xyz;
     x=normalize(x-n*dot(n,x));
     return mat3(x,cross(n,x),n);
+}
+// Optical density fitted to the independently rasterized 3D stool.
+// One model drives both light intercepted at the soil and on its way
+// through the six local crowns. z is the absolute local solar elevation sine.
+const vec3 heathRadii=vec3(.20,.20,.14);
+float heathDensity(float z) {
+    return 3.2+z*(1.92*z-1.68);
+}
+uint shrubVariant(uvec4 data) {
+    return (data.w&0xff0000u)!=0u?16u+(data.z&7u):data.z&15u;
 }
 // A mat of dwarf shrubs follows the ledge. Tall shoots turn toward
 // the sky. Use the same basis for geometry and its sun projection.
