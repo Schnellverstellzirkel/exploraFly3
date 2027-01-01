@@ -31,25 +31,28 @@ centre = np.array([379200, 6845000])  # ETRS89 / UTM zone 32N
 
 
 def fetch(work):
-    out = work / 'quarries'
-    out.mkdir(exist_ok=True)
-    for name, x, y, width, height, _ in windows:
-        path = out / (name + '.tif')
-        if path.is_file():
-            continue
-        left, low = centre + [x, y] - .25
-        params = [f'bbox={left},{low},{left + width},{low + height}', 'bboxSR=25832',
-                  f'size={2 * width},{2 * height}', 'imageSR=25832',
-                  'renderingRule={"rasterFunction":"None"}',
-                  'interpolation=RSP_BilinearInterpolation', 'format=tiff',
-                  'pixelType=F32', 'compression=LZ77', 'f=image']
-        url = 'https://hoydedata.no/arcgis/rest/services/DTM/ImageServer/exportImage'
-        args = ['curl', '-fsSL', '--retry', '2', '--max-time', '120', '-G', url]
-        for param in params:
-            args.extend(['--data-urlencode', param])
-        tmp = path.with_suffix('.part')
-        subprocess.run(args + ['-o', tmp], check=True)
-        tmp.rename(path)
+    for layer, out, suffix in (("DTM", work / "quarries", ""), ("DOM", work / "flight22", "-dom")):
+        out.mkdir(exist_ok=True)
+        for name, x, y, width, height, _ in windows:
+            path = out / (name + suffix + ".tif")
+            if not path.is_file():
+                request(path, layer, x, y, width, height)
+
+
+def request(path, layer, x, y, width, height):
+    left, low = centre + [x, y] - .25
+    params = [f'bbox={left},{low},{left + width},{low + height}', 'bboxSR=25832',
+              f'size={2 * width},{2 * height}', 'imageSR=25832',
+              'renderingRule={"rasterFunction":"None"}',
+              'interpolation=RSP_BilinearInterpolation', 'format=tiff',
+              'pixelType=F32', 'compression=LZ77', 'f=image']
+    url = f'https://hoydedata.no/arcgis/rest/services/{layer}/ImageServer/exportImage'
+    args = ['curl', '-fsSL', '--retry', '2', '--max-time', '120', '-G', url]
+    for param in params:
+        args.extend(['--data-urlencode', param])
+    tmp = path.with_suffix('.part')
+    subprocess.run(args + ['-o', tmp], check=True)
+    tmp.rename(path)
 
 
 def terrain(work, window):

@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import subprocess
 
+import exposure
 import quarries
 
 root = Path(__file__).resolve().parents[2]
@@ -31,6 +32,14 @@ if __name__ == '__main__':
         for band in bands:
             partial(scene, band, span)
         for acquisition in early:
-            for band in ('B04', 'B08'):
+            for band in ("B04", "B08"):
                 partial(acquisition, band, span)
+    # The laser survey in these windows is four years newer than
+    # the growing-season sequence over the wider valley.
+    for row, end in ((4, 9), (3, 8)):
+        out = work / ("flight22" if row == 4 else "flight223")
+        out.mkdir(exist_ok=True)
+        partial.__globals__["folder"] = out
+        for band in exposure.bands:
+            partial(exposure.scenes[0], band, (7, row, end, row + 1))
     quarries.fetch(work)
