@@ -24,15 +24,27 @@ normal, right, up, corner = numbers(Path("shaders/traveler_pane.inc").read_text(
 bend = corner + .004 * right + .009 * up
 
 
-def rail():
-    side = screen.section("side")
+def lip_normal(side, path):
+    text = path.read_text()
+    if "lipNormal{" in text:
+        return numbers(text.split("lipNormal{")[1].split("};")[0])
+    # Original survey before fitting the lower post independently.
     plane = np.cross(side[11] - side[6], side[6] - side[2])
-    plane /= np.linalg.norm(plane)
+    return plane / np.linalg.norm(plane)
+
+
+def lip(path):
+    side = screen.section("side", path)
+    plane = lip_normal(side, path)
     arm = np.cross(side[2:] - side[:-2], plane)
-    lip = side.copy()
+    opening = side.copy()
     width = .0015 * np.clip((side[1:-1, 2:3] - .038) / .032, 0., 1.)
-    lip[1:-1] += width * arm / np.linalg.norm(arm, axis=1, keepdims=True)
-    return screen.spline(lip, np.arange(4., 11.80, .01))
+    opening[1:-1] += width * arm / np.linalg.norm(arm, axis=1, keepdims=True)
+    return opening
+
+
+def rail(path=Path("engine/traveler_sections.inc")):
+    return screen.spline(lip(path), np.arange(4., 11.80, .01))
 
 
 def retainer_error(coefficients, poses):

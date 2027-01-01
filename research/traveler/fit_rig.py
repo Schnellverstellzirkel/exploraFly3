@@ -236,6 +236,12 @@ def emit(output, measured, shapes, scales):
         for key in ["dashboard", "bow", "rake"]:
             out.write(f"constexpr double {key}Correction = {scales[key]:.9f};\n")
         for key, xyz in shapes.items():
+            if key == "side":
+                side = physical(xyz).round(7)
+                n = np.cross(side[11] - side[6], side[6] - side[2])
+                x, y, z = n / np.linalg.norm(n)
+                out.write("// Fitted normal at the turned lip, before the independent lower post fit.\n")
+                out.write(f"constexpr V3 lipNormal{{{x}, {y}, {z}}};\n")
             out.write(f"constexpr V3 {key}[]{{\n")
             for x, y, z in physical(xyz):
                 out.write(f"    {{{x:.7f}, {y:.7f}, {z:.7f}}},\n")

@@ -22,7 +22,7 @@ ZONES = {
 }
 
 
-def chart(track):
+def chart(track, sections=Path("engine/traveler_sections.inc")):
     seed = np.fromfile(track, "<f4").astype(float).reshape(compare.FRAMES, 16)
 
     def project(p):
@@ -30,9 +30,9 @@ def chart(track):
 
     # Use the same opening in both films. The lower edge below station
     # four follows the original survey. Include the folded lip above it.
-    bottom = screen.spline(screen.section("side"), RINGS[RINGS < 4])
-    a = project(np.vstack((bottom, glaze.rail()[:750:2])))
-    b = project(screen.spline(screen.section("trim")[:13], RINGS))
+    bottom = screen.spline(screen.section("side", sections), RINGS[RINGS < 4])
+    a = project(np.vstack((bottom, glaze.rail(sections)[:750:2])))
+    b = project(screen.spline(screen.section("trim", sections)[:13], RINGS))
     n = np.gradient(a, axis=1)[..., ::-1] * [-1, 1]
     n /= np.linalg.norm(n, axis=2, keepdims=True)
     return a, n, ((b - a) * n).sum(axis=-1)
@@ -90,9 +90,10 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("movies", type=Path, nargs="+")
     parser.add_argument("--track", type=Path, default=Path("assets/kerrville.track"))
+    parser.add_argument("--sections", type=Path, default=Path("engine/traveler_sections.inc"))
     args = parser.parse_args()
     cv.setNumThreads(1)
-    plan = chart(args.track)
+    plan = chart(args.track, args.sections)
     masks = [compare.support(k) for k in (135, 0)]
     for movie in args.movies:
         print(movie)

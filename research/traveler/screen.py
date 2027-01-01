@@ -20,8 +20,8 @@ else:
     import compare
 
 
-def section(name):
-    text = Path("engine/traveler_sections.inc").read_text()
+def section(name, path=Path("engine/traveler_sections.inc")):
+    text = path.read_text()
     table = text.split("constexpr V3 " + name + "[]{")[1].split("};")[0]
     return np.array([np.fromstring(line, sep=",") for line in re.findall(r"{([^}]+)}", table)])
 
