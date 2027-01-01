@@ -113,14 +113,13 @@ bool Exposure::build(const Terrain &field, const Survey *cover, const ContactLak
             auto ready = field.grades.payload();
             int key = 4 * ty + tx;
             constexpr int patchCount = side / 4;
-            static_assert(patchCount * patchCount / 2 == Grades::directory);
+            static_assert(patchCount * patchCount == Grades::directory);
             if (auto start = ready[key]; start) {
                 const auto roads = field.grades.transport[key];
                 for (int y = 0; y < patchCount; ++y) {
                     for (int x = 0; x < patchCount; ++x) {
-                        unsigned word = ready[start + (y * patchCount + x) / 2];
-                        unsigned p = (word >> (16 * (x & 1))) & 65535;
-                        if (!p || p > roads) {
+                        unsigned p = ready[start + y * patchCount + x];
+                        if (!p || p >= roads) {
                             continue;
                         }
                         for (int j = 0; j <= 4; j++) {

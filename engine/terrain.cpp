@@ -43,18 +43,18 @@ void Grades::read(std::string_view path, unsigned x, unsigned y, Heights &ground
     unsigned start = words.empty() ? header : words.size();
     words.resize(start + directory + pages * block);
     words[y * 4 + x] = start;
-    transport[y * 4 + x] = uint16_t(first);
+    transport[y * 4 + x] = start + directory + first * block;
     for (unsigned p = 0; p < pages; ++p) {
         // Earthworks can move the 10 m control points. Survey detail is
         // encoded relative to those controls and may only change the blend.
         bool crag = p >= first;
         auto src = crag ? rocks.data() + (p - first) * (block + 1) : roads.data() + p * (block + 1);
         unsigned key = *src++;
-        if (key >= 2 * directory || ((words[start + key / 2] >> ((key & 1) * 16)) & 65535)) {
+        if (key >= directory || words[start + key]) {
             throw std::runtime_error("Invalid or overlapping terrain pages");
         }
-        words[start + key / 2] |= (p + 1) << ((key & 1) * 16);
-        auto dst = words.data() + start + directory + p * block;
+        words[start + key] = start + directory + p * block;
+        auto dst = words.data() + words[start + key];
         std::copy_n(src, block, dst);
         for (unsigned j = 0; j < 4; ++j) {
             for (unsigned i = 0; i < 4; ++i) {

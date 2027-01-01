@@ -38,10 +38,11 @@ int main() {
     auto &words = field.grades.words;
     words.resize(Grades::header + Grades::directory);
     words[0] = Grades::header;
-    field.grades.transport[0] = 1;
-    // Use the last 40 m column of this pair. One bit of its neighbour is
-    // set for a terrain correction, which must stay mobile.
-    words[Grades::header + (7 + 1024 * 8) / 2] = 65536 + 2;
+    unsigned first = words.size();
+    field.grades.transport[0] = first + Grades::block;
+    // The eastern block carries a road, its western neighbour a mobile outcrop.
+    words[Grades::header + 7 + 1024 * 8] = first;
+    words[Grades::header + 6 + 1024 * 8] = first + Grades::block;
     ContactLakes lakes;
     lakes.row.resize(gridSide + 1);
     std::fill(lakes.row.begin() + 321, lakes.row.end(), 1);

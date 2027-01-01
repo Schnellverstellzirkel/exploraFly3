@@ -34,7 +34,7 @@ int main() try {
     for (unsigned t : {0, 2}) {
         unsigned active = 0, checked = 0;
         for (unsigned page = 0; page < 1024 * 1024; ++page) {
-            if (((data[data[t] + page / 2] >> ((page & 1) * 16)) & 65535u) == 0) {
+            if (data[data[t] + page] == 0) {
                 continue;
             }
             ++active;
@@ -52,8 +52,7 @@ int main() try {
                     }
                 }
             }
-            // One sample per page fits even when both 16-bit page maps
-            // are full. Alternate quarter-cell controls and morph positions.
+            // Alternate quarter-cell controls and morph positions.
             float scale = (active & 1) ? .25f : 1.f / 4096.f;
             probes.push_back(
                 {x + (random() % int(4 / scale)) * scale, y + (random() % int(4 / scale)) * scale});

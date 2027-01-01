@@ -8,9 +8,10 @@ namespace fly {
 // Earthworks and local relief on a 2.5 m lattice. Occupied 40 m patches have
 // payloads. Tile bases use the same 4 x 4 address space as Regions.
 struct Grades {
-    static constexpr unsigned header = 16, directory = 1024 * 1024 / 2, block = 128;
+    static constexpr unsigned header = 16, directory = 1024 * 1024, block = 128;
     std::vector<uint32_t> words;
-    std::array<uint16_t, header> transport{}; // Highest 1-based road page in each tile.
+    std::array<uint32_t, header>
+        transport{}; // Address of the first word after each set of road pages.
     void read(std::string_view path, unsigned x, unsigned y, Heights &ground, int pitch);
 
     std::span<const uint32_t> payload() const {
@@ -28,15 +29,11 @@ struct Grades {
         if (unsigned(x) >= 65536u || unsigned(y) >= 65536u || words.empty()) {
             return 0;
         }
-        auto half = [&](unsigned base, unsigned k) {
-            return (words[base + k / 2] >> ((k & 1) * 16)) & 65535u;
-        };
         unsigned tile = words[(y >> 14) * 4 + (x >> 14)];
         if (!tile) {
             return 0;
         }
-        unsigned page = half(tile, ((y >> 4) & 1023) * 1024 + ((x >> 4) & 1023));
-        return page ? tile + directory + (page - 1) * block : 0;
+        return words[tile + ((y >> 4) & 1023) * 1024 + ((x >> 4) & 1023)];
     }
 
     unsigned at(int x, int y) const {
