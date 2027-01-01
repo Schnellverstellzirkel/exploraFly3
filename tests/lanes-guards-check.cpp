@@ -12,9 +12,10 @@ int main() try {
     const char *file = "assets/olden.efh";
     field.load({&file, 1}, 1);
     auto h = lanes::structures(field);
+    const auto first = lanes::bridges(field).size();
     size_t vertices = 0, indices = 0, contacts = 0, wrong = 0;
     double low = 1e9, maxDistance = 0.;
-    for (size_t i = 3; i < h.size(); ++i) {
+    for (size_t i = first; i < h.size(); ++i) {
         auto &m = h[i];
         if (m.vertices.empty() || m.indices.size() % 3 || m.vertices.size() > 65535) {
             throw std::runtime_error("Guard mesh layout");
@@ -63,12 +64,12 @@ int main() try {
         20.;
     std::printf("%zu batches,%zu vertices,%zu triangles,%zu bytes GPU, %.4f ms startup, %zu "
                 "embedded corners, z %.3f through %.3f, %zu bad faces\n",
-                h.size() - 3, vertices, indices / 3, vertices * 16 + indices * 2, dt, contacts, low,
-                maxDistance, wrong);
+                h.size() - first, vertices, indices / 3, vertices * 16 + indices * 2, dt, contacts,
+                low, maxDistance, wrong);
     V3 delta{1.7e8, -1.7e8, 0};
     field.origin += delta;
     auto moved = lanes::structures(field);
-    for (size_t i = 3; i < h.size(); i++) {
+    for (size_t i = first; i < h.size(); i++) {
         if (length(moved[i].origin - h[i].origin - delta) > 1.e-5 ||
             moved[i].indices != h[i].indices) {
             throw std::runtime_error("Guard origin drift");

@@ -1,4 +1,6 @@
 #include "lanes_bridge.hpp"
+#include "erosion.hpp"
+#include "patches.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -14,11 +16,11 @@ void require(bool condition, const char *error) {
     }
 }
 
-void verify(const Terrain &field, const village::Structure &site) {
+void verify(const Terrain &field, const village::Structure &site, bool slab) {
     auto block = site.deck;
-    require(std::isfinite(block.angle) && block.halfLength > 4. && block.halfLength < 31.875 &&
-                block.halfWidth > 1.5 && block.halfWidth < 31.875 && block.thickness > 0. &&
-                block.thickness < 15.94 && std::abs(block.centre.z) < 1.,
+    require(std::isfinite(block.angle) && block.halfLength > (slab ? 2.5 : 4.) &&
+                block.halfLength < 31.875 && block.halfWidth > 1.5 && block.halfWidth < 31.875 &&
+                block.thickness > 0. && block.thickness < 15.94 && std::abs(block.centre.z) < 1.,
             "Span shadow envelope");
     require(site.vertices.size() >= 4 && site.vertices.size() < 65536, "Invalid span vertex count");
     require(site.indices.size() % 3 == 0 && !site.indices.empty(), "Invalid span triangles");
@@ -37,8 +39,9 @@ void verify(const Terrain &field, const village::Structure &site) {
         low = std::min(low, gap);
         high = std::max(high, gap);
     }
-    require(low < -.9 && high > 1.5, "Span support mismatch");
+    require(low < -.9 && high > (slab ? 1. : 1.5), "Span support mismatch");
     double surface = 0.;
+    size_t deckChecks = 0;
     for (size_t i = 0; i < site.indices.size(); i += 3) {
         auto a = site.vertices.at(site.indices[i]), b = site.vertices.at(site.indices[i + 1]),
              c = site.vertices.at(site.indices[i + 2]);
@@ -50,7 +53,24 @@ void verify(const Terrain &field, const village::Structure &site) {
         if (a.material == village::Surface::asphalt && a.normal.z > 0.) {
             require(a.normal.z > .92, "Unphysical approach grade");
             surface += .5 * n.z;
+            if (slab) {
+                V3 axis{std::cos(block.angle), std::sin(block.angle), 0.};
+                for (auto v : {a, b, c}) {
+                    if (std::abs(dot(v.position, axis)) > block.halfLength + 1.e-5) {
+                        continue;
+                    }
+                    Point p = site.origin + v.position;
+                    double ground = erosion::ground(field, p.x, p.y, {},
+                                                    double(patchSide) / patchCells).height;
+                    require(p.z > ground + .025 && p.z < ground + 1., "Slab clearance");
+                    deckChecks++;
+                }
+            }
         }
+    }
+    if (slab) {
+        require(deckChecks >= 12 && block.thickness > .25 && block.thickness < .5,
+                "Missing solid slab");
     }
     require(surface > 110. && surface < 560., "Roadway or approaches absent");
     std::printf("Span %.1f %.1f, %zu vertices %zu triangles %zu GPU bytes, %.2f ≤ ground gap ≤ "
@@ -65,9 +85,9 @@ int main() try {
     Terrain field;
     field.load({&path, 1}, 1);
     auto sites = lanes::bridges(field);
-    require(sites.size() == 3, "Missing measured spans");
-    for (auto &site : sites) {
-        verify(field, site);
+    require(sites.size() == 5, "Missing measured spans");
+    for (size_t i = 0; i < sites.size(); i++) {
+        verify(field, sites[i], i >= 3);
     }
     auto start = std::chrono::steady_clock::now();
     uint64_t count = 0;

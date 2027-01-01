@@ -1,4 +1,5 @@
 #include "lanes.hpp"
+#include "lanes_profiles.hpp"
 #include "terrain.hpp"
 #include <algorithm>
 #include <bit>
@@ -335,6 +336,64 @@ uint32_t encodeCoord(double local) {
     return uint32_t(std::clamp(q, 0L, 2047L));
 }
 
+// A short off-ground link has a round ground cap at either end. Keep a
+// narrow unmarked core below each abutment for vegetation clearance. The
+// wider original ribbon and its dashes resume under the raised approach.
+void taper(const profile::Span &slab, unsigned cx, unsigned cy,
+           std::vector<std::pair<uint32_t, uint32_t>> &segments) {
+    constexpr unsigned coords = (1u << 22) - 1;
+    auto unpack = [](uint32_t p) {
+        return V3{(p & 2047) / 32. - 16., ((p >> 11) & 2047) / 32. - 16., 0.};
+    };
+    V3 origin{cx * 32. - .5 * regionWidth - slab.centre.x,
+              cy * 32. - .5 * regionWidth - slab.centre.y, 0.};
+    for (size_t i = 0, count = segments.size(); i < count; ++i) {
+        auto [a, b] = segments[i];
+        unsigned kind = (a >> 30) | ((b >> 29) & 4);
+        if (kind != 4 && kind != 5) {
+            continue;
+        }
+        V3 p = unpack(a), v = unpack(b) - p;
+        double along = dot(v, slab.axis), len = length(v);
+        double x = dot(origin + p, slab.axis), y = x + along;
+        double inset = .5 * slab.metres + 2. + ((a >> 22) & 255) * .025;
+        if (std::abs(along) < .8 * len || std::min(std::abs(x), std::abs(y)) >= inset) {
+            continue;
+        }
+        V3 start = origin + p + v * (std::abs(x) < std::abs(y) ? 0. : 1.);
+        double lateral = std::abs(dot(start, cross(zenith, slab.axis)));
+        if (lateral > .5 * slab.width) {
+            continue;
+        }
+        double under = slab.width - 1.1 - 2. * lateral;
+        unsigned width = unsigned(std::max(1., std::floor(under * 20.)));
+        unsigned core = (3u << 30) | (std::min(width, (a >> 22) & 255) << 22);
+        if (std::max(std::abs(x), std::abs(y)) < inset) {
+            segments[i] = {(a & coords) | core, b & coords};
+            continue;
+        }
+        if (segments.size() == 255) {
+            continue;
+        }
+        bool first = std::abs(x) < inset;
+        double t = (std::copysign(inset, first ? y : x) - x) / along;
+        V3 q = p + v * t;
+        unsigned cut = encodeCoord(q.x) | (encodeCoord(q.y) << 11);
+        if (cut == (a & coords) || cut == (b & coords)) {
+            continue;
+        }
+        if (first) {
+            double period = kind == 5 ? 12. : 6.;
+            unsigned phase = ((b >> 22) + unsigned(std::lround(t * len * 128. / period))) & 127;
+            segments[i] = {(a & ~coords) | cut, (b & ~(127u << 22)) | (phase << 22)};
+            segments.emplace_back((a & coords) | core, cut);
+        } else {
+            segments[i].second = (b & ~coords) | cut;
+            segments.emplace_back(cut | core, b & coords);
+        }
+    }
+}
+
 void emitClipped(const TileWater &water, unsigned cx, unsigned cy, uint32_t aWord, uint32_t bWord,
                  std::vector<std::pair<uint32_t, uint32_t>> &out, WaterClipStats &stats) {
     unsigned kind = (aWord >> 30) | ((bWord >> 29) & 4);
@@ -500,6 +559,16 @@ std::vector<uint32_t> clipSubmerged(std::span<const uint32_t> words, const Terra
                         for (uint32_t k = 0; k < count; ++k) {
                             emitClipped(water[region], cx, cy, links[2 * k], links[2 * k + 1],
                                         cellSegs, stats);
+                        }
+                        if (region == unsigned(Region::olden) && field.surveyPath.empty()) {
+                            for (auto &slab : profile::slabs) {
+                                // Endpoints may overhang the 32 m cells by up to 16 m.
+                                double x = cx * 32. + 16. - .5 * regionWidth - slab.centre.x;
+                                double y = cy * 32. + 16. - .5 * regionWidth - slab.centre.y;
+                                if (std::max(std::abs(x), std::abs(y)) < 48.) {
+                                    taper(slab, cx, cy, cellSegs);
+                                }
+                            }
                         }
                     }
                     if (!cellSegs.empty()) {

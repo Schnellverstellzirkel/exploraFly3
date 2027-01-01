@@ -1,4 +1,5 @@
 #include "lanes.hpp"
+#include "lanes_profiles.hpp"
 #include "pass.hpp"
 #include "terrain.hpp"
 #include <algorithm>
@@ -65,6 +66,32 @@ double area(double a, double b, double d, double r) {
     return .5 * sum;
 }
 
+void checkSlabs(std::span<const uint32_t> words) {
+    // An entirely dry synthetic slope isolates the bridge trim from water.
+    Terrain field;
+    field.width = field.height = gridSide;
+    field.values.resize(size_t(gridSide) * gridSide);
+    field.regions.set(0, 0, Region::olden);
+    for (size_t i = 0; i < field.values.size(); i++) {
+        field.values[i] = uint16_t(2300 + i % gridSide);
+    }
+    auto packet = lanes::clipSubmerged(words, field);
+    for (auto &deck : lanes::profile::slabs) {
+        auto clearance = [&](double along, double lateral) {
+            Point p = deck.centre + deck.axis * along + cross(zenith, deck.axis) * lateral;
+            return lanes::clearance(packet, int(Region::olden), p.x + .5 * regionWidth,
+                                    p.y + .5 * regionWidth);
+        };
+        for (int end : {-1, 1}) {
+            double x = end * deck.metres * .5;
+            if (clearance(x, 0.) > -.5 || clearance(x + end * 8., 0.) > -1.5 ||
+                clearance(x, .5 * deck.width) < .35 || clearance(x, -.5 * deck.width) < .35) {
+                throw std::runtime_error("Slab setback or pavement clearance");
+            }
+        }
+    }
+}
+
 void malformed() {
     auto reject = [](const std::vector<uint32_t> &data) {
         try {
@@ -114,6 +141,9 @@ std::vector<Stroke> load(const char *path, int region, size_t required = 10) {
 int main(int argc, char **argv) try {
     malformed();
     auto words = lanes::read(argc > 1 ? argv[1] : "assets/lanes.efl");
+    if (argc == 1) {
+        checkSlabs(words);
+    }
     Gpu gpu;
     gpu.open();
     {

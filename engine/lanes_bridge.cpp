@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 
 namespace fly::lanes {
 namespace {
@@ -12,7 +13,6 @@ using village::Structure;
 using village::Surface;
 
 using profile::Span;
-using profile::spans;
 
 struct Finish {
     Surface surface;
@@ -22,12 +22,21 @@ struct Finish {
 constexpr Finish pavement{Surface::asphalt, {.112, .111, .106}},
     concrete{Surface::concrete, {.226, .216, .194}}, footing{Surface::concrete, {.144, .141, .129}},
     girder{Surface::steel, {.084, .109, .114}}, rail{Surface::steel, {.265, .279, .272}},
-    gravel{Surface::concrete, {.181, .165, .132}}, bank{Surface::concrete, {.084, .095, .047}};
+    gravel{Surface::concrete, {.181, .165, .132}}, bank{Surface::concrete, {.084, .095, .047}},
+    worn{Surface::asphalt, {.099, .098, .096}}, edge{Surface::asphalt, {.49, .49, .47}},
+    fill{Surface::concrete, {.047, .042, .022}}, zinc{Surface::steel, {.165, .178, .172}},
+    grit{Surface::concrete, {.135, .122, .102}};
 
 struct Bridge {
     const Span &record;
     const Terrain &terrain;
     Structure &mesh;
+    bool slab;
+
+    double thickness() const {
+        // Estimate the solid plate at one sixteenth of the span, plus asphalt.
+        return slab ? .05 + record.longest / 16. : .87;
+    }
 
     V3 transform(V3 p) const {
         return record.axis * p.x + cross(zenith, record.axis) * p.y + zenith * p.z;
@@ -98,12 +107,39 @@ struct Bridge {
     }
 
     void support(double x, bool abutment) {
-        double top = record.profile(x * 2. / record.metres) - .87;
+        double top = record.profile(x * 2. / record.metres) - thickness();
         double w = record.width * (abutment ? 1.06 : .86);
         double low = std::min({ground(x, 0), ground(x, -.5 * w), ground(x, .5 * w), top}) - 2.;
         double depth = abutment ? 1.4 : .83;
         column(x, 0, depth, w, low, top - .24, footing, .72);
         column(x, 0, depth + .23, w + .17, top - .24, top, concrete, .52);
+    }
+
+    // Continue the existing 100 mm dashed edge lines over raised approaches.
+    // Split the surface on the paint boundaries to avoid coplanar overlays.
+    void marked(int side, V3 a, V3 b, V3 c, V3 d) {
+        double arc = std::abs(a.x) - .5 * record.metres + record.dash[side > 0];
+        double length = std::abs(b.x - a.x);
+        auto section = [&](double s) {
+            V3 l = a + (b - a) * (s / length), r = d + (c - d) * (s / length);
+            V3 u = (r - l) / (r.y - l.y);
+            return std::array{l, l + u * .2, l + u * .3, r - u * .3, r - u * .2, r};
+        };
+        auto from = section(0.);
+        for (double s = 0.; s < length;) {
+            int k = int(std::floor((arc + s + 1.e-6) / 3.));
+            s = std::min(length, (k + 1) * 3. - arc);
+            auto to = section(s);
+            for (int j = 0; j < 5; j++) {
+                Finish mat = (k % 2 == 0 && j % 2 == 1) ? edge : worn;
+                if (side > 0) {
+                    face(from[j], to[j], to[j + 1], from[j + 1], mat, .96);
+                } else {
+                    face(to[j], from[j], from[j + 1], to[j + 1], mat, .96);
+                }
+            }
+            from = to;
+        }
     }
 
     // Beyond each abutment the measured profile meets the coarser ground.
@@ -112,13 +148,19 @@ struct Bridge {
         using Ring = std::array<V3, 6>;
         auto ring = [&](double s) {
             auto [offset, width] = record.section(side, s);
+            if (slab && s < 10.) {
+                // Reach full pavement width before the lane end underneath.
+                double t = std::min(1., s / 5.2);
+                width = std::lerp(record.width - .84, record.section(side, 10.).width,
+                                  t * t * (3. - 2. * t));
+            }
             double x = side * (.5 * record.metres + s);
             Ring result;
             for (int i = 0; i < 6; i++) {
                 double d = .5 * width + std::array{1.95, .42, 0., 0., .42, 1.95}[i];
                 double y = offset + (i >= 3 ? d : -d);
                 double h = ground(x, y);
-                double top = record.top(side, s, h);
+                double top = record.top(side, s, h, slab ? 14. : 20.);
                 if (i == 0 || i == 5) {
                     top = std::min(top - 1.6, h - 1.35);
                 }
@@ -144,10 +186,17 @@ struct Bridge {
         wall(a[0], a[1]);
         wall(a[1] - zenith * .195, a[4] - zenith * .195);
         wall(a[4], a[5]);
-        for (int i = 1; i <= 5; i++) {
-            auto b = ring(4. * i);
+        Finish slope = slab ? fill : bank;
+        Finish shoulder = slab ? grit : gravel;
+        constexpr double shortStations[]{1.3, 2.6, 3.9, 5.2, 8., 11., 14.};
+        for (int i = 0; i < (slab ? int(std::size(shortStations)) : 5); i++) {
+            auto b = ring(slab ? shortStations[i] : 4. * (i + 1));
             for (int k = 0; k < 5; k++) {
-                Finish mat = std::array{bank, gravel, pavement, gravel, bank}[k];
+                if (k == 2 && record.dash[side > 0] >= 0.) {
+                    marked(side, a[k], b[k], b[k + 1], a[k + 1]);
+                    continue;
+                }
+                Finish mat = std::array{slope, shoulder, pavement, shoulder, slope}[k];
                 if (side > 0) {
                     face(a[k], b[k], b[k + 1], a[k + 1], mat, .96);
                 } else {
@@ -162,14 +211,14 @@ struct Bridge {
         double half = .5 * record.metres, w = record.width;
         // The mean of a quadratic longitudinal deck over [-1,1] contributes
         // one third of its curve term. Approximate shadowing by one slab.
-        mesh.deck = {{0., 0., record.curve / 3. - .435},
+        mesh.deck = {{0., 0., record.curve / 3. - .5 * thickness()},
                      std::atan2(record.axis.y, record.axis.x),
                      half,
                      .5 * w,
-                     .87};
+                     thickness()};
         bool triple = record.metres > 2. * record.longest;
         int stations = triple ? 6 : 2;
-        mesh.vertices.reserve(triple ? 3300 : 1750);
+        mesh.vertices.reserve(triple ? 3300 : (slab ? 1850 : 1750));
         mesh.indices.reserve(triple ? 4600 : 2450);
         auto at = [&](double t, double y, double rise) {
             return V3{half * t, y, record.profile(t) + rise};
@@ -180,14 +229,15 @@ struct Bridge {
             auto run = [&](double y, double z, double width, double height, Finish mat, double ao) {
                 beam(at(a, y, z), at(b, y, z), width, height, mat, ao, first, last);
             };
-            run(0, -.24, w, .19, concrete, .89);
-            run(0, -.05, w - .84, .05, pavement, .97);
+            double plate = slab ? thickness() : .24;
+            run(0, -plate, w, plate - .05, concrete, .89);
+            run(0, -.05, w - .84, .05, slab ? worn : pavement, .97);
             for (double sign : {-1., 1.}) {
                 run(sign * (.5 * w - .21), -.05, .42, .18, concrete, .92);
-                run(sign * (.5 * w - .19), .54, .12, .17, rail, .89);
-                run(sign * (.5 * w - .23), .99, .09, .085, rail, .96);
+                run(sign * (.5 * w - .19), .54, .12, .17, slab ? zinc : rail, .89);
+                run(sign * (.5 * w - .23), .99, .09, .085, slab ? zinc : rail, .96);
             }
-            int girders = record.steel ? 2 : 4;
+            int girders = slab ? 0 : (record.steel ? 2 : 4);
             for (int j = 0; j < girders; j++) {
                 double y = w * .32 * (2. * j / (girders - 1) - 1.);
                 if (record.steel) {
@@ -207,14 +257,15 @@ struct Bridge {
             double z =
                 std::lerp(record.profile(u), record.profile(u + 2. / stations), k - std::floor(k));
             for (double sign : {-1., 1.}) {
-                column(t * half, sign * (.5 * w - .23), .097, .095, z + .115, z + 1., rail, .89);
+                column(t * half, sign * (.5 * w - .23), .097, .095, z + .115, z + 1.,
+                       slab ? zinc : rail, .89);
             }
         }
         for (int sign : {-1, 1}) {
             if (triple) {
                 support(sign * .5 * record.longest, false);
             }
-            support(sign * (half - .48), true);
+            support(sign * (slab ? .5 * record.longest : half - .48), true);
             approach(sign);
         }
     }
@@ -226,19 +277,24 @@ std::vector<village::Structure> bridges(const Terrain &field) {
     if (!field.surveyPath.empty()) {
         return result;
     }
-    for (int y = 0; y < field.height / gridSide; y++) {
-        for (int x = 0; x < field.width / gridSide; x++) {
-            if (field.regions.at(x, y) != Region::olden) {
-                continue;
-            }
-            for (auto &span : spans) {
-                auto &mesh = result.emplace_back();
-                mesh.origin = span.centre + V3{field.origin.x + (x + .5) * regionWidth,
-                                               field.origin.y + (y + .5) * regionWidth, 0.};
-                Bridge{span, field, mesh}.generate();
+    auto append = [&](std::span<const Span> spans, bool slab) {
+        for (int y = 0; y < field.height / gridSide; y++) {
+            for (int x = 0; x < field.width / gridSide; x++) {
+                if (field.regions.at(x, y) != Region::olden) {
+                    continue;
+                }
+                for (auto &span : spans) {
+                    auto &mesh = result.emplace_back();
+                    mesh.origin = span.centre + V3{field.origin.x + (x + .5) * regionWidth,
+                                                   field.origin.y + (y + .5) * regionWidth, 0.};
+                    Bridge{span, field, mesh, slab}.generate();
+                }
             }
         }
-    }
+    };
+    // Guardrail joins index all surveyed beam spans in tile order.
+    append(profile::spans, false);
+    append(profile::slabs, true);
     return result;
 }
 } // namespace fly::lanes
