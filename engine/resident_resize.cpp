@@ -216,6 +216,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     }
     rebind(r.display, {slot(1, texture(hdr, gpu.linear)), slot(2, output(final))});
     rebind(r.optics.meterPass(), {slot(0, texture(hdr, gpu.linear))});
+    rebind(r.glareWidePass, {slot(2, texture(hdr, gpu.linear))});
     for (int i = 0; i < 2; i++) {
         auto &pictures = different ? recording : r.recording;
         rebind(r.footage[i],

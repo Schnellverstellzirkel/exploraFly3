@@ -92,6 +92,8 @@ struct Sampling {
 
     float sensorHeight() const { return float(2. * std::tan(.5 * previous.verticalFov)); }
 
+    V3 solarDirection() const { return previous.axes.local(sun); }
+
     void reset() { count = phase = 0; }
 
   private:

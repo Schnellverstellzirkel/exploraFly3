@@ -7,6 +7,7 @@ $(BUILD)/shaders/resolved.comp.spv: shaders/optics.comp
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders -DHISTORY_ONLY --depfile $@.d $< -o $@
 ADDON_SHADERS += $(BUILD)/shaders/resolved.comp.spv $(BUILD)/shaders/sensor_history.comp.spv $(BUILD)/shaders/glasses.comp.spv $(BUILD)/shaders/optics_bloom.comp.spv $(BUILD)/shaders/playback.comp.spv $(BUILD)/shaders/playback.native.comp.spv
 ADDON_SHADERS += $(BUILD)/shaders/optics.comp.spv $(BUILD)/shaders/optics_meter.comp.spv
+ADDON_SHADERS += $(BUILD)/shaders/optics_veil.comp.spv
 check: $(BUILD)/optics.ok
 $(BUILD)/optics: $(BUILD)/tests/optics.o $(BUILD)/engine/optics.o $(GPU)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

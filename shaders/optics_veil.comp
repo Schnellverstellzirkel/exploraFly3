@@ -1,0 +1,183 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "wearable.glsl"
+#include "solar_halo.glsl"
+
+// Finish the wide PSF and measure direct sunlight before temporal compression.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D src;
+layout(binding=1,rgba16f) uniform writeonly image2DArray dst;
+layout(binding=2) uniform sampler2D radiant;
+layout(push_constant) uniform Source {
+    vec4 source; // solar ray slopes xy, tangent span zw
+    vec4 sensor; // gain, current raw jitter in UV, horizontal guide step
+    uint rectified;
+};
+
+// Keep a geometric mean as well as mean RGB in the coarse guide. The
+// extra channel is free in the existing FP16 target. A small highlight
+// changes the energy integral without metering the whole area as bright.
+vec4 guide(vec2 uv) {
+    vec3 e=textureLod(src,uv,0.).rgb;
+    return vec4(e,stops(dot(e,weights)));
+}
+
+// Isotropic 17-tap 2D circular Gaussian offsets (in glareTight texels) for
+// single-pass wide veiling glare (combined sigma ~21 px, ~60 px smooth reach).
+const vec2 wideRing1[6]=vec2[6](
+    vec2( 4.11628,  0.83441), vec2( 1.33529,  3.98212), vec2(-2.78099,  3.14771),
+    vec2(-4.11628, -0.83441), vec2(-1.33529, -3.98212), vec2( 2.78099, -3.14771)
+);
+const vec2 wideRing2[10]=vec2[10](
+    vec2( 7.66263,  4.32713), vec2( 3.63529,  8.01403), vec2(-1.79753,  8.61446),
+    vec2(-6.54463,  5.88284), vec2(-8.79597,  0.26626), vec2(-7.66263, -4.32713),
+    vec2(-3.63529, -8.01403), vec2( 1.79753, -8.61446), vec2( 6.54463, -5.88284),
+    vec2( 8.79597, -0.26626)
+);
+
+// Sum the unrecorded core of the solar disc in exposed radiance times
+// solid angle. Each group meters the same patch. Use every raw site on
+// the wearable lattice, bounded quadrature when zoomed into the source.
+shared float aperture[64];
+shared float column[8];
+shared float beam;
+
+float rangeAt(vec2 pos,vec2 dims) {
+    ivec2 p=ivec2(clamp(pos,vec2(0.),dims-1.));
+    float z=abs(texelFetch(radiant,p,0).w);
+    return z<.05?65000.:z;
+}
+
+// A nearby edge can shade the entrance pupil while the sun still
+// illuminates part of the 5.55 mm outer element. Estimate its radius
+// in the solar tangent plane using axial depth on the obstructed rays.
+float coverAngle(vec2 centre,vec2 solar,vec2 dims,float lengthRay) {
+    float range=rangeAt(centre,dims);
+    vec2 h=vec2(solar.x,0.),v=vec2(0.,solar.y);
+    range=min(range,min(rangeAt(centre+h,dims),rangeAt(centre-h,dims)));
+    range=min(range,min(rangeAt(centre+v,dims),rangeAt(centre-v,dims)));
+    return min(.013,.002775/(range*lengthRay));
+}
+
+// Remove the local diffuse background with a second sky sample in
+// the same meridian. The measured falloff divided by the unit-flux
+// falloff estimates the beam even outside the central solar image.
+float beamFromHalo(vec2 centre,vec2 delta,float chord2,float lum) {
+    const float outer=.028;
+    vec2 uv=centre+delta*(outer*inversesqrt(chord2));
+    if(any(greaterThan(abs(uv-.5),vec2(.5))))return 0.;
+    vec4 background=textureLod(radiant,uv,0.);
+    if(background.a<64000.)return 0.;
+    float excess=lum-sensor.x*dot(background.rgb,weights);
+    float share=rectified!=0?airfieldHaloFraction:haloFraction;
+    return max(0.,excess)/(share*(angularHalo(chord2)-angularHalo(outer*outer)));
+}
+
+void collect() {
+    vec2 s=source.xy;
+    float lengthRay=sqrt(1.+dot(s,s));
+    vec2 dims=vec2(textureSize(radiant,0));
+    vec2 centre=(.5+s/source.zw-sensor.yz)*dims;
+    // Extents of a .00465 rad disc projected through the rectilinear
+    // lens Jacobian. Include the outer pixel footprint for limb coverage.
+    vec2 projection=lengthRay*sqrt(1.+s*s)*dims/source.zw;
+    float cover=coverAngle(centre,sunRadius*projection,dims,lengthRay);
+    float blend=.72*smoothstep(.0012,sunRadius,cover);
+    vec2 extent=(sunRadius+(blend>0.?cover:0.))*projection+.75;
+    vec2 lo=max(vec2(0.),floor(centre-extent));
+    vec2 hi=min(dims,ceil(centre+extent));
+    vec2 span=max(vec2(0.),hi-lo);
+    vec2 grid=clamp(span,vec2(1.),vec2(24.));
+    vec2 pitch=span/grid;
+    float energy=0.;
+    for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
+        vec2 tap=vec2(gl_LocalInvocationID.xy)+8.*vec2(x,y);
+        if(any(greaterThanEqual(tap,grid)))continue;
+        vec2 uv=(lo+(tap+.5)*pitch)/dims;
+        vec4 raw=textureLod(radiant,uv,0.);
+        // Negative axial depth is the cabin. Only redistribute the
+        // energy lost above the shoulder of the tight highlight guide.
+        float lum=dot(raw.rgb,weights)*sensor.x;
+        float flux=0.;
+        if(raw.a>0. && lum>10.) {
+            float excess=lum-10.;
+            flux=max(0.,excess-4.*log2(1.+.25*excess));
+        }
+        if(blend>0. && raw.a>0.) {
+            vec2 delta=uv-centre/dims;
+            vec2 t=delta*source.zw;
+            float normal=dot(t,s)/lengthRay;
+            float chord2=max(0.,dot(t,t)-normal*normal)/(lengthRay*lengthRay);
+            // Normalized disc convolution with a cubic limb.
+            float a=max(cover,sunRadius),b=min(cover,sunRadius);
+            float obscured=1.-smoothstep(a-b,a+b,sqrt(chord2));
+            float response=obscured/(3.14159265*(a*a+.2*b*b));
+            float incident=flux*(3.14159265*sunRadius*sunRadius);
+            if(lum<10. && raw.a>64000. && response>0. && chord2>sunRadius*sunRadius)
+                incident=beamFromHalo(centre/dims,delta,chord2,lum);
+            flux=mix(flux,incident*response,blend);
+        }
+        energy+=flux;
+    }
+    uint lane=gl_LocalInvocationIndex;
+    aperture[lane]=energy;
+    barrier();
+    if(lane<8) {
+        float sum=0.;
+        for(int i=0;i<8;++i)sum+=aperture[lane+8*i];
+        column[lane]=sum;
+    }
+    barrier();
+    if(lane==0) {
+        float sum=0.;
+        for(int i=0;i<8;++i)sum+=column[i];
+        vec2 area=pitch*source.zw/dims;
+        beam=sum*(area.x*area.y)/(lengthRay*lengthRay*lengthRay);
+    }
+    barrier();
+}
+
+float density(vec2 delta,vec2 width) {
+    vec2 t=delta/width;
+    return exp(-.5*dot(t,t))/(6.2831853*width.x*width.y);
+}
+
+// A wide scatter kernel and two paraxial, twice-reflected images of
+// the source in tangent space. Each term integrates to its RGB share.
+vec3 transport(vec2 p,float energy) {
+    vec2 s=source.xy;
+    vec2 d=p-.80*s;
+    vec2 shaft=mat2(.995,-.10,.10,.995)*d;
+    vec3 gain=vec3(.020,.024,.026)*density(p-s,vec2(.19))
+             +vec3(.0056,.0055,.0054)*density(p-.64*s,vec2(.051))
+             +vec3(.010,.012,.013)*density(shaft,vec2(.023,.18));
+    float response=.35*energy*inversesqrt(energy*energy+.15*.15);
+    return gain*response;
+}
+
+void main() {
+    ivec2 dstSize=imageSize(dst).xy;
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv=(vec2(pixel)+.5)/vec2(dstSize);
+    vec3 stray=vec3(0.);
+    if(sensor.x>0.) {
+        collect();
+        if(beam>0.)stray=transport((uv-.5)*source.zw,beam);
+    }
+    if(any(greaterThanEqual(pixel,dstSize)))return;
+
+    // Stage 3: Single-pass 17-tap isotropic 2D circular Gaussian directly from
+    // pre-filtered glareTight (480x270) into glareWide (120x68).
+    vec2 step2=vec2(sensor.w,1./float(textureSize(src,0).y));
+    vec4 acc=guide(uv)*.0620123;
+    for(int i=0;i<6;++i) {
+        acc+=guide(uv+wideRing1[i]*step2)*.0719742;
+    }
+    for(int i=0;i<10;++i) {
+        acc+=guide(uv+wideRing2[i]*step2)*.0506142;
+    }
+    float veil=dot(stray,weights);
+    if(veil>0.)acc.a=stops(exp2(acc.a)+veil);
+    imageStore(dst,ivec3(pixel,0),acc);
+    imageStore(dst,ivec3(pixel,1),vec4(stray,0.));
+}

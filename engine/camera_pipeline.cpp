@@ -1,6 +1,7 @@
 #include "camera_pipeline.hpp"
 #include "recording_ray.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace fly {
 namespace {
@@ -11,6 +12,34 @@ struct GlarePush {
     int32_t pad1, pad2;
 };
 static_assert(sizeof(GlarePush) == 32);
+
+struct VeilPush {
+    F4 source; // Slopes at the sun and across the full sensor
+    F4 sensor; // Gain, raw sample offsets in UV, horizontal guide step
+    uint32_t rectified;
+};
+static_assert(sizeof(VeilPush) == 48);
+
+VeilPush projectBeam(const Sampling &sampling, VkExtent2D size, float stepX,
+                     Projection projection) {
+    const V3 sun = sampling.solarDirection();
+    const double height = sampling.sensorHeight();
+    const double width = height * size.width / size.height;
+    VeilPush frame{};
+    frame.sensor.w = stepX;
+    frame.rectified = projection == Projection::rectified;
+    // Include a source whose centre lies just outside the active sensor.
+    // The light reaching the pupil is measured in the raw image.
+    auto overlaps = [&](double axis, double halfSpan) {
+        return std::abs(axis) <= sun.y * halfSpan + .006 * std::hypot(1., halfSpan);
+    };
+    if (sun.y > 0. && overlaps(sun.x, width * .5) && overlaps(sun.z, height * .5)) {
+        const auto &filter = sampling.data.filter;
+        frame.source = {float(sun.x / sun.y), float(-sun.z / sun.y), float(width), float(height)};
+        frame.sensor = {filter.w, filter.x / size.width, filter.y / size.height, stepX};
+    }
+    return frame;
+}
 
 VkImageMemoryBarrier2 imageBarrier(Image &img, Use next) {
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -52,13 +81,15 @@ void CameraPipeline::createOptics(const Gpu &gpu) {
     constexpr VkExtent2D quarter{480, 270}, wide{120, 68};
     glareTight.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
     detailGuide.create(gpu, quarter, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
-    glareWide.create(gpu, wide, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage);
+    glareWide.create(gpu, wide, VK_FORMAT_R16G16B16A16_SFLOAT, glareUsage, 1, 1, 2);
     filterDetail.compute(gpu, "optics_bloom.comp",
                          {texture(glareTight, gpu.linear), output(detailGuide)}, sizeof(GlarePush));
     filterHalo.compute(gpu, "optics_bloom.comp",
                        {texture(detailGuide, gpu.linear), output(glareTight)}, sizeof(GlarePush));
-    glareWidePass.compute(gpu, "optics_bloom.comp",
-                          {texture(glareTight, gpu.linear), output(glareWide)}, sizeof(GlarePush));
+    glareWidePass.compute(
+        gpu, "optics_veil.comp",
+        {texture(glareTight, gpu.linear), output(glareWide), texture(hdr, gpu.linear)},
+        sizeof(VeilPush));
     for (auto &picture : recording) {
         picture.create(gpu, captureExtent(size), VK_FORMAT_R8G8B8A8_UNORM,
                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -152,9 +183,9 @@ void CameraPipeline::resolve(VkCommandBuffer cmd, uint32_t frame, bool temporal,
             filterHalo.bind(cmd, frame, &push);
             run(cmd, glareTight.extent);
 
-            push.mode = 3;
+            const auto beam = projectBeam(optics.sampling, size, push.stepX, projection);
             glareTight.transition(cmd, sampled);
-            glareWidePass.bind(cmd, frame, &push);
+            glareWidePass.bind(cmd, frame, &beam);
             run(cmd, glareWide.extent);
 
             glareWide.transition(cmd, sampled);
