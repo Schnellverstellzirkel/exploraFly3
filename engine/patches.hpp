@@ -14,7 +14,7 @@ constexpr double smallestSpan = gridStep * patchSide;
 constexpr double morphStart = .75;
 constexpr double minDensity = 96;
 constexpr int maxPatches = 32768;
-constexpr double maxViewDensity = 2048;
+constexpr double maxViewDensity = 4096;
 
 // A dyadic interval of length s survives until its distance reaches s*density.
 // Project it through this lens, including zoom, at this render target's pitch.

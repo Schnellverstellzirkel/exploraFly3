@@ -98,6 +98,15 @@ int main() try {
     zoom.verticalFov = rad(8.);
     double close = viewDensity(zoom, 1080, 168.);
     require(close > 6. * wide, "Focal length does not control terrain spacing");
+    Camera narrow = zoom;
+    narrow.verticalFov = rad(4.7);
+    double demand = viewDensity(narrow, 1080, 168.);
+    require(demand > 2048. && demand <= maxViewDensity,
+            "Sensor pitch capped before the telephoto band");
+    require(std::abs(1080. / (2. * std::tan(.5 * narrow.verticalFov) * demand) - 4.) < 1.e-4,
+            "Projected edge no longer tracks the sensor");
+    require(viewDensity(narrow, 2160, 168.) == maxViewDensity,
+            "Extreme zoom exceeded the bounded patch density");
     MeshLimits limits;
     int zoomCount = tiles.select(field, zoom, 16. / 9, close, lower, result, true, &limits);
     require(zoomCount > 2, "No terrain in zoom test");
