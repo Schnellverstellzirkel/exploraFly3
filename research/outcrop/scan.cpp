@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace fly;
@@ -30,9 +31,25 @@ constexpr Site sites[] = {
     {fjord, 810., 7750., 26., 14.},       {fjord, -3380., -7520., -13., 15.},
 };
 
-void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefix) {
-    constexpr VkExtent2D extent{1536, 1536};
-    constexpr double distance = 280., width = 164.;
+// Keep the lens, aspect, and camera coordinates of the close approach
+// identical to the native colour captures, including the 700-row crop.
+struct Station {
+    Point eye;
+    double distance;
+};
+constexpr Station massif[] = {
+    {{2893.92943, -16371.37191, 608.93819}, 2000.},
+    {{3988.76676, -15375.81417, 854.28694}, 500.},
+    {{4207.73422, -15176.70262, 903.35669}, 200.},
+    {{4280.72338, -15110.33210, 919.71327}, 100.},
+    {{4317.21795, -15077.14685, 927.89156}, 50.},
+    {{4339.11470, -15057.23569, 932.79854}, 20.},
+    {{4346.41362, -15050.59864, 934.43419}, 10.},
+};
+
+void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefix,
+          bool approach = false) {
+    VkExtent2D extent = approach ? VkExtent2D{1120, 700} : VkExtent2D{1536, 1536};
     Terrain field;
     field.load({&map, 1}, 1);
     Image mask;
@@ -56,19 +73,28 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
                       sizeof(Lens));
     }
     Buffer copy;
-    constexpr size_t pixels = size_t(extent.width) * extent.height;
+    const size_t pixels = size_t(extent.width) * extent.height;
     copy.create(gpu, pixels * sizeof(float), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     Frame frame;
     frame.create(gpu, 0);
-    for (size_t i = 0; i < std::size(sites); ++i) {
-        const auto &[path, x, y, a, b] = sites[i];
-        if (std::string_view(path) != map) {
-            continue;
+    size_t count = approach ? std::size(massif) : std::size(sites);
+    for (size_t i = 0; i < count; ++i) {
+        double distance = 280.;
+        Camera eye;
+        Point target;
+        if (approach) {
+            distance = massif[i].distance;
+            eye = {massif[i].eye, orientation(rad(47.71912), rad(9.41393)), rad(41.)};
+            target = eye.eye + eye.axes.forward * distance;
+        } else {
+            const auto &[path, x, y, a, b] = sites[i];
+            if (std::string_view(path) != map) {
+                continue;
+            }
+            auto axes = orientation(rad(a), rad(-b));
+            target = {x, y, field.elevation(x, y)};
+            eye = {target - axes.forward * distance, axes, 2. * std::atan(82. / distance)};
         }
-        auto axes = orientation(rad(a), rad(-b));
-        double z = field.elevation(x, y);
-        Camera eye{Point{x, y, z} - axes.forward * distance, axes,
-                   2. * std::atan(.5 * width / distance)};
         if (field.elevation(eye.eye.x, eye.eye.y) >= eye.eye.z) {
             throw std::runtime_error("Survey station inside terrain");
         }
@@ -92,11 +118,16 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
         }
         std::sort(timings.begin(), timings.end());
 
-        out << extent.width << ' ' << extent.height << ' ' << distance / width * extent.height
+        double focal = approach ? .5 * extent.height / std::tan(.5 * eye.verticalFov)
+                                : distance / 164. * extent.height;
+        out << extent.width << ' ' << extent.height << ' ' << focal
             << ' ' << eye.nearPlane << ' ' << distance << '\n';
         out.write(static_cast<const char *>(copy.ptr), std::streamsize(pixels * sizeof(float)));
-        printf("%s (%g,%g) %.1f m, %d patches, %.3f ms\n", path, x, y, z, patches,
-               timings[samples / 2]);
+        if (approach) {
+            printf("%g m range, ", distance);
+        }
+        printf("%s (%g,%g) %.1f m, %d patches, %.3f ms\n", map, target.x, target.y, target.z,
+               patches, timings[samples / 2]);
         if (relief.outcrop.stream.handle) {
             const auto &stream = relief.outcrop.stream;
             auto packet = gpu.begin();
@@ -119,9 +150,9 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
             cmd = frame.begin();
             depth.transition(cmd, sampled);
             clay.transition(cmd, storeOnly);
-            auto view = eye.lens(1.);
+            auto view = eye.lens(double(extent.width) / extent.height);
             check.bind(cmd, 0, &view);
-            vkCmdDispatch(cmd, extent.width / 8, extent.height / 8, 1);
+            vkCmdDispatch(cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
             clay.readback(cmd, copy);
             frame.submit();
             frame.wait();
@@ -132,8 +163,10 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc != 2 && argc != 3) {
-        throw std::invalid_argument("outcrop-scan output.d32 [prefix]");
+    bool approach = argc >= 3 && std::string_view(argv[argc - 1]) == "--massif";
+    int n = argc - int(approach);
+    if (n != 2 && n != 3) {
+        throw std::invalid_argument("outcrop-scan output.d32 [prefix] [--massif]");
     }
     std::ofstream out;
     out.exceptions(std::ios::failbit | std::ios::badbit);
@@ -141,8 +174,11 @@ int main(int argc, char **argv) try {
     out.precision(13);
     Gpu gpu;
     gpu.open();
-    scan(gpu, out, olden, argv[2]);
-    scan(gpu, out, fjord, argv[2]);
+    auto prefix = n == 3 ? argv[2] : nullptr;
+    if (!approach) {
+        scan(gpu, out, olden, prefix);
+    }
+    scan(gpu, out, fjord, prefix, approach);
     out.close();
 } catch (const std::exception &e) {
 
