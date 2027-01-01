@@ -20,22 +20,22 @@ def vector(header, name):
     return np.fromstring(fields, sep=",")
 
 
-def project(track):
+def project(track, depth=4.64):
     # Approximate the effective optical depth of the moving card by
     # a plane. The renderer accounts for the refraction at each eye.
     right, up, forward = (
         vector("compass", "dial" + k) for k in ("Right", "Up", "Forward")
     )
     origin = np.array([720 / 1575, 1, 463 / 1575]) * 623
-    center = origin + right * 41.15 - up * 50.8 + forward * 4.14
+    center = origin + right * 41.15 - up * 50.8 + forward * depth
     square = np.array([[-36, -36], [36, -36], [-36, 36], [36, 36]], np.float32)
     xyz = center + square[:, :1] * right - square[:, 1:] * up
     uv = eye_survey.project(track, 0.001 * xyz[:, [0, 2, 1]] * [1, -1, 1])
     return square, (uv - 0.5).astype("f")
 
 
-def measure(movie, start, track):
-    square, uv = project(track)
+def measure(movie, start, track, depth=4.64):
+    square, uv = project(track, depth)
     theta = np.radians(np.arange(360))
     polar = np.stack([np.sin(theta), -np.cos(theta)], axis=-1)
     radii = np.r_[20.9:25.2:0.6, 30:33.1:0.6]
@@ -109,6 +109,9 @@ if __name__ == "__main__":
     parser.add_argument("movie")
     parser.add_argument("--start", type=float, default=118)
     parser.add_argument("--track", default="assets/kerrville.track")
+    parser.add_argument(
+        "--depth", type=float, default=4.64, help="effective card depth in mm"
+    )
     options = parser.parse_args()
     track = np.fromfile(options.track, "<f4").astype(float).reshape(-1, 16)
-    report(track, *measure(options.movie, options.start, track))
+    report(track, *measure(options.movie, options.start, track, options.depth))
