@@ -58,6 +58,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     loadLanes(gpu, laneTable, field);
     uploadLakes(gpu, lakeMask, lakes, field, &contactLakes);
     relief.create(gpu, field, &lakeMask, &cover, &contactLakes);
+    contactLakes.cliffs = relief.outcrop.exposure;
     basins.create(gpu, relief.heights, lakeMask);
     shadow.create(gpu, relief.heights);
     {

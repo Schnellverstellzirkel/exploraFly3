@@ -4,6 +4,9 @@
 #include <memory>
 
 namespace fly {
+namespace joint {
+struct Exposure;
+} // namespace joint
 namespace shore {
 struct Chart;
 } // namespace shore
@@ -19,9 +22,11 @@ struct ContactLakes {
     std::vector<Span> spans;
     // The flight sweep and renderer see the same immutable shore geometry.
     std::shared_ptr<const shore::Chart> shoreline;
+    std::shared_ptr<const joint::Exposure> cliffs;
 
     void assign(const Terrain &field, std::span<const resident::Run> runs) {
         shoreline.reset();
+        cliffs.reset();
         row.clear();
         spans.clear();
         if (runs.empty()) {
