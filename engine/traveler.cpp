@@ -141,16 +141,17 @@ struct Mesh : Geometry {
                    });
     }
 
-    void cable(Profile curve, double radius) {
-        parametric(Harness, (int(curve.size()) - 1) * 5, 6, [&](double u, double v) {
-            auto t = u * (curve.size() - 1);
-            auto centre = spline(curve, t);
-            auto axis = unit(spline(curve, t + .001) - spline(curve, t - .001));
-            auto tangent = unit(cross(axis, north));
-            auto other = cross(axis, tangent);
-            return centre +
-                   radius * (std::cos(v * 2 * pi) * tangent + std::sin(v * 2 * pi) * other);
-        });
+    void cable(Profile curve, double radius, int part = Harness) {
+        parametric(
+            part, (int(curve.size()) - 1) * 5, part == Harness ? 6 : 12, [&](double u, double v) {
+                auto t = u * (curve.size() - 1);
+                auto centre = spline(curve, t);
+                auto axis = unit(spline(curve, t + .001) - spline(curve, t - .001));
+                auto tangent = unit(cross(axis, north));
+                auto other = cross(axis, tangent);
+                return centre +
+                       radius * (std::cos(v * 2 * pi) * tangent + std::sin(v * 2 * pi) * other);
+            });
     }
 
     // Each face meets its neighbour on the same perimeter. A flat gets
@@ -388,43 +389,77 @@ struct Mesh : Geometry {
     }
 
     void receiver() {
-        using survey::deck;
-        static constexpr V3 shell[]{deck(1745, 886, .718), deck(1730, 896, .715),
-                                    deck(1733, 933, .624), deck(1746, 946, .598),
-                                    deck(1769, 950, .578), deck(1840, 939, .587)};
-        static constexpr V3 collar[]{deck(1834, 886, .59),  deck(1822, 897, .58),
-                                     deck(1823, 932, .573), deck(1831, 951, .555),
-                                     deck(1841, 955, .546), deck(1935, 951, .552)};
-        static constexpr V3 bottom[]{deck(2048, 875, .631), deck(2046, 883, .63),
-                                     deck(2044, 903, .623), deck(2042, 938, .618),
-                                     deck(2046, 941, .615), deck(2062, 951, .618)};
-        static constexpr V3 cushion[]{deck(1734, 940, .605), deck(1818, 946, .573),
-                                      deck(2059, 930, .6)};
-        static constexpr V3 foot[]{deck(1744, 947, .602), deck(1827, 956, .555),
-                                   deck(2070, 961, .529)};
-        loft(ReceiverPad, cushion, foot);
-        loft(ReceiverSide, shell, collar);
-        loft(ReceiverFace, collar, bottom);
-        static constexpr V3 back[]{deck(1743, 888, .717), deck(1808, 881, .723),
-                                   deck(1909, 878, .699), deck(2025, 879, .689)};
-        static constexpr V3 crown[]{deck(1746, 889, .714), deck(1834, 899, .562),
-                                    deck(1942, 895, .578), deck(2046, 879, .629)};
-        loft(ReceiverTop, back, crown);
-        // A sleeved aerial and a strain relief on the power lead.
-        auto start = deck(1884, 884, .693), end = deck(1866, 781, .706);
-        auto span = end - start;
-        auto across = unit(cross(span, north)), reacross = unit(cross(span, across));
-        parametric(Aerial, 16, 16, [&](double u, double v) {
-            double radius = .00625 * (v < .04 ? 1.32 : v >= 1. ? .79 : 1.);
-            return start + span * v +
-                   (across * std::sin(u * 2 * pi) + reacross * std::cos(u * 2 * pi)) * radius;
+        // The rotor shadow constrains the port side independently of
+        // the eye survey. Build the casing and its shadow in one frame.
+        using vec3 = V3;
+#include "../shaders/traveler_receiver.inc"
+        const Axes axes{radioRight, radioForward, radioUp};
+        const auto [width, length, height] = radioSize;
+        auto at = [&](double x, double toward, double down) {
+            return radioCorner + axes.world({x, -toward, -down});
+        };
+        Fillet body{at(width / 2., length / 2., height / 2.),
+                    axes,
+                    {width / 2., length / 2., height / 2.},
+                    radioRadius};
+        body.surface<3>([&](auto a, auto b, auto c, auto d) {
+            auto mid = .25 * (a.local + b.local + c.local + d.local);
+            int part = ReceiverTop;
+            if (mid.y < -.5 * length + .0045) {
+                part = ReceiverFace;
+            } else if (mid.x < -.5 * width + .008 && mid.z < .5 * height - .001) {
+                part = ReceiverSide;
+            }
+            auto sample = [&](Fillet::Sample s) {
+                double x = .5 + s.local.x / width, y = .5 - s.local.y / length;
+                double z = .5 - s.local.z / height;
+                return Vertex{
+                    pack(s.position, part), pack(s.normal),
+                    pack({part == ReceiverTop ? x : z, part == ReceiverFace ? x : y, 0.})};
+            };
+            quad(sample(a), sample(b), sample(c), sample(d));
         });
-        static constexpr V3 cord[]{deck(1773, 944, .581), deck(1700, 939, .614),
-                                   deck(1688, 931, .626), deck(1705, 919, .637),
-                                   deck(1754, 920, .627), deck(1789, 941, .584),
-                                   deck(1819, 955, .552), deck(1887, 966, .639)};
-        cable(cord, .00092);
-        cable(Profile(cord).subspan(3, 3), .00191);
+        stock(ReceiverPad, {at(.0615, .047, height + .006), axes, {.054, .038, .007}, .003});
+
+        // Revolve the flared foot and a quarter ellipse around the
+        // canted stem. One vertex closes the tip.
+        V3 start = at(.0829, .034, .001);
+        V3 stem = unit(radioUp - .067 * radioRight);
+        V3 across = cross(axes.forward, stem);
+        constexpr size_t sides = 24, rings = 7;
+        size_t first = startOfBlock(sides * rings + 1), pole = first + sides * rings;
+        for (size_t i = 0; i < sides; ++i) {
+            double q = 2. * pi * i / sides;
+            V3 r = across * std::cos(q) + axes.forward * std::sin(q);
+            auto ring = [&](double z, double radius, V3 normal) {
+                vertices.push_back({pack(start + z * stem + radius * r, Aerial),
+                                    pack(normal),
+                                    {0.f, float(z / .064)}});
+            };
+            ring(0., .0116, r);
+            ring(.003, .0116, unit(r + .36 * stem));
+            ring(.006, .0089, unit(r + .36 * stem));
+            for (size_t j = 0; j < rings - 3; ++j) {
+                double t = .5 * pi * j / (rings - 3);
+                double s = std::sin(t), c = std::cos(t);
+                ring(.060 + .004 * s, .0089 * c, unit(.004 * c * r + .0089 * s * stem));
+            }
+            size_t a = first + i * rings, b = first + (i + 1) % sides * rings;
+            for (size_t j = 1; j < rings; ++j, ++a, ++b) {
+                face(a, b, b + 1, a + 1);
+            }
+            indices.insert(indices.end(), {uint16_t(a), uint16_t(b), uint16_t(pole)});
+        }
+        vertices.push_back({pack(start + .064 * stem, Aerial), pack(stem), {0.f, 1.f}});
+
+        // The sleeved plug and loop are on the exposed left wall.
+        stock(ReceiverPad, {at(-.002, .031, .021), axes, {.0042, .009, .0033}, .0015});
+        V3 cord[]{at(.003, .064, .036),     station(1722, 944, .998), station(1690, 932, .989),
+                  station(1708, 921, .963), at(-.005, .029, .020),    station(1784, 941, .914),
+                  at(.007, .071, .036)};
+        cable(cord, .00093, ReceiverPad);
+        cable(Profile(cord).subspan(3, 3), .00295, ReceiverPad);
+        bead(cord[3], cord[3] + .72 * (cord[4] - cord[3]), .00318, .67);
     }
 
     // The liner is a single sheet. Its perimeter shares the exact samples

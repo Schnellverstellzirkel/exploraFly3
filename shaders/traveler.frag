@@ -215,6 +215,22 @@ float metalSun(vec3 n,vec3 r,vec3 light,float width){
     return max(0.,dot(n,light))*width*cone/(d*d);
 }
 
+#include "traveler_receiver.inc"
+
+// Intersect the ray toward the sun with the fitted housing. A short
+// chord fades across the rolled edge. Diffuse window fill stays visible.
+float receiverOcclusion(vec3 p,vec3 light){
+    mat3 axes=mat3(radioRight,-radioForward,-radioUp);
+    vec3 origin=(p-radioCorner)*axes;
+    vec3 d=light*axes;
+    vec3 inv=mix(vec3(-1.),vec3(1.),greaterThanEqual(d,vec3(0.)))/max(abs(d),vec3(1.e-6));
+    vec3 a=-origin*inv,b=(radioSize-origin)*inv;
+    vec3 near=min(a,b),far=max(a,b);
+    float start=max(0.,max(near.x,max(near.y,near.z)));
+    float end=min(far.x,min(far.y,far.z));
+    return smoothstep(.0,1.5*radioRadius,end-start);
+}
+
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==CanopyPost||part==RoofPad){
         TrimGrain trim=moldedTrimGrain(local,n);
@@ -230,7 +246,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float sky=smoothstep(-.20,.31,r.z);
         float fres=pow(max(0.,1.-abs(dot(n,v))),3.);
         vec3 radiance=vec3(.91,.97,1.04)*(.07+.57*window+.39*sky+.53*fres);
-        radiance+=vec3(1.3,1.22,1.18)*(direct+1.23*metalSun(n,r,light,.056));
+        float beam=direct+1.23*metalSun(n,r,light,.056);
+        radiance+=vec3(1.3,1.22,1.18)*beam*(1.-blade(local,light,scan,.0093));
         return radiance*tex.x;
     }
     if(part==WingSkin||part==WingTipLight)return wingFinish(n,v,light);
@@ -337,91 +354,85 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
                  +cover.glint*vec3(.16,.19,.22);
         return mix(cabin,cardBase+cardPaint,through)+haze;
     }
-    if(part==ReceiverSide){
+    // One finite beam and one instantaneous rotor phase serve the
+    // exposed upper cabin, the portable receiver and the engine cover.
+    bool exposed=part==ReceiverSide||part==ReceiverTop||part==Aerial
+                ||part==ReceiverPad||part==Cowling||part==Felt;
+    float direct=exposed?1.-blade(local,light,scan,.0093):1.;
+    if(part==ReceiverSide||part==ReceiverTop){
         AnodizedWeather an=anodizedFinish(local,n);
-        vec3 np=normalize(n+an.normalPerturb*1.8);
-        // Brushed metallic silver-grey enclosure with bright sunlit top roll & shaded belly.
-        float topCurve=1.-smoothstep(.04,.34,tex.x);
-        float bellyShade=smoothstep(.42,.86,tex.x);
-        vec3 metalTop=vec3(.86,.92,.97)*an.toneMult;
-        vec3 metalMid=vec3(.32,.36,.42)*an.toneMult;
-        vec3 metalLow=vec3(.020,.026,.038);
-        vec3 shell=mix(metalMid,metalTop,topCurve);
-        shell=mix(shell,metalLow,bellyShade);
-        // Crisp specular top corner wrap catching sky light.
-        float cornerSpec=exp(-pow((tex.x-.10)/.085,2.))*(.58+.42*an.cornerWrap);
-        shell+=vec3(.44,.49,.54)*cornerSpec*(1.-tex.y*.20);
-        shell+=vec3(.065,.080,.095)*cabinGGX(np,v,skyBounce,.24);
-        // Realistic horizontal recessed USB/power port channel + lower indicator vent (crop_2 REF).
-        vec2 portP=vec2((tex.y-.38)*2.3,(tex.x-.38)*8.2);
-        vec2 portBox=abs(portP)-vec2(.62,.42)+.26;
-        float portD=length(max(portBox,0.))+min(0.,max(portBox.x,portBox.y))-.26;
-        float portCavity=1.-smoothstep(-.06,.06,portD);
-        float portRim=1.-smoothstep(.03,.17,abs(portD));
-        float portLipHi=portRim*smoothstep(-.25,.35,-portP.y);
-        float portLipLo=portRim*smoothstep(-.25,.35, portP.y);
-        // Small secondary slot below main port.
-        vec2 ventP=vec2((tex.y-.56)*4.8,(tex.x-.53)*14.5);
-        float ventD=length(max(abs(ventP)-vec2(.42,.18),0.));
-        float ventCavity=1.-smoothstep(.02,.12,ventD);
-        shell=mix(shell,vec3(.022,.028,.038),portCavity*.90);
-        shell=mix(shell,vec3(.012,.016,.024),ventCavity*.86);
-        shell+=vec3(.32,.36,.40)*portLipHi*(1.-portCavity*.45);
-        shell*=1.-.48*portLipLo;
+        vec3 np=normalize(n+an.normalPerturb);
+        vec3 r=reflect(-v,np);
+        float sky=smoothstep(-.25,.78,r.z);
+        float nl=max(0.,dot(np,light));
+        float diffuse=.107+.202*sky;
+        float beam=1.42*nl+1.6*metalSun(np,r,light,.12);
+        vec3 shell=vec3(.87,.94,.98)*(diffuse+direct*beam)*an.toneMult;
+        if(part==ReceiverTop)return shell;
+        shell*=1.-.85*smoothstep(.22,.88,tex.x);
+        // Rolled edges of the two openings in the aluminium side plate.
+        vec2 uv=tex.yx*(1000.*radioSize.yz);
+        vec2 port=uv-vec2(50.,19.);
+        vec2 box=abs(port)-vec2(24.,3.15);
+        float d=length(max(box,0.))+min(0.,max(box.x,box.y))-1.5;
+        float lip=1.-smoothstep(.1,1.,abs(d));
+        shell*=1.-.52*lip;
+        shell=mix(shell,vec3(.202,.224,.251)*(.64+direct*.57),1.-smoothstep(-.6,.6,d));
+        shell+=vec3(.23,.26,.31)*lip*(.34+direct*1.1)*smoothstep(-.2,.9,port.y);
+        vec2 vent=abs(uv-vec2(69.,27.))-vec2(3.2,.58);
+        float slot=length(max(vent,0.));
+        float edge=1.-smoothstep(.20,1.,abs(slot-1.6));
+        shell=mix(shell,vec3(.007,.011,.014),1.-smoothstep(.25,1.15,slot));
+        shell+=vec3(.19,.21,.23)*direct*edge;
         return shell;
     }
-    if(part==ReceiverTop){
-        AnodizedWeather an=anodizedFinish(local,n);
-        vec3 np=normalize(n+an.normalPerturb*1.6);
-        // Sunlit brushed silver-grey top enclosure with crisp front-left corner specular wrap.
-        float frontRoll=smoothstep(.65,1.,tex.y);
-        float leftEdge=1.-smoothstep(0.,.18,tex.x);
-        float antShadow=1.-.38*exp(-dot((tex-vec2(.52,.22))*vec2(4.2,3.4),(tex-vec2(.52,.22))*vec2(4.2,3.4)));
-        vec3 topCol=mix(vec3(.78,.86,.82),vec3(.96,1.04,.98),frontRoll*.65+leftEdge*.35)*an.toneMult*antShadow;
-        float spec=cabinGGX(np,v,skyBounce,.28)*.12;
-        topCol+=vec3(.22,.26,.28)*(spec+frontRoll*leftEdge*.35*an.cornerWrap);
-        return topCol;
+    if(part==ReceiverPad){
+        vec3 r=reflect(-v,n);
+        float sky=smoothstep(.1,.78,r.z);
+        float gloss=metalSun(n,r,light,.12);
+        return vec3(.007,.009,.012)+vec3(.047,.054,.061)*sky
+             +vec3(1.,.98,.96)*direct*(.014*max(0.,dot(n,light))+.26*gloss);
     }
     if(part==ReceiverFace){
         AnodizedWeather an=anodizedFinish(local,n);
         vec3 np=normalize(n+an.normalPerturb*1.0);
         // Glossy smoked dark charcoal-indigo front bezel with curved upper sky specular rim.
-        float upperBevel=1.-smoothstep(.0,.26,tex.x);
+        float upperBevel=1.-smoothstep(.0,.18,tex.x);
         float sideBevel=1.-smoothstep(0.,.10,tex.y);
-        float indicator=length(vec2(tex.x-.48,(abs(tex.y-.192)-.063)*1.69));
-        vec3 base=vec3(.004,.007,.014)*(1.-smoothstep(.42,.74,tex.x)*.65)*an.toneMult;
+        float indicator=length(vec2(tex.x-.64,(abs(tex.y-.209)-.061)*1.69));
+        vec3 base=vec3(.002,.003,.006)*(1.-smoothstep(.42,.74,tex.x)*.57)*an.toneMult;
         // Curved sky specular glaze along the glossy front face top edge.
         float glaze=cabinGGX(np,v,skyBounce,.20)*.035;
-        base+=vec3(.055,.072,.098)*(pow(upperBevel,1.9)*.85+fres*.35+glaze);
-        base+=vec3(.032,.038,.052)*sideBevel;
-        base+=vec3(.036,.042,.038)*(1.-smoothstep(.01,.045,indicator));
+        base+=vec3(.046,.060,.072)*(pow(upperBevel,1.9)*.73+fres*.22+glaze);
+        base+=vec3(.010,.012,.017)*sideBevel;
+        base+=vec3(.020,.022,.021)*(1.-smoothstep(.01,.036,indicator));
         return base;
     }
     if(part==Aerial){
         TrimGrain tg=moldedTrimGrain(local*1.6,n);
         vec3 np=normalize(n+tg.normalPerturb*.65);
-        // Matte-satin black rubberized antenna sleeve with crisp sunlit left cylindrical specular strip.
+        // A moulded rubber sleeve over a slightly canted aerial. The
+        // rolled cap and collar pick up the sky through the windscreen.
+        vec3 r=reflect(-v,np);
+        float sky=smoothstep(-.30,.65,r.z);
         float rim=1.-smoothstep(.06,.38,facing);
-        // Left/sky-facing side of the vertical stub catches a bright white-silver specular edge (crop_2 REF).
-        float sunEdge=pow(max(0.,dot(np,normalize(vec3(-.84,.36,.40)))),5.5);
-        float tipGlint=smoothstep(.88,1.,tex.y)*(.4+.6*rim);
-        float baseRim=1.-smoothstep(0.,.07,tex.y);
-        vec3 rubber=vec3(.014,.021,.034)*tg.toneMult;
-        rubber+=vec3(.18,.21,.28)*rim*.75;
-        rubber+=vec3(.68,.76,.86)*sunEdge*(.55+.45*rim);
-        rubber+=vec3(.24,.28,.36)*tipGlint+vec3(.08,.10,.13)*baseRim;
+        float gloss=metalSun(np,r,light,.11);
+        float cap=smoothstep(.90,1.,tex.y);
+        float collar=1.-smoothstep(0.,.09,tex.y);
+        vec3 rubber=vec3(.024,.029,.035)*tg.toneMult;
+        rubber+=vec3(.18,.21,.28)*rim*(.28+.57*sky);
+        rubber+=vec3(.67,.74,.87)*direct*(.20*max(0.,dot(np,light))+2.6*gloss);
+        rubber+=vec3(.26,.28,.31)*(.4*cap+.53*collar)*(sky+.47*rim);
         return rubber;
     }
     if(part==Cowling){
         EnamelWeather ew=agedEnamel(local,n,.45);
         vec3 np=normalize(n+ew.normalPerturb*1.6);
         float rough=clamp(.22+ew.roughDelta,.12,.45);
-        float occlusion=blade(local,light,scan,.0093);
         float sky=.88+.12*max(0.,np.z);
         // The rotor removes beam irradiance. Diffuse sky fill on the
         // enamel survives even at the centre of a blade crossing.
         vec3 ambient=vec3(.294,.488,.634)*sky;
-        float direct=1.-occlusion;
         vec3 enamel=vec3(.220,.376,.345)*direct;
         // Grazing sunlit sky/sun specular highlight rolling across painted cowling orange peel.
         float grazingSpec=cabinGGX(np,v,light,rough)*.18*direct
@@ -448,7 +459,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float absorption=.58+.42*cf.crevice;
         // The same scan continues inside the windshield. Only near
         // the tip of the swept disc can the blade reach this surface.
-        float direct=1.-blade(local,light,scan,.0093);
+        direct*=1.-receiverOcclusion(local,light);
         float scattering=3.14159265*nl*fibreLobe(np,v,light,nv,nl);
         // Exposure to the sky opening falls along the instrument coaming.
         float aperture=.947-.068*smoothstep(.35,1.,tex.y);
@@ -484,24 +495,20 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 chip=vec3(.48,.55,.64)*(ew.edgeChip*.55+microTick*.38)*crest;
         return metalBase+specTint+chip;
     }
-    if(part==Panel || part==ReceiverPad){
+    if(part==Panel){
         TrimGrain tg=moldedTrimGrain(local*1.2,n);
         // Matte-satin dark crinkle-coated painted aluminum instrument panel.
         float underLip=exp(-tex.y*16.);
         vec3 col=vec3(.0042,.0062,.0115)*tg.toneMult*(1.+.85*underLip);
         // Subtle metallic ambient sheen just below the eyebrow lip.
         col+=vec3(.009,.014,.024)*underLip*tg.grime;
-        // Gate the "NO HOLD" placard strictly to the main instrument panel (not receiver cushion).
-        if(part==Panel){
-            vec2 plate=abs((tex-vec2(.546,.046))/vec2(.054,.034));
-            col*=.55+.45*smoothstep(.96,1.,max(plate.x,plate.y));
-            float ink=noHoldStencil(tex);
-            if(ink>.001){
-                float wear=.86+.14*tg.toneMult;
-                // Legible slightly weathered off-white cockpit stencil matching crop_2 REF.
-                vec3 stencilCol=vec3(.195,.215,.230)*wear;
-                col=mix(col,stencilCol,ink*.94);
-            }
+        vec2 plate=abs((tex-vec2(.546,.046))/vec2(.054,.034));
+        col*=.55+.45*smoothstep(.96,1.,max(plate.x,plate.y));
+        float ink=noHoldStencil(tex);
+        if(ink>.001){
+            float wear=.86+.14*tg.toneMult;
+            vec3 stencilCol=vec3(.195,.215,.230)*wear;
+            col=mix(col,stencilCol,ink*.94);
         }
         return col;
     }
