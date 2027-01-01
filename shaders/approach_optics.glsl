@@ -81,7 +81,8 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     float through=sheetThrough(p.cosine);
     float incidence=dot(hit.normal,lamp);
     float escape=through*max(0.,incidence);
-    AirColumn veil=frontVeil(mu,chord,vertical,p.cosine,escape);
+    float halo;
+    AirColumn veil=frontVeil(mu,chord,vertical,p.cosine,escape,halo);
     vec3 passing=transmit(veil,radiance*through);
     float edge=archScatter(hit,cabinRay,lamp,mu,p.footprint);
 
@@ -115,7 +116,7 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     float exposed=smoothstep(.62,.8,mu)*(1.-4.*joint*(1.-joint));
     float beam=forwardLobe(1.-chord,18.)*(1.+.68*joint)*exposed;
     if(joint<.5){
-        passing=frontWear(p,q,beam,edge,incidence,passing);
+        passing=frontWear(p,q,beam,edge,incidence,halo,passing);
         if(p.uv.y<-.13&&p.uv.x>.02)
             passing=lowerWear(p,q,hit.position,lamp,incidence,scan,passing,depth,pixelWidth);
     }

@@ -129,8 +129,10 @@ vec3 polishBand(vec2 mm,vec2 q,float pitch,float incidence,vec3 passing){
     return mix(passing,vec3(max(0.,incidence)*phase),cover);
 }
 
+const vec3 haloSpectrum=vec3(.209,.296,.289);
+
 // Worn areas of the front sheet and the edge of its bonded arch.
-vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing){
+vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,float halo,vec3 passing){
     vec2 mm=p.uv*1000.;
     // A narrow reflective streak on the forward sheet has two active
     // sections. Their scatter axes are expressed in the local chart.
@@ -152,10 +154,29 @@ vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing)
     float r2=dot(shoulder,shoulder);
     if(r2>=3.3)return passing;
     passing=polishBand(mm,q,p.footprint,incidence,passing);
+    float grain=vnoise(mm*.31);
+    float wear=1.-smoothstep(.0,3.3,r2);
+    float density=wear*(.80+.40*grain);
+
+    // Redirect a fraction of the existing halo across the worn shoulder.
+    // The pair of broad orders separates along the transverse tangent
+    // in proportion to wavelength. The coefficients account for escape
+    // through the outward hemisphere (research/traveler/sheen.py).
+    const vec3 centre=vec3(.390,.316,.257);
+    const vec3 radius=vec3(.117,.0948,.0771); // 30% half-width
+    const float span=.62;
+    vec2 g=mat2(.973045,.230616,-.230616,.973045)*q;
+    vec3 a=(g.y-centre)/radius;
+    vec3 b=(g.y+centre)/radius;
+    vec3 phase=(.1103178/span)*exp2(-g.x*g.x/(span*span))
+              *(exp2(-a*a)+exp2(-b*b))/radius;
+    vec3 redirected=vec3(.92,.88,.86)*phase;
+    passing+=haloSpectrum*vec3(.30,.11,.157)*smoothstep(.45,.80,incidence)
+            *wear*(redirected-halo);
+
     // Broad forward scatter from the sky-facing residue at the bond.
     // Reduce the direct transmission over the same collecting area.
-    float grain=vnoise(mm*.31);
-    float layer=beam*.14*(1.-smoothstep(.0,3.3,r2))*(.80+.40*grain);
+    float layer=beam*.14*density;
     passing=mix(passing,vec3(.015,.93,2.24),layer);
     float blur2=1.0+.32e6*p.footprint*p.footprint;
     float haze=ribbon(mm-vec2(-270.,175.),vec2(.694,.720),vec2(35.,12.),-8.,q,blur2);
@@ -193,7 +214,8 @@ float archScatter(ScreenHit hit,vec3 ray,vec3 lamp,float mu,float pitch){
 // at grazing exits. Use the mean square of a two-term secant of
 // Snell's law across the sun-to-eye chord. The curvature term keeps
 // a finite width for the broad wear lobe near grazing.
-AirColumn frontVeil(float mu,float chord,float vertical,float cosine,float escape) {
+AirColumn frontVeil(float mu,float chord,float vertical,float cosine,float escape,
+                    out float halo) {
     float q=1./(1.+11.28*chord);
     float cone=1.88*q*q;
     const float k=1.493*1.493-1.;
@@ -203,8 +225,9 @@ AirColumn frontVeil(float mu,float chord,float vertical,float cosine,float escap
     float slope2=27.*vertical*vertical*scale2;
     // Return the lost cosine integral diffusely through the sheet.
     // See research/traveler/veil.py for the hemispherical estimate.
-    float beam=cone/(1.+(1.-mu)*slope2*slope2*slope2)+.052*escape;
-    vec3 scatter=vec3(.059,.078,.106)+beam*vec3(.209,.296,.289);
+    halo=cone/(1.+(1.-mu)*slope2*slope2*slope2);
+    float beam=halo+.052*escape;
+    vec3 scatter=vec3(.059,.078,.106)+beam*haloSpectrum;
     scatter+=forwardLobe(mu,190.)*vec3(.125,.222,.224);
     return AirColumn(scatter,1.-.4*cone);
 }
