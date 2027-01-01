@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check filtered page continuity and optional 1920x1080 route-7 renders."""
+"""Check filtered page continuity and optional route-7 or Sandnes renders."""
 from pathlib import Path
 import struct
 import subprocess
@@ -68,57 +68,81 @@ def audit(path):
 
 
 def quarry_pages(atlas):
-    # B selects 20x20 reflectance pages, plus 72x72 relief and route pages
-    # directly below. Inspect all levels the shader can reach.
-    directory = atlas[0][:256, :256, 2].astype(int) - 1
-    occupied = directory >= 0
-    assert np.array_equal(np.sort(directory[occupied]), np.arange(29))
+    # Inspect the colour directory, all 4x4 work-surface directories,
+    # and shared edges at every reachable mip of all three charts.
+    primary = atlas[0][:256, :256, 2].astype(int) - 1
+    assert np.array_equal(np.sort(primary[primary >= 0]), np.arange(29))
+    detail = np.full((1024, 1024), -1)
+    for j, i in zip(*np.where(primary >= 0)):
+        k = primary[j, i]
+        pages = atlas[0][28:32, 256+4*k:260+4*k, 0].astype(int) - 1
+        detail[4*j:4*j+4, 4*i:4*i+4] = pages
+        alpha = atlas[0][8:28, 256+20*k:276+20*k, 3]
+        for y, x in np.ndindex(4, 4):
+            if alpha[1+4*y:7+4*y, 1+4*x:7+4*x].any():
+                assert pages[y, x] >= 0
+    assert np.array_equal(np.sort(detail[detail >= 0]), np.arange(165))
+
     joins = 0
+    for kind, directory, r, guard, levels in (
+            ('colour', primary, 20, 2, 2), ('roads', detail, 20, 2, 2),
+            ('normals', detail, 24, 1, 1)):
+        def page(i, j, level):
+            if not (0 <= i < len(directory) and 0 <= j < len(directory)):
+                return None
+            k = directory[j, i]
+            if k < 0:
+                return None
+            if kind == 'colour':
+                y, x = 8, 256 + 20 * k
+            else:
+                row, col = divmod(k, 19)
+                y, x = 40 + 24 * row, 256 + 44 * col + (20 if kind == 'normals' else 0)
+            return atlas[level][y >> level:(y+r) >> level, x >> level:(x+r) >> level]
 
-    def page(i, j, level, fine):
-        if not (0 <= i < 256 and 0 <= j < 256) or directory[j, i] < 0:
-            return None
-        index = directory[j, i]
-        if fine:
-            row, col = divmod(index, 12)
-            y, x, r = 40 + 72 * row, 256 + 72 * col, 72
-        else:
-            y, x, r = 8, 256 + 20 * index, 20
-        return atlas[level][y >> level:(y+r) >> level, x >> level:(x+r) >> level]
-
-    for fine in (False, True):
-        for level in range(3 if fine else 2):
-            d = (4 if fine else 2) >> level
+        for level in range(levels):
+            d = guard >> level
             mass = np.zeros(4)
-            for j, i in zip(*np.where(occupied)):
-                tile = page(i, j, level, fine)
+            for j, i in zip(*np.where(directory >= 0)):
+                tile = page(i, j, level)
                 core = tile[d:-d, d:-d].astype(int)
-                if not fine:
+                if kind == 'colour':
                     assert np.all(core[:, :, :3] <= core[:, :, 3:])
                     mass += core.sum(axis=(0, 1))
+                if kind == 'normals':
+                    used = core.max(axis=2) != 0
+                    assert np.all(np.linalg.norm(core[used, :2] - 128., axis=1) < 128.)
                 for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
-                    other = page(i + dx, j + dy, level, fine)
+                    other = page(i + dx, j + dy, level)
                     axis = 0 if dy else 1
                     span = range(-2*d, 0) if dx + dy > 0 else range(2*d)
                     edge = np.take(tile, span, axis=axis)
                     if other is None:
                         # Detail is only sampled under positive reflectance coverage.
-                        assert fine or not edge.any()
+                        assert kind != 'colour' or not edge.any()
                     elif dx + dy > 0:
                         assert np.array_equal(edge, np.take(other, range(2*d), axis=axis))
                         joins += 1
-            if not fine:
+            if kind == 'colour':
                 print(f'{10 << level} m, packed support {mass[3] * (10 << level)**2 / 255:.1f} m², '
                       f'mean RGB {mass[:3] * .28 / mass[3]}')
-    print(occupied.sum(), 'quarry pages,', joins, 'matched joins across both charts')
+    print((primary >= 0).sum(), 'quarry pages,', (detail >= 0).sum(), 'detail pairs,',
+          joins, 'matched joins across all charts')
 
 
 def screen(path):
     from PIL import Image
     rgb = np.asarray(Image.open(path).convert('RGB')).astype(float)
-    if rgb.shape != (1080, 1920, 3):
-        raise ValueError('Expected native 1920x1080')
     print(Path(path).name, end=' ')
+    if rgb.shape == (553, 940, 3):
+        for area in (rgb[125:183, 287:475], rgb[276:318, 255:438]):
+            luma = area @ [.213, .715, .072]
+            print(f'Y {luma.mean():.1f} ± {luma.std():.1f}, p95 {np.percentile(luma, 95):.1f}, '
+                  f'over 205 {(luma > 205).mean() * 100:.2f}%', end=' ')
+        print()
+        return
+    if rgb.shape != (1080, 1920, 3):
+        raise ValueError('Expected native 1920x1080 or 940x553')
     for area in (rgb[744:, :440], rgb[775:, 1460:]):
         pale = (area.min(axis=2) > 140) & (np.ptp(area, axis=2) < 52)
         print(f'pale {pale.mean() * 100:.2f}%, mean RGB {area.mean(axis=(0, 1)).round(1)}', end=' ')

@@ -1,5 +1,6 @@
 """Reconstruct gravel, compacted surfaces and likely haul routes in N50 pits."""
 
+from dataclasses import dataclass
 import hashlib
 import re
 import subprocess
@@ -11,6 +12,8 @@ from scipy import ndimage as ndi
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
+
+from handling import loaders
 
 
 # Local southwest sample centres, extents in metres, SHA-256 of decoded
@@ -180,6 +183,19 @@ def paths(grade, rough, clearance, road):
                 break
 
 
+@dataclass
+class Worksite:
+    lo: np.ndarray
+    hi: np.ndarray
+    routes: cKDTree | None
+    confidence: np.ndarray | None
+    pad: np.ndarray
+    exposure: np.ndarray
+    normal: np.ndarray
+    rough: np.ndarray
+    loaders: tuple | None
+
+
 def morphology(dtm, lo, footprints, roads, veg):
     height, width = np.array(dtm.shape) // 2
     hi = lo + [width, height]
@@ -242,12 +258,22 @@ def morphology(dtm, lo, footprints, roads, veg):
     # and coarse stockpiles standing proud of a graded yard.
     lip = z - ndi.gaussian_filter(z, 5.)
     # Preserve shallow hollows in the work pads.
-    hollow = z - ndi.gaussian_filter(z, 2.4)
-    wear = .12 * np.tanh(9. * hollow) - .07 * np.tanh((rough - .021) * 67.)
+    hollow = ndi.gaussian_filter(dtm, 1.45)[::2, ::2] - ndi.gaussian_filter(z, 3.2)
+    wear = .18 * np.tanh(14. * hollow) - .09 * np.tanh((rough - .021) * 67.)
     exposure = .54 + .34 * np.tanh(.97 * lip) - .16 * ramp(rough, .04, .20) + pad * wear
     print('DTM', lo, 'candidate routes', len(tracks), 'metres',
           round(sum(np.linalg.norm(np.diff(t, axis=0), axis=1).sum() for t in tracks)))
-    return lo, hi, centreline, confidence, pad, ndi.gaussian_filter(exposure, .80)
+    # The 2.5 m surface fit smooths away sharp slope changes between
+    # benches. Differentiate the original terrain before resampling.
+    dy, dx = np.gradient(ndi.gaussian_filter(dtm, .80), .5)
+    normal = -np.stack([dx, dy]) / np.sqrt(1. + dx**2 + dy**2)
+    arms, traffic = loaders(tracks, distance, road, z, grade)
+    # Loading tends to expose damp fines on smooth work pads. Keep
+    # scuffed areas local and avoid altering loose rock faces.
+    exposure -= pad * (.27 * traffic - .12 * ndi.gaussian_filter(traffic, 3.2))
+    exposure = np.clip(exposure, 0., 1.)
+    return Worksite(lo, hi, centreline, confidence, pad, ndi.gaussian_filter(exposure, .80),
+                    normal, rough, arms)
 
 
 def observations(mask, veg, spectral):
@@ -274,31 +300,53 @@ def observations(mask, veg, spectral):
     return x, y, diffuse
 
 
-def details(xx, yy, sites):
+def fragments(xx, yy, sites):
     coords = np.column_stack([xx.ravel(), yy.ravel()])
-    extra = np.tile([.5, .5, 0., .5], (len(coords), 1))
-    for lo, hi, routes, confidence, pad, exposure in sites:
-        ok = np.all((coords >= lo) & (coords < hi), axis=1)
-        if not ok.any():
-            continue
-        points = (coords[ok] - lo)[:, ::-1]
-        extra[ok, 2] = .5 * ndi.map_coordinates(pad, points.T, order=1, mode='nearest')
-        extra[ok, 3] = ndi.map_coordinates(exposure, points.T, order=1, mode='nearest')
-        if routes is not None:
+    for site in sites:
+        ok = np.all((coords >= site.lo) & (coords < site.hi), axis=1)
+        if ok.any():
+            yield site, ok, (coords[ok] - site.lo)[:, ::-1]
+
+
+def details(xx, yy, sites):
+    extra = np.tile([.5, .5, 0., .5], (xx.size, 1))
+    for site, ok, points in fragments(xx, yy, sites):
+        extra[ok, 2] = .5 * ndi.map_coordinates(site.pad, points.T, order=1, mode='nearest')
+        extra[ok, 3] = ndi.map_coordinates(site.exposure, points.T, order=1, mode='nearest')
+        if site.routes is not None:
             # The perpendicular vector recovers sub-texel offsets through
             # bilinear filtering. Premultiply to avoid distant false trails.
-            distance, nearest = routes.query(points)
-            support = (1. - ramp(distance, 2.6, 6.6)) * confidence[nearest]
-            delta = (points - routes.data[nearest])[:, ::-1]
+            distance, nearest = site.routes.query(points)
+            support = (1. - ramp(distance, 2.6, 6.6)) * site.confidence[nearest]
+            delta = (points - site.routes.data[nearest])[:, ::-1]
             extra[ok, :2] += delta * (support[:, None] / 14.)
             pad_mix = ramp(support, .01, .40)
             extra[ok, 2] += pad_mix * (.5 * (1. + support) - extra[ok, 2])
     return extra.reshape(xx.shape + (4,))
 
 
+def breaks(xx, yy, sites):
+    extra = np.tile([.5, .5, .5, .5], (xx.size, 1))
+    for site, ok, points in fragments(xx, yy, sites):
+        for k, channel in enumerate(site.normal):
+            n = ndi.map_coordinates(channel, 2. * points.T, order=1, mode='nearest')
+            extra[ok, k] = (128. + 127. * n) / 255.
+        scatter = ndi.map_coordinates(site.rough, points.T, order=1, mode='nearest')
+        extra[ok, 3] = .5 * (1. - ramp(scatter, .014, .093))
+        if site.loaders is not None:
+            routes, axes, weights = site.loaders
+            distance, nearest = routes.query(points)
+            support = (1. - ramp(distance, 1.55, 3.8)) * weights[nearest]
+            lateral = np.sum((points - routes.data[nearest]) * axes[nearest], axis=1)
+            extra[ok, 2] += lateral * (support / 8.)
+            load = ramp(support, .01, .32)
+            extra[ok, 3] += load * (.5 * (1. + support) - extra[ok, 3])
+    return extra.reshape(xx.shape + (4,))
+
+
 def insert(atlas, mask, veg, spectral, footprints, work):
     # The 256-row directory has an unused 864-column strip to the right.
-    # B indexes a 10 m reflectance page and a 2.5 m work surface page.
+    # B indexes a 10 m reflectance page and a 4x4 work surface directory.
     x, y, diffuse = observations(mask, veg, spectral)
     roads = list(public_roads(work / 'Stryn.zip'))
     faces = [np.asarray(lines) / 100. - centre for _, lines in footprints]
@@ -315,24 +363,42 @@ def insert(atlas, mask, veg, spectral, footprints, work):
     table = np.full((4100, 4100), -1, np.int32)
     table[y + 2, x + 2] = np.arange(len(x))
     diffuse = np.vstack([diffuse, np.zeros(4)])
-    # Store work surfaces only within filtering range. Colour reaches
-    # 10 m at the largest footprint with detail, the 10 m detail mip
-    # plus bilinear support reaches another 15 m along either axis.
-    active = np.column_stack([x, y])[diffuse[:-1, 3] > 0.]
-    centres = cKDTree(active * 10. - 20475.)
-    print('Quarry pages', len(ids))
-    for k, (j, i) in enumerate(sorted(ids)):
+    # Only the base level of the 10 m colour page can contribute at the
+    # distances where the two finer surveys are used. Include the
+    # complete bilinear halo around positive coverage.
+    active = diffuse[:-1, 3] > 0.
+    centres = cKDTree(np.column_stack([x[active], y[active]]) * 10. - 20475.)
+    tiles = set()
+    for dx in [-1, 1]:
+        for dy in [-1, 1]:
+            tiles.update(zip((y[active] + dy) // 4, (x[active] + dx) // 4))
+    if len(tiles) > 19 * 9:
+        raise ValueError('Quarry detail capacity exceeded')
+    print('Quarry pages', len(ids), 'detail pairs', len(tiles))
+    parents = {key: k for k, key in enumerate(sorted(ids))}
+    for (j, i), k in parents.items():
         atlas[j, i, 2] = (k + 1) / 255.
         u = 256 + k * 20
         page = table[j * 16:j * 16 + 20, i * 16:i * 16 + 20]
         # Leave one empty texel at the coarsest mip for bilinear
         # samples at the lidar survey boundary above the directory.
         atlas[8:28, u:u+20] = diffuse[page]
-        coord = (np.arange(72) - 3.5) * 2.5 - 20480.
-        xx, yy = np.meshgrid(coord + 160 * i, coord + 160 * j)
-        row, col = divmod(k, 12)
-        top, left = 40 + row * 72, 256 + col * 72
-        fine = details(xx, yy, sites)
-        distance, _ = centres.query(np.stack([xx, yy], axis=-1), p=np.inf)
-        fine[distance > 27.5] = 0.
-        atlas[top:top+72, left:left+72] = fine
+
+    # Pack the two 40 m charts side by side. Working surfaces have two
+    # texels of overlap for trilinear filtering through level 1. Normals
+    # use one texel of overlap and fade out before minification.
+    for k, (j, i) in enumerate(sorted(tiles)):
+        parent = parents[j // 4, i // 4]
+        atlas[28 + j % 4, 256 + 4 * parent + i % 4, 0] = (k + 1) / 255.
+        row, col = divmod(k, 19)
+        top, left = 40 + row * 24, 256 + col * 44
+        for n, inset, start, build in ((16, 2, left, details), (22, 1, left + 20, breaks)):
+            size = n + 2 * inset
+            coord = np.arange(size) + .5 - inset
+            xx, yy = np.meshgrid(*[(coord + n * t) * (40. / n) - 20480. for t in (i, j)])
+            chart = build(xx, yy, sites)
+            # Omit unreachable data beyond the 10 m colour filter plus
+            # 6.25 m of mip support or one measured-normal texel.
+            distance, _ = centres.query(np.stack([xx, yy], axis=-1), p=np.inf)
+            chart[distance > (16.3 if inset == 2 else 12.)] = 0.
+            atlas[top:top+size, start:start+size] = chart

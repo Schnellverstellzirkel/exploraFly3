@@ -1,8 +1,7 @@
 #ifndef EXPLORA_QUARRY
 #define EXPLORA_QUARRY
-// The B byte of the 160 m survey directory addresses two independent
-// charts. The first is a premultiplied 10 m mineral spectrum and coverage.
-// The second carries local relief and distances to graded work tracks.
+// The 160 m survey pages store premultiplied 10 m mineral spectra.
+// Each page also indexes a 4x4 grid of optional work surface charts.
 vec4 quarrySurvey(vec2 xy,float footprint,out vec2 uv){
     uv=vec2(0.);
 #ifdef FLY_PLOTS_CONTROL
@@ -18,7 +17,7 @@ vec4 quarrySurvey(vec2 xy,float footprint,out vec2 uv){
     vec2 invSize=1./vec2(size);
     vec2 page=vec2(258+20*id,plotHeight+10)+16.*local;
     vec4 field=textureLod(plotsAtlas,page*invSize,log2(clamp(.05*footprint,1.,2.)));
-    uv=(vec2(260+72*(id%12),plotHeight+44+72*(id/12))+64.*local)*invSize;
+    uv=vec2(4*id,0)+4.*local;
     field*=1.-smoothstep(15.,36.,footprint);
     return field;
 #endif
@@ -29,74 +28,112 @@ void quarrySurface(vec4 field,vec2 uv,vec3 p,vec3 macro,float footprint,
     float weight=field.a*(1.-g.snow);
     if(weight<=.001)return;
     vec3 fill=.28*field.rgb/max(.001,field.a);
+    vec3 normal=macro;
     vec3 slope=vec3(0.);
     float loose=0.;
-    if(footprint<15.){
-        vec4 yard=textureLod(plotsAtlas,uv,log2(clamp(.28*footprint,1.,4.)));
-        float visible=1.-smoothstep(5.,15.,footprint);
-        float relief=(yard.a-.54)*visible;
-        // The lower half of B describes graded work pads. A strong local
-        // gradient or rough lidar return indicates a loose spoil bank.
-        float pad=min(1.,2.*yard.b)*visible;
-        loose=visible*(1.-pad)*smoothstep(.012,.24,1.-macro.z+.42*abs(relief));
-        fill=mix(fill,vec3(.123,.113,.095),.29*pad);
-        fill*=1.+.86*relief-.15*loose;
-        if(footprint<5.){
-            float road=0.;
-            float drift=0.;
-            float wear=1.;
+    if(footprint<12.){
+        ivec2 key=ivec2(uv)+ivec2(256,plotHeight+28);
+        int id=int(round(texelFetch(plotsAtlas,key,0).r*255.))-1;
+        if(id>=0 && id<171){
+            vec2 invSize=1./vec2(textureSize(plotsAtlas,0));
+            vec2 origin=vec2(256+44*(id%19),plotHeight+40+24*(id/19));
+            vec2 xy=fract(uv);
+            vec2 station=(origin+2.+16.*xy)*invSize;
+            vec4 yard=textureLod(plotsAtlas,station,log2(clamp(.28*footprint,1.,2.)));
+            float visible=1.-smoothstep(4.,12.,footprint);
+            float relief=(yard.a-.54)*visible;
+            float pad=min(1.,2.*yard.b)*visible;
+            loose=visible*(1.-pad)*smoothstep(.012,.24,1.-macro.z+.42*abs(relief));
+            float loader=0.,sweep=0.;
 #ifndef MIRRORED
-            float lod=log2(max(.01,1024.*footprint));
-            vec2 m=p.xy-20480.;
-            vec4 speck=textureLod(stone,m/64.+relief*.026,lod-6.)-vec4(130,127,126,147)/255.;
-            float fade=1.-smoothstep(.75,5.,footprint);
-            drift=(speck.a+.46*speck.b)*fade;
-            wear=clamp(.81+drift+1.31*speck.b,.16,1.);
-            fill*=1.+fade*(.53*speck.b+.19*speck.a);
+            if(footprint<2.6){
+                // Normals from half-metre DTM samples preserve the bench
+                // breaks lost to smoothing on the 2.5 m surface lattice.
+                vec2 patchUv=(origin+vec2(21.,1.)+22.*xy)*invSize;
+                vec4 cut=textureLod(plotsAtlas,patchUv,0.);
+                vec2 n=(cut.rg*255.-128.)*(1./127.);
+                vec3 face=vec3(n,sqrt(max(.001,1.-dot(n,n))));
+                float fine=1.-smoothstep(.67,2.6,footprint);
+                normal=normalize(mix(macro,face,fine*smoothstep(.55,.93,dot(face,macro))));
+                // In the lower half of A, scatter around the measured
+                // surface separates angular debris from graded fines.
+                float chips=max(0.,1.-2.*cut.a);
+                loose=mix(loose,chips,fine*.78);
+                float support=max(0.,2.*cut.a-1.);
+                loader=smoothstep(.10,.71,support)*fine;
+                sweep=(cut.b-.5)*8./max(.09,support);
+            }
 #endif
-            if(yard.b>.55){
-                // Filter the vector to the centreline before taking its
-                // magnitude. Approaches widen into the graded work pads.
-                float support=2.*yard.b-1.;
-                vec2 offset=(yard.rg-.5)*14./support;
-                float d=length(offset);
+            fill=mix(fill,vec3(.123,.113,.095),.14*pad);
+            fill=mix(fill,vec3(.097,.100,.102),.36*loose);
+            fill*=1.+(.67+.34*pad)*relief-.11*loose;
+            if(footprint<5.){
+                float drift=0.,wear=1.;
+#ifndef MIRRORED
+                float lod=log2(max(.01,1024.*footprint));
+                vec2 m=p.xy-20480.;
+                // Average over at least half a metre. Cracks in individual
+                // stones should not deflect the path of a whole vehicle.
+                vec4 speck=textureLod(stone,m/64.+relief*.026,max(3.,lod-6.))-vec4(130,127,126,147)/255.;
+                float fade=1.-smoothstep(.75,5.,footprint);
+                drift=(speck.a+.46*speck.b)*fade;
+                wear=clamp(.74+.9*drift+1.54*speck.b,.12,1.);
+                fill*=1.+fade*(.48*speck.b+.15*speck.a);
+#endif
+                // Filter the premultiplied vector to the centreline
+                // before measuring the distance of each wheel pair.
+                float support=max(0.,2.*yard.b-1.);
+                vec2 offset=(yard.rg-.5)*14./max(.10,support);
+                float d=length(offset+vec2(.38,-.51)*drift);
                 float edge=.61*footprint;
-                road=(1.-smoothstep(1.55-edge,3.33+edge,d+1.41*drift))*smoothstep(.10,.73,support);
+                float road=(1.-smoothstep(1.40-edge,4.+edge,d+1.52*drift))
+                           *smoothstep(.10,.73,support);
                 road*=(1.-smoothstep(1.,5.,footprint))*smoothstep(.85,.96,macro.z);
-                if(road>0.){
+                if(road+loader>0.){
                     float gap=min(villageClearance(OLDEN,p.xy),laneClearance(OLDEN,p.xy));
-                    road*=smoothstep(.1,2.,gap);
-                    // Wet fines collect in depressions made by loaded
-                    // tyres. Include pixel variance before resolving the
-                    // two ruts and their raised edges across the track.
-                    float inv=inversesqrt(.17*.17+footprint*footprint/12.);
-                    float x=(d-1.11+.43*drift)*inv;
-                    float tyre=.17*inv*exp2(-.721348*x*x)*(1.-smoothstep(.45,1.4,footprint));
-                    tyre*=smoothstep(.59,.94,support);
-                    vec3 compact=mix(fill,vec3(.204,.180,.138),.71*wear);
-                    compact*=1.-vec3(.33,.39,.45)*tyre*(1.16-.58*wear);
+                    float free=smoothstep(.1,2.,gap);
+                    road*=free;
+                    loader*=free*(1.-smoothstep(.12,.86,road));
+                    // Moist fines collect in depressions made by loaded
+                    // tyres. Include pixel variance before resolving them.
+                    float sigma=.155+.142*wear;
+                    float inv=inversesqrt(sigma*sigma+footprint*footprint/12.);
+                    float x=(d-1.11+.34*drift)*inv;
+                    float tyre=sigma*inv*exp2(-.721348*x*x)*(1.-smoothstep(.51,1.6,footprint));
+                    tyre*=smoothstep(.60,.95,support);
+                    float fresh=1.-smoothstep(-.38,.26,drift+relief+.35*wear);
+                    vec3 compact=mix(fill,vec3(.204,.180,.138),.67*wear);
+                    compact*=1.-vec3(.35,.39,.45)*tyre*(.35+.70*fresh);
                     slope.xy-=offset*(road*tyre*x*.16);
                     fill=mix(fill,compact,road);
+                    // Short curved passes leave less continuous marks than
+                    // the main haul road. Grain reappears between passes.
+                    float r=abs(sweep+.82*drift);
+                    float dust=1.-smoothstep(1.02-edge,2.1+edge,r+.61*drift);
+                    float u=(r-.97)*inv;
+                    float tread=.19*inv*exp2(-.721348*u*u);
+                    float scar=dust*(.012+.16*wear)-tread*(.16+.38*fresh);
+                    fill*=1.+loader*scar;
                 }
-            }
 #ifndef MIRRORED
-            // Compact surfaces retain fine grit but suppress coarse talus.
-            float grit=(.21+.26*loose-.11*pad)*(1.-.62*road)*fade;
-            vec4 stones=talusSample((m+speck.rg*.92)/21.,lod-log2(21.));
-            slope.xy+=(stones.rg*2.-1.)*grit;
-            float b=stones.b*(255./128.);
-            fill*=1.+(b*b-1.)*grit;
-            if(footprint<.47){
-                float fine=(.31+.20*loose-.12*road)*(1.-smoothstep(.046,.47,footprint));
-                vec4 gravel=talusSample((m.yx+.13*stones.gr)/4.3,lod-log2(4.3));
-                slope.xy+=(gravel.gr*2.-1.)*fine;
-                float chip=gravel.b*(255./128.);
-                fill*=1.+(chip*chip-1.)*fine;
-            }
+                // Compact surfaces retain fine grit but suppress coarse talus.
+                float grit=(.13+.39*loose-.08*pad)*(1.-.62*road)*fade;
+                vec4 stones=talusSample((m+speck.rg*.72)/21.,lod-log2(21.));
+                slope.xy+=(stones.rg*2.-1.)*grit;
+                float b=stones.b*(255./128.);
+                fill*=1.+(b*b-1.)*grit;
+                if(footprint<.47){
+                    float fine=(.25+.41*loose-.12*road)*(1.-smoothstep(.046,.47,footprint));
+                    vec4 gravel=talusSample((m.yx+.13*stones.gr)/4.3,lod-log2(4.3));
+                    slope.xy+=(gravel.gr*2.-1.)*fine;
+                    float chip=gravel.b*(255./128.);
+                    fill*=1.+(chip*chip-1.)*fine;
+                }
 #endif
+            }
         }
     }
-    vec3 normal=normalize(macro+slope-macro*dot(macro,slope));
+    normal=normalize(normal+slope-normal*dot(normal,slope));
     g.normal=normalize(mix(g.normal,normal,weight));
     g.albedo=mix(g.albedo,clamp(fill,.013,.38),weight);
     g.specular*=1.-weight;
