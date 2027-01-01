@@ -34,6 +34,33 @@ const vec2 apertureRing[8]=vec2[8](
 
 #include "camera_delivery.glsl"
 
+// Estimate the front plane of the aperture. Below the disc threshold
+// the guide can carry inverse body range instead (see guideCoC).
+// The wide lens fades its disc in over 1.05..1.55 px. Approximate
+// that short transition by its chord when inverting the radius.
+float frontRange(float bound,float scaleY,float wide,float focusD) {
+    if(bound<=1./64.)return (1./256.)/bound;
+    float c=bound/scaleY;
+    if(wide<.5)return 1./(1./1.50+c/1.40);
+    float disc=max(c,1.05+(.50/1.55)*c);
+    return 1./(focusD+disc*(1.-focal*focusD)/radius1080);
+}
+
+// Integrate a single front surface with a continuous sampling phase.
+// The eight offsets and centre have variance (20/81) R² per axis.
+// A bilinear tap contributes 1/6 source pixel² on average over phase.
+// Deduct that variance in delivered pixels before placing the taps.
+vec3 aperture(vec2 q,float radius,vec2 pitch,vec2 sourcePitch) {
+    vec2 pixel=sourcePitch/pitch;
+    float r2=radius*radius-(81./240.)*dot(pixel,pixel);
+    vec3 sum=max(vec3(0.),textureLod(history,q,0.).rgb);
+    if(r2<=0.)return sum;
+    vec2 arm=sqrt(r2)*pitch;
+    for(int k=0;k<8;++k)
+        sum+=max(vec3(0.),textureLod(history,q+apertureRing[k]*arm,0.).rgb);
+    return sum*(1./9.);
+}
+
 void main(){
     ivec2 dims=imageSize(result);
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
@@ -51,6 +78,7 @@ void main(){
     vec2 source=q*vec2(sourceSize);
     vec4 centerFetch=texelFetch(history,clamp(ivec2(source),ivec2(0),sourceSize-1),0);
     float depth=centerFetch.w;
+    float initialDepth=depth;
     vec2 v,row,radius;
     recordingMotion(q,depth,vec2(sourceSize),vec2(dims),v,row,radius);
     if(dot(row,row)>1e-4) {
@@ -63,14 +91,45 @@ void main(){
     float scaleY=float(dims.y)*(1./1080.);
     float exposure=max(1e-5,taps.w);
     float focusD=taps.y;
-    float centerCoC=nearCoC(depth,taps.x,scaleY,focusD);
     // Compact wide-angle wearable lenses exhibit sagittal/tangential MTF rolloff
     // past ~0.65 field radius (d = dot(corner, corner) > 0.45).
     float cornerSoft=taps.x>.5?smoothstep(.45,1.5,d):0.;
 
-    // Precomputed multi-scale HDR lens PSF (in exposed linear units) and
-    // tile-dilated maximum near-field CoC bound for zero-cost far-field fast path.
+    // At a moving silhouette the background and the body cross the
+    // same sensor row at different pixels. A background query may
+    // miss a moving foreground entirely or see it twice. Try the
+    // front plane independently and require actual signed coverage.
     vec4 tightData=textureLod(glareTight,q,0.);
+    if(initialDepth>=.05 && tightData.a>=1./16384. && recordingLens.z>0.
+       && depth!=0. && depth> -64960.) {
+        float z=depth<0.?-depth:frontRange(tightData.a,scaleY,taps.x,focusD);
+        vec2 speed,readout,shutter;
+        recordingMotion(uv,-z,vec2(sourceSize),vec2(dims),speed,readout,shutter);
+        vec2 query=uv+readout*pitch;
+        vec2 candidate=query*vec2(sourceSize);
+        vec4 tap=texelFetch(history,clamp(ivec2(candidate),ivec2(0),sourceSize-1),0);
+        bool front=tap.w<=-.05 && tap.w> -64960. && -tap.w<initialDepth;
+        // The world query hit the body but the body has moved away.
+        // Use the exposed surface on the other ray to fill this hole.
+        bool exposed=depth<0. && tap.w>=.05;
+        if(front || exposed) {
+            q=query;
+            source=candidate;
+            centerFetch=tap;
+            depth=tap.w;
+            if(front) {
+                v=speed;
+                radius=shutter;
+            }
+            tightData=textureLod(glareTight,q,0.);
+        } else if(tap.w>0. && tightData.a>.08) {
+            // Both rays see the world. Keep its sharp image at q,
+            // gathering any overlapping near disc at the body time.
+            source=candidate;
+        }
+    }
+
+    float centerCoC=nearCoC(depth,taps.x,scaleY,focusD);
     vec3 psfTight=tightData.rgb;
     float tileMaxCoC=tightData.a;
     vec4 guide=textureLod(glareWide,vec3(q,0.),0.);
@@ -109,14 +168,15 @@ void main(){
 
     vec3 lin=sharpLin;
 
-    if(max(centerCoC,tileMaxCoC)>=.05) {
-        // Ultra-lean scalar-weighted 9-tap (center + 8-tap ring) depth-aware
-        // near-field hyperfocal DoF gather. Keeps register pressure low and SM
-        // occupancy high while producing smooth bokeh and authentic sky bleed
-        // across thin backlit foreground silhouettes (wire, arch, compass rim).
+    float maxRadius=mix(2.8,5.6,taps.x)*scaleY;
+    float softBand=.65*scaleY;
+    if(centerCoC>.08 && tileMaxCoC<=centerCoC+.5*softBand) {
+        lin=aperture(q,min(1.18*centerCoC,maxRadius),pitch,1./vec2(sourceSize));
+    } else if(max(centerCoC,tileMaxCoC)>=.05) {
+        // More than one resolved depth, or a far pixel under a
+        // foreground disc. Keep colour and depth paired at each tap.
         float centerD=(abs(depth)>=.05&&abs(depth)<64000.)?abs(depth):1e5;
-        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.18,0.45*scaleY,mix(2.8,5.6,taps.x)*scaleY);
-        float softBand=.65*scaleY;
+        float gatherR=clamp(max(centerCoC,tileMaxCoC)*1.18,0.45*scaleY,maxRadius);
         float rRing=.745356*gatherR;
         vec2 srcScale=vec2(sourceSize)*pitch;
         const float invN=1./9.;
@@ -178,8 +238,8 @@ void main(){
     vec3 exposed=lin*exposure;
     vec3 fine=textureLod(detailGuide,q,0.).rgb;
     float lumW=dot(psfWide,weights);
-    // The near disc uses nearest taps. Supply the missing variance of
-    // the bilinear core from the 3 px guide as the disc takes over.
+    // The calibrated footprint includes the 3 px guide in both
+    // the sharp and defocused paths.
     float nearDisc=smoothstep(.2,1.93,centerCoC);
     float scatter=.15+.098*nearDisc;
     vec3 psfMix=exposed*(.955-scatter)+fine*scatter+psfTight*.034+psfWide*.011;
