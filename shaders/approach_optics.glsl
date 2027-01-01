@@ -70,8 +70,7 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
     ScreenHit hit=screenHit(windshieldShape,eye,cabinRay);
     vec2 q;
     Pane p=frontScreen(hit,cabinRay,lamp,pixelWidth,q);
-    AirColumn veil=paneVeil(mu,1.,vec3(.0502,.0698,.1018),
-                            vec3(.2624,.3548,.2847),vec3(.125,.222,.224));
+    AirColumn veil=frontVeil(mu,lamp.z-cabinRay.z);
     vec3 passing=transmit(veil,radiance*paneTransmission(p.cosine));
     float edge=archScatter(hit,cabinRay,lamp,mu,p.footprint);
 
