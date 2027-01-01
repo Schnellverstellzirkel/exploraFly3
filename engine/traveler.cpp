@@ -376,6 +376,12 @@ struct Mesh : Geometry {
             double nose = std::max(0., .338 + .337 * x * x - d);
             double side = std::max(0., std::abs(x) - .323 - .090 * d);
             double z = crown - .425 * nose * nose - 3.59 * side * side;
+            // The leading ends of the two doors rise either side of the
+            // recessed centre hinge before flattening into the crown.
+            double rib = (std::abs(x) - .039) / .025;
+            double end = (d - .217) / .12;
+            double lip = std::max(0., 1. - rib * rib - end * end);
+            z += .0016 * lip * lip;
             return shaft::hub + body.world({x, -d, z});
         });
         // Both shoulders continue beyond tangency to the eye. Keep the
@@ -439,7 +445,7 @@ struct Mesh : Geometry {
             { .0, 24, 1}, {-.1,24, 1}, { .0, 3, 1}, { .0,18, 1},
             { .2, 27, 1}, { .4,31, 1}, { .1,37, 1}, { .3, 5, 1},
             { .5,  4, 3}, { .1, 4, 1}, { .1,14, 1}, { .2,19, 1},
-            { .1, 34, 1}, { .3,39, 1}, { .2,36, 1}, { .6,36, 1},
+            { .1, 34, 1}, {-.1,39, 1}, { .2,36, 1}, { .6,36, 1},
             { .5, 31, 1}, { .3,13, 1}, { .0, 5, 2}};
         auto margin = [&](double u) {
             return .001 * spline(foot, std::clamp(50. * u - 5., 0., 30.));
@@ -468,6 +474,16 @@ struct Mesh : Geometry {
         for (size_t i = first; i < vertices.size(); ++i) {
             vertices[i].coordinates.z = 1.f;
         }
+        // A short folded return over the rounded trim at the windscreen
+        // foot. The stations follow the bend in millimetres from its seat.
+        constexpr V3 keeper[]{{-2.7, 1.2, .4}, {-.5, -1.6, .9}, {1.8, -4.1, 2.8},
+                              {4.7, -6.5, 5.2}, {6.1, -8.0, 7.4}};
+        parametric(CowlGasket, 12, 4, [&](double u, double v) {
+            V3 p = spline(keeper, 4. * u);
+            double t = 2. * v - 1.;
+            return seam[9] + .001 * (p + 1.8 * t * north + .23 * t * t * (east - zenith));
+        });
+
         // Keep the deck support beneath the radio. The last third rises
         // toward the binding where the mat passes onto the overhang.
         parametric(Felt, across, 6, [&](double u, double v) {
