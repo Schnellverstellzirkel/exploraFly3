@@ -917,9 +917,10 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     projection.meshLod.x = jittered ? .5f : 1.f;
     // Opaque terrain and aircraft depth is still sampled here. Reuse it before
     // the first branch draw, even when only the atlas is visible. Skip the
-    // full-screen read for small lists (one 32-tree group per eight tiles).
+    // full-screen read below 1024 groups or one 32-tree group per eight
+    // tiles. Short lists seldom repay the dispatch, even in a small view.
     auto tiles = depthTiles.extent;
-    if (8 * stats.groups >= tiles.width * tiles.height) {
+    if (stats.groups >= 1024 && 8 * stats.groups >= tiles.width * tiles.height) {
         depthTiles.transition(cmd, storeOnly);
         reduceDepth.bind(cmd, frame);
         vkCmdDispatch(cmd, tiles.width, tiles.height, 1);
