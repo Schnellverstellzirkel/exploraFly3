@@ -206,12 +206,14 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         vec3 sky=vec3(.35,.410,.49)*(.26+.74*access)*stem.y;
         vec3 light=beamLight*ndl*sunWeight;
         vec3 illumination=sky+light;
+        float wax=0.;
         if(grass>.004){
             vec3 vegetation=pastureLight(p,J,mowing,live,length(n.xy),variation,-dir,
-                                         ndv,ndl,sunWeight,sky,light);
+                                         ndv,ndl,sunWeight,sky,light,wax);
             illumination=mix(illumination,vegetation,grass);
         }
-        base*=illumination;
+        // The cuticle reflects the beam before it reaches leaf pigments.
+        base=base*illumination+light*(grass*wax);
         if(street.coverage>.001){
             vec3 diffuse=street.base*(sky+light);
             base+=street.coverage*roadReflection(street,dir,diffuse,sky,light,ndl,ndv);

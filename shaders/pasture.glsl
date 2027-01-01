@@ -1,5 +1,6 @@
 #ifndef FLY_PASTURE
 #define FLY_PASTURE
+#include "binder.glsl"
 #include "botanics.glsl"
 
 // Distance to the footprint of a surveyed strip, including its ends.
@@ -184,7 +185,7 @@ float grassCover(float x){
 // Integrate the first direct scatter over simultaneous viewing and
 // illumination paths. The view and sun see the same cut-blade lean.
 vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,vec2 growth,
-                  vec3 V,float v,float l,float visible,vec3 sky,vec3 beam){
+                  vec3 V,float v,float l,float visible,vec3 sky,vec3 beam,out float wax){
     vec3 L=sunlight.xyz;
     float managed=mowing.x;
     float variation=growth.x;
@@ -287,7 +288,8 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,vec2 growth,
     // The solar ray reaching the litter and the ray observing
     // the tops traverse correlated, spatially displaced columns.
     float standing=area*stalk;
-    float topArea=standing*(1.+grassCover(contrast*3.2*clumps.x));
+    float tuft=grassCover(contrast*3.2*clumps.x);
+    float topArea=standing*(1.+tuft);
     float shadeArea=standing*(1.+grassCover(contrast*3.2*clumps.z));
     float matArea=(area-standing)*(1.+managed*grassCover(contrast*(2.5*tufts+.68*clumps.x)));
     // The azimuthal integral for upright blades is 3 sin(view) sin(sun)
@@ -317,18 +319,32 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,vec2 growth,
     float shade=exp(-shadeArea*upper.y);
     vec2 through=vec2(top.x,shade)*mat;
     float upperHit=upper.x/max(1.e-5,upper.x+upper.y)*(1.-top.x*top.y);
-    float lowerHit=lower.x/(lower.x+lower.y)*(1.-mat.x*mat.y)*top.x*shade;
+    float lowerMask=(1.-mat.x*mat.y)*top.x*shade;
+    float lowerHit=lower.x/(lower.x+lower.y)*lowerMask;
     vec2 blades=bladePhase*(incidence*upperHit);
     vec2 litter=mix(.5*botanicalPhase(c),.75*product*azimuth,mixed)*(lowerHit/projection.x);
-    // Cut upright stems return more green in reflection. Their lower
-    // mat transmits less blue light through the dried litter.
-    vec3 passing=mix(vec3(.360,.301,.181),vec3(.364,.224,.081),managed)*(1.-.22*live-.18*rough);
-    vec3 reflected=vec3(1.45,2.34,2.12)*blades.x
-                  +(1.+vec3(.57,1.49,1.21)*managed)*litter.x;
+    // The flattest cut blades lie in gaps between tufts. Model gaps in
+    // both height bands of the mat for a coherent wax reflection. The
+    // same filtered tuft controls exposed area and facet roughness.
+    vec2 window=exp(-.067*(oblique*oblique-1.));
+    float gaps=window.x*window.y;
+    float facing=.16*cut*(1.-tuft)*gaps*gaps;
+    float slope=.099+.034*tuft;
+    wax=pi*facing*lowerMask*binderGGX(l,v,2.*(1.+c),slope*slope);
+    // The underlying tissue receives and returns only light transmitted
+    // by the dielectric interface. Use Schlick on entry and exit.
+    float body=.96*.96*(1.-fifthPower(1.-v))*(1.-fifthPower(1.-l));
+    litter*=1.-facing*(1.-body);
+    // Standing cut shoots transmit less blue than the dry lower mat.
+    vec3 passing=mix(vec3(.360,.301,.181),vec3(.364,.224,.081),managed);
+    vec3 transmitted=(passing*litter.y+vec3(.38,.224,.022)*blades.y)
+                    *(1.-.22*live-.18*rough);
+    vec3 reflected=vec3(1.45,2.54,2.56)*blades.x
+                  +(1.+vec3(.53,1.58,1.40)*managed)*litter.x;
     // A taller patch presents its bright flank to the sun. Bound
     // steep slopes symmetrically and leave diffuse sky unmodified.
     float flank=1.+clumps.y*inversesqrt(1.+clumps.y*clumps.y);
-    vec3 first=vec3(1.91,1.95,1.44)*(visible*flank*(reflected+passing*(blades.y+litter.y)));
+    vec3 first=vec3(1.91,1.95,1.44)*(visible*flank*(reflected+transmitted));
     // Diffuse sky integrates a shorter path than the low solar beam.
     // The earth beneath the litter is visible through both strata.
     float upperSky=exp(-.83*topArea);
@@ -340,7 +356,6 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,vec2 growth,
     // See the pale substrate through a gap in the darker, compressed
     // straw. The gap must also admit light from the source. Integrate
     // the same overlap over the sky hemisphere for the diffuse term.
-    vec2 window=exp(-.067*(oblique*oblique-1.));
     vec2 hidden=managed*(1.-vec2(.852,window.y)*window.x);
     vec3 floorLight=vec3(.89,.81,.67)*(1.+growth.y);
     vec3 floorShadow=floorLight-vec3(.44,.36,.28);
@@ -350,9 +365,10 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,vec2 growth,
     // returns with a mean escape probability for the cut litter layer.
     vec3 recollision=cut*vec3(.094,.108,.038);
     // Denser growth is darker and relatively greener than dry gaps.
-    vec3 tint=vec3(1.)+vec3(.21,.12,-.07)*patchiness+vec3(-.25,.04,-.29)*clumps.x;
+    vec3 tint=vec3(1.)+cut*(vec3(-.054,-.002,-.04)+vec3(.088,.012,.062)*live)
+             +vec3(.21,.12,-.07)*patchiness+vec3(-.25,.04,-.29)*clumps.x;
     tint/=1.-recollision;
-    float surface=.66*tufts-.77*clumps.x;
+    float surface=(.66*tufts-.77*clumps.x)*(1.-.065*cut);
     return (first+fill+under)*tint*max(.28,1.+surface);
 }
 
