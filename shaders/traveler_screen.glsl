@@ -169,16 +169,19 @@ vec3 retainerReturn(Pane p,vec2 ray,float glare,vec3 passing){
     edge=retainer(y);
     vec2 normal=normalize(vec2(1.-slope.y*edge.w,slope.x*edge.w-edge.z));
     float gap=dot(vec2(edge.x,y)-edge.y*slope-mm,normal);
-    float upper=smoothstep(-10.,16.,y);
+    float upper=smoothstep(-4.,12.,y);
     // The lip screens the worn layer. A second image of the black backing
     // moves inward with the round trip in the acrylic, 2 t tan(theta_t).
     float shift=9.*dot(ray,normal)*inversesqrt(1.493*1.493-1.+p.cosine*p.cosine);
-    float radius=.62+.10*upper;
+    // The folded leg shows the broadest strip of dark backing as
+    // it turns through the eye ray. The exposed lip is about 1.5 mm.
+    float fold=smoothstep(-.20,.50,edge.w)*(1.-smoothstep(1.,1.9,edge.w));
+    float radius=.65+.23*fold;
     float width2=radius*radius+.4e6*p.footprint*p.footprint;
-    float d=gap-mix(.94,1.10+shift,upper);
+    float d=gap-(.45+upper*shift+.90*smoothstep(9.,16.,y));
     float profile=exp2(-d*d/width2)*radius*inversesqrt(width2);
     float clip=smoothstep(-25.,-14.,y)*(1.-smoothstep(24.,34.,y))*smoothstep(.61,.74,p.cosine);
-    float shade=clip*profile*(.076+glare*(.63-.23*upper))*(1.-.52*smoothstep(18.,26.,y));
+    float shade=clip*profile*(.076+glare*(.58-.18*upper+.29*fold))*(1.-.52*smoothstep(18.,26.,y));
     return mix(passing,vec3(.09,.11,.13),shade);
 }
 
