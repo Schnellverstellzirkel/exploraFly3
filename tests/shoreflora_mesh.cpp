@@ -107,6 +107,22 @@ int main() try {
                     k = j;
                 }
             }
+            // The shader receives the first index's flat attribute.
+            // Every ridge of this face must name its other support.
+            auto neighbours = vertex[lib.indices[i]].neighbours;
+            auto &fan = fractureFaces[k];
+            if (int(neighbours >> 24) != fan.count) {
+                throw std::runtime_error("invalid fan centre");
+            }
+            for (int j = 0; j < fan.count; ++j) {
+                int other = int((neighbours >> (4 * j)) & 15u);
+                for (int index : {j, (j + 1) % fan.count}) {
+                    auto &cuts = fractureCuts[fan.corner[index]];
+                    if (other == k || std::find(cuts.begin(), cuts.end(), other) == cuts.end()) {
+                        throw std::runtime_error("missing ridge neighbour");
+                    }
+                }
+            }
             auto plane = face[k];
             for (auto point : {a, b, c}) {
                 maxRadius = std::max(maxRadius, length(point));

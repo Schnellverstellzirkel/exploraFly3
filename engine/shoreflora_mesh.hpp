@@ -38,6 +38,11 @@ inline constexpr auto fractureFaces = [] {
         if (!((m ^ (m >> 1) ^ (m >> 2)) & 1)) {
             std::reverse(q.corner.begin(), q.corner.end());
         }
+        // Give every face its own provoking vertex. The two opposite
+        // diagonal cuts would otherwise reuse the ±X fan centres.
+        if (m == 0 || m == 7) {
+            std::rotate(q.corner.begin(), q.corner.begin() + 1, q.corner.end());
+        }
     }
     return f;
 }();
@@ -70,7 +75,7 @@ inline constexpr auto fractureEdges = [] {
 }();
 
 struct ShapeVertex {
-    uint32_t xy, zWidth, normal, param;
+    uint32_t xy, zWidth, normal, neighbours;
 };
 
 struct Library {

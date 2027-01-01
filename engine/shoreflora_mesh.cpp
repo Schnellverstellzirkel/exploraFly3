@@ -29,6 +29,28 @@ uint32_t four8(double x, double y, double z, double w) {
 
 using Corners = std::array<V3, shapeVertices>;
 
+// The first index of each triangle is the first corner of its face.
+// Store just the adjacent planes in that corner's flat attribute.
+constexpr auto neighbours = [] {
+    std::array<uint32_t, shapeVertices> words{};
+    for (int k = 0; k < shapePlanes; ++k) {
+        auto &f = fractureFaces[k];
+        uint32_t word = uint32_t(f.count) << 24;
+        for (int j = 0; j < f.count; ++j) {
+            int a = f.corner[j], b = f.corner[(j + 1) % f.count];
+            for (int i : fractureCuts[a]) {
+                for (int l : fractureCuts[b]) {
+                    if (i == l && i != k) {
+                        word |= uint32_t(i) << (j * 4);
+                    }
+                }
+            }
+        }
+        words[f.corner[0]] = word;
+    }
+    return words;
+}();
+
 // A truncated octahedron has three pairs of opposing fracture planes
 // and eight inclined facets. Perturb each plane independently. Shrink the
 // perturbation if a competing facet would clip an incident triple.
@@ -155,7 +177,7 @@ void variant(ShapeVertex *vertices, F4 *faces, F4 *bounds, Random &rng, bool abr
         V3 n = unit(faces[u].xyz() + faces[v].xyz() + faces[w].xyz());
         auto p = points[i];
         vertices[i] = {pair16(p.x, p.y), pair16(p.z, width), four8(n.x, n.y, n.z, wear),
-                       pair16(depth, lift * fit)};
+                       neighbours[i]};
     }
     bounds[0] = pack(placed.low, .425 * std::cbrt(width * depth) * fit);
     bounds[1] = pack(placed.high, lift * fit);
