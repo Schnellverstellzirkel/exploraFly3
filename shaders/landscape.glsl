@@ -55,6 +55,7 @@ vec3 terrainNormal(vec2 enc) {
 }
 
 #include "botanics.glsl"
+#include "stand_aperture.glsl"
 #include "plots.glsl"
 #include "villages_apron.glsl"
 #include "meadow.glsl"
@@ -319,10 +320,14 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float litCanopy=litBase*mix(treeSun,1.,smoothstep(.15,.85,cover));
         vec3 canopyBeam=direct.rgb*(litCanopy/pi);
         Botanical crowns=botanicsForest(macro,view,sun.xyz,species);
-        vec3 standFlux=dome*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
-        // Mean of the stem pigment field without the individual variation.
+        vec3 standFlux=slopeFlux(macro,broad,shape.b,dome,clearSky,cloud,cover,g.snow);
+        // The stand and the resolved stems share their survey residual.
         float excess=.177*(standIndex.x-13.)+.059*(standIndex.y-4.)-.006*(15.*cover-12.)-.016;
         vec3 pigment=1.+clamp(excess*cover,-.125,.25)*vec3(-.72,.24,-.58);
+        float relative=clamp(.4*standIndex.y*standIndex.y/(225.*.03),.36,1.88);
+        pigment*=clamp(1.+.64*cover*(relative-1.),.625,1.5625);
+        canopyRelief(p,view,sun.xyz,rawFootprint,broad,length(point),
+                     cover,species,crowns,pigment);
         surface=mix(surface,(crowns.sky*standFlux+canopyBeam*crowns.beam)*pigment,stand);
     }
     return surface;
