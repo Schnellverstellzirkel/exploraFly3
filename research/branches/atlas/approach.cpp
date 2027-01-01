@@ -5,18 +5,25 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 using namespace fly;
 
 int main(int argc, char **argv) try {
-    if (argc < 3 || argc > 4) {
-        throw std::runtime_error("crown-flight FILE.rgba bank|dense|gully|quarry|zoom [FRAMES]");
+    if (argc < 3 || argc > 5) {
+        throw std::runtime_error("crown-flight FILE.rgba bank|dense|gully|quarry|rim|slope|zoom "
+                                 "[FRAMES [raw|grid2|grid4|glasses]]");
     }
     std::string_view mode = argv[2];
     int total = argc < 4 ? 48 : std::atoi(argv[3]);
-    if (total < 2) {
-        throw std::runtime_error("Need at least two frames");
+    std::string_view capture = argc > 4 ? argv[4] : "";
+    int grid = capture == "grid4" ? 4 : capture == "grid2" ? 2 : 1;
+    if (total < 1 || total > 10000 ||
+        (grid == 1 && !capture.empty() && capture != "raw" && capture != "glasses")) {
+        throw std::runtime_error("Bad frame count or sampling mode");
     }
     Scene scene;
+    scene.sensor.glasses = capture == "glasses";
+    scene.temporal = capture.empty() || scene.sensor.glasses;
     scene.light.sun = orientation(rad(193.1), rad(51.4)).forward;
     VkExtent2D size{};
     if (mode == "quarry") {
@@ -25,6 +32,13 @@ int main(int argc, char **argv) try {
         scene.camera = {{6834.83131, 5677.19712, 642.43768},
                         orientation(rad(-9.84566), rad(-15.65442), rad(-2.56694)),
                         rad(5.74508)};
+    } else if (mode == "rim") {
+        size = {816, 488};
+        scene.light.exposure = 8.6;
+        scene.camera = {{6810., 5660., 628.}, orientation(rad(-9.), rad(-15.53)), rad(3.9)};
+    } else if (mode == "slope") {
+        size = {832, 480};
+        scene.camera = {{4710., 5010., 572.}, orientation(rad(-8.), rad(-13.)), rad(22.)};
     } else if (mode == "gully") {
         size = {345, 564};
         scene.camera = {{4956.3, 3521.44, 645.495},
@@ -58,7 +72,10 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("Cannot record");
     }
     constexpr int pre = 6;
-    for (int i = -pre; i < total + int(framesInFlight); ++i) {
+    int samples = grid * grid;
+    std::vector<uint16_t> sum(samples > 1 ? bytes : 0);
+    std::vector<uint8_t> average(sum.size());
+    for (int i = -pre; i < total * samples + int(framesInFlight); ++i) {
         unsigned index = (i + pre) % framesInFlight;
         auto &slot = queue.slots[index];
         slot.wait();
@@ -73,22 +90,44 @@ int main(int argc, char **argv) try {
             }
             printf("time %u %.3f %.3f %.3f\n", i - unsigned(framesInFlight), canopy, forest,
                    slot.report.total);
-            if (std::fwrite(copy[index].ptr, 1, bytes, file) != bytes) {
+            auto *source = static_cast<const uint8_t *>(copy[index].ptr);
+            if (samples > 1) {
+                for (size_t j = 0; j < bytes; ++j) {
+                    sum[j] += source[j];
+                }
+                if ((i - int(framesInFlight) + 1) % samples == 0) {
+                    for (size_t j = 0; j < bytes; ++j) {
+                        average[j] = (sum[j] + samples / 2) / samples;
+                        sum[j] = 0;
+                    }
+                    source = average.data();
+                } else {
+                    source = nullptr;
+                }
+            }
+            if (source && std::fwrite(source, 1, bytes, file) != bytes) {
                 throw std::runtime_error("Cannot write");
             }
         }
-        if (i >= total) {
+        if (i >= total * samples) {
             continue;
         }
-        int frame = std::max(i, 0);
+        int frame = std::max(i, 0) / samples;
         scene.time = frame / 24.;
         if (mode == "zoom") {
-            double u = .5 - .5 * std::cos(pi * frame / (total - 1));
+            double u = .5 - .5 * std::cos(pi * frame / std::max(1, total - 1));
             double scale = std::pow(6., u);
             scene.camera.verticalFov = 2. * std::atan(std::tan(.5 * base.verticalFov) / scale);
         } else {
             scene.camera.eye = base.eye + base.axes.forward * (36. * scene.time) +
                                base.axes.right * (10. * scene.time);
+        }
+        // Subpixel integration at fixed focal length, instance list and
+        // texture footprint. Disable reconstruction for each observation.
+        if (samples > 1) {
+            int sample = std::max(i, 0) % samples;
+            scene.camera.offsetX = ((2. * (sample % grid) + 1.) / grid - 1.) / size.width;
+            scene.camera.offsetY = ((2. * (sample / grid) + 1.) / grid - 1.) / size.height;
         }
         auto cmd = slot.begin();
         renderer.record(cmd, slot.index, field, scene, &slot);
