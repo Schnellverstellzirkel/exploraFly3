@@ -76,7 +76,7 @@ Compare each ray with both the undeformed and displaced CPU meshes.
 The first measurement column is the error if collision stays on the
 original heightfield while the renderer displaces the cliff. The other
 three use the finite cliff mesh. These results use the 10 m exposure
-grid at `14fc68c`.
+grid and chart gains of 1.04, 0.214 and 0.061.
 
 | View | Rays | Heightfield median, m | Cliff median, mm | Cliff p95, mm | Cliff max, mm |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -110,15 +110,22 @@ Height and camera times are separate from sweep times.
 
 | Query | Olden | Geiranger |
 | --- | ---: | ---: |
-| Clear sweep with cliffs disabled | 0.28 / 17.7 | 0.13 / 11.9 |
-| Clear sweep with cliffs | 10.6 / 184 | 6.7 / 133 |
-| Impact sweep with cliffs | 1905 / 3917 | 1172 / 3005 |
-| Height below aircraft | 61 / 253 | 35 / 235 |
-| Exterior camera | 2.6 / 9.5 | 0.63 / 5.2 |
+| Clear sweep with cliffs disabled | 0.20 / 12.5 | 0.08 / 8.6 |
+| Clear sweep with cliffs | 8.3 / 128 | 4.6 / 91 |
+| Impact sweep with cliffs | 1025 / 1932 | 763 / 1506 |
+| Height below aircraft | 44 / 189 | 25 / 163 |
+| Exterior camera | 1.7 / 6.4 | 0.38 / 3.2 |
 
-The slowest measured clear sweep took 1.74 ms. One impact reached
-4.28 ms, longer than the 4.17 ms physics period. These are close wall
-queries and exclude graphics, sound and the recovery search.
+The slowest measured clear and impact sweeps took 2.07 and 2.27 ms
+in this run. The 4.17 ms physics period also has to accommodate the
+rest of the tick. These timings exclude graphics, sound and recovery.
+
+One costly case occurred when a tilted aircraft panel overlapped a
+large box of rock triangles. Testing each tile against the moving
+panel's normal before descending cut p95 impact time in paired runs
+from 3.13 to 2.02 ms in Olden and from 2.28 to 1.54 ms in Geiranger.
+A separate comparison with 12 starting distances gave identical first
+hit fractions, points and normals on all 360 approaches.
 
 At each final clear pose, test 36 requested camera directions. An
 independent segment–triangle test checks the sight line and eight rays

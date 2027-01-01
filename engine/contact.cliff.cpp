@@ -123,6 +123,14 @@ struct Panel {
         return range(dot(n, t.a), dot(n, t.b), dot(n, t.c));
     }
 
+    // A tile contains up to 64 rock triangles. Clip its box to the
+    // moving panel's first normal before visiting any of them.
+    bool clip(Interval &time, V3 centre, V3 extent) const {
+        double d = dot({nx, ny, nz}, centre);
+        double r = std::abs(nx) * extent.x + std::abs(ny) * extent.y + std::abs(nz) * extent.z;
+        return plane.clip(time, d - r, d + r);
+    }
+
     bool clip(Interval &time, Triangle t) const {
         auto r = project(t);
         return plane.clip(time, r.lo, r.hi);
@@ -236,6 +244,9 @@ struct Sweep {
             return false;
         }
         selected = 0;
+        auto centre = (b.low + b.high) * .5;
+        auto extent = (b.high - b.low) * .5;
+        auto end = limit();
         for (int k = 0; k < count; ++k) {
             auto &t = *tracks[k];
             if (!intersects(t, b)) {
@@ -243,7 +254,8 @@ struct Sweep {
             }
             auto &p = t.motion.piece;
             for (int j = p.faceStart; j < p.faceStart + p.faces; ++j) {
-                if (work.boxes[j].meets(b, limit())) {
+                Interval time{0., end};
+                if (work.boxes[j].clip(time, b) && work.panels[j].clip(time, centre, extent)) {
                     work.candidates[selected++] = {uint16_t(k), uint16_t(j)};
                 }
             }
@@ -257,9 +269,10 @@ struct Sweep {
         if (norm2(rock.normal) < 1.e-28) {
             return;
         }
-        for (int i = 0; i < selected && hit.time > start; ++i) {
+        double finish = limit();
+        for (int i = 0; i < selected && finish > 0.; ++i) {
             auto [k, j] = work.candidates[i];
-            Interval time{0., limit()};
+            Interval time{0., finish};
             if (!work.boxes[j].clip(time, b) || !work.panels[j].clip(time, t)) {
                 continue;
             }
@@ -284,6 +297,7 @@ struct Sweep {
             Triangle fixed{h.vertices[p + f.a].position(), h.vertices[p + f.b].position(),
                            h.vertices[p + f.c].position()};
             SweepFace{track.motion, fixed, rock}.visit(start, s.end, a, end, hit);
+            finish = limit();
         }
     }
 };
