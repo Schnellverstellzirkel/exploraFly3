@@ -482,13 +482,17 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
             // Less fill under the bright roll. The exposed rubber
             // also picks up the sky at grazing angles.
             float opening=(.40+.60*max(0.,n.z))*smoothstep(-.25,.57,tex.y);
-            vec3 seal=(vec3(.006,.007,.009)+vec3(.005,.007,.010)*fres)*tg.toneMult*opening;
+            vec3 seal=(vec3(.013,.016,.024)+vec3(.009,.013,.024)*fres)*tg.toneMult*opening;
             return feltBinding(seal,tex.y-1.,v,light);
         }
-        vec3 np=normalize(n+tg.normalPerturb*.65);
+        vec3 np=normalize(n+tg.normalPerturb*.25);
         vec3 r=reflect(-v,np);
-        float sky=smoothstep(.20,.92,np.z);
-        vec3 ambient=vec3(.002,.003,.006)+sky*(vec3(.575,.65,.71)+.40*skyLight(cabinAxes()*r));
+        // Add the projected normal slope to the angular spread of the
+        // sky opening. A smoothstep of half width h has variance h²/5.
+        vec2 gradient=vec2(dFdx(n.z),dFdy(n.z));
+        float span=sqrt(.36*.36+(5./12.)*dot(gradient,gradient));
+        float sky=smoothstep(-span,span,np.z-.575);
+        vec3 ambient=vec3(.001,.0015,.002)+sky*(vec3(.570,.640,.695)+.405*skyLight(cabinAxes()*r));
         float sun=1.-blade(local,light,scan,.0093);
         float beam=.45*max(0.,dot(np,light))+1.2*metalSun(n,r,light,.118);
         return (ambient+vec3(.91,.97,.99)*sun*beam)*tg.toneMult;
