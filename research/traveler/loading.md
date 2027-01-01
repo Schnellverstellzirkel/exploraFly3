@@ -59,15 +59,15 @@ the largest scale allowed by 100 m/s and 2,800 rpm for that ratio.
 
 | Intervals | Peak speed error (m/s) | Thrust (N) | Power (W) |
 |---:|---:|---:|---:|
-|32|0.001031|0.324|40.42|
-|64|0.000100|0.0307|3.74|
-|128|0.000010|0.00307|0.332|
+|32|0.001088|0.333|38.89|
+|64|0.000105|0.0318|3.67|
+|128|0.000010|0.00306|0.325|
 
 Use 64 intervals (1,040 bytes). The C++ probe checks 1,048,576 combinations
 including rest, both axes and the change of torque sign. Dissipation
 Qω − T(V+w) stays nonnegative. One run on a Ryzen 7 7840HS took about
-13 ns per query including the check. Across 7,440 tracked samples,
-steady power varies from 22.18 to 31.67 kW.
+14 ns per query including the check. Across 7,440 tracked samples,
+steady power varies from 21.62 to 31.05 kW.
 
 ## Independent checks
 
@@ -78,14 +78,18 @@ neither the fitted knots nor the generator's fixed quadrature. Test
 density is 1.17 kg/m³. The two positive thrust checks retain a .1 N
 tolerance on the runtime table.
 
-| Shaft and axial speed | Old table, N | Revised integral, N | Revised table, N |
-| --- | ---: | ---: | ---: |
-| 2300 rpm, static | 1693.41 | 1908.861 | 1908.87 |
-| 2020 rpm, 43.2 m/s | 501.35 | 460.028 | 460.03 |
-| Stopped, 43.2 m/s | −245.88 | −273.528 | −273.53 |
+The [two-arm measurement](rotor.md) changed the projected taper
+from 57.6 to 63 mm. Regenerate all 65 knots using the same twist,
+inner shank, tip, section polar and station count.
+
+| Shaft and axial speed | Original, N | 57.6 mm, N | 63 mm integral, N | 63 mm table, N |
+| --- | ---: | ---: | ---: | ---: |
+| 2300 rpm, static | 1693.41 | 1908.87 | 1857.183 | 1857.19 |
+| 2020 rpm, 43.2 m/s | 501.35 | 460.03 | 449.260 | 449.26 |
+| Stopped, 43.2 m/s | −245.88 | −273.53 | −270.627 | −270.63 |
 
 These numbers check the implementation against the model. The first
-two results would be 1771.90 and 442.82 N with the revised geometry
+two results would be 1722.98 and 432.33 N with the revised geometry
 and the projected chord left uncorrected. The [live flight fit](airframe.md)
 uses a separate empirical thrust and torque curve, giving about 2585 N
 static at 2300 rpm under the same density. Its difference from the
@@ -101,4 +105,4 @@ gave 897 ft takeoff roll and 360 ft braking, compared with 880 and
 These are gross simulation checks. They do not measure installed thrust.
 All 930 neutral takeovers passed, as did sound continuity, 24/511 Hz
 preview and impact recovery. Maximum first-tick departure from the
-shaft tangent was 107 µrad.
+shaft tangent was 116 µrad, up from 107 µrad with the wider tip.
