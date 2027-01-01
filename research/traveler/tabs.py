@@ -16,6 +16,7 @@ from research.traveler import bond, compare, contours, eye_survey, glaze, screen
 FRAME = np.arange(compare.FRAMES)
 STATION = np.arange(400, 601) / 50
 OFFSET = np.arange(-44, 101)
+ZONES = ((8, 9), (9, 10.6), (10.6, 12.01), (8, 12.01))
 CHECK = (FRAME // 30 % 3 == 1) | ((FRAME >= 864) & (FRAME <= 876))
 PROBES = (
     0,
@@ -131,6 +132,35 @@ def solve(seed, centre, across, samples):
             )
 
 
+def native_pixels(line, normal, support, lo=8, hi=12.01):
+    """Unfiltered image pixels within the projected strip, once each."""
+    at = (STATION >= lo) & (STATION <= hi)
+    outer, inner = line[at] - 24 * normal[at], line[at] + 44 * normal[at]
+    loop = np.rint(np.vstack((outer, inner[::-1])) - 0.5).astype("i")
+    x, y, w, h = cv.boundingRect(loop)
+    mask = cv.fillPoly(np.zeros((h, w), "u1"), [loop - [x, y]], 1)
+    v, u = np.nonzero(mask)
+    u, v = u + x, v + y
+    valid = (u >= 0) & (u < compare.WIDTH) & (v >= 0) & (v < compare.HEIGHT)
+    ids = v[valid] * compare.WIDTH + u[valid]
+    return ids[support.ravel()[ids] != 0]
+
+
+def native(frames, ids, previous):
+    # Keep common image addresses, independent of the motion of the rail.
+    rgb = np.stack([image.reshape(-1, 3)[ids] for image in frames]).astype("f")
+    delta = rgb[1:] - rgb[:1]
+    y = delta @ bond.LUMA
+    n = np.full(len(y), len(ids))
+    count = dy = np.zeros_like(n)
+    if previous:
+        old_ids, old = previous
+        _, a, b = np.intersect1d(ids, old_ids, assume_unique=True, return_indices=True)
+        count = np.full_like(n, len(a))
+        dy = abs(y[:, a] - old[:, b]).sum(1)
+    return (ids, y), np.stack([n, abs(delta).sum((1, 2)) / 3, count, dy], axis=1)
+
+
 def survey(args):
     seed = np.fromfile(args.track, "<f4").astype(float).reshape(compare.FRAMES, 16)
     centre = project(seed, screen.spline(glaze.lip(args.sections), STATION))
@@ -139,6 +169,8 @@ def survey(args):
     support = [compare.support(k) for k in (135, 0)]
     samples, stats = [], []
     old = live = None
+    previous = [None] * len(ZONES)
+    pixels = []
     for i, frames in enumerate(zip(*streams, strict=True)):
         xy = (centre[i, :, None, :] + across[i, :, None, :] * OFFSET[:, None] - 0.5).astype("f")
         ok = cv.remap(support[i < 135], xy, None, cv.INTER_NEAREST) != 0
@@ -167,25 +199,40 @@ def survey(args):
             )
         )
         old, live = y, ok
+        scores = []
+        for j, (lo, hi) in enumerate(ZONES):
+            ids = native_pixels(centre[i], across[i], support[i < 135], lo, hi)
+            previous[j], row = native(frames, ids, previous[j])
+            scores.append(row)
+        pixels.append(scores)
 
     solve(seed, centre, across, samples)
     if not stats:
         return
     results = np.stack(stats)
+    pixels = np.asarray(pixels)
     for name, frames in (
         ("all", FRAME >= 0),
         ("held", CHECK & ~np.isin(FRAME, PROBES)),
         ("near sun", (FRAME >= 864) & (FRAME <= 876)),
     ):
         pairs = frames & np.r_[False, frames[:-1]]
-        for lo, hi in ((8, 9), (9, 10.6), (10.6, 12.01), (8, 12.01)):
+        for j, (lo, hi) in enumerate(ZONES):
             zone = (STATION >= lo) & (STATION < hi)
             n, ae = results[frames][:, :, zone, :2].sum((0, 2)).T
             m, dy = results[pairs][:, :, zone, 2:].sum((0, 2)).T
+            nn, error = pixels[frames, j, :, :2].sum(0).T
+            mm, change = pixels[pairs, j, :, 2:].sum(0).T
             print(
                 name,
                 f"{lo:4.1f}..{hi:4.1f}",
+                "native pixels",
+                int(nn[0]),
                 "RGB",
+                (error / nn).round(3),
+                "temporal Y",
+                (change / mm).round(3),
+                "profile RGB",
                 (ae / n).round(3),
                 "temporal Y",
                 (dy / m).round(3),
