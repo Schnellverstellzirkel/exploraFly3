@@ -74,9 +74,9 @@ float compassInk(vec2 p,float fw){
         // Ten degree strokes alternate with shorter five degree spots.
         float fine=dx-(stepAngle/3.)*round(dx/(stepAngle/3.));
         vec2 q=vec2(radius*sin(fine),radius*cos(fine));
-        float bar=max(abs(q.x)-.55,abs(q.y-31.52)-2.68);
-        float dot5=length(vec2(abs(q.x)-2.77,q.y-31.66))-.48;
-        return 1.-smoothstep(-fw,fw,min(bar,dot5));
+        float bar=max(abs(q.x)-.61,abs(q.y-31.96)-2.60);
+        float dot5=length(vec2(abs(q.x)-2.77,q.y-31.72))-.28;
+        return .78*(1.-smoothstep(-fw,fw,min(bar,dot5)));
     }
     vec2 uv=vec2(radius*sin(dx),23.06-radius*cos(dx));
     int value=3*int(mod(number,12.));
@@ -85,26 +85,36 @@ float compassInk(vec2 p,float fw){
     return 1.-smoothstep(.46-fw,.46+fw,d);
 }
 
+// Cosine-weighted solid angle of the circular opening at a point on
+// the card. The cover shortens the apparent path through the bezel.
+const float dialRecess=1.35,dialAir=2.5,dialCover=1.35,dialIOR=1.49;
+const float dialGap=dialRecess+dialAir+dialCover/dialIOR;
+float dialAperture(vec2 p){
+    float k=dialOpening*dialOpening-dialGap*dialGap-dot(p,p);
+    float w=2.*dialGap*dialOpening;
+    return .5+.5*k*inversesqrt(k*k+w*w);
+}
+
 vec3 compassGlass(vec3 n,vec3 v,vec3 light,float bounce){
     float cosine=max(.04,dot(n,v));
     vec2 tangent=vec2(dot(v,dialRight),dot(v,dialUp));
     // Trace the eye ray to the card through the transparent cover and
     // the air gap. Keep the two layers aligned even from the other seat.
-    float inside=inversesqrt(1.49*1.49-dot(tangent,tangent));
-    vec2 p=tex-tangent*(2./cosine+1.35*inside);
+    float inside=inversesqrt(dialIOR*dialIOR-dot(tangent,tangent));
+    vec2 p=tex-tangent*(dialAir/cosine+dialCover*inside);
     float fw=max(.02,.42*length(fwidth(tex)));
     float index=indexStroke(tex,fw);
     float ink=compassInk(p,fw);
-    float rim=smoothstep(32.,36.3,length(tex));
-    float exposure=(.12+2.10*bounce)*(1.-.48*rim);
-    vec3 card=vec3(.0035,.0067,.0079)+ink*vec3(.045,.054,.049);
+    float rim=smoothstep(32.,dialOpening,length(tex));
+    float exposure=(.12+2.10*bounce)*dialAperture(p);
+    vec3 card=vec3(.0039,.0085,.0113)+ink*vec3(.045,.054,.049);
     card*=exposure*(1.-smoothstep(34.1,35.6,length(p)));
     card+=index*vec3(.024,.027,.024)*(.18+1.97*bounce);
     // A low sun through a side window can reach the printed card
     // through the bezel. The aperture clips that light at the rim.
     float lit=max(0.,dot(n,light));
     vec2 shift=vec2(dot(light,dialRight),dot(light,dialUp));
-    float stop=1.-smoothstep(35.,36.3,length(p+shift*(4.1/max(.04,lit))));
+    float stop=1.-smoothstep(dialOpening-1.3,dialOpening,length(p+shift*(dialGap/max(.04,lit))));
     float side=smoothstep(.24,.75,abs(dot(light,airframe()[0])));
     card+=vec3(.39,.378,.31)*lit*side*(ink*stop+.52*index);
     // The aft glazing and roof move in reflection, independently of
@@ -116,7 +126,18 @@ vec3 compassGlass(vec3 n,vec3 v,vec3 light,float bounce){
     cabin*=.32+.80*bounce+.77*smoothstep(.24,.45,(cabinAxes()*r).z);
     Abrasion cover=abrasion(paneMarks,tex*.001,.001*length(fwidth(tex)),
                            vec2(dot(v+light,dialRight),dot(v+light,dialUp)));
-    vec3 haze=vec3(.009,.012,.014)*(cover.dust+.21*rim)+cover.glint*vec3(.16,.19,.22);
+    // The returned ray also passes the rolled lip. Near the edge the
+    // blackened shoulder replaces part of the window reflection.
+    vec2 exitPoint=tex-tangent*(dialRecess/cosine);
+    cabin*=.25+.75*dialAperture(exitPoint);
+    vec3 haze=vec3(.009,.012,.014)*(cover.dust+.10*rim)+cover.glint*vec3(.16,.19,.22);
+    // Both side returns feed the turned edge of the cover. Approximate
+    // the spread over the round trip to the card by two vertical strips.
+    const float span=2.*(dialAir+dialCover);
+    vec2 reach=dialOpening+vec2(tex.x,-tex.x);
+    vec2 strip=1.-reach*inversesqrt(reach*reach+span*span);
+    vec2 incident=max(vec2(0.),dot(light,dialRight)*vec2(-1.,1.));
+    haze+=vec3(.009,.017,.024)*dot(strip,.60+2.55*incident);
     return mix(cabin,card,paneTransmission(cosine))+haze;
 }
 
@@ -154,8 +175,8 @@ vec3 compassFinish(vec3 n,vec3 v,vec3 light){
         float wall=abs(dot(n,dialRight));
         float rim=1.-smoothstep(0.,26.,min(tex.x,87.-tex.x));
         float shoulder=smoothstep(83.,105.,tex.y);
-        vec3 black=vec3(.0029,.0086,.0125)*(.17+2.34*bounce);
-        vec3 wrap=vec3(.008,.013,.017)*(wall+1.03*rim+.42*shoulder)*(.22+2.06*bounce);
+        vec3 black=vec3(.0032,.0097,.0146)*(.17+2.34*bounce);
+        vec3 wrap=vec3(.009,.015,.020)*(wall+1.03*rim+.42*shoulder)*(.22+2.06*bounce);
         return (black+wrap)*(an.toneMult+.55*edge)+vec3(.023,.026,.027)*direct;
     }
     // Light entering under the hood and under the compensator is

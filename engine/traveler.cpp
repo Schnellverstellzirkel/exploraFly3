@@ -655,8 +655,8 @@ struct Mesh : Geometry {
         for (int i = 0; i < count; ++i) {
             V3 p = outline(i);
             V3 dir = unit({p.x - centre.x, p.y - centre.y, 0.});
-            rim[i] = centre + 36.3 * dir;
-            auto polar = pack({std::atan2(dir.x, -dir.y) / (2 * pi), 36.3, 0.});
+            rim[i] = centre + dialOpening * dir;
+            auto polar = pack({std::atan2(dir.x, -dir.y) / (2 * pi), dialOpening, 0.});
             vertices.push_back({pack(at(rim[i]), CompassFace), pack(-dialForward), polar});
             indices.insert(indices.end(),
                            {uint16_t(centreIndex), uint16_t(centreIndex + 1 + (i + 1) % count),
@@ -665,7 +665,7 @@ struct Mesh : Geometry {
         for (int i = 0; i < count; ++i) {
             int k = (i + 1) % count;
             auto bevel = [&](V3 p) {
-                V3 b = centre + (p - centre) * (37.5 / 36.3);
+                V3 b = centre + (p - centre) * (37.5 / dialOpening);
                 return V3{b.x, b.y, 0.};
             };
             V3 a = bevel(rim[i]), b = bevel(rim[k]);
