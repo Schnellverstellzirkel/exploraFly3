@@ -135,6 +135,14 @@ and the [©Kartverket](https://www.kartverket.no/) DOM and DTM above under
 curves follow the survey. Supports, approaches, parapets, materials and
 railings are visual approximations. Accessed 2026-12-26.
 
+The short concrete decks in `engine/lanes_slabs.inc` additionally use
+[©Kartverket DOM](https://hoydedata.no/arcgis/rest/services/DOM/ImageServer)
+and [DTM](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer) at 0.5 m
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), accessed
+2027-01-01. Deck dimensions use the same NVDB Bru edition. Approach
+alignment, widths and edge markings use the above Vegnett and NVDB Les
+sources. The game fits linear grades and joins them to simplified terrain.
+
 ## Tafjordfjella
 
 The terrain and cover in `tafjord.efh` and `tafjord.veg` adapt data from
