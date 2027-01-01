@@ -511,10 +511,21 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // The rough clear coat sees both sides of the horizon. Diffuse
         // sky and ambient reflection survive the moving blade shadow.
         vec3 field=vec3(.205,.233,.21);
-        vec3 reflected=mix(field,skyLight(world),smoothstep(-.18,.18,world.z));
+        vec3 dome=skyLight(world);
+        vec3 reflected=mix(field,dome,smoothstep(-.18,.18,world.z));
+        vec3 coat=vec3(.172,.212,.227)+.096*reflected;
+        // The narrow lobe sees the dark back of the blade against
+        // the sky. Limit the loss to the available coat reflection.
+        // The mirror ray and the solar shadow share a shutter sample.
+        float opening=smoothstep(-.04,.085,world.z);
+        if(opening>0.){
+            vec3 back=vec3(.023,.037,.0567);
+            vec3 narrow=min(coat-back,.34*max(vec3(0.),dome-back));
+            coat-=narrow*opening*blade(local,r,scan,.054);
+        }
         float width=clamp(.035+ew.roughDelta,.016,.095);
         vec3 glint=vec3(1.,.98,.96)*metalSun(np,r,light,width)*direct;
-        return pigment*ew.albedoMult+fres*(vec3(.172,.212,.227)+.096*reflected)+.16*glint;
+        return pigment*ew.albedoMult+fres*coat+.16*glint;
     }
     if(part==CowlGasket){
         TrimGrain tg=moldedTrimGrain(local*1.3,n);
