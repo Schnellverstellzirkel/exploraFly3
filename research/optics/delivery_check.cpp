@@ -1,5 +1,5 @@
-// Neutral exposure sweeps through the game recording pipeline, with
-// alternating cuts to catch stale inter prediction. See delivery.md.
+// Grey edges, neutral exposure sweeps and alternating cuts through the
+// game recording pipeline. See chromatic.md and delivery.md.
 #include "camera_pipeline.hpp"
 #include <algorithm>
 #include <cmath>
@@ -9,9 +9,66 @@
 
 using namespace fly;
 
+namespace {
+// Two grey steps at the same field radius, one facing each direction.
+// The near-axis copy tests the part of the footprint without a radial tail.
+void steps(const Gpu &gpu) {
+    constexpr VkExtent2D size{1920, 1080};
+    constexpr unsigned count = size.width * size.height;
+    std::vector<_Float16> light(count * 4);
+    for (unsigned y = 0; y < size.height; ++y) {
+        for (unsigned x = 0; x < size.width; ++x) {
+            unsigned index = 4 * (y * size.width + x);
+            bool bright = (x >= 192 && x < 992) || x >= 1728;
+            float level = bright == (y < 540) ? .55f : .03f;
+            std::fill_n(&light[index], 3, _Float16(level));
+            light[index + 3] = _Float16(130);
+        }
+    }
+    CameraPipeline camera;
+    camera.hdr.upload(gpu, size, VK_FORMAT_R16G16B16A16_SFLOAT, light.data(),
+                      light.size() * sizeof(_Float16));
+    camera.final.create(gpu, size, VK_FORMAT_R8G8B8A8_UNORM,
+                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+    camera.createOptics(gpu);
+    Buffer copy;
+    copy.create(gpu, count * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    for (auto lens : {Projection::wide, Projection::rectified}) {
+        auto &sampling = camera.optics.sampling;
+        sampling.reset();
+        sampling.advance(size, {}, {}, {}, 0.);
+        sampling.data.filter.w = 1.f;
+        sampling.data.sensor = {0, 0, 0, -1};
+        auto cmd = gpu.begin();
+        camera.resolve(cmd, 0, true, true, {}, nullptr, lens);
+        camera.final.readback(cmd, copy);
+        gpu.finish(cmd);
+        auto pixels = static_cast<const uint8_t *>(copy.ptr);
+        auto blue = [&](int x, int y) {
+            double total = 0.;
+            for (int j = y; j < y + 32; ++j) {
+                for (int i = x - 5; i < x + 5; ++i) {
+                    const auto *p = pixels + 4 * (j * int(size.width) + i);
+                    total += p[2] - (.2126 * p[0] + .7152 * p[1] + .0722 * p[2]);
+                }
+            }
+            return total / 320.;
+        };
+        double inner = blue(192, 460), outer = blue(192, 588);
+        double centre = blue(992, 460), mirror = blue(1728, 588);
+        std::printf("Neutral step B-Y inside %.2f outside %.2f centre %.2f mirror %.2f\n",
+                    inner, outer, centre, mirror);
+        if (inner < 3. || outer > -2. || std::abs(centre) > 2. || std::abs(mirror - inner) > 3.) {
+            throw std::runtime_error("Expected a mirrored chromatic displacement");
+        }
+    }
+}
+} // namespace
+
 int main() try {
     Gpu gpu;
     gpu.open();
+    steps(gpu);
     constexpr VkExtent2D size{143, 79}; // Both axes end in partial workgroups.
     constexpr unsigned count = size.width * size.height;
     CameraPipeline camera;

@@ -184,21 +184,28 @@ void main(){
     vec3 psfMix=exposed*(.955-scatter)+fine*scatter+psfTight*.034+psfWide*.011;
     float softness=.14*dot(radius,radius)+.13*centerCoC*centerCoC;
 
-    // Sample the inward tail of the off-axis PSF. Separate RGB weights
-    // model residual violet spill. Defocus and motion suppress the
-    // unresolved high-frequency component of this approximation.
-    float dispersion=0.;
-    if(d>.04 && fine.g>.04 && exposed.g<.46) {
-        vec2 radial=corner*inversesqrt(max(.16,d));
-        vec2 reach=radial*1.80*scaleY*pitch;
-        vec3 inner=max(vec3(0.),textureLod(history,q-reach,0.).rgb)*exposure;
-        vec3 tail=max(vec3(0.),textureLod(history,q-2.0*reach,0.).rgb)*exposure;
-        vec3 wing=mix(inner,tail,.30);
-        float gate=smoothstep(.04,.18,fine.g)*(1.-smoothstep(.20,.46,exposed.g));
-        float hot=dot(wing-exposed,vec3(.20,.26,.54));
-        dispersion=smoothstep(.04,.65,d)*gate*smoothstep(.06,.38,hot)/(1.+softness);
-        psfMix=mix(psfMix,wing,vec3(.27,.025,.42)*dispersion);
-    }
+    // Field radius in square pixels, normalized by the frame diagonal.
+    // Move part of the footprint radially in the sensor primaries.
+    // Integrate over the 3 px guide so thin returns have finite area.
+    vec2 axis=corner*normalize(vec2(dims));
+    float field2=dot(axis,axis);
+    vec2 reach=axis*4.4*scaleY*pitch;
+    vec3 wing=textureLod(detailGuide,q-reach,0.).rgb;
+    // A compact glint can dwarf its 7 px surround. Reduce residual
+    // colour separation for those unresolved, high-energy sources.
+    float support=min(1.,1.85*dot(psfTight,weights)/(.002+dot(wing,weights)));
+    vec3 difference=wing-mix(psfMix,fine,.30);
+    float field=field2*(2.-field2)/(1.+1.15*softness);
+
+    // Precomputed inverse(M) * diag(.141,.017,.333) * M where M is
+    // the daylight overlap in optics_response.glsl. Each primary's
+    // optical weights sum to one. See research/optics/chromatic.md.
+    const mat3 spread=mat3(vec3( .143137,-.031889, .027141),
+                           vec3( .014434,-.013782, .113237),
+                           vec3(-.028307,-.079253, .361644));
+    vec3 delta=spread*difference*(support*support*field);
+    psfMix=max(vec3(0.),psfMix+delta);
+    float dispersion=smoothstep(.012,.072,length(delta));
 
     // One broad reflection across the optical axis. Its tint and
     // threshold approximate residual scatter from the lens coatings.

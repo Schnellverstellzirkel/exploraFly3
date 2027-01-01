@@ -39,7 +39,11 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     vec3 guide=mix(detailGuideRGB,psfTight,.82);
     float g=dot(guide,weights);
     float ratio=level/max(g,blackFloor);
-    vec3 broadColour=(guide-g)*mix(ratio,sqrt(ratio),.50);
+    // Reduce low-frequency colour transfer where the guide spans
+    // different irradiances. Matching irradiances retain full gain.
+    float excursion=(level-g)/(level+g+blackFloor);
+    float agreement=1./(1.+1.8*excursion*excursion);
+    vec3 broadColour=(guide-g)*mix(ratio,sqrt(ratio),.50)*agreement;
     vec3 chromaError=(broadColour-(light-level))/(level+.0006);
     float share=(.95-.68*dispersion)/(1.+1.6*dot(chromaError,chromaError));
     vec3 colour=mix(light-level,broadColour,share);
