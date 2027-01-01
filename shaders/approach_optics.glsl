@@ -83,7 +83,12 @@ vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidt
         // Resolve the joint in cabin space behind the moulding.
         float rate=max(.10,dot(cabinRay,portNormal));
         vec3 impact=eye+cabinRay*(dot(portBend-eye,portNormal)/rate);
-        joint=smoothstep(-.003,.032,dot(vec3(-1.,-.46,.72),impact));
+        // The post runs down to the sill below the curved arch.
+        // Its lower separator passes through the midpoints of the
+        // surveyed trim/flange and the two feet on the cabin wall.
+        float arch=dot(vec3(-1.,-.46,.72),impact);
+        float post=dot(vec3(-.77450,-.62701,-.08374),impact);
+        joint=smoothstep(-.012,.022,max(arch,post));
         if(joint>0.){
             Pane side=flatScreen(eye,cabinRay,pixelWidth,portBend,portNormal,portRight,portUp);
             vec3 change=lamp-cabinRay;
