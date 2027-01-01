@@ -556,47 +556,163 @@ struct Mesh : Geometry {
         }
     }
 
-    // Front surface of the vertical compass. The card sits just below
-    // the centreline of its housing and turns about the local face normal.
+    // The local pressings are measured in mm from the top left fold.
+    // X is right, Y is down the face, Z runs into the case.
     void compass() {
-        auto tl = station(1678, 78, .683), tr = station(1880, 71, .658);
-        auto bl = station(1711, 283, .675), br = station(1919, 276, .650);
-        auto at = [&](double u, double v) {
-            return (tl + (tr - tl) * u) * (1. - v) + (bl + (br - bl) * u) * v;
+        using vec3 = V3;
+#include "../shaders/traveler_compass.inc"
+        const Axes frame{dialRight, dialForward, dialUp};
+        const V3 origin = station(1680, 77, .623);
+        auto map = [&](V3 p) { return frame.world({p.x, p.z, -p.y}); };
+        auto at = [&](V3 p) { return origin + .001 * map(p); };
+        auto corner = [&](V3 p, int part, V3 normal) {
+            return Vertex{pack(at(p), part), pack(map(normal)), pack(p)};
         };
-        auto back = station(1597, 140, .757) - tl;
-        auto align = unit(cross(tr - tl, bl - tl));
-        auto casePoint = [&](double u, double v) {
-            double curve = .235 * std::sin(pi * u);
-            return at(u, v * (1. + curve));
+        auto sheet = [&](int part, V3 a, V3 b, V3 c, V3 d) {
+            V3 n = unit(cross(b - a, d - a));
+            quad(corner(a, part, n), corner(b, part, n), corner(c, part, n),
+                 corner(d, part, n));
         };
-        parametric(CompassCase, 24, 1, casePoint);
-        parametric(CompassBase, 24, 1, [&](double u, double v) {
-            return at(u, 1. + .235 * std::sin(pi * u) * (1. - .94 * v)) + back * v;
-        });
-        parametric(CompassSide, 1, 1,
-                   [&](double u, double v) { return at(0., .139 + .861 * v) + back * u; });
-        parametric(CompassShade, 1, 1,
-                   [&](double u, double v) { return at(v * .22, 0.) + back * u; });
-        parametric(CompassSide, 1, 1, [&](double u, double v) {
-            return at(0., .128 + .856 * v) + .002 * align + back * u * .97;
-        });
-        bead(tl, bl, .00072, 1.);
-        bead(tr, br, .00052, .6);
-        bead(tl + back, tl, .00054, .85);
-        V3 rearA = at(0., .14) + back, rearB = at(0., 1.) + back;
-        bead(rearA, rearB, .00069, .31);
-        bead(rearB, bl, .00076, .13);
-        bead(rearA, at(0., .14), .00056, .23);
-        button(rearA + .048 * (rearB - rearA), .00090);
-        button(rearB - .11 * (rearB - rearA), .00085);
-        auto centre = station(1787, 199, .667);
-        auto right = unit(tr - tl) * .0331;
-        auto up = unit(tl - bl) * .0351;
-        parametric(CompassFace, 72, 1, [&](double x, double y) {
-            return centre + y * (std::cos(x * 2 * pi) * up + std::sin(x * 2 * pi) * right) -
-                   .003 * north;
-        });
+
+        // A pressed black front with a real, recessed opening. Each
+        // meridian continues through the rolled reveal to the glass.
+        constexpr double width = 87.1, top = 14.55, bottom = 85., depth = 61.5;
+        constexpr V3 centre{41.15, 50.8, 1.35};
+        constexpr int columns = 24, along = 18, count = 2 * (columns + along);
+        auto left = [](double z) { return -.4 - .010 * z; };
+        auto lower = [&](int i, bool back = false) {
+            double u = .5 - .5 * std::cos(i * pi / columns);
+            double s = 2. * u - 1.;
+            double x = left(bottom) + (width - left(bottom)) * u;
+            if (back) {
+                double d = std::max(0., 6.6 - (width - left(bottom)) * std::min(u, 1. - u));
+                return V3{x, 83.1 + std::sqrt(6.6 * 6.6 - d * d), depth};
+            }
+            return V3{x, bottom + 19.86 * (1. - s * s) * (1. + .22 * s * s), 0.};
+        };
+        auto outline = [&](int i) -> V3 {
+            if (i <= columns) {
+                return {left(0.) + (width - left(0.)) * i / columns, 0., 0.};
+            }
+            if (i <= columns + along) {
+                return {width, bottom * (i - columns) / along, 0.};
+            }
+            if (i <= 2 * columns + along) {
+                return lower(2 * columns + along - i);
+            }
+            double y = bottom * (count - i) / along;
+            return {left(y), y, 0.};
+        };
+        auto centreIndex = startOfBlock(1 + count);
+        vertices.push_back({pack(at(centre), CompassFace), pack(-dialForward), {}});
+        std::array<V3, count> rim;
+        for (int i = 0; i < count; ++i) {
+            V3 p = outline(i);
+            V3 dir = unit({p.x - centre.x, p.y - centre.y, 0.});
+            rim[i] = centre + 36.3 * dir;
+            auto polar = pack({std::atan2(dir.x, -dir.y) / (2 * pi), 36.3, 0.});
+            vertices.push_back({pack(at(rim[i]), CompassFace), pack(-dialForward), polar});
+            indices.insert(indices.end(),
+                           {uint16_t(centreIndex), uint16_t(centreIndex + 1 + (i + 1) % count),
+                            uint16_t(centreIndex + 1 + i)});
+        }
+        for (int i = 0; i < count; ++i) {
+            int k = (i + 1) % count;
+            auto bevel = [&](V3 p) {
+                V3 b = centre + (p - centre) * (37.5 / 36.3);
+                return V3{b.x, b.y, 0.};
+            };
+            V3 a = bevel(rim[i]), b = bevel(rim[k]);
+            sheet(CompassCase, outline(i), a, b, outline(k));
+            sheet(CompassCase, a, rim[i], rim[k], b);
+        }
+
+        // Two folded sides, a closed back and the curved underside.
+        // Over the top of the case there is air under the sun shield.
+        for (int i = 0; i < columns; ++i) {
+            V3 a = lower(i), b = lower(i + 1);
+            V3 c = lower(i, true), d = lower(i + 1, true);
+            sheet(CompassBase, a, c, d, b);
+            auto ridge = [&](double x) {
+                double u = (x - left(bottom)) / (width - left(bottom));
+                return V3{left(top) + u * (width - left(top)), top, depth};
+            };
+            sheet(CompassSide, ridge(c.x), ridge(d.x), d, c);
+        }
+        V3 lt{left(top), top, 0.}, rt{width, top, 0.};
+        V3 lb = lower(0), rb = lower(columns), rear{0., 0., depth};
+        sheet(CompassSide, lt, lt + rear, lower(0, true), lb);
+        sheet(CompassSide, rt, rb, lower(columns, true), rt + rear);
+        sheet(CompassCase, lt, rt, rt + rear, lt + rear);
+
+        // A thin, turned-up top, retaining strip, shock mount and lower
+        // compensator block. Keep their support when viewed from behind.
+        V3 forward = unit(frame.forward + .019 * frame.up);
+        Axes hood{frame.right, forward, cross(frame.right, forward)};
+        stock(CompassShade, {at({43.3, -.32, 32.7}), hood, {.0438, .033, .00039}, .00024},
+              .061f);
+        stock(CompassShade, {at({43., 93.3, 32.}), frame, {.01335, .02355, .0079}, .0031},
+              .076f);
+
+        // Flexure of the overhead mount. Sweep a bent strap into the
+        // liner and return its bottom end through the hood.
+        constexpr V3 strap[]{{18., -26., -52.},  {18., -13., -12.},  {18., -10., 0.},
+                             {18., -7.2, .5},    {18.5, -6.5, 2.4},  {19.4, -5.7, 5.8},
+                             {19.55, -5.5, 11.}, {19.55, -5.2, 14.}, {18., .4, 17.}};
+        V3 span{60., 0., 0.}, gauge{0., -1.6, .3};
+        size_t first = vertices.size();
+        for (size_t i = 1; i < std::size(strap); ++i) {
+            V3 a = strap[i - 1], b = strap[i];
+            V3 c = a + gauge, d = b + gauge;
+            sheet(CompassShade, a, b, b + span, a + span);
+            sheet(CompassShade, c, c + span, d + span, d);
+            sheet(CompassShade, a, c, d, b);
+            sheet(CompassShade, a + span, b + span, d + span, c + span);
+        }
+        for (V3 end : {strap[0], strap[std::size(strap) - 1]}) {
+            sheet(CompassShade, end, end + span, end + span + gauge, end + gauge);
+        }
+        for (size_t i = first; i < vertices.size(); ++i) {
+            vertices[i].coordinates.z = .014f;
+        }
+
+        auto fold = [&](V3 a, V3 b, double radius, double finish) {
+            bead(at(a), at(b), radius * .001, finish);
+        };
+        fold(outline(0), lb, .66, 1.01);
+        fold(outline(columns), rb, .69, 1.1);
+        fold({-.41, -1.26, 65.5}, outline(0), .52, .83);
+        fold(lt + rear, lower(0, true), .69, .79);
+        fold(lt, lt + rear, .87, .83);
+        fold(lb, lower(0, true), 1., .20);
+        fold({30.25, 89., 54.95}, {30.25, 98.5, 54.95}, .82, .38);
+        fold({30.25, 98.5, 54.95}, {30.7, 100.4, 54.}, .80, .22);
+        fold({30.7, 100.4, 54.}, {30.7, 100.4, 19.}, .86, .032);
+        // Dark pan heads around the aperture. One of the compensator
+        // screws reflects a bright point in the pilot recording.
+        auto screw = [&](double x, double y) {
+            constexpr int sides = 12;
+            auto hub = startOfBlock(sides + 1);
+            vertices.push_back({pack(at({x, y, -.51}), CompassCase), pack(-dialForward),
+                                {0.f, 0.f, -.51f}});
+            for (int i = 0; i < sides; ++i) {
+                double t = 2 * pi * i / sides;
+                V3 p{1.7 * std::cos(t), 1.7 * std::sin(t), -.01};
+                V3 n = unit(map(p) - 3. * dialForward);
+                vertices.push_back({pack(at(V3{x, y, 0.} + p), CompassCase), pack(n), pack(p)});
+                indices.insert(indices.end(),
+                               {uint16_t(hub), uint16_t(hub + 1 + (i + 1) % sides),
+                                uint16_t(hub + 1 + i)});
+            }
+        };
+        for (double x : {-33.9, 33.9}) {
+            for (double y : {-33.9, 33.9}) {
+                screw(centre.x + x, centre.y + y);
+            }
+        }
+        screw(35.6, 100.1);
+        button(at({50.8, 100.1, 0.}), .00162, -dialForward);
+
         static constexpr V3 cap[]{station(1591, -10, .567), station(1615, 21, .574),
                                   station(1653, 22, .578),  station(1690, 35, .581),
                                   station(1712, 32, .582),  station(1732, 45, .583),
@@ -616,31 +732,15 @@ struct Mesh : Geometry {
             auto &uv = vertices[i].coordinates;
             uv.z = .069f * uv.y;
         }
-        static constexpr V3 socket[]{station(1689, -28, .63), station(1719, 40, .64),
-                                     station(1714, 68, .65), station(1692, 81, .66)};
-        static constexpr V3 clamp[]{station(1882, -48, .622), station(1862, 41, .63),
-                                    station(1856, 66, .64), station(1839, 79, .65)};
-        loft(CompassCase, socket, clamp);
         // Rolled upper clamp, retaining wire and the shoulder of its shoe.
         auto bolt = station(1708, 41, .589);
         auto tab = station(1694, 48, .614);
         bead(tab, bolt, .00110, 1.);
-        bead(bolt, station(1723, 43, .604), .00112, .70);
-        bead(tab, station(1714, 53, .641), .00110, .25);
-        auto rightFoot = station(1891, 42, .617);
-        bead(rightFoot, station(1878, 73, .660), .00066, .045);
-        bead(station(1856, 45, .62), rightFoot, .00085, .42);
-        static constexpr V3 foot[]{station(1705, 315, .715), station(1735, 322, .701),
-                                   station(1808, 320, .675), station(1871, 306, .664)};
-        static constexpr V3 lip[]{station(1711, 350, .722), station(1734, 354, .708),
-                                  station(1805, 335, .681), station(1873, 311, .662)};
-        loft(CompassBase, foot, lip, 4, .008);
-        parametric(CompassBase, 1, 6, [&](double u, double v) {
-            return foot[0] + (lip[0] - foot[0]) * v - north * (4. * v * (1. - v) * .008 * u);
-        });
-        bead(foot[0], lip[0], .00073, .23);
-        bead(lip[0], lip[1], .00052, .19);
-        button(station(1839, 316, .646), .0018);
+        bead(bolt, at(strap[1]), .00112, .58);
+        bead(tab, at({19., -12., -3.}), .00110, .25);
+        auto rightFoot = at({86.7, -9., -5.});
+        bead(rightFoot, at(outline(columns)), .00066, .045);
+        bead(at({77., -11.8, -3.}), rightFoot, .00085, .42);
     }
 
     void receiver() {

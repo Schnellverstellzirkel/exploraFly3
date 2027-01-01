@@ -73,61 +73,6 @@ float stencil(int digit,vec2 coordinate){
     return stencilMask(glyphs[digit],coordinate);
 }
 
-// Cardinal letters N, E, S, W matching the PAI-700 vertical card compass in REF.
-float cardinalGlyph(int textValue,vec2 uv){
-    if(textValue==9) return stencilMask(29391,uv); // E
-    if(textValue==18)return stencilMask(31183,uv); // S
-    if(textValue==0){ // N
-        float d=min(segDist(uv,vec2(-1.15,-2.0),vec2(-1.15,2.0)),
-                min(segDist(uv,vec2( 1.15,-2.0),vec2( 1.15,2.0)),
-                    segDist(uv,vec2(-1.15,-2.0),vec2( 1.15,2.0))));
-        return 1.-smoothstep(.38,.92,d);
-    }
-    // W (textValue==27)
-    float d=min(min(segDist(uv,vec2(-1.55,-2.0),vec2(-0.85,2.0)),
-                    segDist(uv,vec2(-0.85, 2.0),vec2( 0.0,-0.35))),
-                min(segDist(uv,vec2( 0.0,-0.35),vec2( 0.85,2.0)),
-                    segDist(uv,vec2( 0.85, 2.0),vec2( 1.55,-2.0))));
-    return 1.-smoothstep(.36,.88,d);
-}
-
-float card(vec2 p){
-    const float stepAngle=3.14159265/6.;
-    // The card and panel rose use the same measured aircraft datum.
-    vec3 shaft=(cabinAxes()*airframe())[1];
-    float heading=2.256+atan(shaft.x,shaft.y);
-    float angle=atan(p.x,p.y)+heading;
-    float r=length(p);
-    float number=round(angle/stepAngle);
-    float dx=angle-number*stepAngle;
-    float fine=dx-(stepAngle/6.)*round(dx/(stepAngle/6.));
-    // Slightly softer vintage dial ticks with gentle inner/outer falloff.
-    float ticks=(1.-smoothstep(.008,.028,abs(fine)))*
-                smoothstep(abs(dx)<.024?.72:.81,.855,r)*(1.-smoothstep(.915,.965,r));
-    vec2 uv=vec2(r*sin(dx),.655-r*cos(dx))*30.5;
-    int textValue=3*int(mod(number,12.));
-    float ink;
-    if(textValue==0||textValue==9||textValue==18||textValue==27){
-        ink=cardinalGlyph(textValue,uv);
-    }else if(textValue>9){
-        ink=max(stencil(textValue/10,uv+vec2(2.05,0.)),
-                stencil(textValue%10,uv-vec2(2.05,0.)));
-    }else{
-        ink=stencil(textValue,uv);
-    }
-    // Vintage miniature aircraft outline silhouette in the center of the card.
-    float ax=abs(p.x);
-    float nose=segDist(vec2(ax,p.y),vec2(.0,.47),vec2(.055,.26));
-    float fuse=segDist(vec2(ax,p.y),vec2(.055,.26),vec2(.048,-.31));
-    float wingF=segDist(vec2(ax,p.y),vec2(.055,.15),vec2(.41,-.09));
-    float wingB=segDist(vec2(ax,p.y),vec2(.41,-.09),vec2(.050,-.07));
-    float tailF=segDist(vec2(ax,p.y),vec2(.048,-.24),vec2(.17,-.34));
-    float tailB=segDist(vec2(ax,p.y),vec2(.17,-.34),vec2(.0,-.32));
-    float planeD=min(min(nose,fuse),min(min(wingF,wingB),min(tailF,tailB)));
-    float plane=(1.-smoothstep(.007,.032,planeD))*.54;
-    return clamp(max(ink*.88,max(ticks*.82,plane)),0.,1.);
-}
-
 // The vinyl placard is slightly canted on the curved brow. Distances
 // are in millimetres on its tangent plane. Retain the footprint of
 // each stroke when the pilot glances across the panel.
@@ -188,6 +133,7 @@ float metalSun(vec3 n,vec3 r,vec3 light,float width){
     return max(0.,dot(n,light))*width*cone/(d*d);
 }
 
+#include "traveler_compass.glsl"
 #include "traveler_receiver.inc"
 
 // A common dimmer drives the four light pipes. Integrate a rectangular
@@ -325,85 +271,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return metal*diffuse*(.71+.28*sky+.14*window)
                +vec3(.17,.18,.19)*gloss*(.063+fres);
     }
-    if(part==CompassCase){
-        AnodizedWeather an=anodizedFinish(local,n);
-        vec3 np=normalize(n+an.normalPerturb*1.6);
-        float rough=clamp(.26+an.roughDelta,.15,.44);
-        // Satin-gloss dark anodized bezel with curved sky/cabin reflection gradient.
-        float leftChamfer=1.-smoothstep(0.,.068,tex.x);
-        float rightChamfer=1.-smoothstep(0.,.055,1.-tex.x);
-        float topMount=1.-smoothstep(0.,.14,tex.y);
-        float lowerBevel=smoothstep(.74,1.,tex.y);
-        float skySheen=cabinGGX(np,v,skyBounce,rough)*.026;
-        float topGrad=(1.-.45*smoothstep(.08,.85,tex.y))*(.70+.30*tex.x);
-        vec3 body=vec3(.0049,.0085,.0129)*an.toneMult*(.72+.50*topGrad);
-        // Subtle satin sky wrap on the upper/side housing & bright left chamfered edge.
-        body+=vec3(.013,.021,.028)*(fres*.60+skySheen)*an.cornerWrap;
-        body+=vec3(.013,.016,.018)*pow(leftChamfer,2.)*(.72+.28*an.cornerWrap);
-        body+=vec3(.017,.023,.029)*pow(rightChamfer,1.8);
-        body+=vec3(.022,.028,.032)*topMount*(.5+.5*an.cornerWrap);
-        body+=vec3(.014,.019,.024)*lowerBevel*(1.-tex.x*.35);
-        return body;
-    }
-    if(part==CompassBase || part==CompassShade){
-        AnodizedWeather an=anodizedFinish(local,n);
-        vec3 np=normalize(n+an.normalPerturb*1.4);
-        float bounce=cabinGGX(np,v,cowlBounce,.28)*.065;
-        // Curved underside catches bright metallic bounce from sunlit cowling & sky.
-        float offset=(tex.y-.54)/.26;
-        float chinWrap=exp(-offset*offset)*(part==CompassBase?1.:.45);
-        float frontLip=1.-smoothstep(0.,.18,tex.y);
-        vec3 baseCol=vec3(.009,.015,.023)*(.58+1.55*tex.y)*an.toneMult;
-        baseCol+=vec3(.145,.175,.192)*chinWrap*(.58+.42*fres)*an.cornerWrap;
-        baseCol+=vec3(.048,.060,.072)*(frontLip*.65+bounce);
-        return baseCol;
-    }
-    if(part==CompassSide){
-        AnodizedWeather an=anodizedFinish(local,n);
-        vec3 np=normalize(n+an.normalPerturb*1.8);
-        // Satin brushed light-anodized housing wall catching sky light + soft seam crease.
-        float seamLine=1.-smoothstep(.010,.038,abs(tex.x-.915));
-        float frontChamfer=1.-smoothstep(0.,.065,tex.x);
-        float bottomLip=smoothstep(.935,1.,tex.y);
-        float topShade=smoothstep(0.,.12,tex.y);
-        float verticalGrad=mix(1.01,.896,tex.y)*mix(1.015,.885,tex.x);
-        vec3 sideCol=mix(vec3(.487,.554,.508),vec3(.16,.18,.18),seamLine*.86)
-                    *verticalGrad*(.68+.32*an.toneMult);
-        // Soft sunlit anodized sheen & front chamfer edge catchlight.
-        float sheen=cabinGGX(np,v,skyBounce,.34)*.055;
-        sideCol+=vec3(.052,.073,.065)*(sheen+frontChamfer*.16*an.cornerWrap);
-        sideCol*=mix(1.,.54,bottomLip)*(.94+.06*topShade);
-        return sideCol;
-    }
-    if(part==CompassFace){
-        float r=length(tex);
-        // Curved dome glass cover optical normal (subtly convex toward pilot).
-        vec3 T,B;
-        weatherBasis(n,T,B);
-        vec3 domeN=normalize(n+T*(tex.x*.34)+B*(tex.y*.34));
-        float through=paneTransmission(abs(dot(v,domeN)));
-        // Subtle aged plexiglass micro-haze & fine cover dust.
-        Abrasion cover=abrasion(paneMarks,tex*.033,.033*length(fwidth(tex)),
-                                  vec2(dot(v+light,T),dot(v+light,B)));
-        float rimFilm=smoothstep(.95,1.,r);
-        // Dial sits recessed inside housing -> soft vignette shadow on upper-right & outer rim.
-        float bezelAO=1.-smoothstep(.87,1.01,r)*.42;
-        float shadeDir=clamp(.78-.20*tex.x-.14*tex.y,.42,1.08);
-        float dialInk=card(tex);
-        float inkAge=.88+.12*weatherNoise2(tex*18.);
-        vec3 cardBase=vec3(.0065,.0098,.0145)*shadeDir*bezelAO;
-        vec3 cardPaint=vec3(.044,.055,.056)*dialInk*inkAge*shadeDir*bezelAO;
-        // The domed cover sees the roof and the side windows behind the
-        // pilot. Their reflections follow the eye across the turning card.
-        vec3 reflected=reflect(-v,domeN);
-        float roof=smoothstep(.12,.59,reflected.z);
-        float windows=smoothstep(.24,.83,abs(reflected.x))*(1.-roof);
-        vec3 cabin=vec3(.119,.181,.216)+roof*vec3(.063,.090,.105)
-                  +windows*vec3(.215,.284,.330);
-        vec3 haze=vec3(.013,.016,.019)*(cover.dust+.18*rimFilm)
-                 +cover.glint*vec3(.16,.19,.22);
-        return mix(cabin,cardBase+cardPaint,through)+haze;
-    }
+    if(part>=CompassCase&&part<=CompassFace)return compassFinish(n,v,light);
     // One finite beam and one instantaneous rotor phase serve the
     // exposed upper cabin, the portable receiver and the engine cover.
     bool exposed=part==ReceiverSide||part==ReceiverTop||part==ReceiverFace||part==Aerial
