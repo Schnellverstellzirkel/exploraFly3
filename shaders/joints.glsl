@@ -23,7 +23,7 @@ struct JointField {
 
 JointField jointField(vec3 position,vec3 axis,vec3 lod,vec3 macro) {
     vec3 q=position*(1./96.);
-    lod+=log2(177./96.)-.56;
+    lod+=log2(177./96.)-.23;
     vec3 w=axis*axis;
     w=max(w*w-.019,vec3(0.));
     w*=w;
