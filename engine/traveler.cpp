@@ -108,19 +108,18 @@ struct Mesh : Geometry {
         face(first, first + 1, first + 2, first + 3);
     }
 
-    template <typename Surface> void parametric(int part, int nx, int ny, Surface surface) {
-        // The nose sections run left to right then aft or down the rolled edge.
-        // Their outside is dv × du throughout. A per-vertex test against the
-        // survey eye can flip half of a grazing triangle across the crest.
-        const bool reverse =
-            part == Cowling || part == CowlGasket || part == Felt || part == PanelLip;
+    // UV and VU give the cross product order for the outside of one patch.
+    // Different pieces with the same finish can have opposite parameterizations.
+    enum class Facing { TowardEye, UV, VU };
+    template <Facing side = Facing::TowardEye, typename Surface>
+    void parametric(int part, int nx, int ny, Surface surface) {
         auto at = [&](int i, int j) {
             double x = double(i) / nx, y = double(j) / ny;
             V3 p = surface(x, y);
             V3 dx = surface(std::min(1., x + .0001), y) - surface(std::max(0., x - .0001), y);
             V3 dy = surface(x, std::min(1., y + .0001)) - surface(x, std::max(0., y - .0001));
             V3 n = unit(cross(dx, dy));
-            if (reverse || dot(n, p) > 0.) {
+            if (side == Facing::VU || (side == Facing::TowardEye && dot(n, p) > 0.)) {
                 n = -n;
             }
             return Vertex{pack(p, part), pack(n), pack({x, y, 0.})};
@@ -135,7 +134,7 @@ struct Mesh : Geometry {
         for (int j = 0; j < ny; ++j) {
             for (int i = 0; i < nx; ++i) {
                 auto a = first + j * step + i;
-                if (reverse) {
+                if constexpr (side == Facing::VU) {
                     face(a, a + step, a + step + 1, a + 1);
                 } else {
                     face(a, a + 1, a + step + 1, a + step);
@@ -378,8 +377,9 @@ struct Mesh : Geometry {
             {234.7, 319.7}, {234.3, 320.0}, {222.4, 318.0}, {205.8, 314.3},
             {186.4, 308.5}, {167.1, 299.7}, {141.3, 289.3}, {107.3, 276.9},
             {68.0, 262.4}};
-        const auto shell = vertices.size();
-        parametric(Cowling, 84, 22, [&](double u, double v) {
+        // The sections run right then aft. Keep the outside normal past
+        // the eye's tangent on both shoulders and the deck behind them.
+        parametric<Facing::VU>(Cowling, 84, 22, [&](double u, double v) {
             double d = .12 + v * (.54 + .58 * v);
             double x = (2. * u - 1.) * (.46 + .085 * d);
             V3 h = spline(sections, x / .075 + 8.);
@@ -396,14 +396,6 @@ struct Mesh : Geometry {
             z += .0016 * lip * lip;
             return shaft::hub + body.world({x, -d, z});
         });
-        // Both shoulders continue beyond tangency to the eye. Keep the
-        // outside normal across the silhouette as the pilot moves.
-        for (auto i = shell; i < vertices.size(); ++i) {
-            auto &n = vertices[i].normal;
-            if (dot(n.xyz(), body.up) < 0.) {
-                n = pack(-n.xyz());
-            }
-        }
 
         using survey::deck;
         using survey::seam;
@@ -477,9 +469,9 @@ struct Mesh : Geometry {
             V3 along = row(a, b);
             return a + std::min(m.y, .84 * length(along)) * unit(along) + m.z * zenith;
         };
-        parametric(CowlGasket, across, 4, bead);
+        parametric<Facing::VU>(CowlGasket, across, 4, bead);
         auto first = vertices.size();
-        parametric(CowlGasket, across, 1, [&](double u, double v) {
+        parametric<Facing::VU>(CowlGasket, across, 1, [&](double u, double v) {
             V3 a = bead(u, 1.);
             return a + v * (mat(u) - a);
         });
@@ -490,7 +482,8 @@ struct Mesh : Geometry {
         // foot. The stations follow the bend in millimetres from its seat.
         constexpr V3 keeper[]{{-2.7, 1.2, .4}, {-.5, -1.6, .9}, {1.8, -4.1, 2.8},
                               {4.7, -6.5, 5.2}, {6.1, -8.0, 7.4}};
-        parametric(CowlGasket, 12, 4, [&](double u, double v) {
+        // The keeper is sampled forward across the width of the fold.
+        parametric<Facing::UV>(CowlGasket, 12, 4, [&](double u, double v) {
             V3 p = spline(keeper, 4. * u);
             double t = 2. * v - 1.;
             return seam[9] + .001 * (p + 1.8 * t * north + .23 * t * t * (east - zenith));
@@ -498,7 +491,7 @@ struct Mesh : Geometry {
 
         // Keep the deck support beneath the radio. The last third rises
         // toward the binding where the mat passes onto the overhang.
-        parametric(Felt, across, 6, [&](double u, double v) {
+        parametric<Facing::VU>(Felt, across, 6, [&](double u, double v) {
             auto a = spline(gasket, segments * u), b = spline(eyebrow, segments * u);
             double bend = std::max(0., v * 3. - 2.);
             if (v < 1. / 6.) {
@@ -510,12 +503,13 @@ struct Mesh : Geometry {
                    (edge(u, 1.) - b) * (bend * bend);
         });
         first = vertices.size();
-        parametric(PanelLip, across, 1, [&](double u, double v) { return edge(u, 1. - v); });
+        parametric<Facing::VU>(PanelLip, across, 1,
+                               [&](double u, double v) { return edge(u, 1. - v); });
         for (size_t i = first; i < vertices.size(); ++i) {
             vertices[i].coordinates.z = 1.f;
         }
         first = vertices.size();
-        parametric(PanelLip, across, 6, [&](double u, double v) {
+        parametric<Facing::VU>(PanelLip, across, 6, [&](double u, double v) {
             auto p = spline(brow, segments * u);
             if (v < .5) {
                 auto a = edge(u, 0.);

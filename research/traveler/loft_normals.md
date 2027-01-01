@@ -33,9 +33,10 @@ make -f Makefile -f research/traveler/loft_normals.mk build/traveler-loft-test
 build/traveler-loft-test
 ```
 
-All 4,248 triangles now pass. The lowest dot product of a vertex normal
-with its triangle is .582 and with a neighbour .382. In the close check
-the dark boundary now follows the edge of the receiver's cast shadow.
+All 4,248 triangles on the original surfaces pass. The lowest dot
+product of a vertex normal with its triangle is .582 and with a neighbour
+.382. In the close check the dark boundary now follows the edge of the
+receiver's cast shadow.
 
 At 1920 × 1080 compare the original head track with revision `3080574`.
 For each of 930 F4 frames, take one native sample at offset (2,2) per
@@ -46,3 +47,19 @@ changed from 13.5274 to 13.5279 and temporal Y′ MAE from 9.5980 to
 largest single-channel change in the clean and F4 game captures was
 five codes. Both captures matched the 13-draw preview byte for byte.
 The adjustment runs once during mesh construction.
+
+## Folded keeper
+
+The [revised cowl](cowl.md#hinge-and-windshield-foot) includes a small
+fold over the seal. The width parameter of this piece runs forward,
+opposite to the adjoining bead. Give each patch its own cross product
+order. In the integrated mesh this turns exactly 96 triangles upward,
+restores the bright top of the keeper and leaves the other lofts
+unchanged. All 7,032 triangles pass the same test.
+
+Compare against `38a2924` on its new camera track. Project the 30 × 16 mm
+patch at the windscreen foot on a .5 mm grid, rejecting samples next to
+the image edge or title. In the middle second of every three, 323,148
+samples remain. Y′ MAE falls from 24.30 to 23.71 and first-difference
+MAE from 7.48 to 7.30. The modeled keeper still looks uniformly bright
+where the recorded fold has a dark edge.
