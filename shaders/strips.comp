@@ -13,24 +13,26 @@ layout(binding=2) uniform sampler2D lakeMask;
 layout(push_constant) uniform View { Lens lens; GridFrame grid; vec4 limits; vec4 detail; };
 layout(binding=5,std430) readonly restrict buffer Exposure { uvec4 jointPages[4]; };
 #include "joint_support.glsl"
-layout(local_size_x=8,local_size_y=8) in;
+layout(local_size_x=8,local_size_y=4,local_size_z=4) in;
 shared vec4 nodes[289];
 
 vec4 node(vec4 tile,int i) {
     ivec2 ij=ivec2(i%17,i/17);
     vec2 cell=tile.xy+vec2(ij)*tile.z;
     vec2 xy=relativeXY(grid,cell);
-    if(limits.z<0.) {
-        float h=erosionHeight(heights,grid,cell,lakeMask);
-        return vec4(xy,h,jointWeight(cell));
+    // Camera and light views share the terrain and joint evaluation.
+    float d=0.;
+    if(limits.z>=0.) {
+        d=sqrt(max(limits.x,dot(xy,xy)));
+        float collapse=smoothstep(.75,.9998,d/tile.w);
+        cell-=vec2(ij&1)*tile.z*collapse;
     }
-    float d=sqrt(max(limits.x,dot(xy,xy)));
-    float collapse=smoothstep(.75,.9998,d/tile.w);
-    cell-=vec2(ij&1)*tile.z*collapse;
     float h=erosionHeight(heights,grid,cell,lakeMask);
     float mask=jointWeight(cell);
-    float r=length(vec3(xy,h-grid.eye.z));
-    mask*=1.-smoothstep(.53,.71,max(d,r)/tile.w);
+    if(limits.z>=0.) {
+        float r=length(vec3(xy,h-grid.eye.z));
+        mask*=1.-smoothstep(.53,.71,max(d,r)/tile.w);
+    }
     return vec4(relativeXY(grid,cell),h,mask);
 }
 
@@ -88,14 +90,9 @@ void splitSlope(vec4 a,vec4 b,vec4 c){
     sortByZ(b,c,flip);
     sortByZ(a,b,flip);
     if(!inView(.5*(a.xyz+c.xyz),.5*(c.z-a.z)+16.))return;
-    if(c.z-a.z<=2.5 || max(a.w,max(b.w,c.w))<=0.){
-        storeStrip(a,b,c,flip);
-        return;
-    }
     int ab=steps(a,b),ac=steps(a,c),bc=steps(b,c);
     int edges=ab+bc+ac;
     if(edges>196){atomicMax(allocated,maxStrips+1u);return;}
-    if(edges==3){storeStrip(a,b,c,flip);return;}
     // Traverse the most finely divided edge against the other two.
     // Always advance both sides at the endpoints. A triangle made of
     // three knots from the same edge would open under nonlinear slip.
@@ -106,30 +103,33 @@ void splitSlope(vec4 a,vec4 b,vec4 c){
         vec4 t=a;a=b;b=t;flip=!flip;
         int n=bc;bc=ac;ac=n;
     }
+    // Seed AB only. Since ab+bc <= 2*ac the first comparison advances
+    // AC. The last reaches (ac,end) and emits C. This also covers
+    // (1,1,1), keeping every insertion on the same store path.
     int end=ab+bc;
-    vec4 l=knot(a,c,1,ac),r=knot(a,b,1,ab);
-    storeStrip(a,r,l,flip);
-    int i=2,j=2;
-    for(int k=4;k<edges;k++){
-        if(j==end || (i<ac && i*end<=j*ac)){
-            vec4 q=knot(a,c,i,ac);
-            storeStrip(l,r,q,flip);
-            l=q; ++i;
-        }else{
-            vec4 q=j<=ab?knot(a,b,j,ab):knot(b,c,j-ab,bc);
-            storeStrip(l,r,q,flip);
-            r=q; ++j;
-        }
+    vec4 l=a,r=knot(a,b,1,ab);
+    int i=1,j=2;
+    for(int k=3;k<=edges;++k){
+        bool left=j==end || (i<ac && i*end<=j*ac);
+        bool onBC=!left && j>ab;
+        int n=left?ac:(onBC?bc:ab);
+        int index=left?i:(onBC?j-ab:j);
+        vec4 q=knot(onBC?b:a,(left||onBC)?c:b,index,n);
+        storeStrip(l,r,q,flip);
+        if(left){l=q; ++i;}
+        else{r=q; ++j;}
     }
-    storeStrip(l,r,c,flip);
 }
 void main() {
     vec4 tile=patches[uint(limits.w)+gl_WorkGroupID.x];
-    for(uint i=gl_LocalInvocationIndex;i<289u;i+=64u)nodes[i]=node(tile,int(i));
+    for(uint i=gl_LocalInvocationIndex;i<289u;i+=128u)nodes[i]=node(tile,int(i));
     barrier();
-    for(uint i=gl_LocalInvocationIndex;i<256u;i+=64u){
-        uint v=i+i/16u;
-        splitSlope(nodes[v],nodes[v+1],nodes[v+18]);
-        splitSlope(nodes[v],nodes[v+18],nodes[v+17]);
+    // Each group of 32 consecutive invocations walks a 4x4 block.
+    // Nearby slopes usually have similar chain lengths and visibility.
+    uvec3 lane=gl_LocalInvocationID;
+    uint x=4u*lane.z+(lane.x>>1),side=lane.x&1u;
+    for(uint y=lane.y;y<16u;y+=4u){
+        uint v=x+17u*y;
+        splitSlope(nodes[v],nodes[v+1+17*side],nodes[v+18-side]);
     }
 }
