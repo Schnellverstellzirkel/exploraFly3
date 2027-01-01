@@ -1,11 +1,15 @@
 #ifndef FLY_GEOLOGY_MASKS
 #define FLY_GEOLOGY_MASKS
 
-// Common dip axis, constrained by the 1 m residual gradients. Its
-// orthogonal complement defines the local strike and second joint set.
-const vec3 geologyAxis=normalize(vec3(-0.611,0.715,0.34));
-const vec3 geologySide=normalize(cross(geologyAxis,vec3(1.,0.,0.)));
-const vec3 geologyStrike=cross(geologySide,geologyAxis);
+#include "fracture_axes.glsl"
+
+// Long grooves follow the two families' intersection. Fit the transverse
+// axis to both the exposed joint and the surveyed roughness direction.
+// The projections share an orthonormal frame. See research/geology/contours.md.
+const vec3 geologyStrike=normalize(cross(slipU,slipV));
+const vec3 surveySide=normalize(cross(vec3(-.611,.715,.34),geologyStrike));
+const vec3 geologySide=normalize(normalize(slipU)+surveySide);
+const vec3 geologyAxis=cross(geologyStrike,geologySide);
 const mat3 geologyFrame=mat3(geologyStrike,geologySide,geologyAxis);
 const vec3 geologyFrequency=vec3(1.,.87,1.);
 
