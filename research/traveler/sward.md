@@ -99,3 +99,38 @@ also varied by 0.13 and 0.08 ms. Resolving runway radiance before
 vegetation kept eight waves per SIMD instead of six, saving about
 0.30 ms compared with the first implementation. The order change alone
 preserved all 150 sampled frame grids and nine full frames byte for byte.
+
+## Resolved tips in low flight
+
+A free camera 1.8 m above the field exposed another problem. Even the
+finest existing detail was filtered by the depth of the entire canopy.
+A visible blade tip projects a much smaller ellipse. Following [AMD's
+grouping of rooted blades](https://gpuopen.com/learn/mesh_shaders/mesh_shaders-procedural_grass_rendering/)
+and [filtered sparse convolution](https://graphics.cs.kuleuven.be/publications/LLDD09PNSGC/),
+sample four nearby roots with two differently oriented tips per root.
+The assumed spacing is 22 mm. Each section has Gaussian standard
+deviations of 1.6 mm across and 9 mm vertically. Its projected long
+axis follows the difference between the viewing slope and the stem
+lean. Combine this covariance with the projected pixel. Filtered area
+weights replace a fraction of the unresolved projected area and phase.
+The signs of the eye and sun projections choose the reflective or
+transmissive side. The same sky and terrain shadows remain in force.
+This models orientation and projected area within the field. There
+are still no blade silhouettes beyond the terrain boundary.
+
+For a separate 48-frame test, rotate from 33° by 0.032° per frame at
+survey position (−54, −43), pitch −13°, vertical field 50°, 1600 × 900.
+On the lower 800 × 340 patch starting at (400, 540), discard 12 warmup
+frames and subtract a 1.5 px Gaussian mean. RMS detail rose from 0.40 to
+1.10 luma codes. Isolate the added signal by subtracting the earlier
+render. Reprojecting by the known rotation reduced its temporal squared
+error by 65 percent. The 1.8 m camera still shows some speckling where
+individual tips resolve. In a separate static view there, the airport
+pass took 2.40 ms before and 2.60 ms after with validation enabled.
+
+At 1920 × 1080 on the approach the closest sampled grass footprint was
+53 mm. The tip calculation fades out by 37 mm. All 186 pairs of 4 × 4
+cell grids and 19 native full frames matched byte for byte with this
+extension enabled. At frame 350, alternating runs of 96 frames on the
+780M measured 1.27 and 1.26 ms for the airport pass. The combined
+shader at `de297ac` retained eight waves per SIMD.

@@ -93,6 +93,49 @@ vec3 grassClumps(GrassFootprint field,float spacing){
     return vec3(sum.x,slope,cover)*weight;
 }
 
+// A short blade section seen between its neighbours can still resolve
+// when the full height distribution has a very long projected footprint.
+// Project the tilted section into the tangent plane and integrate its
+// visible area and two-sided scattering over the pixel ellipse.
+vec4 bladeTips(vec2 root,vec2 slope,vec3 pixel,vec2 view,vec2 light,
+               vec4 mean,float amount){
+    // Two independently oriented tips per root. Their visible segments
+    // are 1.6 mm wide and 9 mm tall in standard deviations.
+    const float spacing=.022;
+    vec2 cell=root/spacing;
+    vec2 origin=floor(cell);
+    vec2 f=fract(cell);
+    vec4 sum=vec4(0.);
+    float mass=0.;
+    const float width=.0016/spacing;
+    vec3 base=vec3(width*width,width*width,0.)+pixel/(spacing*spacing);
+    for(int i=0;i<4;i++){
+        vec2 corner=vec2(i&1,i>>1);
+        vec2 seed=hash22(origin+corner+vec2(4.3,17.1));
+        vec2 r=f-corner-.88*(seed-.5);
+        vec2 angles=6.28318531*fract(mat2(17.,29.,29.,-17.)*seed);
+        // The nearest omitted root is at least 0.56 cells away.
+        float taper=1.-smoothstep(.41,.56,max(abs(r.x),abs(r.y)));
+        for(int j=0;j<2;j++){
+            vec2 normal=vec2(cos(angles[j]),sin(angles[j]));
+            vec2 bend=.62*vec2(normal.y,-normal.x);
+            vec2 axis=(slope-bend)*(.009/spacing);
+            float area=width*width*(width*width+dot(axis,axis));
+            vec3 c=base+outer2(axis);
+            float det=c.x*c.y-c.z*c.z;
+            vec2 offset=r-(.0040/spacing)*bend;
+            float squared=dot(vec3(c.yx,-2.*c.z),outer2(offset))/det;
+            float weight=taper*sqrt(area/det)*exp2(-.72134752*squared);
+            // Signs agree in reflection and disagree in transmission.
+            vec2 d=vec2(dot(view,normal),dot(light,normal));
+            sum+=weight*vec4(abs(d),max(vec2(0.),vec2(1.,-1.)*(d.x*d.y)));
+            mass+=weight;
+        }
+    }
+    // Replace at most the visible fraction of the unresolved layer.
+    return mean+(sum-mass*mean)*(amount/max(1.,mass));
+}
+
 // Bound deviations symmetrically so even a deep gap has positive leaf area.
 float grassCover(float x){
     return x*inversesqrt(1.+2.*x*x);
@@ -194,8 +237,27 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
     float topArea=standing*(1.+grassCover(contrast*3.2*clumps.x));
     float shadeArea=standing*(1.+grassCover(contrast*3.2*clumps.z));
     float matArea=(area-standing)*(1.+managed*grassCover(contrast*(2.5*tufts+.68*clumps.x)));
+    // The azimuthal integral for upright blades is 3 sin(view) sin(sun)
+    // / 4. Divide by the projected blade area 2 sin(view) / pi.
+    float c=clamp(dot(V,L),-1.,1.);
+    float product=side.x*side.y;
+    float horizontal=clamp((c-v*l)/max(1.e-5,product),-1.,1.);
+    vec2 azimuth=botanicalPhase(horizontal);
+    vec2 bladePhase=azimuth;
+    float incidence=1.17809725*side.y;
+    vec2 uprightArea=.63661977*side;
+    vec3 pixel=(outer2(J[0])+outer2(J[1]))/12.;
+    float trace=pixel.x+pixel.y;
+    if(cut>0.&&trace<.000112&&v>.10){
+        float amount=cut*smoothstep(.10,.24,v)*(1.-smoothstep(.000003,.000112,trace));
+        vec4 meanTip=vec4(uprightArea,.75*product*azimuth);
+        vec4 tip=bladeTips(p+.775*shift,V.xy/v,pixel,V.xy,L.xy,meanTip,amount);
+        uprightArea=tip.xy;
+        bladePhase=tip.zw/max(1.e-5,tip.x);
+        incidence=1.;
+    }
     vec2 alongLean=vec2(dot(V.xy,along),dot(L.xy,along))*lean;
-    vec2 upper=oblique*max(vec2(0.),.63661977*side+alongLean);
+    vec2 upper=oblique*max(vec2(0.),uprightArea+alongLean);
     vec2 projection=mix(vec2(.5),.63661977*side,mixed);
     vec2 lower=projection*oblique;
     vec2 top=exp(-topArea*upper);
@@ -204,13 +266,7 @@ vec3 pastureLight(vec2 p,mat2 J,vec2 mowing,float live,float grade,float variati
     vec2 through=vec2(top.x,shade)*mat;
     float upperHit=upper.x/max(1.e-5,upper.x+upper.y)*(1.-top.x*top.y);
     float lowerHit=lower.x/(lower.x+lower.y)*(1.-mat.x*mat.y)*top.x*shade;
-    // The azimuthal integral for upright blades is 3 sin(view) sin(sun)
-    // / 4. Divide by the projected blade area 2 sin(view) / pi.
-    float c=clamp(dot(V,L),-1.,1.);
-    float product=side.x*side.y;
-    float horizontal=clamp((c-v*l)/max(1.e-5,product),-1.,1.);
-    vec2 azimuth=botanicalPhase(horizontal);
-    vec2 blades=azimuth*(1.17809725*side.y*upperHit*max(0.,1.+clumps.y));
+    vec2 blades=bladePhase*(incidence*upperHit*max(0.,1.+clumps.y));
     vec2 litter=mix(.5*botanicalPhase(c),.75*product*azimuth,mixed)*(lowerHit/projection.x);
     vec3 passing=mix(vec3(.360,.301,.181),vec3(.385,.310,.158),managed)*(1.-.22*live-.18*rough);
     vec3 reflected=vec3(1.13,1.35,1.36)*blades.x
