@@ -110,6 +110,13 @@ void main(){
         return;
     }else if(part==10){
         paint=vec3(.356,.347,.321)*(.76+.25*h+.19*(grain-.5));
+        if(extent>0.){
+            // Pale stone courses on the entrance piers.
+            float bed=stripes(uv.y/extent,.011/extent,foot.y/extent);
+            float chip=vnoise(worldPos.xy*4.2+worldPos.z*6.8);
+            paint=vec3(.69,.637,.552)*(.80+.23*h+.19*(chip-.5));
+            paint*=1.-.33*bed*(1.-abs(n.z));
+        }
         gloss=.055;
     }else if(part==11){
         // Stripes are integral over the local cladding footprint, so the

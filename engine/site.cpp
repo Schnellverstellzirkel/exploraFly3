@@ -420,6 +420,41 @@ struct Site {
         }
     }
 
+    void entrance() {
+        // The small return clusters either side of the chamfer occur at
+        // a 7.6 m pitch. Only the two crossarms rise above grade between
+        // the piers, so the survey doesn't support a continuous wall.
+        auto pier = [&](V3 p, double h, V3 axis) {
+            p.z = height(p);
+            box({concrete, .79, .205}, p - zenith * .12, .62, .62, h, axis);
+            box({concrete, 1., .205}, p + zenith * (h - .12), .76, .76, .12, axis);
+        };
+        V3 along = unit(V3{.366, -7.598});
+        for (int i = 0; i <= 16; ++i) {
+            pier({199.064 + i * .366, 522.162 - i * 7.598}, 1.59, along);
+        }
+        pier({209.16, 396.76}, 1.62, unit(V3{4., -3.72}));
+        V3 across = unit(V3{7.581, .325});
+        for (int i = 0; i < 10; ++i) {
+            pier({213.224 + i * 7.581, 392.615 + i * .325}, 1.68, across);
+        }
+        for (double x : {289.10, 292.48, 295.74, 299.01}) {
+            pier({x, 395.69 + (x - 289.10) * .043}, 1.68, across);
+        }
+
+        // The pale upright on the verge was located by relative parallax
+        // against the two trees inside the bend. Its hardware is inferred.
+        V3 pad{204.72, 395.75};
+        pad.z = height(pad);
+        box({concrete}, pad - zenith * .11, 1.02, .94, .36);
+        V3 base = pad + zenith * .25;
+        box({vessel, .94}, base, .58, .82, 1.73);
+        box({steel}, base - east * .30 + zenith * .05, .02, .76, 1.48);
+        box({vessel, 1.}, base - east * .32 + zenith * .075, .02, .71, 1.43);
+        box({steel}, base - east * .34 + north * .27 + zenith * .8, .03, .04, .16);
+        box({vessel, .81}, base + zenith * 1.73, .71, .89, .052);
+    }
+
     void poles() {
         // Isolated transverse support clusters at the roadside and
         // beside the service entries. The sparse scan resolves no spans.
@@ -517,6 +552,7 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
     site.localizer();
     site.windCone();
     site.yard();
+    site.entrance();
     site.poles();
     uint32_t firstThin = site.mesh.size();
     site.perimeter();
