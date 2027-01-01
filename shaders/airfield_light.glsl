@@ -2,27 +2,26 @@
 #define FLY_AIRFIELD_LIGHT
 #include "scattering.glsl"
 
-// Clear low sun over the Hill Country. Relative linear radiances and angular
+// Clear sun over the Hill Country. Relative linear radiances and angular
 // concentrations are fitted across multiple views, independent of the lens.
 vec3 skyLight(vec3 dir) {
     float mu = clamp(dot(dir, sunlight.xyz), -1., 1.);
     // Mix two non-negative angular profiles. The horizon sees a
     // longer column of low aerosol than a ray higher in the sky.
-    float broad = 1. / (1. + 4.893 * (1. - mu));
-    float layer = exp2(-14.62 * max(0.,dir.z));
-    vec3 sky = mix(vec3(.078,.326,.590),vec3(.378,.752,.774),layer);
-    sky += mix(vec3(0.,0.,.511),vec3(0.,.734,1.260),layer)*broad*broad;
-    sky += vec3(0.,1.090,.658)*forwardLobe(mu,29.76);
+    float broad = 1. / (1. + 11.68 * (1. - mu));
+    float layer = exp2(-10.28 * max(0.,dir.z));
+    vec3 sky = mix(vec3(.051,.276,.615),vec3(.356,.682,.749),layer);
+    sky += mix(vec3(0.,.093,.426),vec3(0.,1.386,4.470),layer)*broad*broad;
+    sky += vec3(0.,5.62,1.47)*layer*forwardLobe(mu,33.63);
     return sky;
 }
 
 AirColumn fieldAir(vec3 dir, float distanceMetres) {
     float mu = clamp(dot(dir, sunlight.xyz), -1., 1.);
-    float forward = forwardLobe(mu, 4.5);
+    float forward = forwardLobe(mu, 6.99);
     float height = observer.z + dir.z * distanceMetres;
-    vec3 dome = vec3(.063,.110,.279) + vec3(.252,.682,.804)*forward;
-    vec3 dust = vec3(.112,.173,.216) + vec3(.545,.999,1.03)*forward
-              + vec3(.399,.078,.017)*forwardLobe(mu,12.);
+    vec3 dome = vec3(.062,.107,.276) + vec3(.454,1.228,1.448)*forward;
+    vec3 dust = vec3(.077,.163,.210) + vec3(1.47,1.917,1.880)*forward;
     // The shallow aerosol both scatters and extinguishes light. Integrate
     // both density profiles along this segment, then share the optical
     // depth between their source functions. Exact for a uniform mixture.

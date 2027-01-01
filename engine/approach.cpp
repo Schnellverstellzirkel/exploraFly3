@@ -80,7 +80,8 @@ void Approach::create(const Gpu &gpu, CameraPipeline &imager) {
                  site.vertices.size() * sizeof(SiteVertex));
     depth.create(gpu, imager.hdr.extent, VK_FORMAT_D32_SFLOAT,
                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-    sun.allocate(gpu, {-.40, .90, .16}, {0, 1024, 0}, 4608., 4096);
+    // Solar bearing and elevation from the blade shadows on the cowling and coaming.
+    sun.allocate(gpu, {-.34, .90, .39}, {0, 1024, 0}, 4608., 4096);
     auto shadow = slot(7, texture(sun.surface, gpu.nearest));
     auto crowns = woodland.create(gpu, uniform(parameters, sizeof(ExposureSample)), shadow,
                                   {imager.hdr.format, depth.format}, imager.hdr.extent, ground,

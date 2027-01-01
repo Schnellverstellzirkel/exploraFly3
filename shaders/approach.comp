@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
+#include "sky.glsl"
 #include "approach_optics.glsl"
 #include "runway.glsl"
 #include "roadway.glsl"
@@ -47,6 +48,10 @@ float bandAtten(float footprintCells){
 #include "pavement.glsl"
 #include "pasture.glsl"
 
+// Normal beam irradiance divided by pi. Integrate the same flux over
+// the apparent solar disc and over a diffuse surface facing the sun.
+const vec3 beamLight=vec3(1.07,.979,.847)*1.04;
+
 vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     vec3 dir=normalize(ray);
     // Exterior layers arrive in camera radiance. A thin object can cover
@@ -55,7 +60,8 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     if(surface.a>=skinCoverage)z=-z;
     if(surface.a>=1.)return surface.rgb;
     if(depth<=0.){
-        return surface.rgb+(1.-surface.a)*skyLight(dir);
+        float disk=solarImage(dir,sunlight.xyz,lens,.5*lens.up.w*pitch.y,0.,.003);
+        return surface.rgb+(1.-surface.a)*(skyLight(dir)+pi*beamLight*disk);
     }
     float t=z*length(ray);
     vec3 eye=observer.xyz;
@@ -131,7 +137,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         float ndl=max(0.,dot(n,sunlight.xyz));
         float ndv=clamp(dot(n,-dir),0.,1.);
         vec3 sky=vec3(.35,.410,.49)*(.26+.74*access);
-        vec3 light=vec3(1.07,.979,.847)*(.14+1.57*ndl)*sunWeight;
+        vec3 light=beamLight*ndl*sunWeight;
         vec3 illumination=sky+light;
         if(grass>.004){
             vec3 vegetation=pastureLight(strip,p,J,managed,live,-dir,ndv,ndl,sunWeight,sky,light);

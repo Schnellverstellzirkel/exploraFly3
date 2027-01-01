@@ -418,9 +418,11 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float rough=clamp(.22+ew.roughDelta,.12,.45);
         float occlusion=blade(local,light,scan,.0093);
         float sky=.88+.12*max(0.,np.z);
-        vec3 ambient=vec3(.138,.212,.302)*sky;
-        float direct=1.-occlusion*.92;
-        vec3 enamel=vec3(.385,.652,.662)*direct;
+        // The rotor removes beam irradiance. Diffuse sky fill on the
+        // enamel survives even at the centre of a blade crossing.
+        vec3 ambient=vec3(.294,.488,.634)*sky;
+        float direct=1.-occlusion;
+        vec3 enamel=vec3(.220,.376,.345)*direct;
         // Grazing sunlit sky/sun specular highlight rolling across painted cowling orange peel.
         float grazingSpec=cabinGGX(np,v,light,rough)*.18*direct
                          +cabinGGX(np,v,skyBounce,rough+.08)*.085*(.45+.55*direct);
@@ -444,16 +446,19 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float nv=clamp(dot(np,v),.001,1.);
         float nl=max(0.,dot(np,light));
         float absorption=.58+.42*cf.crevice;
-        float scattering=fibreIntegral(nv)+nl*fibreLobe(np,v,light,nv,nl);
+        // The same scan continues inside the windshield. Only near
+        // the tip of the swept disc can the blade reach this surface.
+        float direct=1.-blade(local,light,scan,.0093);
+        float scattering=fibreIntegral(nv)+direct*nl*fibreLobe(np,v,light,nv,nl);
         // Exposure to the sky opening falls along the instrument coaming.
         float aperture=1.-.24*smoothstep(.35,1.,tex.y);
         vec3 sky=vec3(.86,.95,1.04)*(.68+.32*max(0.,dot(np,skyBounce)));
-        float groundLight=.185+.065*cf.crevice+.021*cf.sunFade;
+        float groundLight=(.161+.060*cf.crevice+.020*cf.sunFade)*(.32+.68*direct);
         float nap=absorption*(.16+.08*cf.height)*scattering;
         vec3 col=sky*aperture*(groundLight+nap)*(.84+.32*cf.height+.08*cf.fineFibre);
         float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
         // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
-        col+=vec3(.54,.56,.58)*cf.strayThread*(.31+.69*frontLipBoost);
+        col+=vec3(.54,.56,.58)*cf.strayThread*(.31+.69*frontLipBoost*direct);
         // Organic irregular bumpy hem shadow along front windscreen & aft eyebrow overhang.
         float frontShadow=smoothstep(0.,.050,tex.y+cf.fineFibre*.016);
         col*=(.065+.935*cf.hemMask)*(.72+.28*frontShadow);

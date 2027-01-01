@@ -123,12 +123,12 @@ vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
     float hit=kv/(kv+kl)*(1.-through.x*through.y);
     vec2 phase=botanicalPhase(clamp(dot(V,L),-1.,1.));
     float scattering=phase.x+(.50-.11*live)*phase.y;
-    vec3 first=vec3(2.26,1.93,1.45)*(visible*hit*scattering);
+    vec3 first=vec3(1.85,1.60,1.21)*(visible*hit*scattering);
     vec3 fill=sky*(vec3(1.43,1.28,1.13)*(1.-through.x));
     vec3 under=vec3(1.36,1.18,1.04)*through.x*(sky*exp(-.6*area)+through.y*beam);
     // Interreflection from exposed straw under cut stems. Sum diffuse
     // returns with a mean escape probability for the cut litter layer.
-    vec3 recollision=managed*vec3(.145,.147,.097);
+    vec3 recollision=managed*vec3(.094,.108,.038);
     vec3 tint=(vec3(1.)+vec3(.21,.12,-.07)*patchiness)/(1.-recollision);
     return (first+fill+under)*tint*max(.28,1.+tufts);
 }
