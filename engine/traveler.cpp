@@ -356,19 +356,41 @@ struct Mesh : Geometry {
 
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
-        using survey::crest;
-        static constexpr V3 base[]{
-            station(145, 1710, .845),  station(397, 1414, .921),  station(703, 1251, .987),
-            station(884, 1137, 1.05),  station(1010, 1038, 1.09), station(1169, 993, 1.11),
-            station(1330, 965, 1.13),  station(1525, 936, 1.13),  station(1768, 991, 1.09),
-            station(1993, 1138, 1.02), station(2210, 1390, .98),  station(2505, 1732, .826)};
-        loft(Cowling, crest, base, 6, .019);
+        auto body = datum();
+        // Crown heights above the shaft, mm, at 250 and 1100 mm aft
+        // of the disc. Stations at 75 mm intervals from port to starboard
+        // fitted to the silhouette and the motion of the blade shadows.
+        constexpr V3 sections[]{
+            {63.7, 242.2},  {103.3, 259.3}, {137.7, 274.2}, {166.9, 287.0},
+            {189.5, 297.8}, {208.0, 306.6}, {222.6, 313.0}, {232.2, 317.3},
+            {234.7, 319.7}, {234.3, 320.0}, {222.4, 318.0}, {205.8, 314.3},
+            {186.4, 308.5}, {167.1, 299.7}, {141.3, 289.3}, {107.3, 276.9},
+            {68.0, 262.4}};
+        const auto shell = vertices.size();
+        parametric(Cowling, 84, 22, [&](double u, double v) {
+            double d = .12 + v * (.54 + .58 * v);
+            double x = (2. * u - 1.) * (.46 + .085 * d);
+            V3 h = spline(sections, x / .075 + 8.);
+            double crown = .001 * (h.x + (h.y - h.x) * ((d - .25) / .85));
+            // Tangent joins to the rolled nose bowl and shoulders.
+            double nose = std::max(0., .338 + .337 * x * x - d);
+            double side = std::max(0., std::abs(x) - .323 - .090 * d);
+            double z = crown - .425 * nose * nose - 3.59 * side * side;
+            return shaft::hub + body.world({x, -d, z});
+        });
+        // Both shoulders continue beyond tangency to the eye. Keep the
+        // outside normal across the silhouette as the pilot moves.
+        for (auto i = shell; i < vertices.size(); ++i) {
+            auto &n = vertices[i].normal;
+            if (dot(n.xyz(), body.up) < 0.) {
+                n = pack(-n.xyz());
+            }
+        }
 
         using survey::deck;
         using survey::seam;
         // The survey resolves the crest in front of the radios. The
         // unseen left shoulder also has to clear the top row of bezels.
-        auto body = datum();
         V3 eyebrow[]{
             body.world({-.273, .705, -.426}), body.world({-.208, .740, -.342}),
             body.world({-.125, .757, -.312}), body.world({-.018, .771, -.296}),
