@@ -4,10 +4,17 @@
 #include "shoreflora_bush.hpp"
 #include "contact.lakes.hpp"
 #include "lanes.hpp"
+#include "outcrops.hpp"
 #include "survey.hpp"
 
 namespace fly {
 namespace {
+struct Placement {
+    shore::Parameters view;
+    F4 detail;
+};
+static_assert(sizeof(Placement) == 48);
+
 constexpr VkDeviceSize groupStride = sizeof(shore::Group) * shore::jobLimit;
 constexpr VkDeviceSize bankStride = sizeof(shore::Block) * shore::chartLimit;
 static_assert(groupStride % 256 == 0 && bankStride % 256 == 0);
@@ -60,9 +67,12 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
                         const Image &vegetation, const Image &rock, const Image &climate,
                         const Image &shadow, const Image &clouds, const Image &scatter,
                         const Image &through, const Image &depth, const Buffer &lanes,
-                        const Buffer &grades, const Image *branchAtlas, const Image *plots,
-                        const Buffer *villageCover, const Image *cloudView, const Image *crests,
-                        const Image *strata) {
+                        const Buffer &grades, const Image &grass, const Image *branchAtlas,
+                        const Image *plots, const Buffer *villageCover, const Image *cloudView,
+                        const Image *crests, const Image *strata, const Outcrops *outcrops) {
+    heath = strata && strata->view;
+    const bool cliffs = outcrops && outcrops->exposure && outcrops->charts.view;
+    slip = cliffs ? outcrops->exposure->gain : V3{};
     auto library = shore::fractures();
     geometry.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                     &library, indexOffset, library.indices.data(), sizeof library.indices);
@@ -83,11 +93,13 @@ void ShoreFlora::create(const Gpu &gpu, Binding scene, const Image &heights, con
         gpu, "shoreflora.comp",
         {scene, instances, storage(groups, groupStride), texture(heights, gpu.linear),
          texture(lakeMask, gpu.linear), texture(climate, gpu.linear), texture(shadow, gpu.repeat),
-         sky, slot(9, storage(banks, bankStride)), slot(17, texture(vegetation, gpu.linear)),
-         slot(26, storage(lanes)),
-         slot(27, texture(hasPlots ? *plots : vegetation, gpu.linear)),
-         slot(28, storage(hasBuildings ? *villageCover : lanes)), slot(29, storage(grades))},
-        sizeof(shore::Parameters));
+         sky, slot(9, storage(banks, bankStride)),
+         slot(16, texture(strata ? *strata : rock, gpu.repeat)),
+         slot(17, texture(vegetation, gpu.linear)), slot(25, texture(grass, gpu.repeat)),
+         slot(26, storage(lanes)), slot(27, texture(hasPlots ? *plots : vegetation, gpu.linear)),
+         slot(28, storage(hasBuildings ? *villageCover : lanes)), slot(29, storage(grades)),
+         slot(37, texture(cliffs ? outcrops->charts : heights, gpu.repeat))},
+        sizeof(Placement));
     Raster shade{};
     shade.color = VK_FORMAT_R16G16B16A16_SFLOAT;
     stone.graphics(gpu, "shoreflora.vert", "shoreflora.frag", shade,
@@ -181,7 +193,8 @@ uint32_t ShoreFlora::prepare(VkCommandBuffer cmd, uint32_t frame, const Terrain 
     bufferDependency(cmd, stream, base, sizeof commands, updateStages,
                      VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                      shaderAccess);
-    place.bind(cmd, frame, &params[frame]);
+    const Placement placement{params[frame], pack(slip, heath ? float(.4 / density) : 0.f)};
+    place.bind(cmd, frame, &placement);
     vkCmdDispatch(cmd, count, 1, 1);
     return count;
 }

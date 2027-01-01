@@ -20,6 +20,37 @@ layout(binding=4) uniform sampler2D lakeMask;
 layout(binding=5) uniform sampler2D climate;
 layout(binding=6) uniform sampler2D occlusion;
 
+#define JOINT_BINDING 37
+#include "joint.glsl"
+#include "joint_support.glsl"
+layout(binding=16) uniform sampler2D strata;
+layout(binding=25) uniform sampler2DArray grassScan;
+#include "heath.glsl"
+#include "geology_masks.glsl"
+
+// The root uses the source bin, even on an overturned face. The two
+// symmetric chords estimate the bearing plane over its actual footprint.
+void ledgeSupport(inout vec2 rel,inout vec2 grade,inout vec2 cell,uvec2 origin,
+                  vec2 f,float h,float diameter,float d2) {
+    if(h<12. || detail.w<=0.)return;
+    float w=jointFacetWeight(origin,f);
+    if(w<=0.)return;
+    w*=1.-smoothstep(.53,.71,sqrt(d2)*detail.w);
+    if(w<=0.)return;
+    // Form the chart origin directly from the integer bin. Subtracting
+    // and adding the eye would change the packed normal during a pan.
+    vec2 base=(vec2(origin&4095u)-2048.)*grid.eye.w+f*grid.eye.w;
+    vec2 shift=warpAt(base,h,w);
+    rel+=shift;
+    cell+=shift/grid.eye.w;
+    float s=clamp(.15*diameter,.056,.25);
+    vec3 u=vec3(s,0.,s*grade.x),v=vec3(0.,s,s*grade.y);
+    u.xy+=.5*(warpAt(base+u.xy,h+u.z,w)-warpAt(base-u.xy,h-u.z,w));
+    v.xy+=.5*(warpAt(base+v.xy,h+v.z,w)-warpAt(base-v.xy,h-v.z,w));
+    vec3 n=cross(u,v);
+    grade=n.z>0.?-n.xy/max(.00001,n.z):vec2(4.);
+}
+
 // Permuted congruential random numbers, keyed to *island* lattice cells.
 uint scramble(uint state) {
     uint a=state*747796405u+2891336453u;
@@ -104,7 +135,7 @@ void main() {
     float variation;
     float h=depositSlope(ivec2(bin),cell,grade,variation);
     float slope=length(grade);
-    if(h<=.12 || slope>=1.15)return;
+    if(h<=.12 || slope>=3.3)return;
     vec3 root=vec3(rel,h-grid.eye.z-dropAt(rel));
     float d2=dot(root,root);
     // Stratify the secondary 1 m candidates. One of each 2 x 2 group
@@ -117,15 +148,21 @@ void main() {
         uvec2 child=(local/512u)&1u;
         canGrow=(choice&3u)==(child.x+2u*child.y);
     }
-    // A subgrid height stays inside the source cell's height range.
-    // Evaluate the final triangle only after habitat and road rejection.
+    bool canHeath=bushIndices!=0u && detail.w>0. && h>5. && slope>.15 && level<=2u;
+    if(!canGrow && !canHeath && slope>=1.15)return;
+    // Keep the address and distance fade in the same chart as CPU bin
+    // selection. Otherwise ledges on a fold can vanish in a single frame.
+    // The slide itself is confined to a parallelogram of shear extents.
+    float expansion=level==2u?.91:level==1u?1.55:2.16;
+    float largest=canHeath?2.82*expansion:canGrow?2.:1.;
+    float shear=max(length(dualU-dualV),length(dualU+dualV))*dot(abs(detail.xyz),vec3(4.));
     if(d2>=(reach+variation)*(reach+variation) ||
-       outside(root,diameter*(canGrow?4.3:2.15)+variation))return;
+       outside(root,diameter*2.15*largest+variation+shear))return;
 
     int region=regionAt(cell);
     vec4 survey=landSurvey(cell,region);
     float lake=textureLod(lakeMask,gridUv(grid,cell),0.).x;
-    if(lake>.391 || survey.b>.82 || survey.g>.79 || survey.r>(canGrow?.88:.83))return;
+    if(lake>.391 || survey.b>.82 || survey.g>.79 || survey.r>((canGrow||canHeath)?1.:.83))return;
     vec2 p=mod(cell,4096.)*grid.eye.w;
     float bare=(1.-smoothstep(.15,.83,survey.r))*(1.-smoothstep(.08,.72,survey.b));
     float snow=1.-smoothstep(.12,.79,survey.g);
@@ -154,30 +191,63 @@ void main() {
     float chance=habitat*bare*snow*scale;
     bool plant=false;
     float lee=0.;
-    if(canGrow && survey.r>.31 && survey.b<.46 && d2<4900.) {
+    float shoot=0.;
+    bool stone=slope<1.15 && (float(b&65535u)+.5)*(1./65536.)<chance;
+    // Do not let a plant turn into a different object as it leaves
+    // the plant range. Resolve the competition first for shared sites.
+    if(!stone && d2>=(70.+variation)*(70.+variation))return;
+    bool pocket=canHeath && region<=OLDEN && survey.r>.24 && survey.b<.64;
+    float draw=(float(scramble(seed+0x872903ebu)>>16u)+.5)*(1./65536.);
+    if(canGrow && slope<1.15 && survey.r>.31 && survey.r<=.88 && survey.b<.46) {
         float shrubs=shrubCover(p,lake,h,slope,concave,survey,lee)*snow;
         if(level==1u)shrubs*=1.16;
-        uint draw=scramble(seed+0x872903ebu);
-        plant=(float(draw>>16u)+.5)*(1./65536.)<shrubs;
-        if(plant) {
-            diameter*=2.;
-            reach=min(70.,reach);
+        plant=draw<shrubs;
+    }
+    if(!plant && !stone && !pocket)return;
+
+    // Keep the 1/512 m bins distinct, even at the far end of the survey.
+    uvec2 origin=bin/5120u;
+    vec2 f=(vec2(bin%5120u)+.5)*(1./5120.);
+    vec3 surface=erosionGroundAt(heights,grid,vec2(origin),f,lakeMask,.25);
+    h=surface.x;
+    grade=surface.yz;
+    float horizontal2=dot(rel,rel);
+    float dz=h-grid.eye.z-dropAt(rel);
+    d2=horizontal2+dz*dz;
+    if(h<=.12 || d2>=reach*reach)return;
+    ledgeSupport(rel,grade,cell,origin,f,h,diameter,d2);
+    root=vec3(rel,h-grid.eye.z-dropAt(rel));
+    float tilt=dot(grade,grade);
+    if(tilt>6.25)return;
+    vec3 n=normalize(vec3(-grade,1.));
+    p=mod(cell,4096.)*grid.eye.w;
+    float growth=2.;
+    if(pocket) {
+        vec3 site=geologyPlacement(strata,vec3(p,h),n,shape,survey);
+        float vigor=heathBelt(n.z)*smoothstep(.22,.62,survey.r);
+        float mass=vigor*smoothstep(.53,.98,site.y)*smoothstep(.41,.57,n.z)*(1.-site.x)*(1.-smoothstep(.09,.64,survey.b));
+        float crown=smoothstep(.28,.92,site.z);
+        float fill=level==2u?.06+1.23*crown*crown:
+                   level==1u?.22+1.2*crown:.48+.89*crown;
+        if(draw<mass*fill) {
+            plant=true;
+            lee=1.;
+            // The support lattice gets finer by powers of two. Shared
+            // connected patches resolve into progressively smaller feet.
+            growth=mix(1.25,2.82,crown)*expansion;
+            shoot=clamp(site.z,1./255.,1.);
         }
     }
-    if(!plant && (float(b&65535u)+.5)*(1./65536.)>=chance)return;
-
+    if(!plant && (!stone || tilt>1.3*1.3))return;
+    if(plant) {
+        diameter*=growth;
+        reach=min(70.,reach);
+    }
+    if(d2>=reach*reach || outside(root,diameter*2.15))return;
     float clearance=diameter*.82+.22;
     if(laneClearance(region,p)<clearance)return;
     if(hasBuildings!=0u && villageClearance(region,p)<clearance)return;
     if(hasPlots!=0u && farmReflectance(region,p,diameter).a>.12)return;
-    // Keep the 1/512 m bins distinct, even at the far end of the survey.
-    vec3 surface=erosionGroundAt(heights,grid,vec2(bin/5120u),
-                                (vec2(bin%5120u)+.5)*(1./5120.),lakeMask,.25);
-    h=surface.x;
-    grade=surface.yz;
-    root.z=h-grid.eye.z-dropAt(rel);
-    d2=dot(root,root);
-    if(h<=.12 || dot(grade,grade)>1.3*1.3 || d2>=reach*reach || outside(root,diameter*2.15))return;
     uint key=scramble(seed+0x3c6ef372u);
     // Transport preferentially abrades the mobile size classes. Keep
     // angular blocks on coasts as well as in unworked glacial deposits.
@@ -187,7 +257,6 @@ void main() {
     float yaw=6.28318530718*(float(key>>16)*(1./65536.));
     vec2 axis=vec2(cos(yaw),sin(yaw));
     vec3 x=normalize(vec3(axis,dot(axis,grade)));
-    vec3 n=normalize(vec3(-grade,1.));
     float sky=shape.b;
     float beam=groundLight(occlusion,cell)*cloudLight(rel,h);
     vec3 diffuse=cloudAmbient(rel,h)*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*sky);
@@ -213,9 +282,9 @@ void main() {
         uvec2 cellID=(coarse/1024u)%span;
         uint tileID=cellID.x+cellID.y*span+(level==2u?0u:676u);
         float radius=level==2u?24.8:11.96;
-        float weight=1.-smoothstep(.72,1.,sqrt(d2)/radius);
+        float weight=canGrow?1.-smoothstep(.72,1.,sqrt(d2)/radius):0.;
         data.z=shrubMotion(key,p,lee)|(tileID<<4u);
-        data.w=(data.w&0xffffffu)|(uint(weight*255.+.5)<<24u);
+        data.w=(data.w&65535u)|(uint(shoot*255.+.5)<<16u)|(uint(weight*255.+.5)<<24u);
     }else i=atomicAdd(count,1u);
     atomicAdd(contacts,1u);
     clasts[i]=Clast(vec4(root,diameter*fade),data);

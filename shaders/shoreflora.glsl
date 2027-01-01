@@ -8,6 +8,9 @@ struct Clast {
 layout(push_constant) uniform Shore {
     PageEye eye;
     vec4 limits; // maximum range, metres per diameter, inverse framebuffer dimensions
+#ifdef SHORE_PLACE
+    vec4 detail; // fracture gains and inverse terminal patch range
+#endif
 };
 
 #ifdef SHORE_PLACE

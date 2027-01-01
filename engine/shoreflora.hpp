@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace fly {
+struct Outcrops;
 namespace shore {
 // R <= 5.5 tile spans. At each of the six scales the union of selected
 // tiles fits inside a disc of radius (5.5 + sqrt(2)) tile spans. Even
@@ -47,7 +48,8 @@ struct ShoreFlora {
     std::shared_ptr<const shore::Chart> chart;
     Image canopy;
     Pass place, contact, stone, shrub, mask;
-    bool hasPlots{}, hasBuildings{};
+    bool hasPlots{}, hasBuildings{}, heath{};
+    V3 slip{};
     std::array<shore::Parameters, framesInFlight> params{};
     std::array<uint32_t, framesInFlight> counts{};
     std::array<bool, framesInFlight> nearby{};
@@ -57,9 +59,10 @@ struct ShoreFlora {
                 const Image &vegetation, const Image &rock, const Image &climate,
                 const Image &shadow, const Image &clouds, const Image &scatter,
                 const Image &through, const Image &depth, const Buffer &lanes, const Buffer &grades,
-                const Image *branchAtlas = nullptr, const Image *plots = nullptr,
-                const Buffer *villageCover = nullptr, const Image *cloudView = nullptr,
-                const Image *crests = nullptr, const Image *strata = nullptr);
+                const Image &grass, const Image *branchAtlas = nullptr,
+                const Image *plots = nullptr, const Buffer *villageCover = nullptr,
+                const Image *cloudView = nullptr, const Image *crests = nullptr,
+                const Image *strata = nullptr, const Outcrops *outcrops = nullptr);
 
     // Prepare may overlap work before land. Draw immediately after land
     // while depth still contains only the terrain. Use the jittered camera.

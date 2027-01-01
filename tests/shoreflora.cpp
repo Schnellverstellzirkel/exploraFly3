@@ -78,7 +78,7 @@ struct Fixture {
     std::vector<uint8_t> support;
     Tiles tiles;
     Image veil, foliage, hdr, depth, heights, survey, stone, shadow, climate, mask, scatter,
-        through;
+        through, grass;
     Buffer buildingTable, masks, pixels, instances, uniforms, laneTable, gradeTable;
     ShoreFlora render;
     bool enableShrubs, useBuilding;
@@ -103,6 +103,7 @@ struct Fixture {
         for (auto *img : {&scatter, &through}) {
             img->create(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, rw, 1, 2);
         }
+        grass.create(gpu, {1, 1}, VK_FORMAT_R8G8B8A8_UNORM, rw, 1, 1, 3);
         hdr.create(gpu, dims, VK_FORMAT_R16G16B16A16_SFLOAT,
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -154,7 +155,7 @@ struct Fixture {
         gradeTable.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, empty.data(),
                           empty.size_bytes());
         render.create(gpu, uniform(uniforms, stride), heights, mask, survey, stone, climate, shadow,
-                      shadow, scatter, through, depth, laneTable, gradeTable,
+                      shadow, scatter, through, depth, laneTable, gradeTable, grass,
                       enable ? &foliage : nullptr, nullptr, building ? &buildingTable : nullptr,
                       enable ? &veil : nullptr);
         auto cmd = gpu.begin();
@@ -164,6 +165,7 @@ struct Fixture {
         fill(cmd, climate, {.5f, .5f, .85f, .36f});
         fill(cmd, scatter, {0, 0, 0, 0});
         fill(cmd, through, {1, 1, 1, 1});
+        fill(cmd, grass, {});
         gpu.finish(cmd);
     }
 
