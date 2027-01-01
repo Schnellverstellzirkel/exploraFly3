@@ -542,7 +542,7 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // and a warmer return from the sunlit deck and cowl.
         float bounce=max(0.,dot(airframe()[2],light));
         vec3 tint=mix(vec3(.138,.165,.181),vec3(.197,.224,.228),high);
-        vec3 col=tint*(vec3(.70,.75,.80)+fill.z+vec3(.79,.67,.55)*bounce);
+        vec3 col=tint*(vec3(.69,.74,.79)+fill.z+vec3(.79,.67,.55)*bounce);
         // Millimetre-scale stipple across the formed sheet.
         vec2 uv=vec2(dot(local,vec3(.82,.57,0.)),dot(local,vec3(.30,-.43,.85)));
         col*=1.+.037*weatherNoise2(uv*785.)*weatherFilter(length(fwidth(uv))*785.);
@@ -550,10 +550,12 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // from the recessed joint to a broad land facing the side light.
         float post=1.-smoothstep(-.058,.031,local.z);
         float arch=smoothstep(.055,.132,local.z);
-        float recess=1.-smoothstep(-.002,.007+.007*post+.004*arch,tex.y);
+        float recess=1.-smoothstep(-.002,.007+.005*post+.004*arch,tex.y);
         float land=smoothstep(.003+.007*post,.011+.009*post+.010*arch,tex.y)
                   *(1.-smoothstep(.025,.038+.009*post,tex.y));
-        col*=1.-(.36+.24*post-.27*arch)*recess+(.115-.04*post-.068*arch)*land;
+        float contact=1.-smoothstep(0.,.002,tex.y);
+        col*=1.-(.36+.21*post-.27*arch)*recess+(.12-.04*post-.06*arch)*land
+               -.15*arch*contact;
         vec3 sideLight=vec3(.014,.019,.024)+vec3(.009,.015,.020)*post;
         col+=sideLight*(1.-smoothstep(0.,.023,fill.y));
         // Solid angles of the lock rail and the wider housing. Account
@@ -617,9 +619,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }
     if(part==PadStitch || part==PadPiping){
-        TrimGrain tg=moldedTrimGrain(local*1.5,n);
-        float band=part==PadStitch?.81+.19*smoothstep(0.,.76,tex.y):1.-.10*tex.y;
-        return vec3(.224,.249,.255)*band*tg.toneMult;
+        // The narrow binding turns down toward the bright coaming.
+        // Its tucked edge sees less of the cabin than the rolled bead.
+        float bounce=max(0.,dot(airframe()[2],light));
+        float band=part==PadStitch?.81+.17*smoothstep(0.,.80,tex.y):.98-.055*tex.y;
+        vec3 lightup=vec3(.49,.53,.58)+vec3(1.14,1.05,.94)*bounce;
+        float occlusion=1.-.27/(1.+530.*pow(latchDistance(local),2.));
+        TrimGrain trim=moldedTrimGrain(local*1.5,n);
+        return vec3(.224,.249,.255)*lightup*band*occlusion*(.67+.33*trim.toneMult);
     }
     if(part==Headliner){
         TrimGrain tg=moldedTrimGrain(local*.85,n);

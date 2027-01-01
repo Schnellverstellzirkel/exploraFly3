@@ -705,10 +705,10 @@ struct Mesh : Geometry {
         if (bytes.size() >= sizeof(layout)) {
             std::memcpy(&layout, bytes.data(), sizeof(layout));
         }
-        size_t length = sizeof(layout) + size_t(layout.count) * sizeof(Point);
+        size_t indexOffset = sizeof(layout) + size_t(layout.count) * sizeof(Point);
         if (std::memcmp(layout.key, "EFR1", 4) || layout.count > 65535 ||
             layout.seats > layout.count || layout.count - layout.seats < 4 || !layout.faces ||
-            length + size_t(layout.faces) * 3 * sizeof(uint16_t) != bytes.size()) {
+            indexOffset + size_t(layout.faces) * 3 * sizeof(uint16_t) != bytes.size()) {
             throw std::runtime_error("Invalid cabin header");
         }
         std::vector<Vertex> table(layout.count);
@@ -751,29 +751,52 @@ struct Mesh : Geometry {
         }
         // The narrow rolled rim has a physical width even where the sheet
         // flares out along the post. Measure from the two actual openings.
-        auto distanceTo = [&](V3 p, size_t i, size_t last) {
-            double best = 4.;
+        auto fromEdge = [&](V3 p, size_t i, size_t last) {
+            V3 best = p - table[i].point.xyz();
             for (; i < last; ++i) {
                 V3 r = p - table[i].point.xyz();
                 V3 d = table[i + 1].point.xyz() - table[i].point.xyz();
                 double f = std::clamp(dot(r, d) / std::max(1.e-12, norm2(d)), 0., 1.);
-                best = std::min(best, norm2(r - d * f));
+                if (norm2(r - d * f) < norm2(best)) {
+                    best = r - d * f;
+                }
             }
-            return float(std::sqrt(best));
+            return best;
         };
         constexpr double angle[]{.38, .25, -.28, .44};
-        for (auto &v : table) {
-            v.coordinates.y = distanceTo(v.point.xyz(), 0, flange);
-            v.coordinates.w = distanceTo(v.point.xyz(), b, end);
+        for (size_t i = 0; i < table.size(); ++i) {
+            auto &v = table[i];
+            V3 p = v.point.xyz();
+            auto radial = fromEdge(p, 0, flange);
+            v.coordinates.y = float(length(radial));
+            v.coordinates.w = float(length(fromEdge(p, b, end)));
             double near = .05 * .05;
             for (size_t j = 0; j < std::size(angle); j++) {
-                near = std::min(near, norm2(v.point.xyz() - table[layout.seats + j].point.xyz()));
+                near = std::min(near, norm2(p - table[layout.seats + j].point.xyz()));
             }
             v.coordinates.z = float(std::sqrt(near));
+            // Shallow formed rib along the upright. A quartic section
+            // meets the sheet tangentially and dies away at the bolt land.
+            // Keep every surveyed boundary and all four flat seats fixed.
+            constexpr double width = .021;
+            double t = (v.coordinates.y - width) / width;
+            if (i < layout.seats || i >= layout.count || std::abs(t) >= 1.) {
+                continue;
+            }
+            auto gate = [](double x) { return std::clamp(x, 0., 1.); };
+            double h = .0012 * gate((.130 - p.z) / .064) * gate((v.coordinates.z - .006) / .020) *
+                       gate((std::min(v.coordinates.x, v.coordinates.w) - .005) / .022);
+            if (h > 0.) {
+                double f = 1. - t * t;
+                V3 n = v.normal.xyz();
+                V3 across = unit(radial - n * dot(radial, n));
+                v.point = pack(p + (h * f * f) * n, FrameLiner);
+                v.normal = pack(unit(n + (4. * h * t * f / width) * across));
+            }
         }
         auto first = startOfBlock(table.size());
         vertices.insert(vertices.end(), table.begin(), table.end());
-        for (size_t i = length; i < bytes.size(); i += 2) {
+        for (size_t i = indexOffset; i < bytes.size(); i += 2) {
             uint16_t index;
             std::memcpy(&index, bytes.data() + i, sizeof(index));
             if (index >= layout.count) {
