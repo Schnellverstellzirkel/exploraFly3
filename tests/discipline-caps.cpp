@@ -170,7 +170,7 @@ bool capabilities() {
     // Largest known workgroups are 128x1 and 16x16, wave and cloud reduction
     // use five storage images. Compare the sampled-image threshold with the
     // live descriptor peak printed by discipline-scene after renderer changes.
-    constexpr unsigned landSamplers = 30;
+    constexpr unsigned landSamplers = 31;
     bool ok = limits.maxComputeWorkGroupInvocations >= 256 &&
               limits.maxComputeWorkGroupSize[0] >= 128 &&
               limits.maxPerStageDescriptorStorageImages >= 5 &&
