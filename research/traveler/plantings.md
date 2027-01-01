@@ -1,0 +1,56 @@
+# Kerrville roadside plantings
+
+During [the approach](https://youtu.be/SvJ_o_QdmI0?t=125) a group of
+small trees passes in front of the woods beside the highway. The
+[2018 USGS scan](https://data.usgs.gov/datacatalog/data/USGS%3Ab7e353d2-325f-4fc6-8d95-01254705638a)
+actually contains these trees. Its canopy fit required six supported
+cells. Many young trees at the curved entrance produced only two to
+five elevated cells, even with multiple echoes per pulse. Four other
+apparent crowns correspond to narrow, nearly level utility crossarms.
+
+For this open commercial district we adapted the joint use of canopy
+height and optical vegetation indices from [SAM-Stars](https://doi.org/10.1002/rse2.70117)
+and [NAIP and elevation fusion](https://doi.org/10.3389/ffgc.2026.1954252).
+The data cover two dates. A dark, compact optical island in the
+[August 2024 four-band survey](https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/tx_m_2909908_nw_14_060_20240820)
+suggests a footprint. Check near-infrared response and local shade
+before searching for penetrating pulses. On this ortho the laser
+centroids of isolated plants are about half a metre right and a metre
+down the runway from their leaf centroids. Only the search aperture
+uses this offset. The laser returns place the stems.
+
+The [urban tree database](https://research.fs.usda.gov/treesearch/52933)
+illustrates why a species and age estimate would help predict height.
+Those are unknown. For an isolated plant use the area-equivalent
+optical radius, adding the estimated radial growth to the old laser
+height up to two metres. Clumps can still merge. Leave the continuous
+riparian grove to the [forest estimator](canopy.md). The same survey
+recipe now runs the second pass before road clearance. It updates
+seven existing trees and adds 29. All pass the wall and road tests.
+The packed update retains unrelated records in their original order.
+The new trees cast real sun shadows. The shipped ground atlas retains
+the earlier diffuse sky fraction beneath these small footprints until
+the full terrain is baked again.
+
+## Independent observations
+
+For a local check on the entrance verge (x 201–275 m, y 320–421 m),
+withhold all returns of every seventh GPS time bucket using
+[the survey split](returns.py), before estimating ground or matching
+the islands. Of 31 first echoes between 1.3 and 5 m above ground,
+the previous envelope covers none. The revised envelope covers 18,
+including all 14 above 2 m. Mean absolute height error falls from
+2.20 to 1.19 m. Neither envelope covers any of 2,392 held-out ground
+cells clear of elevated neighbours in the training data. The very
+small sample includes other low objects. It tests recovery on this
+verge alone.
+
+Native 1920 × 1080 frames show the two rows crossing each other as
+the viewing angle changes. There is a residual registration error.
+With the intermediate revised trajectory, the row projects 10–20 px
+too far right at 125–130 s. In a 660 × 200 right-field crop over
+300 frames, restoring the trees alone raised RGB MAE from 10.12
+to 10.21 and temporal Y error from 2.74 to 2.84. We retained the
+measured world positions. Independent aircraft and lighting checks
+address projection and contrast. Moving glints follow two opposing
+streams of traffic and are excluded from the planting survey.

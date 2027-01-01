@@ -7,6 +7,7 @@ from pathlib import Path
 
 import corridor
 import numpy as np
+import plantings
 from returns import SOUTH, WEST
 from scipy import ndimage as nd
 from scipy.spatial import ConvexHull, cKDTree
@@ -321,6 +322,11 @@ def main():
     candidates = load("crowns")
     evidence = foliage_evidence(candidates, load("spectra"), load("single"), load("multiple"))
     caps = reconcile(candidates, original, evidence)
+    caps, retail = plantings.revisit(
+        caps, *(load(k)[plantings.WINDOW] for k in ("spectra", "top", "ground", "multiple"))
+    )
+    if len(retail):
+        caps = np.vstack([caps, reconcile(retail, roofs)])
     caps = corridor.road_clearance(caps, roofs, corridor.read(args.cache))
     caps = clear_equipment(caps)
     caps = reconcile(caps, extra)
