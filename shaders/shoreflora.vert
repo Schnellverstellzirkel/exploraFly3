@@ -18,9 +18,9 @@ void main() {
     uvec4 vertex=shape[(id&127u)*24u+uint(gl_VertexIndex)];
     vec3 q=vec3(unpackSnorm2x16(vertex.x),unpackSnorm2x16(vertex.y).x);
     mat3 axes=support(rock.data);
-    local=vec4((axes*q)*rock.root.w,q.z);
-    point=rock.root.xyz+local.xyz;
-    radial=axes*unpackSnorm4x8(vertex.z).xyz;
+    local=vec4(q*rock.root.w,q.z);
+    point=rock.root.xyz+axes*local.xyz;
+    radial=unpackSnorm4x8(vertex.z).xyz;
     vec4 s=unpackUnorm4x8(rock.data.w);
     light=vec4(unpackSnorm4x8(rock.data.x).w,unpackSnorm4x8(rock.data.y).w,2.*s.x,s.z);
     phase=vec4(unpackUnorm4x8(id).yzw,unpackSnorm4x8(vertex.z).w);

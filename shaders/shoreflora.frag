@@ -80,26 +80,25 @@ Rock bedding(vec3 surface,vec3 n,float footprint) {
 // The wear band starts where a sphere rolled around the ridge would
 // leave an intact face. On the adjacent support plane the distance is
 // R * (1 - cos(theta)). Evaluate only on resolved blocks.
-vec3 wornFace(mat3 axes,vec3 geo,float pixel) {
+vec3 wornFace(vec3 geo,float pixel) {
     float wear=phase.w;
     vec3 smoothN=normalize(mix(geo,radial,.14+.72*wear));
     float size=pixel*tangent.w;
     float resolve=1.-smoothstep(.0035,.012,size);
     if(resolve<=0.)return smoothN;
 
-    vec3 q=(local.xyz*axes)*tangent.w;
-    vec3 g=geo*axes;
+    vec3 q=local.xyz*tangent.w;
     float radius=.018+.144*wear*wear;
-    vec3 rounded=g;
+    vec3 rounded=geo;
     for(uint i=0u;i<(neighbours>>24u);++i) {
         uint id=(neighbours>>(4u*i))&15u;
         vec4 side=planes[uint(shore.z)+id];
         float offset=side.w-dot(q,side.xyz);
-        float support=radius*max(.01,1.-dot(g,side.xyz));
+        float support=radius*max(.01,1.-dot(geo,side.xyz));
         float w=1.-smoothstep(0.,support,offset);
         rounded+=w*side.xyz;
     }
-    return normalize(mix(smoothN,normalize(axes*rounded+.035*radial),resolve));
+    return normalize(mix(smoothN,normalize(rounded+.035*radial),resolve));
 }
 
 void main() {
@@ -110,8 +109,8 @@ void main() {
     float area=length(face);
     vec3 geo=face/max(1.e-14,area);
     mat3 axes=mat3(tangent.xyz,cross(ground.xyz,tangent.xyz),ground.xyz);
-    vec3 n=wornFace(axes,geo,pixel);
-    vec3 base=n;
+    vec3 localN=wornFace(geo,pixel);
+    vec3 base=axes*localN;
     // Crest depth is distinct from the dry terrain attachment. Use
     // the same reverse-Z test as water so passing waves hide the foot.
     if(shore.y>=0. && grid.eye.z<128. && grid.eye.z+point.z<3. &&
@@ -120,7 +119,7 @@ void main() {
     // sqrt(a²+b²-ab) is exact face on or edge on, within 14% between.
     float footprint=sqrt(dot(dx,dx)+dot(dy,dy)-area);
     bool bank=shore.y>=0.;
-    vec3 surface=local.xyz*axes+phase.xyz*4.8;
+    vec3 surface=local.xyz+phase.xyz*4.8;
     if(bank) {
         // Periodic world coordinates preserve material across adjacent
         // slabs and through LOD. 384 m contains both texture periods.
@@ -130,40 +129,46 @@ void main() {
     // Loose clasts carry the cleavage with them. Shorten spacing
     // through the foliation while preserving the original dip on banks.
     const vec3 fabric=vec3(1.,1.,1.85);
-    vec3 localN=n*axes;
-    Rock mineral=bank?sampleRock(surface,n,4.8,footprint,false):
-                       bedding(surface*(1.9*fabric),localN/fabric,footprint*2.35);
-    if(!bank) {
+    Rock mineral;
+    if(bank) {
+        mineral=sampleRock(surface,base,4.8,footprint,false);
+    } else {
+        mineral=bedding(surface*(1.9*fabric),localN/fabric,footprint*1.9);
         mineral.slope=axes*(fabric*mineral.slope);
-        mineral.ratio=mix(1.,mineral.ratio,.53);
+        mineral.ratio=mix(1.,mineral.ratio,.57);
     }
     vec3 grad=mineral.slope*(bank?.91:.58);
-    float fine=1.-smoothstep(.004,bank?.095:.023,footprint);
+    float rind=.45*(mineral.relief-.5)+.12*(mineral.ratio-1.);
+    float fine=1.-smoothstep(.004,bank?.095:.032,footprint);
     if(fine>0.) {
-        Rock grain=sampleRock(bank?surface:surface+phase.zxy,bank?n:localN,
+        Rock grain=sampleRock(bank?surface:surface+phase.zxy,bank?base:localN,
                               bank?.64:.68,footprint,false);
-        if(!bank)grain.slope=axes*grain.slope;
+        if(!bank) {
+            grain.slope=axes*grain.slope;
+            rind+=fine*(.45*(grain.relief-.57)+.22*(grain.ratio-1.));
+        }
         float amount=fine*(bank?.81:.89);
         grad+=grain.slope*amount;
         mineral.ratio*=mix(1.,grain.ratio,amount);
         mineral.relief+=amount*(grain.relief-.57)*.5;
     }
     if(bank && footprint<.34) {
-        Rock joints=bedding(surface,n,footprint);
+        Rock joints=bedding(surface,base,footprint);
         float resolved=1.-smoothstep(.055,.34,footprint);
         grad+=joints.slope*(.61*resolved);
         mineral.ratio*=mix(1.,joints.ratio,.66*resolved);
         mineral.relief+=resolved*(joints.relief-.5)*.44;
     }
-    vec3 diffuse=incident(n);
-    n=normalize(n+grad-n*dot(n,grad));
+    vec3 diffuse=incident(base);
+    vec3 n=normalize(base+grad-base*dot(base,grad));
     vec3 gneiss=mix(vec3(.115,.114,.107),vec3(.181,.166,.134),phase.z);
     float wet=light.w;
+    float crust=0.;
     if(bank) {
         // The water line crosses the mesh in metres. The lower stain
         // follows the mineral relief while the upper splash edge has a
         // much longer range on the exposed coast than on inland lakes.
-        float z=shore.x+local.z;
+        float z=shore.x+(axes*local.xyz).z;
         float breakUp=(mineral.relief-.57)*mix(.19,.42,shore.y);
         float edge=min(.35,footprint);
         float top=mix(.28,1.44,shore.y)+breakUp;
@@ -174,12 +179,27 @@ void main() {
         float iron=smoothstep(.55,.93,mineral.relief)*smoothstep(.49-edge,.8+edge,z)*
                    (1.-smoothstep(1.07-edge,1.68+edge,z))*shore.y;
         gneiss*=mix(vec3(1.),vec3(1.59,1.17,.73),iron);
+    } else {
+        // Dry, stable blocks can retain a crust in protected joints.
+        // Couple it to cleavage and grain, then average the coverage
+        // as the material footprint spans several centimetres.
+        float growth=smoothstep(.04,.74,base.z);
+        float age=smoothstep(.08,.84,phase.y);
+        float fraction=age*(.19+.23*growth)*(1.-wet)*(1.-smoothstep(.5,.91,phase.w));
+        float threshold=.36*(fraction-.5);
+        float edge=.041+min(.13,1.85*footprint);
+        float spot=1.-smoothstep(threshold-edge,threshold+edge,rind);
+        crust=mix(spot,fraction,smoothstep(.015,.095,footprint));
+        crust*=smoothstep(0.,.065,fraction);
+        vec3 patina=mix(vec3(.29,.33,.41),vec3(.68,.65,.39),growth*phase.x);
+        gneiss*=mix(vec3(1.),patina,crust);
+        mineral.ratio=mix(mineral.ratio,1.,.51*crust);
     }
     vec3 stoneColor=gneiss*clamp(mineral.ratio,.27,2.1)*light.z*(1.-.48*wet);
     float visible=light.y*tangentVisibility(base,n,sun.xyz);
     vec3 beam=direct.rgb*(visible*max(0.,dot(n,sun.xyz))*.318309886);
     vec3 sparkle=normalize(n+.69*mineral.slope);
-    float specular=geologyShine(n,-point/max(.01,d),sun.xyz,sparkle,footprint,wet,0.,0.);
+    float specular=geologyShine(n,-point/max(.01,d),sun.xyz,sparkle,footprint,wet,0.,crust);
     vec3 reflected=stoneColor*(diffuse+beam)+direct.rgb*(specular*visible);
     vec2 uv=gl_FragCoord.xy*limits.zw;
     result=shoreAtmosphere(point,uv,reflected);
