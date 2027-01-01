@@ -26,7 +26,7 @@ void main() {
     light=vec4(unpackSnorm4x8(rock.data.x).w,unpackSnorm4x8(rock.data.y).w,2.*s.x,s.z);
     phase=vec4(unpackUnorm4x8(id).yzw,unpackSnorm4x8(vertex.z).w);
     ground=vec4(axes[2],1./bounds[(id&127u)*2u].w);
-    substrate=stoneSubstrate(s,(id&128u)!=0u);
+    substrate=stoneSubstrate(s,(id&128u)!=0u,substrateGreen(s.w,ground.z));
     neighbours=vertex.w;
     tangent=vec4(axes[0],1./rock.root.w);
     shore=vec3(0.,-1.,float((id&127u)*14u));

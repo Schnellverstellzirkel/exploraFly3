@@ -46,8 +46,8 @@ void main() {
     if(!plant) {
         // The chromatic part of the unshadowed return belongs to the
         // receiver. Match its terrain slope and projected ground cover.
-        float green=bank?0.:smoothstep(.2,.8,cover.w);
-        albedo=stoneSubstrate(cover,bank);
+        float green=bank?0.:substrateGreen(cover.w,ground[2].z);
+        albedo=stoneSubstrate(cover,bank,green);
         sky=slopeFlux(ground[2],ground[2],access,ambient.rgb,1.,1.,green,0.);
         if(weather.w<=0.||cover.y==0.)scale=1.;
     }
