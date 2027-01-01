@@ -39,26 +39,32 @@ Bytes decode(const char *file, unsigned bytes) {
     return result;
 }
 
-void checkTrees(const Survey &raw, const Survey &visible) {
-    constexpr std::array expected{5805u, 7089u};
+void checkTrees(const Survey &raw, const Survey &visible, const Bytes &atlas) {
+    // Map each 10 m cell back to the original page instead of predicting
+    // how many of the clear cells a particular cover survey has populated.
+    constexpr std::array cleared{8925u, 18402u};
     for (unsigned region = 0; region < 2; ++region) {
-        unsigned changed = 0;
+        unsigned changed = 0, selected = 0;
         for (unsigned i = 0; i < gridArea; ++i) {
-            unsigned before = raw.cells[region][i], after = visible.cells[region][i];
-            if (before == after) {
-                continue;
-            }
             unsigned x = i % gridSide, y = i / gridSide;
-            if (region && x >= 2328 && x <= 2737 && y >= 2148 && y <= 2557) {
+            unsigned header = 4 * (y / 16 * 512 + region * 256 + x / 16);
+            unsigned id = atlas.at(header + 2) + 256u * atlas.at(header + 3);
+            // Last 32 bytes of each 176 byte page, little-endian bit order.
+            unsigned bit = 16 * (y % 16) + x % 16;
+            bool stream =
+                id && (atlas.at(512 * 256 * 4 + 176 * id - 32 + bit / 8) & (1u << (bit % 8)));
+            if (stream && region && x >= 2328 && x <= 2737 && y >= 2148 && y <= 2557) {
                 throw std::runtime_error("Measured Olden swath affected");
             }
-            if (after != (before & 4095)) {
-                throw std::runtime_error("Unrelated survey bits affected");
+            unsigned before = raw.cells[region][i], after = visible.cells[region][i];
+            if (after != (stream ? before & 4095 : before)) {
+                throw std::runtime_error("Incorrect stream clearance");
             }
-            ++changed;
+            selected += stream;
+            changed += before != after;
         }
-        if (changed != expected[region]) {
-            throw std::runtime_error("Unexpected cleared cell count");
+        if (selected != cleared[region] || !changed) {
+            throw std::runtime_error("Empty canopy or changed drainage bitmap");
         }
         std::printf("Region %u, %u generated canopy cells cleared\n", region, changed);
     }
@@ -113,7 +119,7 @@ int main() try {
         }
         loadGrass(gpu, image, &field, &cover);
         if (mask == 7) {
-            checkTrees(raw, cover);
+            checkTrees(raw, cover, cascade);
         } else if (alternate && raw.cells != cover.cells) {
             throw std::runtime_error("Alternate survey affected");
         }
