@@ -282,6 +282,26 @@ vec3 feltPile(vec2 p,vec2 stepRay){
     vec3 c=weatherNoiseGrad2(p+2.*stepRay)+weatherNoiseGrad2(p-2.*stepRay);
     return .40*a+.24*b+.06*c;
 }
+// The mat runs from v=0 at the seal to v=1 at the rolled edge. Project
+// the cut tangent and surface Jacobian onto the plane normal to the ray.
+// Their ratio gives metres across the projected cut per unit v,
+// including at the grazing angles along a rolled dashboard.
+float feltCoverage(vec3 p,vec2 uv,vec3 view){
+    vec3 dx=dFdx(p),dy=dFdy(p);
+    vec3 across=cross(dx*dFdy(uv.y)-dy*dFdx(uv.y),view);
+    float scale=inversesqrt(max(dot(across,across),1.e-20));
+    float distance=min(uv.y,1.-uv.y)*abs(dot(cross(dx,dy),view))*scale;
+    // The tips form a loose layer over the two rigid bindings. Heights
+    // vary mostly along the lift axis of the loft. A little sideways
+    // splay stays visible from above.
+    float height=max(.24,abs(across.z)*scale);
+    float pitch=weatherNoise2(vec2(uv.x*89.,p.y*6.));
+    float hair=weatherNoise2(vec2(uv.x*301.,p.y*23.))*weatherFilter(301.*fwidth(uv.x));
+    float rise=distance/height+.00068*pitch+.00046*hair;
+    // The aft binding compresses the loose 4 mm fringe by about 15%.
+    float depth=mix(.004,.0034,clamp(uv.y,0.,1.));
+    return smoothstep(-.38*depth,.62*depth,rise);
+}
 CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
     CarpetRelief c;
     vec2 xy = p.xy;
@@ -332,13 +352,7 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
         }
     }
 
-    // Both bindings have their own geometry. Only tuft tips taper
-    // at the front and back edges.
-    float edgeWave=.030*broad+.012*weatherNoise2(weatherRot37*(xy*83.))*weatherFilter(fpIso*83.)
-                 +.008*clump.x*fClump;
-    float fore=smoothstep(.0,.018,uv.y+.20*edgeWave);
-    float aft=smoothstep(.0,.018,1.-uv.y+.20*edgeWave);
-    float hemMask=fore*aft;
+    float hemMask=feltCoverage(p,uv,view);
 
     // Project the negative height gradient into the local tangent plane.
     // 1 mm of relief in a 3.16 mm deep pile. Only the tufts are resolved.

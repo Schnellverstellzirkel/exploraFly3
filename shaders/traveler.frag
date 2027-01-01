@@ -208,6 +208,18 @@ float latchShade(vec3 p){
     return .54+.46*smoothstep(0.,.042,latchDistance(p));
 }
 
+// Tufts visible beyond either side of the mat intercept the sky and
+// the same interrupted sunlight as the top of the pile.
+vec3 feltBinding(vec3 base,float station,vec3 v,vec3 light){
+    float cover=feltCoverage(local,vec2(tex.x,station),v);
+    if(cover>0.){
+        float beam=(1.-blade(local,light,scan,.0093))*(1.-receiverOcclusion(local,light));
+        vec3 tips=vec3(.86,.95,1.04)*(.063+.196*beam);
+        base=mix(base,tips,cover);
+    }
+    return base;
+}
+
 vec3 finishPart(vec3 n,vec3 v,vec3 light){
     if(part==CanopyPost||part==RoofPad){
         TrimGrain trim=moldedTrimGrain(local,n);
@@ -440,7 +452,8 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         if(fill.x>.5){
             // Compressed seal in the gap between the trim and the pile.
             float opening=.70+.30*max(0.,n.z);
-            return vec3(.005,.007,.012)*tg.toneMult*opening;
+            vec3 seal=vec3(.005,.007,.012)*tg.toneMult*opening;
+            return feltBinding(seal,tex.y-1.,v,light);
         }
         vec3 np=normalize(n+tg.normalPerturb*.65);
         vec3 r=reflect(-v,np);
@@ -481,14 +494,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
         // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
         col+=vec3(.54,.56,.58)*cf.strayThread*(.025+.44*frontLipBoost*direct);
-        col*=.034+.966*cf.hemMask;
-        return col;
+        return mix(vec3(.003,.005,.009),col,cf.hemMask);
     }
     if(part==PanelLip){
         TrimGrain tg=moldedTrimGrain(local,n);
         if(fill.x>.5){
             // Bound edge of the mat, seen against the bright shelf.
-            return vec3(.003,.005,.009)*tg.toneMult*(1.-.52*tex.y);
+            vec3 binding=vec3(.0008,.0012,.0027)*tg.toneMult*(1.-.55*tex.y);
+            return feltBinding(binding,1.+tex.y,v,light);
         }
         // The rolled brow sees the clear sky through the windshield.
         // Test the sun ray against the height of the raised binding.
