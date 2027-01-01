@@ -21,7 +21,7 @@ void main() {
 
     if(mode==0) {
         // Stage 0: Fast 4-quad extract from resolved history into 1/4-res
-        // exposed linear radiance (.rgb) + exact 16-texel maximum near-field CoC (.a)
+        // exposed linear radiance (.rgb) + 16-texel maximum of the near-field guide (.a)
         // via hardware textureGather(src, uv, 3) so 1-px thin wires are never missed.
         vec2 invDst=1./vec2(dstSize);
         vec2 baseUv=(vec2(pixel)+.5)*invDst;
@@ -40,10 +40,10 @@ void main() {
             if(lum>10.) e*=(10.+4.*log2(1.+(lum-10.)*.25))/lum;
             sumE+=e;
             vec4 d4=textureGather(src,quv,3);
-            maxC=max(maxC,nearCoC(d4.x,params.y,params.z,focusDiopter));
-            maxC=max(maxC,nearCoC(d4.y,params.y,params.z,focusDiopter));
-            maxC=max(maxC,nearCoC(d4.z,params.y,params.z,focusDiopter));
-            maxC=max(maxC,nearCoC(d4.w,params.y,params.z,focusDiopter));
+            maxC=max(maxC,guideCoC(d4.x,params.y,params.z,focusDiopter));
+            maxC=max(maxC,guideCoC(d4.y,params.y,params.z,focusDiopter));
+            maxC=max(maxC,guideCoC(d4.z,params.y,params.z,focusDiopter));
+            maxC=max(maxC,guideCoC(d4.w,params.y,params.z,focusDiopter));
         }
         imageStore(dst,pixel,vec4(sumE*.25,maxC));
         return;

@@ -32,6 +32,14 @@ float nearCoC(float depth,float wide,float scaleY,float focusD) {
     return min(disc*smoothstep(1.05,1.55,disc),5.3)*scaleY;
 }
 
+// Keep in-focus body edges visible to the rolling shutter in the same
+// max filter. A marker is inverse metres / 256, at most 1/64, below
+// the .05 px disc gate. Analytic coverage carries its own timing.
+float guideCoC(float depth,float wide,float scaleY,float focusD) {
+    float marker=(depth<=-.05 && depth> -64960.) ? (1./256.)/max(.25,-depth) : 0.;
+    return max(nearCoC(depth,wide,scaleY,focusD),marker);
+}
+
 const float blackFloor=.00065;
 float stops(float luminance) {
     return log2(max(blackFloor,luminance));
