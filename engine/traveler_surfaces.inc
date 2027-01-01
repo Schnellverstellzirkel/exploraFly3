@@ -130,18 +130,32 @@ void Mesh::roof(Profile trim) {
         batch();
         V3 upper = hand < 0 ? port : trim[trim.size() - 3];
         V3 lower = upper + body.right * (hand * .019) - .036 * body.up;
-        // Continue the rolled corner to the lower edge of the rail.
-        auto edge = hand < 0 ? Profile(survey::trim).first(std::size(survey::side)) : trim;
-        auto top = hand < 0 ? edge.size() - 1 : edge.size() - 3;
-        fan(CanopyPost, lower, 10, [&](double u) { return spline(edge, top - 2. * u); });
-        parametric(CanopyPost, 3, 5, [&](double u, double v) {
-            return aft(upper + (lower - upper) * u, v);
-        });
-        parametric(Rubber, 1, 5, [&](double u, double v) {
-            return aft(lower + u * (.014 * hand * body.right + .013 * body.up), v);
+        // The measured port return already reaches the top of the rail.
+        // Match all six subdivisions of its cambered edge before easing
+        // down to the straight section behind the canopy bow.
+        if (hand > 0) {
+            fan(CanopyPost, lower, 10,
+                [&](double u) { return spline(trim, trim.size() - 3. - 2. * u); });
+        }
+        auto rail = [&](double u, double v) {
+            double t = hand < 0 ? std::max(0., 1. - 6. * v) : 0.;
+            double blend = t * t * (3. - 2. * t);
+            V3 end = lower + (std::end(survey::side)[-1] - lower) * blend;
+            return aft(upper + u * (end - upper) - north * (.004 * u * (1. - u) * blend), v);
+        };
+        // Concentrate the subdivisions where the section turns through
+        // the corner. The underside seal narrows at its front end.
+        auto distance = [hand](double v) { return hand < 0 ? v * v : v; };
+        int divisions = hand < 0 ? 36 : 5;
+        parametric(CanopyPost, hand < 0 ? 6 : 3, divisions,
+                   [&](double u, double v) { return rail(u, distance(v)); });
+        parametric(Rubber, 1, divisions, [&](double u, double v) {
+            double f = distance(v);
+            double width = hand < 0 ? std::min(1., .07 + 8. * f) : 1.;
+            return rail(1., f) + u * width * (.014 * hand * body.right + .013 * body.up);
         });
         for (double f : {.087, .365, .632}) {
-            button(aft((upper + lower) * .5, f), .0038, -hand * body.right);
+            button(rail(.5, f), .0038, -hand * body.right);
         }
     }
 }
