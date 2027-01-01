@@ -75,11 +75,21 @@ int main(int argc, char **argv) try {
          normal}};
     for (auto &run : runs) {
         std::vector<double> cpu, wall, bake, hit;
+        // Force one full refresh for each path. Under pipelining, the
+        // timestamps read by wait() belong to the previous use of that
+        // slot. Drain the last submissions without measuring a warmup.
+        relief.ridge.direction = {};
+        double initialMs = 0.;
         int n = 0;
-        for (int i = -4; i < steps; ++i) {
-            auto &frame = frames.slots[(i + 4) % framesInFlight];
+        constexpr int warmup = 4;
+        for (int i = -warmup; i < steps + int(framesInFlight); ++i) {
+            auto &frame = frames.slots[(i + warmup) % framesInFlight];
             frame.wait();
-            if (i >= 0) {
+            int submitted = i - int(framesInFlight);
+            if (submitted == -warmup) {
+                initialMs = frame.report.total;
+            }
+            if (submitted >= 0) {
                 double ms = frame.report.total;
                 if (frame.report.count && std::string_view(frame.report.names[0]) == "bake") {
                     bake.push_back(ms);
@@ -88,14 +98,16 @@ int main(int argc, char **argv) try {
                 }
                 wall.push_back(ms);
             }
+            if (i >= steps) {
+                continue;
+            }
             auto cmd = frame.begin();
             auto c = run.camera;
             c.eye += c.axes.right * (travel * i);
-            double density = viewDensity(c, 700, 168.);
             auto start = Clock::now();
             RidgeFrame p{};
             bool stored =
-                relief.ridge.update(cmd, frame.index, field, relief.tiles, c, density, run.light,
+                relief.ridge.update(cmd, frame.index, field, relief.tiles, c, 1.6, run.light,
                                     relief.outcrop, relief.instances, relief.indices, p);
             if (i >= 0) {
                 n += stored;
@@ -111,9 +123,10 @@ int main(int argc, char **argv) try {
             mean += q;
         }
         std::printf("%s %d/%d frames updated. CPU %.1f/%.1f us, GPU mean %.4f, p99 %.3f, "
-                    "bake median %.3f max %.3f, reuse %.4f ms\n",
+                    "bake median %.3f max %.3f, reuse %.4f, first %.3f ms\n",
                     run.name, n, steps, quantile(cpu, .5), quantile(cpu, .99), mean / wall.size(),
-                    quantile(wall, .99), quantile(bake, .5), quantile(bake, 1.), quantile(hit, .5));
+                    quantile(wall, .99), quantile(bake, .5), quantile(bake, 1.), quantile(hit, .5),
+                    initialMs);
     }
 } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());

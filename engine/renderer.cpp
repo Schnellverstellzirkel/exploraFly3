@@ -333,7 +333,7 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
     data.regions = field.regions;
     data.jointPages = relief.outcrop.directory;
     if (relief.ridge.update(cmd, frame, field, relief.tiles, state.camera,
-                            viewDensity(state.camera, size.height, state.density), state.light.sun,
+                            double(size.width) / size.height, state.light.sun,
                             relief.outcrop, relief.instances, relief.indices, data.ridge)) {
         measure(timer, "ridge light");
     }

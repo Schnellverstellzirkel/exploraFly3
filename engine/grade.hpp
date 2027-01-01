@@ -22,7 +22,9 @@ struct Grades {
         return !words.empty() && words[((y >> 12) & 3) * 4 + ((x >> 12) & 3)] != 0;
     }
 
-    unsigned at(int x, int y) const {
+    // Page presence is independent of any one height sample. A sparse
+    // cut can miss the centre of its 40 m block entirely.
+    unsigned pageOffset(int x, int y) const {
         if (unsigned(x) >= 65536u || unsigned(y) >= 65536u || words.empty()) {
             return 0;
         }
@@ -34,10 +36,16 @@ struct Grades {
             return 0;
         }
         unsigned page = half(tile, ((y >> 4) & 1023) * 1024 + ((x >> 4) & 1023));
+        return page ? tile + directory + (page - 1) * block : 0;
+    }
+
+    unsigned at(int x, int y) const {
+        auto page = pageOffset(x, y);
         if (!page) {
             return 0;
         }
-        return half(tile + directory + (page - 1) * block, (y & 15) * 16 + (x & 15));
+        unsigned k = (y & 15) * 16 + (x & 15);
+        return (words[page + k / 2] >> ((k & 1) * 16)) & 65535u;
     }
 };
 } // namespace fly

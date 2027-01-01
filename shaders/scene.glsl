@@ -22,7 +22,8 @@ layout(std140,binding=0) uniform SceneBlock {
     vec4 pilotHead,pilotHeadShift,pilotChest,pilotTrunkShift,pilotEyes;
     vec4 forestBed,bedX,bedY;
     uvec4 jointPages[4];
-    vec4 ridgeRight,ridgeUp,ridgeCentre[2];
+    vec4 ridgeRight,ridgeUp,ridgeCentre[2],ridgeOffset[2];
+    uvec4 ridgeSlabs[2];
 };
 
 // E_sky/pi. Reflect the sun's vertical plane across itself to eliminate all

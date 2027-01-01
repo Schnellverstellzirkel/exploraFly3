@@ -92,6 +92,8 @@ void layout() {
     scene("ridgeRight", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, right));
     scene("ridgeUp", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, up));
     scene("ridgeCentre", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, centre));
+    scene("ridgeOffset", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, offset));
+    scene("ridgeSlabs", offsetof(Uniforms, ridge) + offsetof(RidgeFrame, slabs));
     std::printf("Lens right %zu\nLens forward %zu\nLens up %zu\nLens offset %zu\n",
                 offsetof(Lens, right), offsetof(Lens, forward), offsetof(Lens, up),
                 offsetof(Lens, offset));
