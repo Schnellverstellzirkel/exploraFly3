@@ -1,4 +1,4 @@
-#include "spray.hpp"
+#include "dwarf_birch.hpp"
 #include <stdexcept>
 
 namespace fly::branches::detail {
@@ -133,7 +133,7 @@ void foliage(Tile &tile, Species s, V3 a, V3 b, double gain, Random &rnd, bool h
 // Reduce the same opaque leaf surfaces that are instanced at close range.
 // Per-subsample depth resolves both leaf order and holes in a spray. Keep
 // the result independent of the lighting direction used for one flight.
-void projectShoot(Tile &tile, const Spray &plant) {
+template <bool directions = false> void projectShoot(Tile &tile, const Spray &plant) {
     constexpr int n = 2 * tileSize;
 
     struct Sample {
@@ -175,7 +175,21 @@ void projectShoot(Tile &tile, const Spray &plant) {
                 double z = a.z + l * u.z + m * w.z;
                 Sample &p = samples[y * n + x];
                 if (z > p.z) {
-                    p = {float(z), color};
+                    if constexpr (directions) {
+                        // Fold onto the viewed hemisphere. Lambert's equal-area
+                        // disc reaches the rim only for edge-on leaves.
+                        auto n0 = v.normal;
+                        auto n1 = plant.vertices[plant.indices[k + 1]].normal;
+                        auto n2 = plant.vertices[plant.indices[k + 2]].normal;
+                        auto axis = unit(n0 + l * (n1 - n0) + m * (n2 - n0), zenith);
+                        double weight =
+                            std::copysign(127.5 / std::sqrt(1. + std::abs(axis.z)), axis.z);
+                        p = {float(z),
+                             {channel(127.5 + weight * axis.x), channel(127.5 + weight * axis.y),
+                              channel(v.light > 0. ? v.light * 127.5 : 37.), 255}};
+                    } else {
+                        p = {float(z), color};
+                    }
                 }
             }
         }
@@ -415,7 +429,7 @@ Mask exportTile(Library &lib, Tile &tile, int id) {
     int offset = 0, n = tileSize;
     for (int mip = 0; mip < Library::mips; ++mip) {
         int width = Library::width >> mip;
-        double pivot = id >= 12 ? 127.5 : quantile(tile, n, n, area);
+        double pivot = id >= 12 && id < 15 ? 127.5 : quantile(tile, n, n, area);
         // Keep the transfer affine, so it commutes with bilinear filtering.
         double scale = 127.5 / std::max(pivot, 255. - pivot);
         uint8_t alpha[256];
@@ -618,6 +632,11 @@ Cover makeAtlas(Library &lib, Habitat habitat) {
         }
         stem(row[0], habitat == Habitat::hillCountry && s == birch ? pine : s);
         coverage[bark(s)] = exportTile(lib, row[0], bark(s));
+    }
+    if (habitat != Habitat::hillCountry) {
+        std::fill(row[0].begin(), row[0].end(), Ink{});
+        projectShoot<true>(row[0], dwarfBirch());
+        exportTile(lib, row[0], 15);
     }
     return coverage;
 }
