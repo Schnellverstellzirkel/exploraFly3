@@ -139,6 +139,18 @@ vec2 boughGradientScale(float close){
     return vec2(mix(.64,.40,close),1.);
 }
 
+// All parallax-corrected views see the same point on the camera-facing
+// plane. Estimate its footprint once in that plane, in active texels.
+// Keep continuous trilinear transitions around the half-level boundary.
+float boughLevel(vec3 dqx,vec3 dqy,vec3 eye,float close){
+    mat3 frame=boughFrame(normalize(eye));
+    vec2 span=vec2(28.,36.)/boughSpan*boughGradientScale(close);
+    vec2 tx=(dqx*frame).xy*span;
+    vec2 ty=(dqy*frame).xy*span;
+    float level=.5*log2(max(1.,max(dot(tx,tx),dot(ty,ty))));
+    return floor(level)+smoothstep(.28,.72,fract(level));
+}
+
 // Exact precomputed 8x8 octahedral cell basis table (1 KB constant-cache LUT):
 // xyz = boughCellDir(cell), w = 1 / length(dir.xy). Zero poles on even 8x8 grid,
 // eliminating 2 serialized inversesqrt() SFU ops per octahedral view per fragment.
@@ -186,7 +198,7 @@ void boughCellBasis(uint cellCode,out vec2 rxy,out vec3 up,out vec3 dir) {
 
 BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
                          uint cellCode,float layer,float close,
-                         vec3 q,vec3 e,vec3 dqx,vec3 dqy) {
+                         vec3 q,vec3 e,vec3 dqx,vec3 dqy,bool projected,float level) {
     vec2 rxy;
     vec3 up,dir;
     boughCellBasis(cellCode,rxy,up,dir);
@@ -205,14 +217,17 @@ BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
     vec4 fine=vec4(.5,.5,0.,.5);
     if(close>0.) {
         vec2 uv0=tileCenter+clamp(xy0,-boughSpan,boughSpan)*uvScale;
-        fine=textureGrad(detailTex,vec3(uv0,layer),dx,dy);
+        // The depth and bark texture has half the linear resolution.
+        fine=projected?textureLod(detailTex,vec3(uv0,layer),level-1.)
+                      :textureGrad(detailTex,vec3(uv0,layer),dx,dy);
     }
     float depth=(fine.y-.5)*boughDepthSpan;
     vec2 local=xy0+slope*(depth*close);
     vec4 s=vec4(.5,.5,.5,0.);
     if(all(lessThanEqual(abs(local),boughSpan))) {
         vec2 uv=tileCenter+local*uvScale;
-        s=textureGrad(surfaceTex,vec3(uv,layer),dx,dy);
+        s=projected?textureLod(surfaceTex,vec3(uv,layer),level)
+                   :textureGrad(surfaceTex,vec3(uv,layer),dx,dy);
     }
     float d=mix(.35,depth,close);
     float factor=clamp((d-eL.z)*invRayZ,.05,1.5);
@@ -252,7 +267,8 @@ BoughHit boughSampleSurfaceOnly(sampler2DArray surfaceTex,uint cellCode,float la
     return BoughHit(s,refDetail,factor,z);
 }
 
-BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float viewNoise) {
+BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float viewNoise,
+                   bool projected) {
     vec3 q=boughCrown.xyz;
     vec3 e=boughEye.xyz;
     // Uniform derivatives on continuous billboard before any per-fragment view selection.
@@ -281,7 +297,10 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     // Near/mid trees: exact 3-view octahedral ray-plane parallax blending with
     // sorted-weight exact early rejection (w0 >= w1 >= w2) and occupancy-weighted
     // attribute reconstruction to prevent empty-texel bleeding.
-    BoughHit h0=boughSampleView(surfaceTex,detailTex,c0,layer,close,q,e,dqx,dqy);
+    // The third view samples a reprojected hit, so it retains the
+    // single-view gradient in its own basis.
+    float level=projected?boughLevel(dqx,dqy,e,close):0.;
+    BoughHit h0=boughSampleView(surfaceTex,detailTex,c0,layer,close,q,e,dqx,dqy,projected,level);
     float wSum=w0;
     float occ0=w0*h0.surface.a;
     // The alpha histogram at bake time preserves a single view. Mixing
@@ -299,7 +318,7 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     float zSum=h0.z*occ0;
 
     if(w1>.035) {
-        BoughHit h1=boughSampleView(surfaceTex,detailTex,c1,layer,close,q,e,dqx,dqy);
+        BoughHit h1=boughSampleView(surfaceTex,detailTex,c1,layer,close,q,e,dqx,dqy,projected,level);
         wSum+=w1;
         float occ=w1*h1.surface.a;
         alphaSum+=occ;
@@ -332,13 +351,17 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
                     detailSum*invOcc,factorSum*invOcc,zSum*invOcc);
 }
 
+BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float viewNoise) {
+    return boughRead(surfaceTex,detailTex,viewNoise,false);
+}
+
 BoughHit boughReadShadow(sampler2DArray surfaceTex,sampler2DArray detailTex) {
     vec3 q=boughCrown.xyz;
     vec3 e=boughEye.xyz;
     vec3 dqx=dFdx(q),dqy=dFdy(q);
     uint pack=boughPack.x;
     BoughHit h=boughSampleView(surfaceTex,detailTex,pack&63u,
-                               float((pack>>21)&15u),unpackUnorm4x8(boughPack.y).z,q,e,dqx,dqy);
+                               float((pack>>21)&15u),unpackUnorm4x8(boughPack.y).z,q,e,dqx,dqy,false,0.);
     if(h.surface.a<branchCut)discard;
     return h;
 }

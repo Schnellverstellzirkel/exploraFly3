@@ -34,7 +34,7 @@ void main() {
     }else{
         float noise=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy)+vec2(19.,31.),
                                               vec2(.06711056,.00583715))));
-        BoughHit hit=boughRead(surface,detail,noise);
+        BoughHit hit=boughRead(surface,detail,noise,true);
         if(eye.w>0.)gl_FragDepth=gl_FragCoord.z/hit.factor;
         vec2 axis=unpackSnorm2x16(boughPack.z);
         mat2 yaw=mat2(axis,vec2(-axis.y,axis.x));

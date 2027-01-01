@@ -16,7 +16,7 @@ void main(){
     vec4 wcf=unpackUnorm4x8(boughPack.y);
     if(trFade.w<1.&&forestDither(gl_FragCoord.xy)>=trFade.w)discard;
     float viewNoise=(boughPack.x&(1u<<20))==0u?forestDither(gl_FragCoord.xy+vec2(19.,31.)):0.;
-    BoughHit hit=boughRead(boughSurface,boughDetail,viewNoise);
+    BoughHit hit=boughRead(boughSurface,boughDetail,viewNoise,true);
     gl_FragDepth=gl_FragCoord.z*min(1.,boughEye.w/hit.factor);
 
     // Reconstruct yaw-space view vector and world-relative hit position directly from
