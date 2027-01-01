@@ -15,15 +15,27 @@ void main(){
     vec2 uv=coords.xy;
     vec2 footprint=fwidth(uv);
     float h=coords.z;
-    vec2 thread=vec2(uv.x+uv.y,uv.x-uv.y)*12.86;
-    vec2 fw=fwidth(thread);
-    float a=stripes(thread.x,.052,fw.x);
-    float b=stripes(thread.y,.052,fw.y);
-    float post=stripes(uv.x/coords.w,.075/coords.w,footprint.x/coords.w);
-    float rail=segment(uv.y,h-.064,h,footprint.y);
-    float cover=1.-(1.-a)*(1.-b)*(1.-post)*(1.-rail);
     float d=length(worldRel);
     vec3 n=normalize(worldNormal);
-    vec3 wire=vec3(.055,.058,.061)*(.68+.74*abs(dot(n,sunlight.xyz)));
-    hdr=vec4(aerialPerspective(wire,worldRel/max(.0001,d),d),cover);
+    vec3 v=-worldRel/max(.0001,d);
+    // Project the circular wire section onto the fence plane. Only
+    // the component across a strand enlarges its apparent diameter.
+    float across=dot(v,vec3(-n.y,n.x,0.))/max(.02,abs(dot(n,v)));
+    float up=v.z/max(.02,abs(dot(n,v)));
+    vec2 slope=.707107*vec2(across+up,across-up);
+    float opening=h>2.2?.0254:.0508;
+    float pitch=opening+.00376;
+    vec2 duty=min(vec2(1.),(.00376/pitch)*sqrt(1.+slope*slope));
+    vec2 thread=vec2(uv.x+uv.y,uv.x-uv.y)*(.707107/pitch);
+    vec2 fw=fwidth(thread);
+    float a=stripes(thread.x,duty.x,fw.x);
+    float b=stripes(thread.y,duty.y,fw.y);
+    float postWidth=.075*sqrt(1.+across*across);
+    float post=stripes(uv.x/coords.w,min(1.,postWidth/coords.w),footprint.x/coords.w);
+    float rail=segment(uv.y,h-.064*sqrt(1.+up*up),h,footprint.y);
+    float cover=1.-(1.-a)*(1.-b)*(1.-post)*(1.-rail);
+    // The projected sunlit fraction of round stock falls in backlight.
+    float phase=max(0.,.5+.5*dot(v,sunlight.xyz));
+    vec3 wire=vec3(.062,.066,.071)*(.60+1.12*phase*sqrt(phase));
+    hdr=vec4(aerialPerspective(wire,-v,d),cover);
 }
