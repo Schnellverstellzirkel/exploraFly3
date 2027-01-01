@@ -6,7 +6,9 @@
 #include "wing.hpp"
 #include "glass.hpp"
 #include "windscreen.hpp"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -139,15 +141,24 @@ void Approach::record(Frame &frame, CameraPipeline &imager, const ApproachView &
                  pack(light.sun),
                  {},
                  pack({}, light.exposure)};
-    // The daylight recording uses a fixed lens and a short exposure. Use the
-    // rendered scene to set gain, including during free look and after seeks.
-    if (recording && sensor.sampling.cut()) {
-        sensor.prime();
-    }
     const MeterProfile profile{
         .key = .436, .weight = .60, .fixedFocus = true, .vision = !recording};
-    sensor.expose(slot, sky, {true, view.compensation, recording ? .00031 : 0., 0, recording},
-                  seconds, true, profile);
+    // Metered gain blends incident and reflected light in stops. Let
+    // shutter duration follow the reflected estimate before that blend,
+    // with one stop of headroom either side of the daylight exposure.
+    // On a cut or switch from unaided vision, discard the previous reading.
+    double shutter = 0.;
+    if (recording) {
+        const bool start = sensor.sampling.cut() || sensor.sampling.data.sensor.w >= 0.f;
+        if (start) {
+            sensor.prime();
+        }
+        const double incident = light.exposure * std::exp2(view.compensation);
+        const double ratio = start ? 1. : sensor.exposure.gain / incident;
+        shutter = .00031 * std::clamp(std::pow(ratio, 1. / profile.weight), .5, 2.);
+    }
+    sensor.expose(slot, sky, {true, view.compensation, shutter, 0, recording}, seconds, true,
+                  profile);
     const auto &axis = craft.axes;
     V3 offset = axis.local(view.camera.eye - craft.centre);
     ExposureSample sampleData{
