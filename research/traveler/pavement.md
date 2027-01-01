@@ -298,3 +298,7 @@ error. Across 160 frames from 453 at 1920×1080, the Radeon 780M airport
 compute pass took 1.059 / 1.063 / 1.070 / 1.077 ms in low / revised /
 revised / low sun order. Oblique and reciprocal free-camera views
 provide additional visual checks without the recording pipeline.
+
+[Rubber, mineral chips and runway glare](aggregate.md) revisits the
+wheel tracks with signed contrast, directional measurements, a moving
+inspection close to the surface and all 930 frames of the landing.
