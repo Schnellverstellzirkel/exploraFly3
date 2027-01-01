@@ -24,3 +24,6 @@ $(BUILD)/ridge-pass: $(BUILD)/research/outcrop/receiver.o $(RELIEF) $(GPU) $(add
 
 $(BUILD)/telephoto: $(BUILD)/research/outcrop/telephoto.o $(RELIEF) $(GPU) $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+
+$(BUILD)/rock-profile: $(BUILD)/research/outcrop/profile.o $(GROUND) $(BUILD)/engine/cliff_exposure.o $(BUILD)/engine/joint.o $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) $(GPU)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
