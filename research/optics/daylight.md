@@ -1,5 +1,8 @@
 # Looking out of shade
 
+This is the initial global model. [Reading a dial against daylight](glance.md)
+updates the angular weighting, local response, focus and blade integration.
+
 The direct view and the recording now answer different questions. F4 retains
 the camera exposure, in particular the calibrated key in the airfield flight.
 An observer looking outside should still read the panel in shade. Turning down
