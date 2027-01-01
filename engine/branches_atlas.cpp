@@ -453,13 +453,13 @@ TuftMap::TuftMap() {
     pixels.resize(size);
 }
 
-void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
+void TuftMap::reduce(Spray &spray, Species species, Spray &near, Spray &far) {
     const bool paired = species == pine;
-    const int w = 128, h = paired ? 96 : 32;
-    Tile tile(w * h);
+    Tile tile;
     for (auto twig : spray.twigs) {
-        lod.stem(twig.a, twig.b, twig.root, twig.tip);
+        near.stem(twig.a, twig.b, twig.root, twig.tip);
         if (twig.first == twig.end) {
+            far.stem(twig.a, twig.b, twig.root, twig.tip);
             continue;
         }
         V3 axis = unit(twig.b - twig.a);
@@ -469,10 +469,13 @@ void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
         // Store each strand's missing depth to recover it at the next level.
         V3 along = cross(zenith, u);
         double run = dot(axis, along);
-        for (int k : {-1, 1}) {
+        for (int k : {-1, 1, 0}) {
+            auto &lod = k ? near : far;
+            const int w = k ? 128 : 64, h = paired ? 3 * w / 4 : w / 4;
+            tile.resize(w * h);
             V3 side = u + (.86 * k) * zenith;
             auto include = [&](const BladePoint &p) {
-                return (dot(u, p.radial) * dot(v, p.radial) < 0.) == (k > 0);
+                return !k || (dot(u, p.radial) * dot(v, p.radial) < 0.) == (k > 0);
             };
             double start = 0., reach = 0., radius = 0.;
             for (size_t j = twig.first; j < twig.end; ++j) {
@@ -480,7 +483,9 @@ void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
                 if (include(q)) {
                     V3 p = q.projection() - twig.a;
                     double t = dot(along, p) / run, x = dot(u, p);
-                    q.lift = p.z - t * axis.z - x * side.z;
+                    if (k) {
+                        q.lift = p.z - t * axis.z - x * side.z;
+                    }
                     start = std::min(start, t);
                     reach = std::max(reach, t);
                     radius = std::max(radius, std::abs(x));
@@ -529,10 +534,12 @@ void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
                     }
                 }
             }
-            int index = count[species]++;
+            constexpr int edges[]{0, spruceHeight, fullHeight, farSpruce, height};
+            int band = species + (k ? 0 : 2);
+            int index = count[band]++;
             int x0 = (index % (width / w)) * w;
-            int y0 = (index / (width / w)) * h + (paired ? spruceHeight : 0);
-            if (y0 + h > (paired ? height : spruceHeight)) {
+            int y0 = (index / (width / w)) * h + edges[band];
+            if (y0 + h > edges[band + 1]) {
                 throw std::runtime_error("Terminal tuft atlas full");
             }
             int area = 0;
@@ -546,7 +553,8 @@ void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
                 // Sheets of one tuft share an axis. Their independently
                 // filtered masks overlap more at lower resolutions. Match
                 // the union back to the full sprig's projected cover.
-                double target = cover * (1. + (level + .25) * (paired ? .060 : .137));
+                double target = cover * (k ? 1. + (level + .25) * (paired ? .060 : .137)
+                                           : paired ? .95 : .914);
                 double pivot = quantile(tile, nx, ny, target);
                 double gain = 127.5 / std::max(pivot, 255. - pivot);
                 for (int y = 0; y < ny; ++y) {
@@ -570,7 +578,7 @@ void TuftMap::reduce(Spray &spray, Species species, Spray &lod) {
                     V3 p = twig.a + (start + t * reach) * axis + x * radius * side;
                     double tx = (x0 + 2 + t * (w - 4)) / width;
                     double ty = (y0 + .5 * h + x * (.5 * h - 2)) / height;
-                    lod.vertices.push_back({p, axis, 1., 0., tx, ty});
+                    lod.vertices.push_back({p, axis, 1., 0., tx, ty, {}, x * radius * side.z});
                 }
             }
             lod.join(first, first + 1, first + 2);

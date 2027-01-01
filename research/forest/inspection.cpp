@@ -188,17 +188,23 @@ int main(int argc, char **argv) try {
         if (s.selected) {
             auto &record = *static_cast<const Sprigs::Record *>(counts.ptr);
             unsigned plants = 0, cost = 0, demand = 0, triangles = 0;
+            constexpr unsigned block = 3 * Sprigs::block;
             for (auto &c : record.commands) {
                 plants += c.instanceCount;
-                cost += c.instanceCount * ((c.indexCount + 1535) / 1536);
+                cost += c.instanceCount * ((c.indexCount + block - 1) / block);
                 triangles += c.instanceCount * c.indexCount / 3;
             }
             for (auto n : record.histogram) {
                 demand += n;
             }
+            // The GPU divides one block into 32 units across adjacent bins.
+            if (demand % 32) {
+                throw std::runtime_error("Partial shoot charge");
+            }
+            demand /= 32;
             printf(" | shoots: %u trees %u sprigs %u tri %u/%u", s.selected, plants, triangles,
                    cost, demand);
-            if (cost > Sprigs::limit || cost > demand) {
+            if (cost > Sprigs::limit || cost > demand || triangles > 524288) {
                 throw std::runtime_error("Terminal assembly budget exceeded");
             }
         }

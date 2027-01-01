@@ -63,7 +63,7 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
     std::vector<Tip> vertices;
     std::vector<uint16_t> indices;
     detail::TuftMap maps;
-    // Two variants per species followed by their four conifer reductions.
+    // Two variants per species followed by two levels of conifer reductions.
     std::array<Spray, types> forms;
     for (unsigned id = 0; id < types; ++id) {
         auto &spray = forms[id];
@@ -71,7 +71,7 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
             spray.grow(Species(id / 2), int(id % 2));
         }
         if (id < 4) {
-            maps.reduce(spray, Species(id / 2), forms[6 + id]);
+            maps.reduce(spray, Species(id / 2), forms[6 + id], forms[10 + id]);
         }
         auto &command = init.commands[id];
         command.firstIndex = uint32_t(indices.size());
@@ -89,8 +89,9 @@ void Sprigs::create(const Gpu &gpu, const branches::Library &plants, Binding sce
                 double field = id < 2 ? 24. : 96.;
                 z = (z & 65535u) | (byte(q.side) << 16) | (byte(q.lift / field) << 24);
             }
-            auto parameter =
-                id >= 6 && q.light > 0. ? pair(q.along, 0.) : byte(q.along) | (extra << 8);
+            auto parameter = id >= 6 && q.light > 0.
+                                 ? pair(q.along, 0.) | (byte(q.lift / 60.) << 16)
+                                 : byte(q.along) | (extra << 8);
             vertices.push_back(
                 {pair(1.6 * p.x / Spray::width, .97 * p.y / Spray::lengthMM), z,
                  byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (byte(.59 * q.light) << 24),

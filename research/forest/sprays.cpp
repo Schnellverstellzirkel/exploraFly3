@@ -6,12 +6,12 @@ using namespace fly::branches;
 using namespace fly::branches::detail;
 
 // Each insertion makes one spruce needle or a pair with a shared base
-// in pine. Exercise both packed representations of the very same twigs.
+// in pine. Exercise all three packed representations of the same twigs.
 bool checkStrands(TuftMap &maps, Species species, int variant) {
-    Spray sprig, reduced;
+    Spray sprig, reduced, far;
     sprig.grow(species, variant);
-    maps.reduce(sprig, species, reduced);
-    for (auto *shape : {&sprig, &reduced}) {
+    maps.reduce(sprig, species, reduced, far);
+    for (auto *shape : {&sprig, &reduced, &far}) {
         if (shape->vertices.size() > 65535 || shape->indices.empty()) {
             return false;
         }
@@ -19,7 +19,10 @@ bool checkStrands(TuftMap &maps, Species species, int variant) {
             if (!(std::abs(v.p.x) <= 150. && std::abs(v.p.y) <= 400. / .97 &&
                   std::abs(v.p.z) <= 120. && std::abs(v.side) <= 1. && std::abs(v.along) <= 1. &&
                   std::abs(v.light) * .59 <= 1. && std::abs(length(v.normal) - 1.) < 1.e-9 &&
-                  std::abs(v.lift) <= (species == pine ? 96. : 24.))) {
+                  std::abs(v.lift) <= (shape == &sprig ? (species == pine ? 96. : 24.) : 60.))) {
+                return false;
+            }
+            if (shape != &sprig && v.light > 0. && (v.side < 0. || v.along < 0.)) {
                 return false;
             }
         }
@@ -47,10 +50,11 @@ bool checkStrands(TuftMap &maps, Species species, int variant) {
         return false;
     }
     auto model = species == pine ? pineNeedles : spruceNeedles;
-    printf("%s %d, %u strands, mean %.3f mm, %zu and %zu triangles\n",
+    printf("%s %d, %u strands, mean %.3f mm, %zu, %zu and %zu triangles\n",
            species == pine ? "pine" : "spruce", variant, count, sum / count,
-           sprig.indices.size() / 3, reduced.indices.size() / 3);
+           sprig.indices.size() / 3, reduced.indices.size() / 3, far.indices.size() / 3);
     return std::abs(sum / (count * model.length) - 1.) < .1 &&
+           far.indices.size() <= 104 * 3 && far.indices.size() < reduced.indices.size() &&
            reduced.indices.size() <= 512 * 3 && sprig.indices.size() > reduced.indices.size();
 }
 
@@ -65,6 +69,19 @@ int main() {
                 if ((socket.count != 4 && socket.count != 6) || b > trees.vertices.size() ||
                     (socket.tile & 3) >= 2 || socket.tile > 9) {
                     return 1;
+                }
+                // In a six-vertex conifer the inner pair is the root
+                // and tip of the spine used by the GPU for emergence.
+                if (socket.tile < 8 && socket.count == 6) {
+                    auto uv = [&](unsigned i) { return trees.vertices[a + i].uv; };
+                    for (auto j : {0u, 4u}) {
+                        unsigned spine = j ? 3 : 2;
+                        int u = int(uv(j) & 65535) + int(uv(j + 1) & 65535);
+                        if (std::abs(2 * int(uv(spine) & 65535) - u) > 1 ||
+                            uv(j) >> 16 != uv(spine) >> 16 || uv(j + 1) >> 16 != uv(spine) >> 16) {
+                            return 1;
+                        }
+                    }
                 }
                 for (unsigned i = a; i < b; ++i) {
                     auto v = trees.vertices[i];

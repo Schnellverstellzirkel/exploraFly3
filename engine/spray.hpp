@@ -212,15 +212,16 @@ struct Spray {
     }
 };
 
-// Two inclined sections per tuft. At 16 sections per row the 196 spruce
-// sections take 13 rows of 32 samples and the 44 pine ones 3 rows of 96.
+// The inclined sections occupy 16 slots per row, 196 for spruce and 44
+// for pine. The single sections use half the resolution on each axis.
 struct TuftMap {
-    static constexpr int width = 2048, spruceHeight = 13 * 32, height = spruceHeight + 3 * 96;
+    static constexpr int width = 2048, spruceHeight = 13 * 32, fullHeight = spruceHeight + 3 * 96;
+    static constexpr int farSpruce = fullHeight + 4 * 16, height = farSpruce + 48;
     static constexpr int mips = 3;
     std::vector<uint8_t> pixels;
-    int count[2]{};
+    int count[4]{};
 
     TuftMap();
-    void reduce(Spray &spray, Species species, Spray &lod);
+    void reduce(Spray &spray, Species species, Spray &near, Spray &far);
 };
 } // namespace fly::branches::detail

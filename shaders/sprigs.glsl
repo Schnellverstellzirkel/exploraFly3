@@ -8,20 +8,20 @@ struct Shoot {
     vec3 depth; uint gradients;
     uvec4 parent;
 };
-const uint seats=64u, socketCap=4096u, tipCap=1024u;
-const float strandStep=7.;
+const uint seats=64u, socketCap=4096u, tipCap=2048u;
+const float sectionStep=13., strandStep=sectionStep+7.;
 layout(std430,binding=13)
 #ifndef GROW_SPRIGS
 readonly
 #endif
 buffer SprigData {
-    TipDraw draws[10];
+    TipDraw draws[14];
     uint cost[128];
     uint groupsX,groupsY,groupsZ,live;
     uvec2 pad;
     uint detail[seats*socketCap];
     uint candidates[seats*socketCap];
-    Shoot shoots[10*tipCap];
+    Shoot shoots[14*tipCap];
 } terminal;
 #ifdef FOREST_VERTEX
 layout(std430,binding=12) readonly buffer SocketLinks {uint links[];};

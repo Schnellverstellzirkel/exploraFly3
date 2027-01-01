@@ -872,7 +872,7 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
             // Needles resolve later than broad leaves. Limit the socket
             // scan to their own optical range before spending a tree slot.
             float detailReach = mv < branches::birch * branches::variants
-                                    ? std::min(shootReach, .005f * focal + 2.f)
+                                    ? std::min(shootReach, .014f * focal + 2.f)
                                     : shootReach;
             if (c.canopyGap < detailReach * detailReach && c.dist < l0Start &&
                 stats.selected < Sprigs::trees) {

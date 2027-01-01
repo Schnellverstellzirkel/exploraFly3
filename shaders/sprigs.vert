@@ -42,6 +42,8 @@ void main(){
         local.z-=(1.-lift)*strand.y*(id<2u?.1:.4);
         vec2 side=vec2(n.y,-n.x);
         width.xy=side*inversesqrt(max(1.e-12,dot(side,side)));
+    }else if(id>=6u&&n.w>0.){
+        local.z-=(1.-smoothstep(sectionStep,strandStep,s.origin.w))*.25*value.z;
     }
     mat3 m=mat3(s.side,s.axis,s.depth);
     // At birth the shoot lies exactly on the plane used to build its
@@ -54,12 +56,14 @@ void main(){
     float crease=hinge.w>0.? 2.*abs(local.y-.5+.5*local.x/hinge.w)-1.
                 : hinge.w<0.? abs(local.x/hinge.w)
                           : 1.-2.*abs(local.y-.5);
-    kind=(id>=6u?id-6u:id)/2u;
-    // Straighten the diagonal fold as the branching conifer stem emerges.
+    kind=(id>=6u?(id-6u)%4u:id)/2u;
+    // Straighten the parent fold as the branching conifer stem emerges.
     if(kind!=2u)crease*=1.-volume;
     vec3 point=s.origin.xyz+m*local+(crease/6.)*hinge.xyz;
     details=vec4(p.w,value.x,n.w*(1./.59),value.y);
-    visibility=vec4(volume,s.tint,unpackHalf2x16(s.access));
+    // Individual tuft tangents resolve before the full depth of the
+    // sprig. Let their angular response lead the geometric transition.
+    visibility=vec4(id>=6u?sqrt(volume):volume,s.tint,unpackHalf2x16(s.access));
     variation=vec2(1.);
     if(kind!=2u){
         visibility.y*=(.86+.24*local.y)/.98;

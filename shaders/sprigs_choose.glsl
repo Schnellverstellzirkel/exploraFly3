@@ -9,8 +9,25 @@
 layout(local_size_x=64) in;
 layout(binding=8,std430) readonly buffer Wood { uvec4 vertices[]; };
 
-// Each bin counts blocks of 512 triangles.
-uint costOf(uint id){return (terminal.draws[id].indices+1535u)/1536u;}
+// Birch blades have no intermediate geometry. Reserve their share
+// between the first two conifer levels, retaining the original gate.
+const float birchBias=8.;
+
+// One charge per 256 triangles, rounded up even for the smallest shoot.
+const uint blockIndices=3u*524288u/tipCap;
+uint costOf(uint id){return (terminal.draws[id].indices+blockIndices-1u)/blockIndices;}
+
+// Keep the budget steady as many shoots move through a bin together.
+// Split the charge upward only. Every admitted shoot is fully counted
+// above the discarded boundary bin, including at the finest level.
+const uint units=32u;
+void charge(float rank,uint cost){
+    uint i=uint(rank);
+    uint total=units*cost;
+    uint upper=i==127u?0u:uint(round(fract(rank)*float(total)));
+    atomicAdd(terminal.cost[i],total-upper);
+    if(upper>0u)atomicAdd(terminal.cost[i+1u],upper);
+}
 
 #ifdef EMIT_SPRIGS
 Botanical corner(BranchVertex v,vec3 V,vec3 ray,mat2 yaw,uint species,float resolved){
@@ -33,8 +50,8 @@ void budget(){
         cut=0.;
         for(int i=127;i>=0;i--){
             uint n=terminal.cost[i];
-            if(sum+n>tipCap){
-                cut=float(i+1)+float(sum+n-tipCap)/float(n);
+            if(sum+n>tipCap*units){
+                cut=float(i+1)+float(sum+n-tipCap*units)/float(n);
                 break;
             }
             sum+=n;
@@ -128,29 +145,37 @@ void main(){
         float fraction=1.-smoothstep(0.,bound,length(outside));
         // Use the geometric mean of the socket and the physical tuft
         // scale. Large crown variants still give way to a closer tuft.
-        l=.0205*min(1.2,sqrt(sqrt(area)/.31))*fraction;
+        // Sky visibility distinguishes an exposed tip from the same
+        // support buried behind several overlapping courses of limbs.
+        float access=.25*(a.sky+b.sky+c.sky+d.sky);
+        float facing=abs(dot(normal,p))/max(1.e-10,area*length(p));
+        float nominal=t.kind==0u?.045:.05112;
+        l=min(.067,nominal*sqrt(sqrt(area)/.31)*(.51+access)*(.74+.56*facing))*fraction;
     }
     float footprint=l/(pixel.z*max(.015,clip.w));
     if(footprint<=5.)return;
-    float rank=min(127.99,13.*log2(footprint*.2));
-    uint bin=uint(rank);
+    float rank=min(127.99,13.*log2(footprint*.2)+(t.kind==2u?birchBias:0.));
     uint weight=costOf(id);
     if(t.kind!=2u){
-        // Charge the sections first, including a fill allowance for their
-        // overlapping masks. At the finer threshold only pay the balance.
-        uint coarse=min(weight,costOf(id+6u)+(t.kind==0u?4u:1u));
-        if(rank>strandStep)atomicAdd(terminal.cost[uint(rank-strandStep)],weight-coarse);
-        weight=coarse;
+        // Charge the broad section first. Pay the additional cost of
+        // the inclined pair (including overlapping pixels) and then
+        // of the individual strands only at their finer thresholds.
+        uint broad=costOf(id+10u);
+        uint pair=min(weight,costOf(id+6u)+(t.kind==0u?4u:2u));
+        if(rank>strandStep)charge(rank-strandStep,weight-pair);
+        if(rank>sectionStep)charge(rank-sectionStep,pair-broad);
+        weight=broad;
     }
     // At most one entry per reserved socket. Build the next dispatch in
     // this pass so its size follows visible work, even at maximum zoom.
     uint dest=atomicAdd(terminal.live,1u);
     terminal.candidates[dest]=address;
     if((dest&63u)==0u)atomicAdd(terminal.groupsX,1u);
-    atomicAdd(terminal.cost[bin],weight);
+    charge(rank,weight);
     terminal.detail[address]=floatBitsToUint(rank);
 #else
-    if(t.kind!=2u&&level<=strandStep)id+=6u;
+    if(t.kind==2u)level=min(level,rank-birchBias);
+    else if(level<=strandStep)id+=level<=sectionStep?10u:6u;
     vec3 depth=normal*sqrt(.6/area);
     float access=.25*(a.sky+b.sky+c.sky+d.sky);
     vec3 ray=branchRay(sun.xyz,t.kind,t.extent,t.height);
