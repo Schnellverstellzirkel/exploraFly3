@@ -283,14 +283,66 @@ struct Mesh : Geometry {
             deck(1844, 990, .516),  deck(1954, 976, .514),  deck(2080, 975, .511),
             deck(2224, 991, .501),  deck(2457, 1011, .487), deck(2680, 1053, .44),
             deck(2968, 1274, .361)};
-        std::array<V3, std::size(seam)> gasket{}, lip{};
+        // Tangent stations of the curved eyebrow in the cabin survey.
+        // The aft edge of the loose mat leaves a varying amount of the
+        // shelf exposed in front of this roll.
+        constexpr V3 brow[]{
+            {-.29716, .68328, -.45131}, {-.23200, .69200, -.34500},
+            {-.15000, .69200, -.30300}, {-.05433, .70010, -.27655},
+            { .05413, .71993, -.26146}, { .16686, .74028, -.25234},
+            { .22307, .75073, -.24892}, { .30004, .76714, -.24574},
+            { .36668, .77311, -.23874}, { .43225, .77013, -.22819},
+            { .48415, .76714, -.22127}, { .54234, .76266, -.21856},
+            { .60676, .75605, -.22441}, { .69400, .73200, -.23300},
+            { .75000, .69500, -.24100}, { .76324, .59866, -.28469}};
+        // Exposed depth and thickness at the turned binding, mm, at
+        // stations 20% through 70% of the loft in 2.5% increments.
+        constexpr V3 binding[]{
+            { 9, 6}, {17, 5}, {27, 4}, {25, 4}, {11, 8}, {15, 8}, {21, 7},
+            {24, 6}, {27, 6}, {25, 7}, {23, 7}, {22, 7}, {19, 8}, {23, 7},
+            {26, 6}, {28, 5}, {28, 4}, {25, 4}, {23, 4}, {22, 4}, {21, 5}};
+        constexpr double roll = .0018;
+        constexpr int segments = std::size(brow) - 1;
+        constexpr int across = 6 * segments;
+        static_assert(std::size(brow) == std::size(seam));
+        std::array<V3, std::size(brow)> gasket{}, lip{};
         for (size_t i = 0; i < gasket.size(); ++i) {
             gasket[i] = seam[i] - .004 * zenith;
-            lip[i] = eyebrow[i] - .005 * zenith - .002 * north;
+            lip[i] = brow[i] - roll * zenith;
         }
+        auto edge = [&](double u, double height) {
+            V3 m = .001 * spline(binding, std::clamp(40. * u - 8., 0., 20.));
+            return spline(brow, segments * u) + m.x * north + m.y * height * zenith;
+        };
         loft(CowlGasket, seam, gasket);
-        loft(Felt, gasket, eyebrow, 6, .004);
-        loft(PanelLip, eyebrow, lip);
+        // Keep the deck support beneath the radio. The last third rises
+        // toward the binding where the mat passes onto the overhang.
+        parametric(Felt, across, 6, [&](double u, double v) {
+            auto a = spline(gasket, segments * u), b = spline(eyebrow, segments * u);
+            double bend = std::max(0., v * 3. - 2.);
+            return a + (b - a) * v - .016 * v * (1. - v) * north +
+                   (edge(u, 1.) - b) * (bend * bend);
+        });
+        auto first = vertices.size();
+        parametric(PanelLip, across, 1, [&](double u, double v) { return edge(u, 1. - v); });
+        for (size_t i = first; i < vertices.size(); ++i) {
+            vertices[i].coordinates.z = 1.f;
+        }
+        first = vertices.size();
+        parametric(PanelLip, across, 6, [&](double u, double v) {
+            auto p = spline(brow, segments * u);
+            if (v < .5) {
+                auto a = edge(u, 0.);
+                return a + (p + roll * north - a) * (2. * v);
+            }
+            double angle = (v - .5) * pi;
+            return p + roll * ((1. - std::sin(angle)) * north + (std::cos(angle) - 1.) * zenith);
+        });
+        // Offset to the top of the hem for tracing the light ray.
+        for (size_t i = first; i < vertices.size(); ++i) {
+            V3 d = edge(vertices[i].coordinates.x, 1.) - vertices[i].point.xyz();
+            vertices[i].coordinates = pack({d.y, d.z, 0.});
+        }
         batch();
         panel(lip);
     }

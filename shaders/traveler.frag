@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "approach.glsl"
+#include "airfield_light.glsl"
 #include "traveler.inc"
 #include "traveler_instruments.glsl"
 #include "blade.glsl"
@@ -127,68 +128,40 @@ float card(vec2 p){
     return clamp(max(ink*.88,max(ticks*.82,plane)),0.,1.);
 }
 
-// Analytically anti-aliased "NO HOLD" lower panel stencil placard (calibrated to crop_2 REF).
-float noHoldStencil(vec2 uv){
-    // Positioned cleanly beneath the eyebrow lip left of the ADS-B receiver, fully inside 1080p.
-    vec2 p=(uv-vec2(.546,.046))/vec2(.050,.0245);
-
-    // Flip y so +y points upward on the instrument panel.
-    p.y=-p.y;
-    float fw=max(.025,length(fwidth(p)));
-    if(abs(p.x)>1.22||abs(p.y)>1.35)return 0.;
-    float hw=.145;
-    float d=10.;
-    // 7 letter slots across x in [-1.05, 1.05]: N O (space) H O L D
-    // Letter N at x = -0.88
-    {
-        vec2 q=(p-vec2(-0.88,0.))*vec2(4.6,1.15);
-        float dn=min(segDist(q,vec2(-.48,-.88),vec2(-.48,.88)),
-                 min(segDist(q,vec2( .48,-.88),vec2( .48,.88)),
-                     segDist(q,vec2(-.48, .88),vec2( .48,-.88))));
-        d=min(d,dn);
+// The vinyl placard is slightly canted on the curved brow. Distances
+// are in millimetres on its tangent plane. Retain the footprint of
+// each stroke when the pilot glances across the panel.
+vec3 browMark(vec3 paint,float wear){
+    vec3 mm=1000.*(local-vec3(.40527,.76984,-.25225));
+    vec2 p=vec2(dot(mm,vec3(.98484,-.03575,.16977)),dot(mm,vec3(.16380,-.13090,-.97777)));
+    float w=max(.08,.55*length(fwidth(p)));
+    vec2 edge=abs(p+vec2(5.,0.))-vec2(50.,9.2);
+    float plate=1.-smoothstep(-w,w,max(edge.x,edge.y));
+    if(plate==0.)return paint;
+    float d=100.;
+    if(p.x< -34.){
+        vec2 q=p+vec2(41.8,0.);
+        d=min(segDist(vec2(abs(q.x),q.y),vec2(4.,-5.8),vec2(4.,5.8)),
+              segDist(q,vec2(-4.,-5.8),vec2(4.,5.8)));
+    }else if(p.x< -18.||(p.x>-.6&&p.x<14.)){
+        // The two round letters share one punch.
+        vec2 q=p-vec2(p.x< -18.?-27.:6.9,0.);
+        d=abs(length(q*vec2(1.,.809))-4.76);
+    }else if(p.x<0.){
+        vec2 q=p+vec2(7.1,0.);
+        d=min(segDist(vec2(abs(q.x),q.y),vec2(3.9,-5.8),vec2(3.9,5.8)),
+              segDist(q,vec2(-3.9,0.),vec2(3.9,0.)));
+    }else if(p.x<25.5){
+        d=min(segDist(p,vec2(16.7,-5.8),vec2(16.7,5.8)),
+              segDist(p,vec2(16.7,5.8),vec2(23.4,5.8)));
+    }else{
+        vec2 q=p-vec2(30.5,0.);
+        d=min(segDist(q,vec2(-2.8,-5.8),vec2(-2.8,5.8)),
+              segDist(vec2(q.x,abs(q.y)),vec2(-2.8,5.8),vec2(0.,5.8)));
+        if(q.x>0.)d=min(d,abs(length(q*vec2(1.,.93))-5.4));
     }
-    // Letter O at x = -0.58
-    {
-        vec2 q=(p-vec2(-0.58,0.))*vec2(4.6,1.15);
-        vec2 h=abs(q)-vec2(.46,.86)+.30;
-        float box=length(max(h,0.))+min(0.,max(h.x,h.y))-.30;
-        d=min(d,abs(box));
-    }
-    // Letter H at x = -0.14
-    {
-        vec2 q=(p-vec2(-0.14,0.))*vec2(4.6,1.15);
-        float dh=min(segDist(q,vec2(-.46,-.88),vec2(-.46,.88)),
-                 min(segDist(q,vec2( .46,-.88),vec2( .46,.88)),
-                     segDist(q,vec2(-.46, .03),vec2( .46,.03))));
-        d=min(d,dh);
-    }
-    // Letter O at x = 0.16
-    {
-        vec2 q=(p-vec2(0.16,0.))*vec2(4.6,1.15);
-        vec2 h=abs(q)-vec2(.46,.86)+.30;
-        float box=length(max(h,0.))+min(0.,max(h.x,h.y))-.30;
-        d=min(d,abs(box));
-    }
-    // Letter L at x = 0.45
-    {
-        vec2 q=(p-vec2(0.45,0.))*vec2(4.6,1.15);
-        float dl=min(segDist(q,vec2(-.44,-.88),vec2(-.44,.88)),
-                     segDist(q,vec2(-.44,-.88),vec2( .44,-.88)));
-        d=min(d,dl);
-    }
-    // Letter D at x = 0.74
-    {
-        vec2 q=(p-vec2(0.74,0.))*vec2(4.6,1.15);
-        float dd=min(segDist(q,vec2(-.46,-.88),vec2(-.46,.88)),
-                 min(segDist(q,vec2(-.46, .88),vec2(-.02,.88)),
-                     segDist(q,vec2(-.46,-.88),vec2(-.02,-.88))));
-        // Curved right bowl of D.
-        vec2 arcP=vec2(max(0.,q.x+.02),q.y*.525);
-        float arc=abs(length(arcP)-.462);
-        if(q.x<-.02)arc=10.;
-        d=min(d,min(dd,arc));
-    }
-    return 1.-smoothstep(hw-fw*1.3,hw+fw*1.7,d);
+    float ink=1.-smoothstep(1.05-w,1.05+w,d);
+    return mix(paint,mix(vec3(.0016,.0023,.0045),vec3(.075,.085,.098),ink)*wear,plate);
 }
 
 // Fast GGX microfacet specular term for local cabin hardware reflections.
@@ -480,37 +453,37 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         return col;
     }
     if(part==PanelLip){
-        EnamelWeather ew=agedEnamel(local,n,.62);
-        vec3 np=normalize(n+ew.normalPerturb*1.6);
-        float rough=clamp(.22+ew.roughDelta,.14,.46);
-        // Scuffed metallic blue-black painted aluminum glare-lip with bright sky specular roll-off.
-        float crest=exp(-pow((tex.y-.20)/.24,2.));
-        float underCurve=smoothstep(.44,.95,tex.y);
-        vec3 metalBase=mix(vec3(.175,.225,.325),vec3(.022,.030,.068),underCurve)*ew.albedoMult;
-        // Bright cool-sky metallic specular roll across the curved eyebrow ridge (crop_2 REF).
-        float skyRoll=cabinGGX(np,v,skyBounce,rough)*.26;
-        vec3 specTint=vec3(.52,.64,.80)*(crest*.95+skyRoll*1.35);
-        // Fine aperiodic millimeter handling scratches & exposed aluminum edge-chip glints.
-        float microTick=smoothstep(.58,.94,weatherNoise2(weatherRot37*(local.xz*165.)))*crest;
-        vec3 chip=vec3(.48,.55,.64)*(ew.edgeChip*.55+microTick*.38)*crest;
-        return metalBase+specTint+chip;
+        TrimGrain tg=moldedTrimGrain(local,n);
+        if(fill.x>.5){
+            // Bound edge of the mat, seen against the bright shelf.
+            return vec3(.003,.005,.009)*tg.toneMult*(1.-.52*tex.y);
+        }
+        // The rolled brow sees the clear sky through the windshield.
+        // Test the sun ray against the height of the raised binding.
+        vec3 np=normalize(n+tg.normalPerturb*.65);
+        vec3 r=reflect(-v,np);
+        float aperture=smoothstep(.57,.98,np.z);
+        vec3 sky=skyLight(cabinAxes()*r);
+        float nl=max(0.,dot(np,light));
+        float gloss=metalSun(n,r,light,.115);
+        float visibility=smoothstep(-.002,.002,tex.x*light.z-tex.y*light.y);
+        float beam=visibility*(1.-blade(local,light,scan,.0093));
+        vec3 col=vec3(.004,.006,.014)+aperture*(vec3(.365,.402,.446)+.326*sky);
+        col+=vec3(.98,.97,.99)*beam*(.16*nl+1.6*gloss);
+        return col*tg.toneMult;
     }
     if(part==Panel){
         TrimGrain tg=moldedTrimGrain(local*1.2,n);
-        // Matte-satin dark crinkle-coated painted aluminum instrument panel.
-        float underLip=exp(-tex.y*16.);
-        vec3 col=vec3(.0042,.0062,.0115)*tg.toneMult*(1.+.85*underLip);
-        // Subtle metallic ambient sheen just below the eyebrow lip.
-        col+=vec3(.009,.014,.024)*underLip*tg.grime;
-        vec2 plate=abs((tex-vec2(.546,.046))/vec2(.054,.034));
-        col*=.55+.45*smoothstep(.96,1.,max(plate.x,plate.y));
-        float ink=noHoldStencil(tex);
-        if(ink>.001){
-            float wear=.86+.14*tg.toneMult;
-            vec3 stencilCol=vec3(.195,.215,.230)*wear;
-            col=mix(col,stencilCol,ink*.94);
-        }
-        return col;
+        vec3 np=normalize(n+tg.normalPerturb);
+        vec3 reflected=reflect(-v,np);
+        // Dark pebble grain. The sky return is broad across the rolled
+        // top, and the face below picks up the side windows.
+        float side=smoothstep(.03,.6,abs(reflected.x));
+        float top=exp(-tex.y*33.);
+        vec3 body=vec3(.0081,.0116,.0152)*(1.+.14*side);
+        vec3 roll=vec3(.001,.002,.033);
+        vec3 col=mix(body,roll,top)*tg.toneMult;
+        return browMark(col,.88+.12*tg.toneMult);
     }
     if(part==Gasket){
         TrimGrain tg=moldedTrimGrain(local*1.4,n);
