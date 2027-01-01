@@ -164,6 +164,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     Geology g;
     float stand=0.;
     float cover=0.;
+    vec2 standIndex=vec2(0.);
 #ifdef LAND_FJORD_ONLY
     {
 #else
@@ -201,6 +202,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float roots=smoothstep(.35,.62,broad.z);
         cover=survey.b*roots*smoothstep(.15,.55,macro.z);
         stand=openLand*(1.-pow(max(0.,1.-cover),min(2.4,1./cosine)));
+        standIndex=survey.ra*15.;
         vec4 farm=(region==OLDEN&&footprint<48.)?farmReflectance(region,p.xy,footprint,cosine):vec4(0.);
         bool arable=h<680. && macro.z>.78 && openLand>.01 && cover<.55;
         float usable=0.;
@@ -304,15 +306,23 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     vec3 surface=g.albedo*(diffuse*response.y+beam*max(0.,dot(g.normal,sun.xyz))*response.x)
         +direct.rgb*(litGround*g.specular);
     if(stand>0.){
-        // botanicsForest already models interior self-shadowing of a continuous
-        // stand; apply only differential edge/sparse-wood canopy shadowing here.
-        float alpine=smoothstep(490.,960.,h);
-        vec2 species=vec2(.24*(1.-alpine),.35+.65*alpine);
+        // Area-weighted pine and broadleaf fractions in the two SR16 tiles.
+        // The darker low-elevation cells in Olden contain more spruce.
+        float alpine=smoothstep(280.,640.,h);
+        float bright=smoothstep(2.5,4.6,standIndex.y);
+        vec2 closed=region==OLDEN?mix(vec2(.16,.35),vec2(.145,.78),bright)
+                                  :mix(vec2(.13,.60),vec2(.12,.80),bright);
+        vec2 openMix=mix(vec2(.22,.67),vec2(.18,.73),alpine);
+        vec2 species=mix(openMix,mix(closed,vec2(.09,.84),alpine),smoothstep(.15,.77,cover));
+        // Stand observations already include sub-canopy shade and scattering.
         float litCanopy=litBase*mix(treeSun,1.,smoothstep(.15,.85,cover));
         vec3 canopyBeam=direct.rgb*(litCanopy/pi);
         Botanical crowns=botanicsForest(macro,view,sun.xyz,species);
         vec3 standFlux=dome*(vec3(.155,.14,.12)+vec3(.66,.83,1.08)*shape.b);
-        surface=mix(surface,crowns.sky*standFlux+canopyBeam*crowns.beam,stand);
+        // Mean of the stem pigment field without the individual variation.
+        float excess=.177*(standIndex.x-13.)+.059*(standIndex.y-4.)-.006*(15.*cover-12.)-.016;
+        vec3 pigment=1.+clamp(excess*cover,-.125,.25)*vec3(-.72,.24,-.58);
+        surface=mix(surface,(crowns.sky*standFlux+canopyBeam*crowns.beam)*pigment,stand);
     }
     return surface;
 }
