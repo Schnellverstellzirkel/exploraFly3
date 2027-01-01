@@ -256,3 +256,38 @@ Across all 130 frames, the threshold region (210–270 m) improves from
 Temporal error rises from 3.31 to 3.36. The frame-to-frame brightness
 change on the threshold region rises from 4.87 to 5.04 against 5.37
 in the recording.
+
+## Refit after measuring the sun
+
+The measurements above used the original 9° sun. With the direction
+inferred from the propeller shadow (roughly 22° elevation), the
+azimuthal width required to preserve the peak is narrower than the
+underlying aggregate lobe. Share a second Smith-GGX binder response
+between aggregate and polished tracks. This extra concentration can
+coexist with the rough, broad return of the stone. The directional
+terms use the same local normal, visibility and light for either
+direction of travel.
+
+Estimate the local display slope from paired ±18% pavement radiance
+renders. Fit the source, sky and lobe weights by robust least squares
+at frames 0, 90, 180, 210, 300, 360, 420, 480, 570, 630, 660, 720, 810
+and 870, excluding paint, clipped shoulders and distant surfaces.
+The coefficients include the daylight colour and intensity. The
+photographs cannot separate illumination from material reflectance.
+The fitted binder roughness is 0.411 on the runway and the measured
+taxiway proxy remains broader at 0.512. The spin-up ribs have GGX
+widths of 0.392 across and 0.288 along. The same 200,000-pair check
+gave a worst relative error of 5.9 × 10⁻⁶.
+
+Check frames 390, 423, 447, 468, 492, 510, 522, 555, 579, 618, 654,
+702, 789, 861 and 888. These views were separate from the fit above
+and were also used to compare glint widths. The eight-pixel sunward
+contrast has 95th / 99th percentiles of 24.0 / 44.0 in the recording,
+15.6 / 32.7 at low sun and 24.0 / 45.1 with the revised sun. Looking
+the other way, the corresponding values are 4.0 / 6.9, 4.0 / 6.0 and
+5.0 / 8.0. The comparison includes the accompanying atmosphere and
+glazing revisions. Mean absolute RGB error at the threshold falls
+from 7.80 to 7.50. It rises from 5.60 to 5.95 beyond station 270,
+and from 6.01 to 6.17 overall. The stronger streaks remain imperfectly
+placed. These are intermediate material comparisons, before the final
+scene integration.

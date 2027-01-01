@@ -27,7 +27,7 @@ float binderGGX(float L,float V,float sum2,float alpha2){
 // In the local tangent frame x is across the wheel path. Recover the
 // longitudinal squared component from the other two projections.
 float trackGGX(vec2 across,vec3 n,vec3 ray,float L,float V,float sum2){
-    const float ax=.52,ay=.34;
+    const float ax=.392,ay=.288;
     vec3 tangent=vec3(across,0.);
     tangent=normalize(tangent-n*dot(n,tangent));
     float u=dot(tangent,sunlight.xyz),v=dot(tangent,-ray);
@@ -52,11 +52,11 @@ vec3 taxiwayGlint(vec3 normal,vec3 ray,float visibility){
 }
 
 vec3 roadMarking(float L,float V,float sum2,float visibility){
-    float specular=binderGGX(L,V,sum2,.49*.49);
+    float specular=binderGGX(L,V,sum2,.373*.373);
     float entering=1.-.62*fifthPower(1.-L);
     float leaving=1.-.62*fifthPower(1.-V);
     vec3 fill=vec3(.542,.727,.866);
-    vec3 beam=entering*leaving*vec3(1.44,1.58,1.76)+specular*vec3(1.03,1.39,1.66);
+    vec3 beam=entering*leaving*vec3(.516,.573,.644)+specular*vec3(.46,.58,.61);
     return fill*leaving+beam*(L*visibility);
 }
 
@@ -169,12 +169,15 @@ vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
     float lanes=(vnoise(p*vec2(6.6,.059)+.5)-.5)*bandAtten(6.6*strip.span.x);
     float deposit=clamp(tire.x+.55*traffic+.38*lanes,-.85,.85);
 
-    // Broad aggregate scatter and a separate forward lobe for wear.
-    float stone=azimuthDiffuse(L,V,sum2,mix(.68,.79,load));
-    float polished=azimuthDiffuse(L,V,sum2,.994);
-    vec3 body=mix(vec3(.066,.081,.093),vec3(.047,.076,.081),load);
-    vec3 direct=mix(vec3(.356,.344,.392),vec3(.427,.414,.498),load);
-    vec3 worn=vec3(.82,1.08,1.05+.12*load);
+    // At higher sun angles the broad aggregate lobe alone misses the
+    // forward peak. The polished lanes expose more smooth binder.
+    float stone=azimuthDiffuse(L,V,sum2,mix(.976,.998,load));
+    float binder=binderGGX(L,V,sum2,.411*.411);
+    float polished=.227*stone+2.38*binder;
+    vec3 body=mix(vec3(.058,.106,.133),vec3(.037,.093,.112),load);
+    vec3 direct=mix(vec3(.134,.092,.075),vec3(.201,.139,.119),load);
+    vec3 mineral=load*vec3(.096,.082,.059);
+    vec3 worn=vec3(.759,1.102,1.068+.123*load);
     float variance=1.+grain+traffic*.06;
     float pressure=mix(.14*rolling,.52*gear+.22*rolling,load);
     float polish=max(0.,contact*variance+pressure*.46*deposit);
@@ -184,14 +187,14 @@ vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
     float covered=load*(.09*rolling+.22*gear)+.10*slip;
     float rubber=slip*clamp(tire.x+.24*traffic+.45*lanes,-.4,.8);
     vec3 road=body*(variance-.46*covered-.32*pressure*deposit)
-             +beam*(direct*(stone*(variance-1.20*covered))+worn*(polished*polish))
+             +beam*((direct*stone+mineral*binder)*(variance-1.20*covered)+worn*(polished*polish))
                   *(1.-.30*rubber);
     // The heavier, wider wheel paths can leave a directional dielectric
     // sheen on top of the broader marking as they spin up.
     if(tire.y*slip>0.){
         vec2 chips=vec2(19.,1.6);
         float wear=(vnoise(chips*p)-.5)*bandAtten(length(chips*strip.span));
-        float glaze=.77*min(1.,tire.y*slip*(1.+1.86*wear));
+        float glaze=.77*min(.87,tire.y*slip*(1.+1.86*wear));
         float gleam=beam*trackGGX(strip.axes[0],n,ray,L,V,sum2);
         road+=glaze*(vec3(4.93,4.52,4.01)*gleam-.25*road);
     }
