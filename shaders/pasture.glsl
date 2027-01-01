@@ -1,5 +1,6 @@
 #ifndef FLY_PASTURE
 #define FLY_PASTURE
+#include "botanics.glsl"
 
 // Distance to the footprint of a surveyed strip, including its ends.
 // Maintenance extends well beyond the paved shoulder on either side.
@@ -15,5 +16,134 @@ float stripSetback(vec2 p,vec4 axis,float width){
 float tendedField(vec2 p){
     float d=min(stripSetback(p,runway12,halfWidth12),stripSetback(p,runway03,halfWidth03));
     return 1.-smoothstep(150.,240.,d);
+}
+
+// Symmetric 2-tap quadrature along the major axis of the projected
+// pixel. Two square, mip-filtered kernels reproduce the long-axis
+// variance and cap anisotropy at two. Survey samples are 2 m apart.
+vec4 fieldSample(vec2 uv,mat2 J){
+    mat2 w=J*transpose(J);
+    vec2 d=vec2(w[0].x-w[1].y,2.*w[0].y);
+    float gap=length(d);
+    float major=.5*(w[0].x+w[1].y+gap);
+    if(major<4.)return textureLod(airfield,uv,0.);
+    float sub=max(4.,max(.25*major,major-gap));
+    float level=.5*log2(.25*sub);
+    if(major-sub<.01)return textureLod(airfield,uv,level);
+    vec2 axis=d.x>0.?vec2(gap+d.x,d.y):vec2(d.y,gap-d.x);
+    vec2 shift=normalize(axis)*sqrt((major-sub)/12.)/airSpan;
+    return .5*(textureLod(airfield,uv-shift,level)+textureLod(airfield,uv+shift,level));
+}
+
+// Symmetric 2x2 covariance, packed xx, yy, xy. The visible cut leaves
+// occupy a vertical interval. At grazing incidence their projected
+// depth contributes as much to the footprint as the lens does.
+vec3 outer2(vec2 v){return vec3(v*v,v.x*v.y);}
+
+// Sparse, randomly rooted clumps. Convolve each Gaussian with the
+// footprint in ground space. The determinant ratio preserves integrated
+// contrast as the ellipse rotates or expands under the moving eye.
+float grassClumps(vec2 p,vec3 footprint,float spacing,vec2 light){
+    const float variance=.0144;
+    vec3 c=footprint/(spacing*spacing)+vec3(variance,variance,0.);
+    float support=c.x+c.y;
+    if(support>=.14)return 0.;
+    float det=c.x*c.y-c.z*c.z;
+    vec3 k=vec3(c.y,c.x,-2.*c.z)*(-.72134752/det);
+    // A directional derivative of that same lobe puts the bright
+    // stems on the sunward face, their shadow on the opposite face.
+    vec2 dipole=(c.yx*light-c.z*light.yx)*(.12/det);
+    vec2 cell=p/spacing;
+    vec2 origin=floor(cell);
+    vec2 f=fract(cell);
+    float sum=0.;
+    for(int i=0;i<4;i++){
+        vec2 corner=vec2(i&1,i>>1);
+        vec2 seed=hash22(origin+corner+vec2(14.7,51.3));
+        vec2 r=f-corner-.84*(seed-.5);
+        // Rare dark rosettes amongst the pale stubble. The amplitude
+        // has zero mean for a uniform seed.
+        float a=fract(17.*seed.x+29.*seed.y);
+        float a2=a*a;
+        sum+=(.2-a2*a2+a2*dot(r,dipole))*exp2(dot(outer2(r),k));
+    }
+    return sum*(variance*inversesqrt(det))*(1.-smoothstep(.06,.14,support));
+}
+
+// Optical response of a short porous layer above a lit soil boundary.
+// Integrate the first direct scatter over simultaneous viewing and
+// illumination paths. The view and sun see the same cut-blade lean.
+vec3 pastureLight(Pavement strip,vec2 p,mat2 J,float managed,float live,
+                  vec3 V,float v,float l,float visible,vec3 sky,vec3 beam){
+    vec3 L=sunlight.xyz;
+    float height=mix(.19,.084,managed);
+    vec2 shift=V.xy*(height/max(.018,v));
+    vec2 root=p+.5*shift;
+    // Residual spread around the mean cut height is 6.5% RMS.
+    vec3 footprint=(outer2(J[0])+outer2(J[1])+.05*outer2(shift))/12.;
+    float span=footprint.x+footprint.y;
+    float patchiness=0.,tufts=0.,lean=0.;
+    if(span<80.){
+        float resolved=1.-smoothstep(3.,80.,span);
+        patchiness=(vnoise(rot37*root*.097+vec2(8.7,9.3))-.5)*resolved;
+        if(managed>0.){
+            vec2 q=strip.local+.5*shift*strip.axes;
+            float warp=vnoise(q*vec2(.055,.014))-.5;
+            const float rate=3.14159265/2.85;
+            vec2 axis=strip.axes[0];
+            float across=dot(outer2(axis)*vec3(1.,1.,2.),footprint);
+            // Alternating mower passes bend stems, changing projected
+            // leaf area. Filter their fundamental before evaluating it.
+            lean=.018*resolved*managed*sin(rate*(q.x+1.6*warp))*exp(-.5*rate*rate*across);
+        }
+        vec2 sun=L.xy*visible;
+        tufts=.32*grassClumps(root,footprint,1.45,sun)+.54*grassClumps(root,footprint,.51,sun);
+        // Keep the finer cut-stem distribution continuous across roots.
+        // Its angular response comes from the same layer as the clumps.
+        if(span<.012){
+            float stems=vnoise(rotN41*root*3.1)-.5;
+            tufts+=.185*stems*(1.-smoothstep(.001,.012,span));
+            if(span<.001){
+                float grain=vnoise(rot67*root*10.4)-.5;
+                tufts+=.29*grain*(1.-smoothstep(.0001,.001,span));
+            }
+        }
+    }
+    vec2 along=strip.axes[1];
+    // An RMS local slope of 0.10 limits the path at grazing angles.
+    vec2 oblique=inversesqrt(vec2(.01)+.99*vec2(v*v,l*l));
+    float kv=(.5+lean*dot(V.xy,along))*oblique.x;
+    float kl=(.5+lean*dot(L.xy,along))*oblique.y;
+    float area=.42+.52*live+.29*patchiness;
+    vec2 through=exp(-area*vec2(kv,kl));
+    float hit=kv/(kv+kl)*(1.-through.x*through.y);
+    vec2 phase=botanicalPhase(clamp(dot(V,L),-1.,1.));
+    float scattering=phase.x+(.50-.11*live)*phase.y;
+    vec3 first=vec3(2.26,1.93,1.45)*(visible*hit*scattering);
+    vec3 fill=sky*(vec3(1.43,1.28,1.13)*(1.-through.x));
+    vec3 under=vec3(1.36,1.18,1.04)*through.x*(sky*exp(-.6*area)+through.y*beam);
+    // Interreflection from exposed straw under cut stems. Sum diffuse
+    // returns with a mean escape probability for the cut litter layer.
+    vec3 recollision=managed*vec3(.145,.147,.097);
+    vec3 tint=(vec3(1.)+vec3(.21,.12,-.07)*patchiness)/(1.-recollision);
+    return (first+fill+under)*tint*max(.28,1.+tufts);
+}
+
+// Broken caliche and drying grass either side of the graded pavement.
+vec3 gradedShoulder(Pavement strip,vec2 p,float width,vec3 base){
+    vec2 q=strip.local;
+    float edge=abs(q.x)-strip.halfWidth;
+    float end=min(q.y,strip.extent-q.y);
+    if(edge<-.4||edge>4.5||end< -18.)return base;
+    float warp=(vnoise(vec2(q.y*.065,sign(q.x)*4.3))-.5)*1.25
+              +(vnoise(vec2(q.y*.32,q.x*.55))-.5)*.45*bandAtten(.45*width);
+    float d=edge+warp;
+    float w=smoothstep(-18.,10.,end)*smoothstep(-.4,.08,edge)*(1.-smoothstep(.4,2.,width));
+    float grit=(vnoise(rot67*p*5.4+vec2(9.1,23.7))-.5)*bandAtten(5.4*width);
+    float clod=(vnoise(rotN41*p*1.4+vec2(2.3,41.1))-.5)*bandAtten(1.4*width);
+    vec3 caliche=vec3(.315,.296,.232)*(1.+clod*.22+grit*.30);
+    vec3 thatch=vec3(.265,.270,.192)*(1.+clod*.18+grit*.24);
+    base=mix(base,thatch,w*.48*(1.-smoothstep(.95,3.25,d)));
+    return mix(base,caliche,w*.72*(1.-smoothstep(.15,1.35,d)));
 }
 #endif

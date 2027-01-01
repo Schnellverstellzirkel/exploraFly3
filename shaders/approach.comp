@@ -39,22 +39,6 @@ vec3 groundNormal(vec2 p,float z){
     return normalize(vec3(-hx,-hy,2.*h));
 }
 
-// Value noise with analytic gradient for micro-slope normal perturbation.
-vec3 vnoiseGrad(vec2 p){
-    vec2 i=floor(p);
-    vec2 f=fract(p);
-    vec2 u=f*f*(3.-2.*f);
-    vec2 du=6.*f*(1.-f);
-    float a=hash21(i);
-    float b=hash21(i+vec2(1.,0.));
-    float c=hash21(i+vec2(0.,1.));
-    float d=hash21(i+vec2(1.,1.));
-    float k0=a,k1=b-a,k2=c-a,k3=a-b-c+d;
-    return vec3(k0+k1*u.x+k2*u.y+k3*u.x*u.y,
-                du.x*(k1+k3*u.y),
-                du.y*(k2+k3*u.x));
-}
-
 // Analytical variance attenuation for a noise layer given its projected cell footprint.
 float bandAtten(float footprintCells){
     return inversesqrt(1.+2.8*footprintCells*footprintCells);
@@ -62,88 +46,6 @@ float bandAtten(float footprintCells){
 
 #include "pavement.glsl"
 #include "pasture.glsl"
-
-// Analytically anti-aliased dry Texas Hill Country pasture grass micro-relief
-// plus natural bare caliche dirt/gravel runway shoulder transition.
-void applyPastureMicroRelief(Pavement strip,vec2 p,vec2 span,float agl,float dist,float time,
-                             float grass,inout vec3 base,inout vec3 n){
-    float wAlt=1.-smoothstep(38.,96.,agl);
-    float wDist=1.-smoothstep(130.,500.,dist);
-    float wMask=wAlt*wDist*grass;
-    if(wMask<=0.004)return;
-
-    float footMin=min(span.x,span.y);
-    float footMax=max(span.x,span.y);
-    float footIso=sqrt(max(1e-6,footMin*footMax));
-
-    // Organic runway shoulder transition: asphalt edge -> caliche limestone dirt/gravel -> dry patchy grass.
-    vec2 q=strip.local;
-    float edgeDist=abs(q.x)-strip.halfWidth;
-    float toEnd=min(q.y,strip.extent-q.y);
-    if(edgeDist>-.35 && edgeDist<4.2 && toEnd>-18.){
-        float endFade=smoothstep(-18.,10.,toEnd);
-        float shWarp=(vnoise(vec2(q.y*.065,sign(q.x)*4.3))-.5)*1.25
-                    +(vnoise(vec2(q.y*.32,q.x*.55))-.5)*.45*bandAtten(.45*footIso);
-        float dSh=edgeDist+shWarp;
-        float gravelZone=(1.-smoothstep(.15,1.35,dSh))*smoothstep(-.35,.08,edgeDist);
-        float dryStrip=(1.-smoothstep(.95,3.25,dSh))*smoothstep(-.15,.45,edgeDist);
-        float grit=(vnoise(rot67*p*5.4+vec2(9.1,23.7))-.5)*bandAtten(5.4*footMin);
-        float clod=(vnoise(rotN41*p*1.4+vec2(2.3,41.1))-.5)*bandAtten(1.4*footIso);
-        // Sun-baked Texas caliche gravel/dirt & dry straw border (breaks up razor-straight green carpet).
-        vec3 caliche=vec3(.315,.296,.232)*(1.+clod*.22+grit*.30);
-        vec3 dryThatch=vec3(.265,.270,.192)*(1.+clod*.18+grit*.24);
-        float wSh=wMask*endFade;
-        base=mix(base,dryThatch,dryStrip*wSh*.48);
-        base=mix(base,caliche,gravelZone*wSh*.72);
-    }
-
-    float w=wMask;
-    // 1. Coarse dry-pasture patchiness (warm ochre thatch vs sage-olive grass).
-    float aPatch=bandAtten(.15*footIso);
-    float patchN=aPatch>0.03?(vnoise(rot37*p*.15+vec2(4.1,19.7))-.5)*aPatch:0.;
-
-    // 2. Medium grass-tuft clumps with analytic gradient for micro-slope shading.
-    float aTuft=bandAtten(.95*footIso);
-    vec3 gTuft=vec3(.5,0.,0.);
-    float tuft=0.;
-    if(aTuft>0.03){
-        gTuft=vnoiseGrad(rotN41*p*.95+vec2(31.2,8.4));
-        tuft=(gTuft.x-.5)*aTuft;
-    }
-
-    // 3. Fine dry blade / calcareous dirt micro-grain (only close to the runway).
-    float aBlade=bandAtten(4.6*footMin);
-    float bladeG=0.;
-    if(aBlade>0.04){
-        bladeG=(vnoise(rot67*p*4.6+vec2(12.9,53.1))-.5)*aBlade;
-        float aUltra=bandAtten(13.5*footMin);
-        if(aUltra>0.05){
-            bladeG+=(vnoise(rot37*p*13.5+vec2(71.3,3.7))-.5)*.6*aUltra;
-        }
-    }
-
-    // 4. Subtle organic mowing swaths parallel to the runway shoulders (irregularly warped).
-    float shoulderEnv=smoothstep(1.,8.,edgeDist)*(1.-smoothstep(24.,44.,edgeDist))
-                      *smoothstep(-36.,64.,toEnd);
-    float mowWarp=(vnoise(vec2(q.x*.04,q.y*.018))-.5)*1.15;
-    float mowPhase=(q.x+mowWarp)*.54;
-    float mowAtten=clamp(.95/max(.4,strip.span.x),0.,1.);
-    float mow=sin(mowPhase*3.14159265)*shoulderEnv*mowAtten*.036;
-
-    // 5. Gentle non-periodic wind gust modulation across the pasture.
-    float windGust=(vnoise(rot37*p*.055+vec2(-time*.28,time*.11))-.5)*bandAtten(.055*footIso)*.052;
-
-    // Combine dry Texas Hill Country olive/straw albedo modulation.
-    vec3 warmThatch=vec3(1.14,1.06,.88);
-    vec3 coolOlive=vec3(.90,.98,.88);
-    vec3 patchTint=mix(coolOlive,warmThatch,clamp(.5+patchN*1.35+mow*2.4+windGust*1.8,0.,1.));
-    float lumaMod=clamp(1.+tuft*.34+bladeG*.30+mow+windGust,0.60,1.42);
-    base=mix(base,base*patchTint*lumaMod,w);
-
-    // Perturb terrain normal subtly with irregular tuft gradient for grazing sunlight catch.
-    vec2 ng=gTuft.yz*.11*aTuft;
-    n=normalize(n+vec3(-ng.x,-ng.y,0.)*w);
-}
 
 vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
     vec3 dir=normalize(ray);
@@ -188,12 +90,12 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         vec3 valley=mix(vec3(.208,.256,.168),vec3(.132,.182,.152),ridgeline);
         vec2 dAir=min(p-airMin,airMin+airSpan-p);
         float wAir=smoothstep(0.,140.,min(dAir.x,dAir.y));
-        float access=1.,mineral=0.,water=0.;
+        float access=1.,mineral=0.,water=0.,live=.63;
         base=valley;
         if(wAir>0.){
             vec2 uvAir=(p-airMin)/airSpan;
-            vec4 field=textureGrad(airfield,uvAir,J[0]/airSpan,J[1]/airSpan);
-            float live=clamp((field.g-.24)/.76,0.,1.);
+            vec4 field=fieldSample(uvAir,J);
+            live=clamp((field.g-.24)/.76,0.,1.);
             access=mix(1.,field.a,wAir);
             water=(1.-smoothstep(.055,.218,field.g))*wAir;
             // Reconstruct packed-soil boundaries from signed metres. Only
@@ -202,7 +104,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
             float bw=clamp(.65+.55*foot,.65,4.);
             mineral=smoothstep(-bw,bw,8.*field.b-4.)*wAir*(1.-water);
             float value=field.r;
-            vec3 pasture=mix(vec3(1.11,1.02,.746),vec3(.68,1.02,.555),live);
+            vec3 pasture=mix(vec3(1.13,.99,.704),vec3(.782,.994,.533),live);
             vec3 earth=pasture*(.13+.39*value);
             vec3 compact=mix(vec3(.189,.191,.19),vec3(.48,.445,.414),smoothstep(.20,.75,value));
             base=mix(valley,earth,wAir);
@@ -222,19 +124,20 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
         mineral=mix(mineral,1.,max(gravel,street.coverage));
         water*=1.-max(gravel,street.coverage);
 
-        float grass=(1.-mineral-water)*(1.-runway);
-        if(grass>.004){
-            float agl=max(0.,eye.z-pos.z);
-            applyPastureMicroRelief(strip,p,span,agl,t,observer.w,grass,base,n);
-        }
+        float grass=max(0.,1.-mineral-water);
+        base=gradedShoulder(strip,p,max(span.x,span.y),base);
         // Diffuse sky is blocked by nearby geometry. Beam visibility
         // depends separately on the sun and the receiver's current slope.
         float ndl=max(0.,dot(n,sunlight.xyz));
         float ndv=clamp(dot(n,-dir),0.,1.);
-        float velvet=pow(1.-ndv,3.)*grass*.16;
         vec3 sky=vec3(.35,.410,.49)*(.26+.74*access);
         vec3 light=vec3(1.07,.979,.847)*(.14+1.57*ndl)*sunWeight;
-        base*=sky+light+velvet*(.48*access+.52*sunWeight);
+        vec3 illumination=sky+light;
+        if(grass>.004){
+            vec3 vegetation=pastureLight(strip,p,J,managed,live,-dir,ndv,ndl,sunWeight,sky,light);
+            illumination=mix(illumination,vegetation,grass);
+        }
+        base*=illumination;
         if(apron>.001)base+=taxiwayGlint(n,dir,sunWeight)*(apron*smoothstep(.5,1.,n.z));
         if(water>0.){
             vec3 reflected=skyLight(reflect(dir,n));
