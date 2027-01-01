@@ -125,3 +125,82 @@ between de297ac and a27f6d2 gave median paired changes of +0.021 ms for
 airport and cabin combined and +0.049 ms per frame. Unchanged terrain,
 tree and resolve stages together also varied by +0.021 ms. Unpaired
 frame medians were 4.789 and 4.977 ms.
+
+## Grazing exits and the sunlit trees
+
+Tree crowns on the left looked pale at 118–122 s. To
+[separate exterior stray light from camera response](https://optics.synopsys.com/hc/en-us/articles/48415676148499-External-Stray-Light-Analysis-for-Automotive-Windshields),
+instrument the scene-linear signal before metering and flare.
+
+In a temporary build after the [branch corrections](stems.md),
+evaluate `throughCabin` on the same ray with the exterior set to zero,
+then one. Their difference gives the exterior gain. Read direct and
+diffuse foliage light and air separately. Over 13,038 interior foliage
+samples at 0.80 ≤ μ < 0.85, glass and cabin contributed 75% of mean
+radiance, air 11%, skylit foliage 9% and directly lit foliage 5%.
+
+Then subtract an evaluation with only the broad solar term disabled.
+Keep the narrow peak, abrasion, blade, extinction and background.
+Use nine rays per pure 24 px tile every fifth frame, excluding the side
+joint. On opaque scenery within 330 m the halo supplied 41% at
+0.75 ≤ μ < 0.80 and 46% at 0.80 ≤ μ < 0.85 (1,381 and 1,027 tiles).
+Delivered biases were +14 and +17 luma codes. Only the model permits
+this separation of light sources.
+
+[Walter et al., figure 2](https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf#page=2)
+show broadening of the transmitted lobe at oblique angles. For the
+[acrylic proxy](screen.md), the angle inside is
+`r(θ) = asin(sin θ / 1.493)` for exterior exit angle θ. Using only
+the local derivative over-brightened the nearest trees. Approximate
+the secant over a finite deflection by `r′ + Δ r″ / 2`. For the
+meridional component Δ of a chord with uniform azimuth, the mean is
+zero and the second moment is half the squared chord, `1 − μ`.
+With `c = cos θ` and `k = 1.493² − 1` the mean square scale is
+
+```
+s² = c² / (k + c²) + (1 − μ) k² (1 − c²) / (4 (k + c²)³)
+```
+
+Use `1 / (1 + (1 − μ) (27 d² s²)³)` in the wear window above.
+The six fit windows favoured squared scales near 27–29 using a local
+logarithmic exposure approximation. Surface slopes and their azimuthal
+distribution remain estimates. [Quadrature](veil.py) gives diffuse
+equivalents 0.0471, 0.0529 and 0.0607 at p5, median and p95. Doubling
+angular resolution changes the median by 0.00003. Return 0.052 through
+the sheet, weighted by projected solar area. Pass `scale=None` to
+`quadrature` for the previous model.
+
+Repeat the commands above with labels frozen at `c5ba391`. These
+predate a propeller timing correction. The full-frame metrics use only
+the publisher mask. Trials on this flight informed the final choice.
+
+| RGB MAE / temporal Y′ MAE | 85bbbb4 | Finite width |
+| --- | ---: | ---: |
+| 930 frames | 6.9899 / 3.5315 | 6.9644 / 3.5257 |
+| Held 390 | 6.6099 / 3.5924 | 6.5777 / 3.5835 |
+| Additional 360 | 7.3772 / 3.3747 | 7.3546 / 3.3710 |
+| Sunward 233 | 6.3494 / 2.9993 | 6.3008 / 2.9976 |
+
+PSNR rose 26.82 → 26.86 dB. The share within eight codes dropped
+59.51 → 59.29%. Pure 24 px tile RGB MAE fell 6.498 → 6.278 on
+land and 4.488 → 4.409 on pavement. Sky and cowl errors rose
+3.801 → 3.860 and 4.414 → 4.449. Of 42,418 unshadowed turf tiles
+sampled every fifth frame, 6,510 faced within 5° of the solar azimuth.
+Their Y′ bias shifted −0.32 → −2.76 and MAE fell 8.41 → 8.26.
+
+Keep the [mesh labels](stems.md) fixed every fifteenth frame.
+Among 61,710 native 4 × 4 patches on mesh foliage, RGB MAE fell
+13.78 → 11.63. At 0.75 ≤ μ < 0.85 the 34,084 samples improved
+16.12 → 12.15. RMS contrast rose 1.97 → 2.13 against 3.49 recorded.
+Within 150 m, 5,020 patches worsened 13.51 → 13.65. A scale of 24
+with 0.048 diffuse return reached 6.9601 whole-film RGB MAE but
+raised this nearby error to 15.31.
+
+Test both modes in 211 frames of piloted flight at 30 Hz with a ±27°
+head sweep and seven held looks, three at 210 m above terrain.
+Eight moving and seven held stills per mode showed mean absolute Y′
+changes of 0.56 with glasses and 0.30 unaided. Vulkan synchronization
+validation passed. On the shared Radeon 780M, alternating the two
+airport pipelines at 14 approach poses and eight off-axis looks with
+ten timed draws each gave median paired changes of +0.004 ms for the
+airport and +0.017 ms overall. Unchanged woodland varied by +0.007 ms.
