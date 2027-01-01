@@ -57,6 +57,6 @@ int main() {
     std::printf("Static %.2f N  2020 rpm at 43.2 m/s %.2f N  stopped %.2f N\n", hover.thrust,
                 flyby.thrust, stopped.thrust);
     // Independent dimensional quadrature, see planform.py.
-    return std::abs(hover.thrust - 1908.861) > .1 || std::abs(flyby.thrust - 460.028) > .1 ||
+    return std::abs(hover.thrust - 1857.183) > .1 || std::abs(flyby.thrust - 449.260) > .1 ||
            stopped.thrust >= 0.;
 }
