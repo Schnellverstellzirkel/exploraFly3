@@ -44,7 +44,7 @@ inline View configuration(std::string_view name) {
         return view;
     }
     throw std::runtime_error(
-        "Expected olden, vatn, tafjord, dusk, low, waves, high, upper, cloudy or back");
+        "Expected olden, vatn, tafjord, hoven, dusk, low, waves, high, upper, cloudy or back");
 }
 
 } // namespace hazelab

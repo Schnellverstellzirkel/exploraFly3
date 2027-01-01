@@ -13,7 +13,7 @@ def parse(path):
     result = {'isotropic rays': iso}
     sets = re.split(r'^Quality (\d+) ', Path(path + '.field').read_text(), flags=re.MULTILINE)
     for i in range(1, len(sets), 2):
-        rows = [ln.split() for ln in sets[i + 1].splitlines() if 'terrain' in ln]
+        rows = [ln.split() for ln in sets[i + 1].splitlines() if '  global ' in ln]
         baseline = np.array([v[4:7] for v in rows], float)
         estimate = np.array([v[8:11] for v in rows], float)
         assert estimate.shape == ref.shape and np.isfinite(estimate).all()

@@ -44,7 +44,7 @@ std::vector<Vertex> read(const std::string &path) {
     return result;
 }
 
-void probe(const Gpu &gpu, const Renderer &r, const Source &source,
+void probe(const Gpu &gpu, const Renderer &r, const Source *source,
            const std::vector<Vertex> &sites) {
     Buffer input, results;
     auto bytes = sites.size() * sizeof(F4);
@@ -57,12 +57,16 @@ void probe(const Gpu &gpu, const Renderer &r, const Source &source,
         static_cast<F4 *>(input.ptr)[i] = pack({rel.x, rel.y, p.h}, p.solar);
     }
     Pass gather;
+    int production = !source;
     gather.compute(gpu, "hazeread.comp",
-                   {uniform(r.uniforms, sceneStride), texture(source.field, gpu.linear),
-                    texture(r.sky.direct, gpu.linear), texture(source.ambient, gpu.linear),
-                    storage(input), storage(results)});
+                   {uniform(r.uniforms, sceneStride),
+                    texture(source ? source->field : r.terrainAir.incident, gpu.linear),
+                    texture(r.sky.direct, gpu.linear),
+                    texture(source ? source->ambient : r.sky.indirect, gpu.linear), storage(input),
+                    storage(results)},
+                   sizeof(production));
     auto cmd = gpu.begin();
-    gather.bind(cmd, 0);
+    gather.bind(cmd, 0, &production);
     vkCmdDispatch(cmd, uint32_t((sites.size() + 63) / 64), 1, 1);
     gpu.finish(cmd);
     for (int path = 0; path < 3; ++path) {
@@ -89,9 +93,14 @@ void probe(const Gpu &gpu, const Renderer &r, const Source &source,
         }
         old *= 1000.;
         value *= 1000.;
-        printf(" %8s terrain %.4f  global %.5f %.5f %.5f  local %.5f %.5f %.5f\n",
-               sites[path * n].name.c_str(), terrain, old.x, old.y, old.z, value.x, value.y,
-               value.z);
+        printf(" %8s terrain ", sites[path * n].name.c_str());
+        if (production) {
+            printf("n/a");
+        } else {
+            printf("%.4f", terrain);
+        }
+        printf("  global %.5f %.5f %.5f  local %.5f %.5f %.5f\n",
+               old.x, old.y, old.z, value.x, value.y, value.z);
     }
 }
 
@@ -163,13 +172,14 @@ void bench(const Gpu &gpu, const Renderer &r, Source &source, int frames) {
 int main(int argc, char **argv) try {
     if (argc < 2 || argc > 6) {
         throw std::runtime_error(
-            "haze-source SITES.csv [frames] [albedo] [quality=0..4, 5 for all] [map]");
+            "haze-source SITES.csv [frames] [albedo] [quality=0..4, 5 for all lab, 6 for game] [map]");
     }
     auto sites = read(argv[1]);
     int frames = argc > 2 ? std::atoi(argv[2]) : 24;
     double rho = argc > 3 ? std::atof(argv[3]) : .18;
     int quality = argc > 4 ? std::atoi(argv[4]) : 5;
-    if (frames < 0 || frames > 256 || rho < 0. || rho > 1. || quality < 0 || quality > 5) {
+    if (frames < 0 || frames > 256 || rho < 0. || rho > 1. || quality < 0 || quality > 6 ||
+        (quality == 6 && (frames || rho != .18))) {
         throw std::runtime_error("Input out of range");
     }
     auto view = hazeView(argc > 5 ? argv[5] : "olden");
@@ -188,6 +198,11 @@ int main(int argc, char **argv) try {
     printf("Secondary x1000. Far albedo %.4f. %d timing pairs after 8 warmups, µs p50 p95 p99. "
            "Adapted from © Kartverket CC BY 4.0\n",
            rho, frames);
+    if (quality == 6) {
+        printf("Quality 6  game terrain air\n");
+        probe(gpu, r, nullptr, sites);
+        return 0;
+    }
     constexpr Source::Settings settings[]{{256, 32, 7, 8, 1, 11},
                                           {256, 64, 9, 8, 1, 13},
                                           {256, 64, 9, 8, 2, 13},
@@ -206,7 +221,7 @@ int main(int argc, char **argv) try {
         cmd = gpu.begin();
         field.update(cmd, 0);
         gpu.finish(cmd);
-        probe(gpu, r, field, sites);
+        probe(gpu, r, &field, sites);
         if (frames) {
             bench(gpu, r, field, frames);
         }

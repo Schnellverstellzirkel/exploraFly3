@@ -10,15 +10,19 @@ layout(binding=2) uniform sampler2D beamLut;
 layout(binding=3) uniform sampler2D bounceLut;
 layout(std430,binding=4) readonly buffer Input { vec4 rays[]; };
 layout(std430,binding=5) writeonly buffer Data { vec4 values[]; };
+layout(push_constant) uniform Method { int production; };
 void main(){
     int i=int(gl_GlobalInvocationID.x);
     if(i>=rays.length())return;
     vec4 p=rays[i];
     vec2 cell=gridPoint(grid,p.xy);
-    vec3 L=fieldSource(field,bounceLut,cell,p.z,p.w);
     vec2 uv=gridUv(grid,cell);
     float layers=textureSize(field,0).z;
-    float w=(.5+(layers-1.)*sqrt(p.z/fieldHeight))/layers;
-    float cover=textureLod(field,vec3(uv,w),0.).a;
-    values[i]=vec4(L,cover);
+    float w=fieldLayer(p.z,layers);
+    vec4 q=textureLod(field,vec3(uv,w),0.);
+    if(production!=0){
+        values[i]=vec4(max(vec3(0.),indirect(bounceLut,p.z,p.w)+q.rgb),0.);
+    }else{
+        values[i]=vec4(fieldSource(field,bounceLut,cell,p.z,p.w),q.a);
+    }
 }
