@@ -1,6 +1,7 @@
 #include "sites.hpp"
 #include "scene.hpp"
 #include "../skycheck/irradiance.hpp"
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iomanip>
@@ -215,6 +216,13 @@ int main(int argc, char **argv) try {
             throw std::runtime_error("Solar elevation must be between 0 and 90 degrees");
         }
         view.scene.light.sun = orientation(rad(heading), rad(altitude)).forward;
+    }
+    if (argc > 9) {
+        int first = std::atoi(argv[9]);
+        if (first < 0 || first > count - 3) {
+            throw std::runtime_error("Need three consecutive paths");
+        }
+        std::rotate(rays.begin(), rays.begin() + first, rays.end());
     }
     view.scene.temporal = false;
     view.scene.weather.cover = 0.;

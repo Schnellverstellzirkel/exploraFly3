@@ -1,12 +1,12 @@
 #pragma once
-#include "views.hpp"
+#include "sites.hpp"
 
 namespace hazelab {
 using namespace fly;
 
 inline View configuration(std::string_view name) {
-    if (name == "olden" || name == "vatn" || name == "tafjord") {
-        return reference(name);
+    if (name == "olden" || name == "vatn" || name == "tafjord" || name == "hoven") {
+        return hazeView(name);
     }
     if (name == "dusk" || name == "low" || name == "high" || name == "cloudy" || name == "back" ||
         name == "waves" || name == "upper") {
