@@ -1,7 +1,7 @@
 #ifndef EXPLORA_STEM
 #define EXPLORA_STEM
 // Same 1/512 m bin centres and spare bits as PackedCrown.
-uint stemXY(uint site){return site&0xfff0fff0u;}
+uint stemXY(uint site){return (site&0xffe0ffe0u)|0x00100010u;}
 uint stemKind(uint site){return site&3u;}
 uint stemSeed(uint xy){
     uint z=xy*0x7feb352du;

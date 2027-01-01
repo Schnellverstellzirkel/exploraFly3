@@ -249,23 +249,50 @@ struct Elevations {
 // actual SW–NE facet under each candidate in broken terrain. Full survey
 // corrections are exact in 1/256 m, the unit of a bilinear quarter step.
 struct Footing {
-    int dx, dy;
+    int origin, dx, dy;
+    unsigned weight = 15;
 
-    Footing(const Grades &grades, int east, int north, Elevations h, int s, int t) {
+    Footing(const Grades::Stencil &grades, Elevations h, int s, int t, int stride = 1) {
         auto point = [&](int u, int v) {
             int z = (4 - v) * ((4 - u) * h.a + u * h.b) + v * ((4 - u) * h.c + u * h.d);
-            unsigned q = grades.at(east * 4 + u, north * 4 + v);
+            unsigned q = grades.at(u, v);
+            weight &= q;
             // In unsurveyed ground use the host surface. Don't treat
             // synthesized erosion noise as evidence of lost vegetation.
             int delta = 2 * (int16_t(q) >> 4) * int(q & 15);
             return z + (delta + (delta < 0 ? -7 : 7)) / 15;
         };
-        int i = s / 40, j = t / 40;
-        bool lower = s % 40 >= t % 40;
-        int a = point(i, j), b = lower ? point(i + 1, j) : point(i, j + 1);
-        int c = point(i + 1, j + 1);
-        dx = lower ? b - a : c - b;
-        dy = lower ? c - b : b - a;
+        int pitch = 40 * stride;
+        int i = stride * (s / pitch), j = stride * (t / pitch);
+        bool lower = s % pitch >= t % pitch;
+        origin = point(i, j);
+        int b = lower ? point(i + stride, j) : point(i, j + stride);
+        int c = point(i + stride, j + stride);
+        dx = lower ? b - origin : c - b;
+        dy = lower ? c - b : b - origin;
+    }
+
+    int measure(int s, int t, int pitch) const {
+        return origin * (2 * pitch) + dx * (2 * (s % pitch) + 1) + dy * (2 * (t % pitch) + 1);
+    }
+
+    unsigned middle(const Grades::Stencil &grades, Elevations h, int s, int t, int fine,
+                    bool detailed) const {
+        if (weight != 15) {
+            return 0;
+        }
+        if (!detailed) {
+            return PackedCrown::middle;
+        }
+        // Predict the 5 m terrain from the two adjacent scales, then
+        // quantize the residual to 0 or ±.625 m. Compare four times
+        // that residual in 1/20480 m against the .3125 m half step.
+        int five = Footing(grades, h, s, t, 2).measure(s, t, 80);
+        int b = s >= t ? h.b : h.c;
+        int ten = h.a * 320 + (b - h.a) * (2 * std::max(s, t) + 1) +
+                  (h.d - b) * (2 * std::min(s, t) + 1);
+        int error = 2 * five - 3 * fine - 4 * ten;
+        return (error >= -25600 ? 16u : 0u) | (error <= 25600 ? 16u << 16 : 0u);
     }
 
     // At 2.5 m pitch, 640 vertical units give a 45 degree slope.
@@ -367,7 +394,18 @@ template <class T> struct Output {
     uint32_t count{};
     int low = 1 << 30, high = -(1 << 30);
 
-    void emit(Crown c, Elevations soil, int s, int t, uint16_t cell) {
+    void emit(Crown c, Elevations soil, int s, int t, uint16_t cell, const Grades::Stencil &grades,
+              bool detailed = true, int signal = -1, int grade2 = 0) {
+        if constexpr (std::is_same_v<T, Crown>) {
+            if (!detailed) {
+                records[count++] = c;
+                return;
+            }
+        }
+        Footing foot(grades, soil, s, t);
+        if (detailed && signal >= 0 && !foot.supports(signal, c.height, grade2)) {
+            return;
+        }
         if constexpr (std::is_same_v<T, Crown>) {
             records[count++] = c;
         } else {
@@ -376,17 +414,22 @@ template <class T> struct Output {
             if (sample <= 2048 * scale + 32768) {
                 return;
             }
-            uint32_t z = uint32_t((sample + scale / 2) / scale);
+            int fine = foot.measure(s, t, 40);
+            int z = std::clamp((fine + 640) / 1280, 2049, 65535);
             uint32_t x = 32u * c.x + 16, y = 32u * c.y + 16;
             uint32_t xy = x | (y << 16);
-            records[count++] = {xy | composition.kind(c, xy) | leafOptics(cell),
+            uint32_t site = (xy & ~PackedCrown::middle) |
+                            foot.middle(grades, soil, s, t, fine, detailed);
+            records[count++] = {site | composition.kind(c, xy) | leafOptics(cell),
                                 z | (uint32_t(c.height) << 16) | (uint32_t(c.radius) << 24)};
             // In 1/240 m units the lower pad is .1 H and the upper
             // envelope is 1.15 H. Allow 25 cm plus one vertical code.
-            // The near mesh contacts the graded triangles. All such
-            // heights are bounded by these four parent controls.
-            low = std::min(low, 15 * std::min({soil.a, soil.b, soil.c, soil.d}) - 4 * c.height);
-            high = std::max(high, 15 * std::max({soil.a, soil.b, soil.c, soil.d}) + 46 * c.height);
+            // The coarse billboard root can follow a neighbouring facet.
+            constexpr int reach = 16 * CrownRange::morphReach;
+            int bottom = std::min({soil.a, soil.b, soil.c, soil.d, z - reach});
+            int top = std::max({soil.a, soil.b, soil.c, soil.d, z + reach});
+            low = std::min(low, 15 * bottom - 4 * c.height);
+            high = std::max(high, 15 * top + 46 * c.height);
         }
     }
 
@@ -449,7 +492,8 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                 int east = px * 16 + c.x, north = py * 16 + c.y;
                 auto p = base + east / 160 + (north / 160) * field.width;
                 output.emit(c, {p[0], p[1], p[field.width], p[field.width + 1]}, east % 160,
-                            north % 160, cells[east / 160 + (north / 160) * gridSide]);
+                            north % 160, cells[east / 160 + (north / 160) * gridSide],
+                            field.grades.stencil(left + east / 160, bottom + north / 160));
             }
         }
         if (px >= west + 2 && px + 128 <= west + 4094 && py >= south + 2 &&
@@ -527,6 +571,9 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
             int signal = std::clamp(2 * (index - 10) + std::min(7, int(cover)) -
                                         std::max(0, bright - 7),
                                     0, 8);
+            const auto grades = broken || std::is_same_v<T, PackedCrown>
+                                    ? field.grades.stencil(left + x, bottom + y)
+                                    : Grades::Stencil{};
             for (int i = 0; i < n; ++i) {
                 auto tree = tile.point(unsigned(i));
                 int s = tree.x, t = tree.y;
@@ -563,12 +610,8 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                                      std::max(.56, .45 * r)) {
                     continue;
                 }
-                if (broken && !Footing(field.grades, left + x, bottom + y, {a, b, c, d}, s, t)
-                                   .supports(signal, tree.height, grade2)) {
-                    continue;
-                }
                 output.emit({uint16_t(xx), uint16_t(yy), tree.height, tree.radius}, {a, b, c, d}, s,
-                            t, texel);
+                            t, texel, grades, broken, signal, grade2);
             }
         }
     }
@@ -590,7 +633,8 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
             }
             auto p = base + x / 160 + (y / 160) * field.width;
             output.emit(tree, {p[0], p[1], p[field.width], p[field.width + 1]}, x % 160, y % 160,
-                        cells[x / 160 + (y / 160) * gridSide]);
+                        cells[x / 160 + (y / 160) * gridSide],
+                        field.grades.stencil(left + x / 160, bottom + y / 160));
         }
     }
     return output.finish();

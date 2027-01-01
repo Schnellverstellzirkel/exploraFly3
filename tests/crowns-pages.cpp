@@ -43,6 +43,9 @@ void shelves() {
     // Even columns are unmodified. Odd columns rise 3.75 m.
     std::fill_n(words.begin() + offset, Grades::block, 15u | ((480u * 16 + 15) << 16));
     auto count = fillCrowns(ledges, slope, survey, Region::fjord, page);
+    std::array<PackedCrown, crownCapacity> packed;
+    auto range = fillCrownPage(packed, slope, survey, Region::fjord, page);
+    check(range.count == count, "Changed shelf membership during packing");
     size_t kept = 0;
     for (size_t i = 0; i < n; ++i) {
         if ((plane[i].x / 40) & 1) {
@@ -52,6 +55,50 @@ void shelves() {
         }
     }
     check(count && count < n && count == kept, "Tree on an unsupported cliff");
+    unsigned shifted = 0;
+    for (size_t i = 0; i < count; ++i) {
+        double x = (ledges[i].x + .5) / 16.;
+        double rise = 1.5 * (5. - std::fmod(x, 5.));
+        auto tree = packed[i];
+        check(std::abs(altitude(uint16_t(tree.size)) - (180. + x + rise)) <= 1. / 32,
+              "Incorrect quarter-grid shelf height");
+        // All 5 m vertices still belong to the initial plane.
+        bool lower = .75 * rise > .3125;
+        check((tree.site & PackedCrown::middle) == (lower ? 16u << 16 : PackedCrown::middle),
+              "Incorrect intermediate support code");
+        shifted += lower;
+    }
+    check(shifted > 0 && shifted < count, "Missing intermediate support cases");
+}
+
+// Independent double-precision triangle using the public terrain and
+// grade accessors. Only partially blended grade samples can incur the
+// extra 1/512 m rounding from the integer quarter-grid evaluation.
+void support(const Terrain &field, double x, double y, PackedCrown tree, CrownRange span) {
+    // Subtract the quarter-grid origin first. Equal fractions must stay
+    // equal even when only one axis is on a shifted atlas tile.
+    double e = x - field.origin.x, n = y - field.origin.y;
+    int i = int(e / 2.5), j = int(n / 2.5);
+    double u = (e - 2.5 * i) / 2.5, v = (n - 2.5 * j) / 2.5;
+    bool full = true, partial = false;
+    auto point = [&](int a, int b) {
+        auto code = field.grades.at(a, b);
+        unsigned weight = code & 15;
+        full &= weight == 15;
+        partial |= weight && weight != 15;
+        return field.elevation(field.origin.x + 2.5 * a, field.origin.y + 2.5 * b) +
+               (int16_t(code) >> 4) / 128. * (weight / 15.);
+    };
+    double a = point(i, j), c = point(i + 1, j + 1);
+    double b = u >= v ? point(i + 1, j) : point(i, j + 1);
+    double z = (1. - std::max(u, v)) * a + std::abs(u - v) * b + std::min(u, v) * c;
+    double packed = altitude(uint16_t(tree.size));
+    check(std::abs(std::max(z, 1. / 16) - packed) <= 1. / 32 + (partial ? 1. / 512 : 0.) + 1e-8,
+          "Root rounding");
+    check(full == bool(tree.site & PackedCrown::middle), "Missing root detail flag");
+    check(span.minZ <= packed - CrownRange::morphReach &&
+              span.maxZ >= packed + CrownRange::morphReach,
+          "Bounds exclude a morphed root");
 }
 
 struct RegionTest {
@@ -197,10 +244,7 @@ struct RegionTest {
                     check(t.xy() == ((32 * c.x + 16) | ((32u * c.y + 16) << 16)) &&
                               (t.size >> 16) == (c.height + 256u * c.radius),
                           "Changed bin centre");
-                    double zq = (t.size & 65535) / 16. - 128;
-                    check((t.size & 65535) == (units + 51200) / 102400 &&
-                              std::abs(z - zq) <= 1. / 32 + 1e-8,
-                          "Root rounding");
+                    support(atlas, u + 40960 * island, v, t, span);
                     check(span.minZ <= z - .1 * c.height / 6 - .25 &&
                               span.maxZ >= z + 1.15 * c.height / 6 + .25,
                           "Bounds exclude canopy");

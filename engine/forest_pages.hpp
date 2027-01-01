@@ -41,8 +41,8 @@ class ForestPages {
 
     ForestPages(const Terrain &field, Survey &&cover);
     const Survey &landUse() const { return cover; }
-    // Quantized vertical correction for the near mesh. 128 * 4 metres
-    // span the near diameter plus one complete page on both boundaries.
+    // Quantized vertical correction for the near mesh. Eight 128 m
+    // pages cover the 600 m detail diameter plus both boundary pages.
     int rootOffset(int x, int y, unsigned sample, PackedCrown tree, const ContactLakes &lakes);
     // Free radial soil in centimetres, measured at the streamed stem.
     uint32_t rootingRoom(uint32_t x, uint32_t y, PackedCrown tree) const;
@@ -65,7 +65,7 @@ class ForestPages {
         std::array<int16_t, crownCapacity> offset;
     };
 
-    std::array<Soil, 16> soil;
+    std::array<Soil, 64> soil;
     Survey cover;
     std::vector<uint32_t> roads;
     std::vector<Crown> survey;

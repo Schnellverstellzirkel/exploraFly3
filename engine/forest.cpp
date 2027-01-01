@@ -49,7 +49,7 @@ constexpr size_t closeScratchCap = Forest::liveLimit + Forest::liveLimit / 4;
 void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                     const Image &cloudShade, const Image &scatter, const Image &through,
                     const Image &cloudLayer, Survey &&cover, const Image &ground,
-                    const Image &vegetation, const Image &depth) {
+                    const Image &vegetation, const Image &depth, const Image &heights) {
     if (!field.surveyPath.empty() || (cover.cells[0].empty() && cover.cells[1].empty())) {
         return;
     }
@@ -124,7 +124,9 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  storage(sprigs.stream),
                  texture(grove, gpu.repeatNearest),
                  slot(17, texture(vegetation, gpu.linear)),
-                 slot(18, texture(depthTiles, gpu.nearest))};
+                 slot(18, texture(depthTiles, gpu.nearest)),
+                 slot(19, texture(heights, gpu.linear)),
+                 slot(20, texture(ground, gpu.repeat))};
     blendCrowns = gpu.dualSource;
     auto filtered = raster;
     filtered.dualSource = blendCrowns;
@@ -696,19 +698,22 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
                     continue;
                 }
                 float d = std::sqrt(d2);
-                // Blend rootOffset smoothly to exact 0.0 BEFORE fadeStart so the 3D
-                // tree and its octahedral impostor share millimeter-identical roots
-                // throughout the entire 3D <-> impostor cross-fade band.
+                // Surveyed roots settle on the packed height before the
+                // mesh/impostor fade. Where that survey tapers off, both
+                // draws follow the same 2.5 m ground cache through the fade.
                 float fadeSpan = std::max(minFadeMeters, limit * fadeFraction);
                 float fadeStart = std::max(0.f, limit - fadeSpan);
                 float rootStart = 0.55f * fadeStart;
+                bool synthetic = (t.site & PackedCrown::middle) == 0;
                 int offset = 0;
-                if (d < fadeStart) {
+                if (d < fadeStart || (synthetic && d < 300.f)) {
                     offset = stream.rootOffset(x, y, p.source + j - p.first, t, lakes);
                     if (d > rootStart) {
-                        float blend =
-                            std::clamp((fadeStart - d) / std::max(1.f, fadeStart - rootStart), 0.f,
-                                       1.f);
+                        float scale = (fadeStart - d) / std::max(1.f, fadeStart - rootStart);
+                        if (synthetic) {
+                            scale = std::max(scale, (300.f - d) / 64.f);
+                        }
+                        float blend = std::clamp(scale, 0.f, 1.f);
                         offset = int(std::round(offset * blend * blend * (3.f - 2.f * blend)));
                     }
                 }
@@ -996,8 +1001,10 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     return true;
 }
 
-bool Forest::drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth) {
+bool Forest::drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth,
+                        float density, float clearanceSquared) {
     if (stats.groups) {
+        projection.support = {.1f / density, clearanceSquared, float(CrownRange::morphReach)};
         beginDrawing(cmd, &hdr, &depth, false);
         canopy.bind(cmd, frame, &projection);
         vkCmdBindIndexBuffer(cmd, geometry.handle, batchOffset, VK_INDEX_TYPE_UINT16);

@@ -112,7 +112,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     strataCache.create(gpu, relief.heights, relief.grades, !field.grades.words.empty());
     erosionCache.create(gpu, relief.heights, lakeMask, climate, relief.grades);
     forest.create(gpu, field, scene, shadow.field, clouds.shade, scatter, through, clouds.view,
-                  std::move(cover), erosionCache.ground, vegetation, depth);
+                  std::move(cover), erosionCache.ground, vegetation, depth, relief.heights);
     if (forest.substrate.influence.view) {
         understorey.create(gpu, scene, erosionCache.ground, lakeMask, climate, forest.grove, grass,
                            forest.substrate.fieldBinding(gpu, rock), laneTable, villages.cover);
@@ -585,7 +585,8 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         villages.draw(cmd, frame, camera, hdr, depth, mesh.density, mesh.clearanceSquared)) {
         measure(timer, "villages");
     }
-    if (!state.surfaceMask && forest.drawCanopy(cmd, frame, hdr, depth)) {
+    if (!state.surfaceMask &&
+        forest.drawCanopy(cmd, frame, hdr, depth, mesh.density, mesh.clearanceSquared)) {
         measure(timer, "forest");
     }
     if (hasAircraft) {

@@ -41,6 +41,7 @@ struct Forest {
         F4 pixel;   // {1/width, 1/height, 1/focal, range}
         F4 lod;     // {scale, fadeFraction, minFadeMeters, ditherPhase}
         F4 meshLod; // {lod0Ratio, lod1Ratio, lodFadeStartRatio, baseLimitMin}
+        F4 support; // reciprocal 10 m terrain split distance, squared clearance, vertical reach
     };
 
     Packet projection{};
@@ -117,8 +118,9 @@ struct Forest {
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
                 const Image &cloudLayer, Survey &&cover, const Image &ground,
-                const Image &vegetation, const Image &depth);
-    bool drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth);
+                const Image &vegetation, const Image &depth, const Image &heights);
+    bool drawCanopy(VkCommandBuffer cmd, uint32_t frame, Image &hdr, Image &depth,
+                    float density, float clearanceSquared);
     bool drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Image &hdr,
                       Image &depth, const ContactLakes &lakes, bool clear);
 };

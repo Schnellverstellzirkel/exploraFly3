@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #define FOREST_VERTEX
 #include "forest.glsl"
+#include "forest_ground.glsl"
 #include "air.glsl"
 #include "shadow.glsl"
 #define CLOUD_LIGHT_BINDING 4
@@ -71,7 +72,7 @@ void main(){
         gl_Position=vec4(0.,0.,-1.,1.);
         return;
     }
-    vec3 p=t.base;
+    vec3 p=alignStem(t.base,t.site,d2);
     p.z-=dropAt(p.xy);
     vec3 mid=p+vec3(0.,0.,.5*t.height);
     // Conservative per-tree view-frustum reject before octahedral & environment setup.

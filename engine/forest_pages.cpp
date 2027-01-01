@@ -49,7 +49,7 @@ ForestPages::ForestPages(const Terrain &world, Survey &&data)
 
 int ForestPages::rootOffset(int x, int y, unsigned sample, PackedCrown tree,
                             const ContactLakes &lakes) {
-    auto &tile = soil[(y & 3) * 4 + (x & 3)];
+    auto &tile = soil[(y & 7) * 8 + (x & 7)];
     if (tile.page != y * width + x) {
         tile.offset.fill(INT16_MIN);
         tile.page = y * width + x;

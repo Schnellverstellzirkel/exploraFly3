@@ -46,12 +46,16 @@ void warmCrowns();
 
 // std430 uvec2. The exact 1/512 m codes for (c + .5)/16 are 32*c+16.
 // The two free nibbles store species and leaf optics, as in stem.glsl.
-// size contains the terrain code, height and radius.
+// The two constant midpoint bits carry a 5 m support correction. Restore
+// both before any spatial operation or seed calculation. Size contains
+// the 2.5 m support height in terrain codes, tree height and radius.
 struct alignas(8) PackedCrown {
     uint32_t site, size;
 
+    static constexpr uint32_t middle = 0x00100010u;
+
     constexpr uint32_t xy() const {
-        return site & 0xfff0fff0u;
+        return (site & 0xffe0ffe0u) | middle;
     }
 
     constexpr uint32_t kind() const {
@@ -62,6 +66,7 @@ struct alignas(8) PackedCrown {
 static_assert(sizeof(PackedCrown) == 8);
 
 struct CrownRange {
+    static constexpr int morphReach = 32; // metres, shared by culling and billboard placement
     uint32_t count{};
     float minZ{}, maxZ{-1};
 };

@@ -1,7 +1,7 @@
 #include "scene.glsl"
 #include "pages.glsl"
 #include "stem.glsl"
-layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;vec4 lod;vec4 meshLod;};
+layout(push_constant) uniform ForestBlock {PageEye eyeIndex;vec4 pixel;vec4 lod;vec4 meshLod;vec4 support;};
 
 uint forestMix(uint seed) {
     uint z=seed*0x9e3779b1u;
