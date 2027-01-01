@@ -2,39 +2,57 @@
 #define FLY_AIRFIELD_LIGHT
 #include "scattering.glsl"
 
-// Clear sun over the Hill Country. Relative linear radiances and angular
-// concentrations are fitted across multiple views, independent of the lens.
+// Clear Hill Country daylight. Partition the apparent column by the
+// number of scattering events. The long slant saturates into a diffuse
+// horizon while the first orders retain a directional solar aureole.
+// All sources are fitted scene-linear radiances, prior to the glazing.
+vec3 daylight(float mu,float elevation) {
+    float broad=1./(1.+11.68*(1.-mu));
+    float high=exp2(-max(observer.z,0.)/3400.);
+    float rise=max(elevation,0.);
+    float tau=.155*high*inversesqrt(.0008+rise*rise);
+    float incident=exp(-tau);
+    float first=tau*incident;
+    float layer=1.-incident-first;
+    float phase=.84+.26*mu*mu;
+    float back=(1.-mu)*(1.-mu);
+    vec3 ambient=vec3(.333,.563,.409)+vec3(.215,.094,.325)*back/(.64+back);
+    vec3 sky=vec3(.071,.224,.506)*(incident*phase)
+            +vec3(.022,.378,.635)*first+ambient*layer;
+    sky+=vec3(.005,.145,.658)*(.5*tau*first);
+    sky+=mix(vec3(.005,.096,.540),vec3(.02,1.37,4.34),layer)*broad*broad;
+    return sky+vec3(0.,6.34,5.8)*layer*forwardLobe(mu,33.63);
+}
+
 vec3 skyLight(vec3 dir) {
-    float mu = clamp(dot(dir, sunlight.xyz), -1., 1.);
-    // Mix two non-negative angular profiles. The horizon sees a
-    // longer column of low aerosol than a ray higher in the sky.
-    float broad = 1. / (1. + 11.68 * (1. - mu));
-    float layer = exp2(-10.28 * max(0.,dir.z));
-    vec3 sky = mix(vec3(.051,.276,.615),vec3(.356,.682,.749),layer);
-    sky += mix(vec3(0.,.093,.426),vec3(0.,1.386,4.470),layer)*broad*broad;
-    sky += vec3(0.,5.62,1.47)*layer*forwardLobe(mu,33.63);
-    return sky;
+    float mu=clamp(dot(dir,sunlight.xyz),-1.,1.);
+    float beam=1./(1.+352.*(1.-mu));
+    return daylight(mu,dir.z)+vec3(4.5,4.2,3.8)*beam*beam;
 }
 
 AirColumn fieldAir(vec3 dir, float distanceMetres) {
     float mu = clamp(dot(dir, sunlight.xyz), -1., 1.);
     float forward = forwardLobe(mu, 12.);
     float height = observer.z + dir.z * distanceMetres;
-    vec3 dome = vec3(.062,.107,.276) + vec3(.454,1.228,1.448)*forward;
+    vec3 dome = vec3(.063,.105,.287) + vec3(.454,1.228,1.448)*forward;
     vec3 dust = vec3(.077,.163,.210) + vec3(1.47,1.917,1.880)*forward;
-    // The shallow aerosol both scatters and extinguishes light. Integrate
-    // both density profiles along this segment, then share the optical
-    // depth between their source functions. Exact for a uniform mixture.
     vec2 column = vec2(columnDensity(observer.z,height,1./4500.),
                        columnDensity(observer.z,height,1./340.));
     vec2 loss = vec2(.00042,.00027)*column;
     float total = loss.x+loss.y;
-    float tr = exp2(-distanceMetres*total);
+    // Average transmission over clearer and dustier paths. At field
+    // level their weighted extinction matches the measured short path.
+    float clearFraction=.31+.44*(1.-column.y);
+    vec2 routes=exp2(-distanceMetres*total*vec2(1.31,.31));
+    float tr=mix(routes.x,routes.y,clearFraction);
     vec3 source = mix(dome,dust,loss.y/max(total,1.e-12));
-    // Low air also sees diffuse light returned by the surrounding soil.
-    // Approximate half the sphere by a mixed grass and limestone surface,
-    // with its contribution diminishing above the shallow layer.
-    source += vec3(.086,.126,.112)*column.y;
+    // Local diffuse ground return subtends a shrinking solid angle.
+    // Approximate higher orders by the common sky source, with the
+    // leading cubic term of the higher-order contribution at low depth.
+    float depth=.000202*distanceMetres*column.x;
+    source+=vec3(.086,.126,.112)*column.y/(1.+1.66*depth*depth);
+    float closure=1.-exp2(-.0267*depth*depth*depth);
+    source=mix(source,daylight(mu,dir.z),max(0.,closure));
     return AirColumn(source*(1.-tr),tr);
 }
 
