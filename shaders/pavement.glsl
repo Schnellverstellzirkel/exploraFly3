@@ -42,14 +42,14 @@ float trackGGX(Pavement strip,vec3 n,vec3 ray,float L,float V,float sum2){
     return smithGGX(L,V,sum2,D,light,view);
 }
 
-// Broad specular reflection from the compacted taxiway binder. The
-// roughness comes from the fit in research/traveler/asphalt.py.
+// Broad specular reflection from compacted taxiway binder. The
+// sealed fraction and abraded shoulders are resolved separately.
 vec3 taxiwayGlint(vec3 normal,vec3 ray,float visibility){
     vec3 h=sunlight.xyz-ray;
     float L=clamp(dot(normal,sunlight.xyz),0.,1.);
     float V=clamp(dot(normal,-ray),0.,1.);
-    float reflection=binderGGX(L,V,dot(h,h),.512*.512);
-    return vec3(1.80,2.03,2.05)*(L*visibility*reflection);
+    float reflection=binderGGX(L,V,dot(h,h),.473*.473);
+    return vec3(1.95,2.17,1.77)*(L*visibility*reflection);
 }
 
 vec3 roadMarking(float L,float V,float sum2,float visibility,float yellow){
@@ -158,28 +158,47 @@ float stoneVariation(vec2 p,float width){
     return rock;
 }
 
-// A wheel turning onto the runway sweeps a circular path. Trace it out
-// to the sensed pavement beyond the verge, where the survey distinguishes
-// a taxiway from the runway itself. Consider both directions of travel.
+// Trace a wheel turning onto the runway to the sensed pavement
+// beyond the verge. Consider both directions of travel.
+float turnRadius(Pavement strip){return 1.35*(strip.halfWidth+7.);}
+
+float turnSurface(Pavement strip,float side,float lead,float minLevel){
+    vec2 axis=strip.axes[1];
+    vec2 origin=strip.strip==0?runway12.xy:runway03.xy;
+    vec2 hit=origin+strip.axes*vec2(sign(strip.local.x)*side,strip.local.y);
+    vec2 uv=(hit-airMin)/airSpan;
+    vec2 offset=axis*lead/airSpan;
+    float lod=clamp(log2(max(1.,.5*strip.span.y)),minLevel,2.5);
+    float incoming=textureLod(airfield,uv-offset,lod).b;
+    float outgoing=textureLod(airfield,uv+offset,lod).b;
+    return max(incoming,outgoing);
+}
+
+// A fillet can be fully paved and still see little wheel traffic.
+// Recover the signed distance on the straight part of the taxiway
+// at the tangent of the turning circle, then fade to the local wear.
+float apronPolish(Pavement strip){
+    float radius=turnRadius(strip);
+    float side=abs(strip.local.x);
+    float end=min(strip.local.y,strip.extent-strip.local.y);
+    float reach=min(radius-side,end+6.);
+    if(reach<=0.)return 1.;
+    float lead=radius-sqrt(side*(2.*radius-side));
+    float turn=smoothstep(.52,.96,turnSurface(strip,radius,lead,.5));
+    return 1.-.63*(1.-turn)*smoothstep(0.,6.,reach);
+}
+
 float turnPressure(Pavement strip){
     float side=abs(strip.local.x);
     float shoulder=strip.halfWidth+7.;
-    float radius=1.35*shoulder;
+    float radius=turnRadius(strip);
     float lead=sqrt(shoulder*(2.*radius-shoulder))
               -sqrt(max(.01,side*(2.*radius-side)));
-    vec2 axis=strip.axes[1];
-    vec2 origin=strip.strip==0?runway12.xy:runway03.xy;
-    vec2 hit=origin+strip.axes*vec2(sign(strip.local.x)*shoulder,strip.local.y);
-    vec2 uv=(hit-airMin)/airSpan;
-    vec2 offset=axis*lead/airSpan;
-    float lod=clamp(log2(max(1.,.5*strip.span.y)),1.,2.5);
-    float incoming=textureLod(airfield,uv-offset,lod).b;
-    float outgoing=textureLod(airfield,uv+offset,lod).b;
     // Departures tend to use the whole length, arrivals have several
     // turnoffs. Concentrate the turning pressure near the physical ends.
     float remaining=min(strip.local.y,strip.extent-strip.local.y);
     float lineup=1.-smoothstep(0.,3.*shoulder,remaining);
-    float paved=smoothstep(.16,1.,max(incoming,outgoing));
+    float paved=smoothstep(.16,1.,turnSurface(strip,shoulder,lead,1.));
     return paved*smoothstep(0.,6.,side)*mix(.2,1.,lineup);
 }
 
