@@ -307,11 +307,15 @@ int Tiles::select(const Terrain &field, const Camera &camera, double aspect, dou
     // Only the primary and rear above-ground partitions use the horizon.
     // The .35 test in begin excludes rays outside this axial chart.
     auto p0 = camera.eye - field.origin;
+    auto aboveGround = [&] {
+        int i = int(p0.x / smallestSpan), j = int(p0.y / smallestSpan);
+        const auto &tree = trees[j / leaves * (field.width / gridSide) + i / leaves];
+        return p0.z > altitude(tree.at(0, i % leaves, j % leaves).hi);
+    };
     const bool enabled = occlude && cull && density >= 880. && distance2 > sq(25.) &&
                          camera.eye.z > 25. && camera.nearPlane < 1. && p0.x > 25. && p0.y > 25. &&
                          p0.x < field.width * gridStep - 25. &&
-                         p0.y < field.height * gridStep - 25. &&
-                         camera.eye.z > field.elevation(camera.eye.x, camera.eye.y);
+                         p0.y < field.height * gridStep - 25. && aboveGround();
     for (;;) {
         s.horizon =
             enabled && s.density >= 880. && horizon.begin(camera, x, y) ? &horizon : nullptr;
