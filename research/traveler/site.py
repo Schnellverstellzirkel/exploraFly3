@@ -147,7 +147,11 @@ def fitted_sections(roofs):
     # Separate 3DEP height modes and fit the double pitches in the two
     # populations independently. The lower roof wraps three sides. A
     # nested pair avoids seams through its eaves at the outer corners.
-    i = np.flatnonzero(np.linalg.norm(roofs[:, :2] - [243.65, 197.41], axis=1) < 0.4)
+    # Omitting one in seven pulses for validation shifts the centre by
+    # 0.64 m. Allow one raster cell and check the footprint as well.
+    offset = np.linalg.norm(roofs[:, :2] - [243.65, 197.41], axis=1)
+    size = abs(roofs[:, 2:4] - [25.0, 17.0])
+    i = np.flatnonzero((offset < 1.0) & (size.max(axis=1) < 2.0))
     if len(i) != 1:
         raise ValueError("Check stepped workshop against the current scan")
     sections = np.array(
