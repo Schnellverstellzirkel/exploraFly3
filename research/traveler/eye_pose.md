@@ -201,3 +201,6 @@ python3 research/traveler/eye_solve.py survey "$SOURCE" "$D/start.track" "$D/eye
 python3 research/traveler/eye_solve.py solve "$D/eye.npz"
 python3 research/traveler/eye_solve.py solve "$D/eye.npz" --export "$D/eye.track"
 ```
+
+The [wider search](eye_parallax.md) tests the residual sideways drift
+of the receiver and its fasteners during the turn.
