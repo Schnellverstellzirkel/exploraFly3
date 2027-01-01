@@ -70,6 +70,10 @@ visible reflectance within mapped cultivated polygons from the same N50
 source as the trail data below. The dates and harvest conditions differ
 from the photos. See `tools/sentinel`, `research/geology/early`, 
 `tools/vegetation.cpp` and [pasture mapping](../research/plots/README.md).
+On the fictional outer coast of each island, `fjord.veg` and `olden.veg`
+use [terrain-conditioned estimates](../research/geology/coastfit.md)
+of vegetation, canopy, snow and brightness learned from the same surveys.
+The resulting changed areas are synthetic.
 `olden.plots.meadow.zst` adapts [Stryn N50 Kartdata](https://kartkatalog.geonorge.no/metadata/uuid/ea192681-d039-42ec-b1bc-f3ce04c189ac)
 and [terrain heights](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
 © Kartverket, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
