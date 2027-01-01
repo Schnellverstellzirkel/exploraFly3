@@ -63,7 +63,8 @@ the same [© Kartverket DTM](https://hoydedata.no/arcgis/rest/services/DTM/Image
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
 game samples 2.5 m ground controls, clips corrections against the coarser
 grid and quantizes their shared edges and interiors into a dictionary.
-The island shaping and all material interpretations are fictional.
+The island shaping and all material interpretations are fictional. See
+[methods and validation](../research/geology/bands.md).
 
 Contains modified Copernicus Sentinel data 2018. [Conditions](https://dataspace.copernicus.eu/terms-and-conditions)
 and [licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel).
