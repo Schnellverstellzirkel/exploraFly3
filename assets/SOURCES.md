@@ -334,6 +334,16 @@ See [canopy reconstruction](../research/traveler/canopy.md) for tile
 identifiers and processing. The engine generates trunks, foliage and
 lighting. Tree species, branches and stem counts are inferred.
 
+The stand and sky exposure in `kerrville.ground.zst` also adapt
+[NAIP-CHM v1](https://data.ntsg.umt.edu/naip-chm-v1/README.txt),
+Working Lands Science Team, University of Montana, copyright © 2026
+University of Montana, [doi:10.1038/s41597-026-07549-w](https://doi.org/10.1038/s41597-026-07549-w),
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Regrowth estimation](../research/traveler/regrowth.md) describes the
+registration, height rescaling, change detection, crown fitting and
+recalculation of sky obstruction using the 2018, 2022 and 2024 models
+and the 2024 aerial survey above.
+
 `kerrville.paint.zst` contains [vector marking estimates](../research/traveler/markings.md)
 from the intensity of the same public USGS laser returns. The numeral
 shapes use [FAA AC 150/5340-1M, figure A-6](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=124).
