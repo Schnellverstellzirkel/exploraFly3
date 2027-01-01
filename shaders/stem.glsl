@@ -33,10 +33,14 @@ vec3 stemGain(uint site,uint seed,uint kind){
     float sampleTint=float((seed>>5)&31u)*(2./31.)-1.;
     float age=float(seed>>27u)*(2./31.)-1.;
     pigment+=.23*sampleTint;
-    vec3 gain=brightness*(1.+pigment*vec3(-.72,.24,-.58));
+    vec3 gain=1.+pigment*vec3(-.72,.24,-.58);
     gain*=1.+age*(kind==2u?vec3(.124,.18,.086):vec3(.029,.08,.04));
-    // Unresolved higher scattering orders 1/(1-p*(R+T)), averaged over
-    // the three measured summer stands. See the canopy study.
-    return gain*vec3(1.124,1.161,1.061);
+    // Probability of another scatter p*(R+T) per species and channel.
+    // Pigment scales the single-event albedo. The survey brightness
+    // includes stand structure and only scales the emerging radiance.
+    vec3 returned=kind==2u?vec3(.110616,.137817,.049627)
+                 :kind==1u?vec3(.111294,.134661,.061847)
+                          :vec3(.109886,.143786,.060173);
+    return brightness*gain/(1.-returned*gain);
 }
 #endif
