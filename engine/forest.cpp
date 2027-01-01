@@ -120,7 +120,11 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
                  storage(sprigs.stream),
                  texture(grove, gpu.repeatNearest),
                  slot(17, texture(vegetation, gpu.linear))};
-    canopy.graphics(gpu, "forest.vert", "forest.frag", raster, data, sizeof(Packet));
+    blendCrowns = gpu.dualSource;
+    auto filtered = raster;
+    filtered.dualSource = blendCrowns;
+    canopy.graphics(gpu, "forest.vert", blendCrowns ? "forest_coverage.frag" : "forest.frag",
+                    filtered, data, sizeof(Packet));
     boughs.graphics(gpu, "boughs.vert", "boughs.frag", raster, data, sizeof(Packet));
     auto plates = std::make_unique<branches::RootPlate>();
     plateOffset = sizeof(plates->vertices);
@@ -565,7 +569,8 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     const float targetScale = std::clamp(focal / refFocal, 1.f, maxScale);
     // Advance temporal IGN phase only when TAA sub-pixel jitter is active;
     // reset to 0 for deterministic single-frame captures and camera cuts.
-    if (camera.offsetX != 0. || camera.offsetY != 0.) {
+    const bool jittered = camera.offsetX != 0. || camera.offsetY != 0.;
+    if (jittered) {
         ditherFrame = (ditherFrame + 1u) & 63u;
     } else {
         ditherFrame = 0u;
@@ -632,9 +637,7 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     if (visiblePages.empty()) {
         return false;
     }
-    // Sort ALL visible pages front-to-back so:
-    //  1) 3D budget clamping tightens the normalized LOD cutoff radially, and
-    //  2) impostor groups submit front-to-back to maximize reversed-Z Early-Z / Hi-Z culling.
+    // Visit near pages first to tighten the 3D mesh budget radially.
     std::sort(visiblePages.begin(), visiblePages.end(),
               [](const VisiblePage &a, const VisiblePage &b) {
                   return a.d2 != b.d2 ? a.d2 < b.d2 : a.maxD2 < b.maxD2;
@@ -732,20 +735,25 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
         }
     }
     clampBudget();
-    // Emit impostor groups in strict front-to-back page order, skipping pages whose farthest
-    // 3D corner lies strictly inside the pure-3D zone (100% culled in forest.vert).
+    // Skip pages wholly inside the pure mesh zone. For blended silhouettes,
+    // draw distant pages first so the neighbouring canopy shows through a
+    // fractional fringe. Depth writes still select the nearest covered stem.
+    // Opaque fallback retains front-to-back submission for early depth tests.
     const float minLimit = baseLimitMin * effectiveScale;
     const float minFadeSpan = std::max(minFadeMeters, minLimit * fadeFraction);
     const float minFadeStart = std::max(0.f, minLimit - minFadeSpan);
     const float pure3dRadius = std::max(0.f, minFadeStart - 0.5f);
     const float pure3dD2 = pure3dRadius * pure3dRadius;
-    const bool reverseRuns = camera.axes.forward.y < 0.;
-    for (const auto &vp : visiblePages) {
+    for (size_t i = 0, nPages = visiblePages.size(); i < nPages; ++i) {
+        const auto &vp = visiblePages[blendCrowns ? nPages - 1 - i : i];
         if (vp.maxD2 < pure3dD2) {
             continue;
         }
         const int x = vp.id % stream.width, y = vp.id / stream.width;
         const uint32_t page = key(x, y);
+        // Generated rows run south to north. Choose the farther end from
+        // the eye position so looking east or west cannot flip a whole view.
+        const bool reverseRuns = blendCrowns ? vp.ay + 64.f > 0.f : camera.axes.forward.y < 0.;
         stream.visit(x, y, [&](crown_stream::Run p) {
             if (!p.count) {
                 return;
@@ -760,7 +768,9 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
                 const uint32_t last = ((p.count - 1u) / batch) * batch;
                 for (uint32_t first = last;; first -= batch) {
                     uint32_t n = std::min<uint32_t>(p.count - first, batch);
-                    visible[stats.groups++] = {p.first + first, page | (n << 22)};
+                    // Bit 31 reverses the stem indices inside this batch.
+                    uint32_t address = (p.first + first) | (blendCrowns ? 0x80000000u : 0u);
+                    visible[stats.groups++] = {address, page | (n << 22)};
                     if (first == 0) {
                         break;
                     }
@@ -897,6 +907,9 @@ bool Forest::drawBranches(VkCommandBuffer cmd, uint32_t frame, const Camera &cam
     }
     stats.meshes = totalMeshInstances;
     projection = packet;
+    // Only the canopy pass uses this copy. Jittered observations integrate
+    // across frames, so each uses a narrower silhouette filter.
+    projection.meshLod.x = jittered ? .5f : 1.f;
     if (!stats.meshes) {
         return false;
     }

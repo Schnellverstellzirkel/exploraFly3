@@ -24,7 +24,9 @@ void main(){
         gl_Position=vec4(0.,0.,-1.,1.);
         return;
     }
-    Stem t=rootAt(group.x+i,group.y);
+    // Back-to-front batches can have fewer than 32 stems in the last row.
+    if((group.x&0x80000000u)!=0u)i=(group.y>>22)-1u-i;
+    Stem t=rootAt((group.x&0x7fffffffu)+i,group.y);
     float limit=forestLimit(t.seed);
     float fadeStart=forestFadeStart(limit);
     // Stagger each tree's far horizon fade organically across [0.62*range, range]

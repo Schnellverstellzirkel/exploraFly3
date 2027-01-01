@@ -44,6 +44,7 @@ struct Forest {
     };
 
     Packet projection{};
+    bool blendCrowns{};
     struct Stats {
         uint32_t pages{}, candidates{}, meshes{}, groups{}, draws{}, plates{}, selected{};
         float lodScale{1.f};

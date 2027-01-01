@@ -6,6 +6,9 @@ layout(binding=10) uniform sampler2DArray boughSurface;
 layout(binding=11) uniform sampler2DArray boughDetail;
 layout(location=3) flat in uvec4 treeEnv;
 layout(location=0) out vec4 color;
+#ifdef CROWN_COVERAGE
+layout(location=0,index=1) out vec4 coverage;
+#endif
 layout(depth_less) out float gl_FragDepth;
 
 #include "bough_radiance.glsl"
@@ -49,5 +52,8 @@ void main(){
             axial*=hitD/d;
         }
     }
+#ifdef CROWN_COVERAGE
+    coverage=vec4(hit.surface.a);
+#endif
     color=vec4(light,min(65000.,axial));
 }

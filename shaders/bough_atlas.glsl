@@ -198,7 +198,7 @@ void boughCellBasis(uint cellCode,out vec2 rxy,out vec3 up,out vec3 dir) {
 
 BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
                          uint cellCode,float layer,float close,
-                         vec3 q,vec3 e,vec3 dqx,vec3 dqy,bool projected,float level) {
+                         vec3 q,vec3 e,vec3 dqx,vec3 dqy,bool projected,float level,bool leading) {
     vec2 rxy;
     vec3 up,dir;
     boughCellBasis(cellCode,rxy,up,dir);
@@ -226,8 +226,22 @@ BoughHit boughSampleView(sampler2DArray surfaceTex,sampler2DArray detailTex,
     vec4 s=vec4(.5,.5,.5,0.);
     if(all(lessThanEqual(abs(local),boughSpan))) {
         vec2 uv=tileCenter+local*uvScale;
-        s=projected?textureLod(surfaceTex,vec3(uv,layer),level)
-                   :textureGrad(surfaceTex,vec3(uv,layer),dx,dy);
+#ifdef CROWN_COVERAGE
+        if(projected&&leading){
+            // The common mip follows the coarser vertical scale. Integrate
+            // the dominant view at the centres of two lateral half-pixels.
+            // Keep both probes inside this octahedral cell's padded chart.
+            float quarter=.25*length(vec2(dot(dqx.xy,rxy),dot(dqy.xy,rxy)));
+            vec3 stepX=vec3(min(quarter,boughSpan.x-abs(local.x))*uvScale.x,0.,0.);
+            vec4 l=textureLod(surfaceTex,vec3(uv,layer)-stepX,level);
+            vec4 r=textureLod(surfaceTex,vec3(uv,layer)+stepX,level);
+            s=vec4((l.rgb*l.a+r.rgb*r.a)/max(1e-4,l.a+r.a),.5*(l.a+r.a));
+        }else
+#endif
+        {
+            s=projected?textureLod(surfaceTex,vec3(uv,layer),level)
+                       :textureGrad(surfaceTex,vec3(uv,layer),dx,dy);
+        }
     }
     float d=mix(.35,depth,close);
     float factor=clamp((d-eL.z)*invRayZ,.05,1.5);
@@ -267,6 +281,18 @@ BoughHit boughSampleSurfaceOnly(sampler2DArray surfaceTex,uint cellCode,float la
     return BoughHit(s,refDetail,factor,z);
 }
 
+float boughCoverage(float alpha,float pivot,float width){
+#ifdef CROWN_COVERAGE
+    // Very faint samples must not win depth. For a uniform ramp across
+    // the edge, lengthen the upper half to preserve the hard cut's area.
+    const float minimum=.16;
+    const float ratio=(1.+minimum)/(1.-minimum);
+    return mix(minimum,1.,smoothstep(-width,width*ratio,alpha-pivot));
+#else
+    return alpha;
+#endif
+}
+
 BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float viewNoise,
                    bool projected) {
     vec3 q=boughCrown.xyz;
@@ -283,6 +309,11 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     float w0=wcf.x;
     float w1=wcf.y;
     float w2=max(0.,1.-w0-w1);
+#ifdef CROWN_COVERAGE
+    float width=meshLod.x*mix(.11,.135,close);
+#else
+    const float width=0.;
+#endif
 
     // Tiny far trees: 1 single texture tap choosing 1 of the 3 octahedral corners
     // stochastically by (w0,w1,w2) so TAA integrates smoothly at zero cost.
@@ -290,7 +321,8 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
         uint chosen=viewNoise<w0?c0:(viewNoise<w0+w1?c1:c2);
         BoughHit h=boughSampleSurfaceOnly(surfaceTex,chosen,layer,0.,q,e,dqx,dqy,
                                           vec3(0.),vec4(.5,.5,0.,.5),vec2(1.));
-        if(h.surface.a<branchCut)discard;
+        if(h.surface.a<branchCut-width)discard;
+        h.surface.a=boughCoverage(h.surface.a,branchCut,width);
         return h;
     }
 
@@ -300,12 +332,14 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     // The third view samples a reprojected hit, so it retains the
     // single-view gradient in its own basis.
     float level=projected?boughLevel(dqx,dqy,e,close):0.;
-    BoughHit h0=boughSampleView(surfaceTex,detailTex,c0,layer,close,q,e,dqx,dqy,projected,level);
+    BoughHit h0=boughSampleView(surfaceTex,detailTex,c0,layer,close,q,e,dqx,dqy,
+                                projected,level,true);
     float wSum=w0;
     float occ0=w0*h0.surface.a;
     // The alpha histogram at bake time preserves a single view. Mixing
     // silhouettes reduces projected area most for equal weights.
-    float cutoff=branchCut-.12*(1.-w0);
+    float pivot=branchCut-.12*(1.-w0);
+    float cutoff=pivot-width;
     // Skip negligible corner weights (<3.5% / <4.5%, <1 LSB after tonemapping).
     float rem1=(w1>.035?w1:0.)+(w2>.045?w2:0.);
     if(occ0+rem1<cutoff*(wSum+rem1))discard;
@@ -318,7 +352,8 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     float zSum=h0.z*occ0;
 
     if(w1>.035) {
-        BoughHit h1=boughSampleView(surfaceTex,detailTex,c1,layer,close,q,e,dqx,dqy,projected,level);
+        BoughHit h1=boughSampleView(surfaceTex,detailTex,c1,layer,close,q,e,dqx,dqy,
+                                    projected,level,false);
         wSum+=w1;
         float occ=w1*h1.surface.a;
         alphaSum+=occ;
@@ -347,7 +382,8 @@ BoughHit boughRead(sampler2DArray surfaceTex,sampler2DArray detailTex,float view
     }
     if(alphaSum<cutoff*wSum||occSum<=1e-5)discard;
     float invOcc=1./occSum;
-    return BoughHit(vec4(surfRgb*invOcc,alphaSum/max(wSum,1e-4)),
+    float mask=boughCoverage(alphaSum/max(wSum,1e-4),pivot,width);
+    return BoughHit(vec4(surfRgb*invOcc,mask),
                     detailSum*invOcc,factorSum*invOcc,zSum*invOcc);
 }
 
@@ -361,7 +397,8 @@ BoughHit boughReadShadow(sampler2DArray surfaceTex,sampler2DArray detailTex) {
     vec3 dqx=dFdx(q),dqy=dFdy(q);
     uint pack=boughPack.x;
     BoughHit h=boughSampleView(surfaceTex,detailTex,pack&63u,
-                               float((pack>>21)&15u),unpackUnorm4x8(boughPack.y).z,q,e,dqx,dqy,false,0.);
+                               float((pack>>21)&15u),unpackUnorm4x8(boughPack.y).z,
+                               q,e,dqx,dqy,false,0.,false);
     if(h.surface.a<branchCut)discard;
     return h;
 }
