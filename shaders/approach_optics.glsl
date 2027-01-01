@@ -50,8 +50,7 @@ vec2 windCoordinate(vec3 p,vec3 change,vec3 a,mat3 b,vec3 c) {
     return vec2(uv,dot(change,gradient));
 }
 
-Pane frontScreen(vec3 eye,vec3 d,vec3 lamp,float pitch,out vec2 q) {
-    ScreenHit hit=screenHit(windshieldShape,eye,d);
+Pane frontScreen(ScreenHit hit,vec3 d,vec3 lamp,float pitch,out vec2 q) {
     vec3 p=hit.position-chartCentre;
     float cosine=abs(dot(hit.normal,d));
     vec3 change=lamp-d;
@@ -62,49 +61,49 @@ Pane frontScreen(vec3 eye,vec3 d,vec3 lamp,float pitch,out vec2 q) {
     return Pane(vec2(u.x,v.x),cosine,hit.distanceMetres*pitch/max(.16,cosine));
 }
 
-vec3 windshieldScatter(vec3 worldRay, vec3 cabinRay, vec3 radiance, float pixelWidth) {
+#include "traveler_screen.glsl"
+
+vec3 windshieldScatter(vec3 worldRay,vec3 cabinRay,vec3 radiance,float pixelWidth) {
     float mu=clamp(dot(worldRay,sunlight.xyz),-1.,1.);
     vec3 lamp=sunlight.xyz*cabinAxes();
+    vec3 eye=pilot();
+    ScreenHit hit=screenHit(windshieldShape,eye,cabinRay);
     vec2 q;
-    Pane p=frontScreen(pilot(),cabinRay,lamp,pixelWidth,q);
-    float transmission=paneTransmission(p.cosine);
-    float film=1.;
-    AirColumn veil=paneVeil(mu,film,vec3(.0502,.0698,.1018),
+    Pane p=frontScreen(hit,cabinRay,lamp,pixelWidth,q);
+    AirColumn veil=paneVeil(mu,1.,vec3(.0502,.0698,.1018),
                             vec3(.2624,.3548,.2847),vec3(.125,.222,.224));
-    vec3 passing=transmit(veil,radiance*transmission);
-    float paneMix=0.;
+    vec3 passing=transmit(veil,radiance*paneTransmission(p.cosine));
+    float edge=archScatter(hit,cabinRay,lamp,mu,p.footprint);
+
+    float joint=0.;
     if(cabinRay.x<-.14){
-        // The soft transition lies behind the moulding. Project the
-        // physical dividing line from the moving eye.
-        vec3 divide=vec3(-1.,-.46,.72);
+        // Resolve the joint in cabin space behind the moulding.
         float rate=max(.10,dot(cabinRay,portNormal));
-        float region=dot(divide,pilot()+cabinRay*dot(portBend-pilot(),portNormal)/rate);
-        paneMix=smoothstep(-.003,.032,region);
-        if(paneMix>0.){
-            Pane side=flatScreen(pilot(),cabinRay,pixelWidth,portBend,
-                                 portNormal,portRight,portUp);
-            float glimmer=rolledEdgeLight(side,lamp);
-            // Effective contrast through forward glare, with clear
-            // transmission restored when the sun moves off axis.
-            float glare=forwardLobe(mu,4.5);
-            float tint=exp2(-(.14+1.93*glare)/max(.3,side.cosine));
-            vec3 coated=radiance*(paneTransmission(side.cosine)*tint)
-                       +.20*veil.inscatter+glare*vec3(.435,.365,.424)
-                       +glimmer*vec3(2.35,4.85,4.98);
-            passing=mix(passing,coated,paneMix);
-            p.uv=mix(p.uv,side.uv,paneMix);
-            p.footprint=mix(p.footprint,side.footprint,paneMix);
+        vec3 impact=eye+cabinRay*(dot(portBend-eye,portNormal)/rate);
+        joint=smoothstep(-.003,.032,dot(vec3(-1.,-.46,.72),impact));
+        if(joint>0.){
+            Pane side=flatScreen(eye,cabinRay,pixelWidth,portBend,portNormal,portRight,portUp);
+            vec3 change=lamp-cabinRay;
+            vec2 sideQ=vec2(dot(change,portRight),dot(change,portUp));
+            passing=mix(passing,portLight(side,lamp,mu,sideQ,radiance),joint);
+            if(joint>.5){
+                p=side;
+                q=sideQ;
+            }
         }
     }
+    if(cabinRay.x>.32){
+        passing=starboardLight(eye,cabinRay,lamp,mu,pixelWidth,radiance,passing,p,q,joint);
+    }
     if(mu>.62) {
-        vec3 change=lamp-cabinRay;
-        q=mix(q,vec2(dot(change,portRight),dot(change,portUp)),paneMix);
-        // Finite entrance pupil focused outside the cabin.
-        float cone=sqrt(p.footprint*p.footprint+1.3e-6);
+        float cone=sqrt(p.footprint*p.footprint+1.4e-6);
         Abrasion marks=abrasion(paneMarks,p.uv,cone,q);
-        float beam=forwardLobe(mu,18.)*film*smoothstep(.62,.8,mu);
-        float direct=beam*(24.*marks.glint+17.*marks.dust+.45*marks.area);
+        float beam=forwardLobe(mu,18.)*smoothstep(.62,.8,mu);
+        // Each sheet has its own metre chart. Fade wear at their joint
+        // so shots through a gap never interpolate between unrelated marks.
+        float direct=beam*(1.-4.*joint*(1.-joint))*(21.*marks.glint+14.*marks.dust+.35*marks.area);
         passing+=vec3(.98,1.,1.)*direct;
+        passing+=vec3(.82,.99,.96)*edge*(1.-joint)*(.96+32.*min(.012,marks.area));
     }
     return passing;
 }
