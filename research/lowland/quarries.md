@@ -14,7 +14,7 @@ look similar at a distance. The extraction boundary supplies crucial context.
 Adapted N50 Kartdata and terrain data © Kartverket
 ([terms](https://kartverket.no/en/api-and-data/terms-of-use),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
-Contains modified Copernicus Sentinel data 2018. The [meadow notes](README.md)
+Contains modified Copernicus Sentinel data 2018 and 2022. The [meadow notes](README.md)
 give the Sentinel scenes, licence, Stryn archive and common build commands.
 The same Stryn SOSI archive supplies compound `Steinbrudd` faces and
 `Veglenke` centre lines of type `enkelBilveg`. We sampled
@@ -32,9 +32,9 @@ The southwest sample centres and window sizes below are in metres.
 | North | 384800 | 6856350 | 450 × 600 |
 | Sandnes | 385300 | 6852550 | 700 × 700 |
 
-1. Compute soft mineral coverage from three dates of NDVI, measured
-   near-infrared reflectance and canopy. Reject leafy ground and heavily
-   wooded slopes, including enclaves within the mapped outlines. Reduce
+1. [Co-register surface heights and optical observations](recovery.md).
+   Resolve mineral coverage within each polygon and route returning grass
+   to the vegetation material. Reject forested slopes inside the outlines. Reduce
    the influence of mixed boundary colours toward the median of clear
    mineral samples. Keep shaded margins uncertain.
 2. Smooth the half-metre DTM before estimating terrain gradients. Measure
@@ -50,17 +50,16 @@ The southwest sample centres and window sizes below are in metres.
    costs extra and is limited to one sector per 2–2.8 m step. Grow branches
    toward distant unserved work surfaces, penalising excessive detours,
    tight clearance and steep or uneven ground. Smooth each path while
-   checking the available space. This produces 17 candidate routes totalling
-   about 1.45 km. The Sandnes candidates have median grade 5.3% and p95
-   13.8%. Their nearest approach to the rasterised public centre line is 7 m.
+   checking the available space. This produces 19 candidate routes totalling about 1.53 km.
+   Six cover approximately 596 m inside Sandnes.
 4. An [autonomous loader study](https://www.mdpi.com/2673-4052/6/3/31)
    relates the path to the approach direction and pile shape. Estimate
    single legs departing the haul network on a circular arc with radius
    7, 13, 22 or 31 m followed by a tangent run. Reward rising ground ahead
    of the bucket or a spacious staging area. Require 1.7 m of lateral
    space and over 6 m from the rasterised public road along the leg. Count
-   plausible passes to estimate the disturbed area. Keep 68 distinct
-   traces totalling 1,386 m including 21 at Sandnes. Suppress impressions
+   plausible passes to estimate the disturbed area. Keep 62 distinct
+   traces totalling 1,205 m including 21 at Sandnes. Suppress impressions
    at crossings. The [inference](handling.py) has no record of actual
    activity or of where vehicles parked.
 5. [Bench-line extraction from UAV lidar](https://www.mdpi.com/2076-3417/16/16/7921)
@@ -75,8 +74,12 @@ The southwest sample centres and window sizes below are in metres.
 
 In the [meadow atlas](README.md) each 160 m square has an index in B
 selecting a 10 m page of premultiplied measured reflectance and mineral
-coverage. It also selects a 4 × 4 directory covering the same area.
-Occupied 40 m squares have two charts.
+coverage, plus the total disturbed area. It also selects a 4 × 4
+subdirectory covering the same area. Occupied 40 m squares have three charts.
+
+* A 16 × 16 core and one-texel border in the unused alpha of the page
+  directory hold the mineral fraction at 2.5 m. Its integral at 10 m
+  agrees with the primary survey within one quantisation step.
 
 * A 16 × 16 core and two-texel border store a premultiplied vector to
   the nearest work route, pad and route support, and relief. Sample it
@@ -98,12 +101,12 @@ rendered road, houses and driveways. The engine lights the surface at
 render time. These charts change neither terrain displacement nor
 collision. Geometry and cast shadows remain separate.
 
-The [page audit](check.py) exercises every sampled mip level of all three
-charts. It finds 29 colour pages, 165 detail pairs and 875 exactly matching
-joins. Effective bare area changes from 123,834 to 123,835 m² between
-the 10 and 20 m levels. Eight blank rows keep at least one texel clear
+The [page audit](check.py) exercises every sampled mip level of all four
+charts. It finds 29 colour pages, 178 sets of details and 1,244 exactly
+matching joins. Effective bare area is 134,798, 134,796 and 134,803 m²
+at the 2.5, 10 and 20 m levels. Eight blank rows keep at least one texel clear
 for bilinear filtering along the original lidar boundary at every mip.
-The compressed file grows by 376,542 bytes over the meadow-only atlas.
+The EFM2 file grows by 215,231 bytes over EFM1.
 The GPU texture size stays the same. Relative to the original pit
 shader this adds a subdirectory fetch below a 12 m pixel footprint
 and a normal chart fetch below 2.6 m, only within gravel coverage.
@@ -133,7 +136,8 @@ and a normal chart fetch below 2.6 m, only within gravel coverage.
 Use the [survey build](README.md) and the terrain grades covering the
 four windows above. The new grades use `olden.crag.zst` with SHA-256
 `5caf1515be99c6d0f1cfa24b107836441b78ce3284c9bd547be367a0545a43af`.
-The measurements precede the separate fine-grade shadow work.
+The historical measurements precede EFM2 and the separate fine-grade
+shadow work. See the [EFM2 comparison and checks](recovery.md).
 
 ```sh
 make -s -j2 build/look

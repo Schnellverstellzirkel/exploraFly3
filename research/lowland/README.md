@@ -101,16 +101,16 @@ It also tests the 1 × 1 empty resource. The new layer is checked by the
 page audit and game captures.
 
 The same atlas also holds a [separate gravel survey](quarries.md) in
-previously unused texels. Its directory uses B. All four levels of the
-meadow pages and both meadow directory channels are byte-identical to
-those measured here.
+previously unused texels. Its directory uses B. The [2022 refresh](recovery.md)
+also updates the vegetation inputs where farm and extraction boundaries
+meet. The meadow audit still finds 1,289 entries and 4,046 matching joins.
 
 ## Inputs and reproduction
 
 Adapted [N50 Kartdata](https://kartkatalog.geonorge.no/metadata/uuid/ea192681-d039-42ec-b1bc-f3ce04c189ac)
 © Kartverket, [Stryn SOSI archive](https://nedlasting.geonorge.no/geonorge/Basisdata/N50Kartdata/SOSI/Basisdata_4651_Stryn_25832_N50Kartdata_SOSI.zip),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), accessed 2026-12-31.
-Contains modified Copernicus Sentinel data 2018. [L2A COG archive](https://registry.opendata.aws/sentinel-2-l2a-cogs/),
+Contains modified Copernicus Sentinel data 2018 and 2022. [L2A COG archive](https://registry.opendata.aws/sentinel-2-l2a-cogs/),
 [licence](https://ewds.climate.copernicus.eu/licences/ec-sentinel) and
 [terms](https://dataspace.copernicus.eu/terms-and-conditions). Scene IDs
 and byte ranges are selected by `fetch.py`. The builder verifies the
@@ -122,12 +122,19 @@ imagecodecs and Pillow. Allow sparse files in the download cache.
 The builder now includes the [Kartverket terrain windows](quarries.md)
 for gravel sites. The reference build uses NumPy 1.26.4, SciPy 1.17.1,
 tifffile 2026.3.3 and zstd 1.5.5.
-The compressed reference has SHA-256
-`80299ac723640e24a7cfb0ede5b3955f0bb5b1464806a19ab3c165836540ba7c`.
+The EFM2 packed atlas has SHA-256
+`0bc399a60c1367e48a938a3293ded2414b4c3e6e8cc7e1667300e252c27293d4`.
+The updated vegetation map has SHA-256
+`1e031ec3ca080f0ff62bec672d52a2bc83c3d4bb32222ec77bef2e9d44d8a52d`.
+If regenerating the base vegetation, use the result of `refresh.py` as
+`assets/olden.veg` before running `build.py`. On the published survey the
+refresh is idempotent.
 Floating point and zstd versions may change the output bytes.
 
 ```sh
 python3 research/lowland/fetch.py
+python3 research/lowland/refresh.py
+cmp .cache/lowland/olden.veg assets/olden.veg
 python3 research/lowland/build.py
 cmp .cache/lowland/olden.plots.meadow.zst assets/olden.plots.meadow.zst
 make -s -j2 -f Makefile -f research/plots/lab.mk build/fly build/plots-gpu
