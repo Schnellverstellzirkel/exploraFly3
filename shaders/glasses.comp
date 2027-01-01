@@ -258,16 +258,20 @@ void main(){
     // colour separation for those unresolved, high-energy sources.
     float support=min(1.,1.85*dot(psfTight,weights)/(.002+dot(wing,weights)));
     vec3 difference=wing-mix(psfMix,fine,.16);
-    float field=field2*(2.-field2)/(1.+8.*softness*softness);
+    // Measure both widths on the same 1080-line lattice. Centroid
+    // separation persists slightly longer under a symmetric disc
+    // than under directional shutter blur.
+    float chromaticBlur=(softness-.016*centerCoC*centerCoC)/(scaleY*scaleY);
+    float field=field2*(2.-field2)/(1.+8.*chromaticBlur*chromaticBlur);
 
     // Lateral colour moves the PSF centroid. Longitudinal colour also
     // broadens the red and blue cores of an out-of-focus image on axis.
     // These are inverse(M) * D * M for the sensor in optics_response.glsl,
-    // with D = diag(.174,.017,.452) and diag(.12,0,.05). Each difference
+    // with D = diag(.172,.028,.493) and diag(.12,0,.05). Each difference
     // only redistributes energy. See research/optics/edge_motion.md.
-    const mat3 spread=mat3(vec3( .176155,-.041088, .037700),
-                           vec3( .016193,-.024660, .155966),
-                           vec3(-.042146,-.108481, .491505));
+    const mat3 spread=mat3(vec3( .172933,-.039032, .040891),
+                           vec3( .010915,-.015292, .166872),
+                           vec3(-.050582,-.114889, .535359));
     const mat3 defocus=mat3(vec3(.126112,-.025643,.001807),
                             vec3(.029226,-.010098,.017286),
                             vec3(.018817,-.017060,.053987));
@@ -280,10 +284,15 @@ void main(){
     // 1080-line units and the predicted separation relative to local
     // exposure. The shorter wavelengths retain a wider lateral tail.
     // Apply this only to dispersion. A uniform field gives zero delta.
-    float separation=length(delta)/(.002+dot(psfMix,weights));
-    float resolved=1.-smoothstep(.055,.22,softness/(scaleY*scaleY));
-    vec3 residual=vec3(.007,.003,.163)*difference*(support*support*field);
-    delta+=resolved*smoothstep(.42,1.43,separation)*(residual-.67*delta);
+    // The quartic confidence keeps the retained shift monotone as
+    // separation increases. See research/optics/fringes.md.
+    float spread2=dot(delta,delta);
+    float base=.82*(.002+dot(psfMix,weights));
+    float level2=base*base;
+    float resolved=1.-smoothstep(.099,.183,softness/(scaleY*scaleY));
+    float recovery=resolved*(spread2*spread2)/(spread2*spread2+level2*level2);
+    vec3 localized=vec3(.008,.005,.165)*difference*(support*support*field);
+    delta+=recovery*(localized-.60*delta);
     psfMix=max(vec3(0.),psfMix+delta);
     float dispersion=smoothstep(.009,.070,length(delta));
 
