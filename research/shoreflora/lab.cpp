@@ -97,7 +97,7 @@ int main(int argc, char **argv) try {
     if (argc < 3) {
         throw std::runtime_error(
             "shoreflora-lab vatn|olden|tafjord PREFIX [frames [w h [x y z heading "
-            "pitch roll sunHeading sunPitch fov density]]]");
+            "pitch roll sunHeading sunPitch fov density [exposure]]]]");
     }
     auto v = reference(argv[1]);
     Terrain field;
@@ -118,7 +118,17 @@ int main(int argc, char **argv) try {
         camera.verticalFov = rad(atof(argv[14]));
         scene.density = atof(argv[15]);
         scene.weather.cover = 0.;
+        if (argc > 16) {
+            scene.light.exposure = atof(argv[16]);
+        }
     }
+    const std::string_view sensor =
+        std::getenv("SHORE_VIEW") ? std::getenv("SHORE_VIEW") : "camera";
+    if (sensor != "eye" && sensor != "glasses" && sensor != "camera") {
+        throw std::invalid_argument("SHORE_VIEW must be eye, glasses or camera");
+    }
+    scene.sensor.lockedEye = sensor == "eye";
+    scene.sensor.glasses = sensor == "glasses";
     int n = argc > 3 ? atoi(argv[3]) : 0;
     int warmup = n ? 24 : 0;
     if (auto *value = std::getenv("SHORE_WARMUP"); n && value) {
