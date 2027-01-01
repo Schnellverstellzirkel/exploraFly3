@@ -10,13 +10,13 @@ using namespace detail;
 constexpr double height = 16.;
 constexpr double radius[] = {2.35, 2.45, 2.8};
 constexpr double crownBase[speciesCount][variants] = {
-    {.19, .29, .408, .51}, {.371, .48, .566, .67}, {.208, .304, .382, .49}};
+    {.19, .29, .408, .51}, {.371, .48, .566, .67}, {.155, .218, .29, .408}};
 // Relative displacement at the top, and crown aspect along the direction
 // of that displacement. Width growth is shared across the whole leader.
 constexpr double leaderDrift[speciesCount][variants] = {
-    {.045, .18, .115, .085}, {.16, .07, .11, .21}, {.18, .245, .115, .19}};
+    {.045, .18, .115, .085}, {.16, .07, .11, .21}, {.32, .394, .18, .275}};
 constexpr double eccentricity[speciesCount][variants] = {
-    {.11, -.07, .035, .095}, {-.12, .09, .04, -.04}, {-.11, .04, .11, -.065}};
+    {.11, -.07, .035, .095}, {-.12, .09, .04, -.04}, {-.12, .075, .13, -.09}};
 constexpr double crownTaper[variants] = {.53, .385, .705, .49};
 
 struct Sample {
@@ -578,27 +578,28 @@ struct Builder {
             return centre([&](double v) { return trunk.point(along(v)); }, (t + .04) / 1.04,
                           spans[lod]);
         };
-        // Forked deciduous leaders emerge from the lower third of the
-        // live crown. Their upper shoots retain the same reach envelope.
+        // The broadleaf leaders break at different heights. A suppressed
+        // fork finishes its own terminal shoots well below the apex.
         int forkSpans = lod == 2 ? 2 : 5;
         Limb fork[3]{};
         V3 leaders[3]{};
         if (species == birch) {
             for (int i = 0; i < 3; ++i) {
-                double angle = 2. * pi * (i + .16 * rnd.signedUnit()) / 3.;
+                double angle = 2. * pi * (i + .31 * rnd.signedUnit()) / 3.;
                 V3 radial{std::cos(angle), std::sin(angle)};
                 leaders[i] = radial;
-                double root = base + (.14 * i - .09) * (1. - base);
-                double tip = .65 + .115 * i;
-                V3 end = trunk.point(tip) + (.35 + .20 * rnd()) * r * radial;
-                V3 bend = r * (.13 * radial + .109 * rnd.signedUnit() * cross(zenith, radial));
+                double root = base + (.125 * i - .12) * (1. - base);
+                double tip = base + (.576 + .151 * i) * (1. - base);
+                V3 end = .6 * trunk.point(tip) + .4 * tip * height * zenith +
+                         (.32 + .26 * rnd()) * r * radial;
+                V3 bend = r * (.11 * radial + .17 * rnd.signedUnit() * cross(zenith, radial));
                 fork[i] = {attach(root), end, bend, {}};
                 woody(fork[i], .052 - .008 * i, lod == 0 ? 6 : 3, forkSpans);
             }
         }
         // A loose set of whorls. Shoot survival and a random phase for each
         // growth interval keep the mature boughs from forming regular spokes.
-        int rings = species == spruce ? 21 - variant : species == pine ? 14 : 16;
+        int rings = species == spruce ? 21 - variant : species == pine ? 14 : 17;
         for (int i = 0; i < rings; ++i) {
             double phase = rnd() * 2. * pi;
             int members = (species == spruce ? 4 : 3) + int(rnd() * 2.5);
@@ -611,18 +612,18 @@ struct Builder {
                 // on the central trunk and let the rest branch outward from
                 // whichever leader was nearest to the original bud.
                 int section = -1;
-                if (species == birch && (i + j) % 4) {
+                if (species == birch && (i + 2 * j) % 3) {
                     for (int k = 0; k < 3; ++k) {
                         if (section < 0 || dot(radial, leaders[k]) > dot(radial, leaders[section])) {
                             section = k;
                         }
                     }
-                    radial = unit(radial + (.53 + .15 * variant) * leaders[section]);
+                    radial = unit(radial + (.32 + .15 * variant) * leaders[section]);
                 }
                 V3 side = cross(zenith, radial);
                 double fullness = (species == spruce ? 1.01
                                    : species == pine ? .966
-                                                     : .932) +
+                                                     : 1.014) +
                                   .147 * rnd.signedUnit();
                 double ellipse =
                     std::sqrt(std::max(.01, 1. - (1.85 * t - .865) * (1.85 * t - .865)));
@@ -632,30 +633,33 @@ struct Builder {
                     1. + eccentricity[species][variant] * (2. * alongLean * alongLean - 1.);
                 // Boughs from the inside of a bend have less distance
                 // left to reach the illuminated crown surface.
-                double shift = dot(trunk.point(z), radial) / r;
-                double reach = r * profile * (fullness * growth - .66 * shift * profile);
+                V3 start = section < 0 ? attach(z) : fork[section].stem(.121 + .857 * t, forkSpans);
+                double shift = dot(section < 0 ? trunk.point(z) : start, radial) / r;
+                double shelter = section < 0 ? .66 : .43;
+                double reach = r * profile * (fullness * growth - shelter * shift * profile);
+                if (species == birch) {
+                    // Intersect the leader's horizontal ray with the allowed
+                    // crown disk, leaving room for lateral shoots and leaves.
+                    double extent = 1.14 * r;
+                    double offset = dot(start, radial), across = dot(start, side);
+                    reach = std::min(reach, std::sqrt(extent * extent - across * across) - offset);
+                }
                 double lift = species == spruce ? -.157 + .876 * t
                               : species == pine ? .139 + .77 * t
-                                                : .62 + .61 * t;
+                                                : .49 + .65 * t;
                 lift += .258 * rnd.signedUnit() + .19 * alongLean;
                 double apex = height * (.995 - z);
-                V3 start = attach(z);
+                if (section >= 0) {
+                    apex = fork[section].b.z + .085 * height - start.z;
+                }
                 V3 end = start + radial * reach + side * (.117 * reach * rnd.signedUnit());
                 double desired = reach * lift;
                 double ratio = std::max(0., desired / apex);
                 end.z += desired / std::sqrt(std::sqrt(1. + ratio * ratio * ratio * ratio));
-                if (section >= 0) {
-                    auto &scaffold = fork[section];
-                    double z0 = scaffold.a.z, z1 = scaffold.b.z;
-                    double f = (start.z - z0) / (z1 - z0);
-                    if (f > 0. && f < 1.) {
-                        start = scaffold.stem(f, forkSpans);
-                    }
-                }
                 double pitch = .56 * rnd.signedUnit() + (j % 2 ? .65 : -.65);
                 V3 dir = unit(end - start);
                 V3 lateral = unit(cross(zenith, dir));
-                double breadth = (species == spruce ? 1.03 : species == pine ? 1.22 : 1.07) * reach;
+                double breadth = (species == spruce ? 1.03 : species == pine ? 1.22 : 1.275) * reach;
                 V3 width =
                     breadth * (lateral * std::cos(pitch) + cross(dir, lateral) * std::sin(pitch));
                 double sag = species == spruce ? -.087 : species == pine ? -.103 : .089;
