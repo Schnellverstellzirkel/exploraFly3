@@ -2,9 +2,9 @@
 #define EXPLORA_QUARRY
 // The 160 m survey pages store premultiplied 10 m mineral spectra.
 // Each page also indexes a 4x4 grid of optional work surface charts.
-vec4 quarrySurvey(vec2 xy,float footprint,out vec4 uv,out float regrowth){
+vec4 quarrySurvey(vec2 xy,float footprint,out int chart,out float regrowth){
     regrowth=0.;
-    uv=vec4(0.);
+    chart=-1;
 #ifdef FLY_PLOTS_CONTROL
     return vec4(0.);
 #else
@@ -23,23 +23,22 @@ vec4 quarrySurvey(vec2 xy,float footprint,out vec4 uv,out float regrowth){
     // reflectance coordinates preserve luminance and red-blue contrast.
     float site=field.a;
     vec2 ends=field.rg*(.28/site);
-    field=vec4(ends.r,.5*(ends.r+ends.g)+.008,ends.g,field.b);
+    field=vec4(ends,0.,field.b);
     if(footprint<12.){
         vec2 sub=4.*local;
         ivec2 at=ivec2(256+4*id,plotHeight+28)+ivec2(sub);
         int k=int(round(texelFetch(plotsAtlas,at,0).r*255.))-1;
         float area=0.;
         if(k>=0 && k<180){
-            uv.xy=fract(sub);
-            uv.z=float(k+1);
+            chart=k;
             // Alpha shares storage with the page table. Read only the
             // native level here. The next filter footprint is already
             // integrated in the 10 m primary colour survey.
             vec2 origin=vec2(18*(k%14)+1,plotHeight+9+18*(k/14));
-            area=textureLod(plotsAtlas,(origin+16.*uv.xy)*invSize,0.).a;
+            area=textureLod(plotsAtlas,(origin+16.*fract(sub))*invSize,0.).a;
         }
         field.a=mix(area,field.a,smoothstep(1.47,8.,footprint));
-        uv.w=min(1.,area/max(.001,field.a));
+        field.z=min(1.,area/max(.001,field.a));
     }
     float horizon=1.-smoothstep(15.,36.,footprint);
     field.a*=horizon;
@@ -50,19 +49,22 @@ vec4 quarrySurvey(vec2 xy,float footprint,out vec4 uv,out float regrowth){
 #endif
 }
 
-void quarrySurface(vec4 field,vec4 uv,vec3 p,vec3 macro,float footprint,
+void quarrySurface(vec4 sampleData,int chart,vec3 p,vec3 macro,float footprint,
                    inout Geology g,inout vec2 response,inout float stand){
+    // Reconstruct the local chart and the third colour only where
+    // exposed mineral is actually visible.
+    vec4 field=vec4(sampleData.x,.5*(sampleData.x+sampleData.y)+.008,sampleData.yw);
     float weight=field.a*(1.-g.snow);
     if(weight<=.001)return;
     vec3 fill=field.rgb;
     vec3 normal=macro;
     vec3 slope=vec3(0.);
     float loose=0.;
-    if(uv.w>0.){
-        int id=int(uv.z)-1;
+    if(sampleData.z>0.){
+        int id=chart;
         vec2 invSize=1./vec2(textureSize(plotsAtlas,0));
         vec2 origin=vec2(256+20*(id%43),plotHeight+32+20*(id/43));
-        vec2 xy=uv.xy;
+        vec2 xy=fract(p.xy*(1./40.));
         vec2 station=(origin+2.+16.*xy)*invSize;
         vec4 yard=textureLod(plotsAtlas,station,log2(clamp(.28*footprint,1.,2.)));
         float visible=1.-smoothstep(4.,12.,footprint);
@@ -167,9 +169,9 @@ void quarrySurface(vec4 field,vec4 uv,vec3 p,vec3 macro,float footprint,
             }
 #endif
         }
-        fill=mix(field.rgb,fill,uv.w);
-        slope*=uv.w;
-        loose*=uv.w;
+        fill=mix(field.rgb,fill,sampleData.z);
+        slope*=sampleData.z;
+        loose*=sampleData.z;
     }
     // Where initial soil has formed, some fines remain on the chips.
     float litter=1.-smoothstep(.15,.83,field.a);

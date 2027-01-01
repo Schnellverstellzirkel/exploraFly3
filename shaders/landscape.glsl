@@ -171,7 +171,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     if(region<=OLDEN){
 #endif
         vec4 survey=landSurvey(cell,region);
-        vec4 yard=vec4(0.);
+        int yard=-1;
         vec4 pit=vec4(0.);
         float regrowth=0.;
         if(region==OLDEN && footprint<36.)pit=quarrySurvey(p.xy,footprint,yard,regrowth);
