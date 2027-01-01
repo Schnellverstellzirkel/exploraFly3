@@ -12,19 +12,7 @@ struct RockSample {
     vec3 ray;
 };
 
-float jointWeight(vec2 cell) {
-    uvec2 p=uvec2(ivec2(floor(cell*.5)));
-    if(any(greaterThanEqual(p,uvec2(8192))))return 0.;
-    uint tile=jointPages[p.y>>11u][p.x>>11u];
-    if(tile==0u)return 0.;
-    p&=2047u;
-    uint page=gradeWords[tile+(p.y>>3u)*256u+(p.x>>3u)];
-    if(page==0u)return 0.;
-    vec4 w=unpackUnorm4x8(gradeWords[page+(p.y&7u)*8u+(p.x&7u)]);
-    vec2 f=fract(cell*.5);
-    vec2 v=mix(w.xy,w.zw,f.y);
-    return mix(v.x,v.y,f.x);
-}
+#include "joint_support.glsl"
 // The forward deformation is triangular in the two geological charts.
 // Unwind it in reverse order. A covector transported with the transpose
 // of that inverse can describe an undercut without an "up" assumption.

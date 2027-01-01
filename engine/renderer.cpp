@@ -52,6 +52,9 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     loadMaterial(gpu, talus, "assets/talus.mat.zst");
     Survey cover;
     cover.read(field);
+    if (!cover.cells[unsigned(Region::olden)].empty()) {
+        cover.observed = readCrowns();
+    }
     loadRegionalCover(gpu, regionalCover, field);
     loadGrass(gpu, grass, &field, &cover);
     loadPlots(gpu, plots, field);

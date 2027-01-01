@@ -18,8 +18,8 @@ bool waterline(const uint16_t *p, int pitch) {
 // Reserve the full support of nearby rooted cover. In particular do not
 // pull a wall sideways under a flat, tree-bearing shelf or scree apron.
 bool wooded(const uint16_t *p, const uint16_t *cover, int pitch) {
-    for (int j = -2; j < 2; ++j) {
-        for (int i = -2; i < 2; ++i) {
+    for (int j = -1; j < 1; ++j) {
+        for (int i = -1; i < 1; ++i) {
             auto sample = cover[gridSide * j + i];
             if (!(sample >> 12) || (sample & 240) < 112) {
                 continue;
@@ -56,64 +56,91 @@ bool Exposure::build(const Terrain &field, const Survey *cover, const ContactLak
                                   : nullptr;
             const int left = tx * gridSide, bottom = ty * gridSide;
             const auto first = field.values.data() + bottom * pitch + left;
-            for (int y = 2; y < side - 1; ++y) {
-                auto p = first + 2 * y * pitch;
+            for (int y = 2; y < side - 2; ++y) {
+                auto p = first + y * pitch;
                 auto row = nodes.data() + y * stride;
-                for (int x = 2; x < side - 1; ++x) {
-                    const auto h = p + 2 * x;
+                for (int x = 2; x < side - 2; ++x) {
+                    const auto h = p + x;
                     if (*h <= 2048 + 16 * 12) {
                         continue;
                     }
-                    float a = float(h[2] - h[-2]), b = float(h[2 * pitch] - h[-2 * pitch]);
-                    // The 40 m secant spans 640 height codes at a 45 degree slope.
+                    float a = float(h[1] - h[-1]), b = float(h[pitch] - h[-pitch]);
+                    // The 20 m secant spans 320 height codes at a 45 degree slope.
                     // Fade from grade .90 to 1.93 before adding any horizontal slip.
                     float k = a * a + b * b;
-                    if (k <= 576.f * 576.f) {
+                    if (k <= 288.f * 288.f) {
                         continue;
                     }
-                    float t = std::min(1.f, (std::sqrt(k) - 576.f) * (1.f / 659.2f));
+                    float t = std::min(1.f, (std::sqrt(k) - 288.f) * (1.f / 329.6f));
                     int code = int(.5f + 255.f * t * t * (3.f - 2.f * t));
                     if (!code || waterline(h, pitch)) {
                         continue;
                     }
-                    if (land && wooded(h, land + 2 * x + 2 * y * gridSide, pitch)) {
+                    if (land && wooded(h, land + x + y * gridSide, pitch)) {
                         continue;
                     }
                     row[x] = uint8_t(code);
                 }
             }
 
+            // The photographed and planted trees have explicit root
+            // positions independent of the statistical nursery. Pin the
+            // four supports of each rooted 10 m cell, even on steep land.
+            if (cover) {
+                auto pin = [&](int e, int n) {
+                    if (unsigned(e) >= gridSide * 160u || unsigned(n) >= gridSide * 160u) {
+                        return;
+                    }
+                    auto p = nodes.data() + (n / 160) * stride + e / 160;
+                    p[0] = p[1] = p[stride] = p[stride + 1] = 0;
+                };
+                if (region == Region::olden) {
+                    for (auto c : cover->observed) {
+                        pin((20480 + 2800) * 16 + c.x, (20480 + 1000) * 16 + c.y);
+                    }
+                }
+                for (auto plant : cover->planted) {
+                    if (plant.key / Survey::pages != unsigned(region)) {
+                        continue;
+                    }
+                    unsigned page = plant.key % Survey::pages;
+                    pin(128 * 16 * (page % 320) + plant.tree.x,
+                        128 * 16 * (page / 320) + plant.tree.y);
+                }
+            }
             // Pages assigned to transport earthworks precede the measured
-            // rock pages in the grade table. Pin all nine controls together.
+            // rock pages in the grade table. Pin all 25 controls together.
             auto ready = field.grades.payload();
             int key = 4 * ty + tx;
+            constexpr int patchCount = side / 4;
+            static_assert(patchCount * patchCount / 2 == Grades::directory);
             if (auto start = ready[key]; start) {
                 const auto roads = field.grades.transport[key];
-                for (int y = 0; y < side / 2; ++y) {
-                    for (int x = 0; x < side / 2; ++x) {
-                        unsigned word = ready[start + (y * 1024 + x) / 2];
+                for (int y = 0; y < patchCount; ++y) {
+                    for (int x = 0; x < patchCount; ++x) {
+                        unsigned word = ready[start + (y * patchCount + x) / 2];
                         unsigned p = (word >> (16 * (x & 1))) & 65535;
                         if (!p || p > roads) {
                             continue;
                         }
-                        for (int j = 0; j <= 2; j++) {
-                            std::fill_n(nodes.data() + (2 * y + j) * stride + 2 * x, 3, 0);
+                        for (int j = 0; j <= 4; j++) {
+                            std::fill_n(nodes.data() + (4 * y + j) * stride + 4 * x, 5, 0);
                         }
                     }
                 }
             }
             // Lakes include non-zero water levels, regardless of altitude.
-            // Expand their exact raster support before reducing to 20 m.
+            // Expand their exact raster support by the protected 20 m margin.
             if (lakes && !lakes->row.empty()) {
                 for (int y = 0; y < gridSide; ++y) {
                     for (auto i = lakes->row[bottom + y]; i < lakes->row[bottom + y + 1]; ++i) {
                         auto run = lakes->spans[i];
-                        int l = std::max(0, (int(run.left) - left) / 2 - 2);
-                        int r = std::min(side, (int(run.right) - left) / 2 + 2);
+                        int l = std::max(0, int(run.left) - left - 2);
+                        int r = std::min(side, int(run.right) - left + 2);
                         if (l > r) {
                             continue;
                         }
-                        for (int j = std::max(0, y / 2 - 2); j <= std::min(side, y / 2 + 2); ++j) {
+                        for (int j = std::max(0, y - 2); j <= std::min(side, y + 2); ++j) {
                             std::fill_n(nodes.data() + j * stride + l, r - l + 1, 0);
                         }
                     }
@@ -124,12 +151,11 @@ bool Exposure::build(const Terrain &field, const Survey *cover, const ContactLak
     }
     return any;
 }
-// The depth resolve never has to guess which normal to use from the
-// altitude or slope. Each occupied 160 m block stores its 8x8 quads, one
-// little-endian word per bilinear interpolation. An empty 40 km tile
-// takes no storage. The same bytes drive the terrain evaluator.
+// Store 17x17 vertices per active 160 m block. A row is six
+// overlapping words of four bytes. Two aligned loads give each quad,
+// including the last interval of a block. No per-frame weight copies.
 void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offsets) const {
-    constexpr int b = 8, pages = side / b;
+    constexpr int b = 16, pages = side / b;
     for (size_t j = 0; j < grid.size(); ++j) {
         const auto &g = grid[j];
         if (g.empty()) {
@@ -140,20 +166,22 @@ void Exposure::pack(std::vector<uint32_t> &dst, std::array<uint32_t, 16> &offset
         dst.resize(start + pages * pages);
         for (int y = 0; y < side; y += b) {
             for (int x = 0; x < side; x += b) {
-                uint32_t bits = 0, buf[b * b];
-                for (int i = 0; i < b; ++i) {
+                uint32_t buf[6 * (b + 1)], bits = 0;
+                for (int i = 0; i <= b; ++i) {
                     auto row = g.data() + x + (y + i) * stride;
-                    for (int h = 0; h < b; ++h) {
-                        auto p = row + h;
-                        uint32_t q = uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
-                                     (uint32_t(p[stride]) << 16) | (uint32_t(p[stride + 1]) << 24);
+                    for (int h = 0; h < 6; ++h) {
+                        auto p = row + 3 * h;
+                        uint32_t q = uint32_t(p[0]) | (uint32_t(p[1]) << 8);
+                        if (h < 5) {
+                            q |= (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+                        }
                         bits |= q;
-                        buf[i * b + h] = q;
+                        buf[i * 6 + h] = q;
                     }
                 }
-                if (bits != 0) {
+                if (bits) {
                     dst[start + (y / b) * pages + x / b] = uint32_t(dst.size());
-                    dst.insert(dst.end(), buf, buf + b * b);
+                    dst.insert(dst.end(), std::begin(buf), std::end(buf));
                 }
             }
         }

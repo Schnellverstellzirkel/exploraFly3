@@ -38,9 +38,7 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
     if (!exposure) {
         return;
     }
-    constexpr VkDeviceSize strengthStride = 3u * maxPatches * sizeof(joint::Window);
-    strengths.create(gpu, strengthStride * framesInFlight, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                     true);
+    pages.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, directory.data(), sizeof directory);
     static const joint::Charts f;
     exposure->charts = &f;
     auto slopes = f.atlas();
@@ -74,9 +72,8 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                   false);
-    cut.compute(
-        gpu, "strips.comp",
-        {heights, patches, lake, grades, storage(stream), storage(strengths, strengthStride)}, 128);
+    cut.compute(gpu, "strips.comp",
+                {heights, patches, lake, grades, storage(stream), storage(pages)}, 128);
     finish.compute(gpu, "strips_end.comp", {storage(stream)});
     dice.graphics(gpu, "strips.vert", nullptr, {}, {storage(stream), texture(charts, gpu.repeat)},
                   128);

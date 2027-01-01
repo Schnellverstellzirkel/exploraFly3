@@ -77,8 +77,6 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
     int primary = count;
     if (outcrop.dice.pipeline) {
         V3 at = (camera.eye - field.origin) / gridStep;
-        auto masks =
-            static_cast<joint::Window *>(outcrop.strengths.ptr) + frame * 3 * maxPatches + offset;
         // Move only eligible finest patches to the indirect tail. Keep the
         // original index packet intact for the bounded overflow draw.
         for (int i = 0; i < primary;) {
@@ -91,7 +89,6 @@ int Relief::draw(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, Imag
                     if (w) {
                         --primary;
                         std::swap(data[i], data[primary]);
-                        masks[primary] = w;
                         continue;
                     }
                 }

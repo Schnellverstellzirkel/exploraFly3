@@ -12,7 +12,7 @@ struct Outcrops {
     static constexpr int bins = 6;
     static constexpr uint32_t capacity = 262144;
     Image charts;
-    Buffer stream, indices, strengths;
+    Buffer stream, indices, pages;
     std::shared_ptr<joint::Exposure> exposure;
     Pass cut, finish, dice;
     std::array<Command, bins + 1> commands{};

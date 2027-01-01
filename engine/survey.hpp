@@ -17,6 +17,7 @@ struct Survey {
     };
     static constexpr uint32_t pages = 320 * 320;
     std::vector<Plant> planted;
+    std::vector<Crown> observed; // Reused for root clearance before streaming.
 
     void read(const Terrain &field);
     void upload(const Gpu &gpu, Image &image) const;

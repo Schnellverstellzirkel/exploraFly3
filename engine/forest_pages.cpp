@@ -21,7 +21,9 @@ ForestPages::ForestPages(const Terrain &world, Survey &&data)
       origin(world.origin), bounds(width * height),
       trees(std::make_unique_for_overwrite<PackedCrown[]>(capacity)), field(world),
       cover(std::move(data)), roads(lanes::read("assets/lanes.efl")),
-      survey(cover.cells[unsigned(Region::olden)].empty() ? std::vector<Crown>{} : readCrowns()),
+      survey(cover.observed.empty() && !cover.cells[unsigned(Region::olden)].empty()
+                 ? readCrowns()
+                 : std::move(cover.observed)),
       loader({field, cover, roads, survey}) {
     for (int y = 0; y < height; y += side) {
         for (int x = 0; x < width; x += side) {

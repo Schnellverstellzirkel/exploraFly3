@@ -1,29 +1,47 @@
 #pragma once
 #include "terrain.hpp"
+#include <cstring>
 
 namespace fly {
 struct Survey;
 struct ContactLakes;
 
 namespace joint {
-// Three rows of three weights on a 20 m lattice, spanning a single
-// 40 m terrain patch. The four edges are shared by construction.
+// The root lattice follows the DEM at 10 m. A 40 m terrain patch
+// touches five rows of five controls, including shared edge controls.
+// The backing store is immutable for the life of a collision query.
 struct Window {
-    uint32_t row[3];
+    static constexpr int stride = gridSide + 1;
+    const uint8_t *base{};
 
-    explicit operator bool() const { return (row[0] | row[1] | row[2]) != 0; }
+    explicit operator bool() const {
+        if (!base) {
+            return false;
+        }
+        uint32_t any = 0;
+        for (int j = 0; j < 5; ++j) {
+            uint32_t quad;
+            auto p = base + j * stride;
+            std::memcpy(&quad, p, sizeof quad);
+            any |= quad | p[4];
+        }
+        return any != 0;
+    }
 
     // x, y are local indices on the 2.5 m fine grid, including index 16.
     double weight(int x, int y) const {
-        int i = std::min(x / 8, 1), j = std::min(y / 8, 1);
-        auto pair = [&](unsigned s) {
-            unsigned a = row[s] >> (8 * i);
-            return int(a & 255) * (8 - (x - 8 * i)) + int((a >> 8) & 255) * (x - 8 * i);
+        if (!base) {
+            return 0.;
+        }
+        int i = std::min(3, x / 4), j = std::min(3, y / 4);
+        int a = x - 4 * i, b = y - 4 * j;
+        auto pair = [&](int k) {
+            auto p = base + k * stride + i;
+            return p[0] * (4 - a) + p[1] * a;
         };
-        return (pair(j) * (8 - (y - 8 * j)) + pair(j + 1) * (y - 8 * j)) / (64. * 255.);
+        return (pair(j) * (4 - b) + pair(j + 1) * b) / (16. * 255.);
     }
 };
-static_assert(sizeof(Window) == 12);
 
 struct Charts;
 
@@ -32,7 +50,7 @@ struct Exposure {
     const Charts *charts{};
     V3 gain{1.04f, .214f, .061f};
 
-    static constexpr int side = gridSide / 2;
+    static constexpr int side = gridSide;
     static constexpr int stride = side + 1;
     std::array<std::vector<uint8_t>, 16> grid;
 
@@ -45,12 +63,7 @@ struct Exposure {
         if (data.empty()) {
             return {};
         }
-        auto code = data.data() + (x % gridSide) / 2 + (y % gridSide) / 2 * stride;
-        auto get = [code](int n) {
-            auto p = code + n * stride;
-            return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16);
-        };
-        return {{get(0), get(1), get(2)}};
+        return {data.data() + (x % gridSide) + (y % gridSide) * stride};
     }
 
     void pack(std::vector<uint32_t> &, std::array<uint32_t, 16> &) const;
