@@ -21,7 +21,18 @@ ACROSS = np.arange(-5, 6)
 DISTANCE = np.arange(-8, 8.25, .5, dtype=np.float32)
 
 
-def transverse(frame, mask, phase, vertical, spacing=19):
+def cabin(px, py, sign, lo, hi, vertical):
+    dark = (lo < 95) & (hi > 145) & (sign > 0)
+    return np.stack([
+        dark & (px > 650) & (px < 1400) & (py < 460) & vertical,
+        dark & (px > 120) & (px < 650) & (py < 560),
+        dark & (px < 580) & (py >= 560) & (py < 760) & (not vertical),
+        (py < 430) & (px < 1450) & (sign < 0) & (hi < 145),
+        (px > 1470) & (py < 570) & (sign < 0) & (hi > 128) & (lo < 95) & (not vertical),
+    ], axis=1)
+
+
+def transverse(frame, mask, phase, vertical, spacing=19, classify=cabin):
     """Samples in order of increasing brightness, always in native pixels."""
     y, u, v = frame
     image = y.T if vertical else y
@@ -42,14 +53,7 @@ def transverse(frame, mask, phase, vertical, spacing=19):
     good = (hi - lo > 42) & (lo < 145) & np.all(mask[z, x] > 0, axis=1)
     good &= (np.ptp(lum[:, :8], axis=1) < 22) & (np.ptp(lum[:, -8:], axis=1) < 22)
     px, py = (t, h) if vertical else (h, t)
-    dark = (lo < 95) & (hi > 145) & (sign > 0)
-    regions = np.stack([
-        dark & (px > 650) & (px < 1400) & (py < 460) & vertical,
-        dark & (px > 120) & (px < 650) & (py < 560),
-        dark & (px < 580) & (py >= 560) & (py < 760) & (not vertical),
-        (py < 430) & (px < 1450) & (sign < 0) & (hi < 145),
-        (px > 1470) & (py < 570) & (sign < 0) & (hi > 128) & (lo < 95) & (not vertical),
-    ], axis=1)
+    regions = classify(px, py, sign, lo, hi, vertical)
     good &= regions.any(axis=1)
     if not good.any():
         return None

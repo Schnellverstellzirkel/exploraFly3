@@ -17,25 +17,33 @@ from research.optics import delivery
 from research.traveler import compare
 
 
-def frames(path, start, count):
-    delivery.check_size(path)
+def frames(path, start, count, size=None):
+    """Keep the original sampling lattice, including portrait pilot films."""
+    if size is None:
+        delivery.check_size(path)
+        size = (1920, 1080)
     probe = subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-        "stream=pix_fmt,color_range,color_space", "-of", "json", str(path)])
+        "stream=width,height,pix_fmt,color_range,color_space", "-of", "json", str(path)])
     info = json.loads(probe)["streams"][0]
+    width, height = size
+    if (info["width"], info["height"]) != size or width % 2 or height % 2:
+        raise ValueError(f"{path} must have even dimensions {width}x{height}")
     actual = tuple(info.get(key) for key in ("pix_fmt", "color_range", "color_space"))
     if actual != ("yuv420p", "tv", "bt709"):
         raise ValueError(f"{path} must use limited range BT.709 4:2:0")
     command = ["ffmpeg", "-v", "error", "-ss", str(start), "-threads", "1",
                "-i", str(path), "-an", "-frames:v", str(count), "-threads", "1",
                "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]
+    pixels = width * height
     with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
         for i in range(count):
-            data = process.stdout.read(1920 * 1620)
-            if len(data) != 1920 * 1620:
+            data = process.stdout.read(3 * pixels // 2)
+            if len(data) != 3 * pixels // 2:
                 raise ValueError(f"{path} ended before frame {i}")
-            y, u, v = np.split(np.frombuffer(data, np.uint8), [1920 * 1080, 1920 * 1350])
-            yield y.reshape(1080, 1920), u.reshape(540, 960), v.reshape(540, 960)
+            y, u, v = np.split(np.frombuffer(data, np.uint8), [pixels, 5 * pixels // 4])
+            yield (y.reshape(height, width), u.reshape(height // 2, width // 2),
+                   v.reshape(height // 2, width // 2))
         if process.wait():
             raise ValueError(f"Decode failed for {path}")
 
