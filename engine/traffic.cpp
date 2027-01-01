@@ -19,10 +19,10 @@ constexpr V3 paint[] = {{.82, .81, .77},   {.045, .081, .134}, {.186, .024, .012
 void Traffic::build(const RoadNetwork &roads) {
     // Metres along each lane from its low-Y end, free velocity in m/s.
     // Three bright vehicles resolve separately in the approach survey.
-    lanes = {{{{}, 1156., 28.8, Vehicle::van, 0},
-              {{}, 2760., 26.4, Vehicle::pickup, 3},
-              {{}, 1726., -29.2, Vehicle::van, 4},
-              {{}, 2132., -28.2, Vehicle::sedan, 1}}};
+    lanes = {{{{}, 2760., 29.6, Vehicle::pickup, 3},
+              {{}, 1173., 28.1, Vehicle::van, 0},
+              {{}, 1719., -28.8, Vehicle::van, 4},
+              {{}, 2121., -27.7, Vehicle::compact, 1}}};
     auto route = std::max_element(roads.lines.begin(), roads.lines.end(),
                                   [](auto &a, auto &b) { return span(a) < span(b); });
     if (route == roads.lines.end() || span(*route) < 2000.)
@@ -63,16 +63,21 @@ void Traffic::build(const RoadNetwork &roads) {
 std::optional<Vehicle> Traffic::sample(const Lane &lane, int driver, double seconds,
                                        const HeightMesh &ground,
                                        std::span<const RoadSpan> decks) const {
-    if (lane.path.empty())
+    if (lane.path.empty() || driver < 0 || driver >= perLane || !std::isfinite(seconds))
         return {};
     // A sparse free-flow stream. Constant velocity per lane preserves the
     // headways through seeks and arbitrarily long flights. Re-enter only
     // at a survey boundary after driving the unmodelled connecting leg.
     constexpr double phase[perLane] = {0, .118, .293, .502, .708, .844};
     double extent = lane.path.back().station, cycle = extent + 360.;
-    double s = std::fmod(lane.start + lane.speed * seconds + phase[driver] * cycle, cycle);
-    if (s < 0.)
-        s += cycle;
+    // Rotate vehicles between slots only while outside the survey. Keep
+    // station in double precision even after running for many hours.
+    double run =
+        std::fmod(lane.start + lane.speed * seconds + phase[driver] * cycle, cycle * perLane);
+    if (run < 0.)
+        run += cycle * perLane;
+    int trip = int(run / cycle);
+    double s = run - trip * cycle;
     if (s < 4. || s > extent - 4.)
         return {};
     auto it = std::upper_bound(lane.path.begin(), lane.path.end(), s,
@@ -85,7 +90,8 @@ std::optional<Vehicle> Traffic::sample(const Lane &lane, int driver, double seco
     V3 tangent = (b.centre - a.centre) * (6. * t * u / ds) + a.tangent * (u * (1. - 3. * t)) +
                  b.tangent * (t * (3. * t - 2.));
     V3 f = unit(tangent) * std::copysign(1., lane.speed), r = cross(f, zenith);
-    auto type = driver ? Vehicle::Body((lane.fleet + driver) % Vehicle::types) : lane.lead;
+    int car = (driver + trip) % perLane;
+    auto type = car ? Vehicle::Body((lane.fleet + car) % Vehicle::types) : lane.lead;
     auto &body = Vehicle::size[type];
     double track = body.halfWidth - .115;
     auto support = [&](int x, int y) {
@@ -104,8 +110,10 @@ std::optional<Vehicle> Traffic::sample(const Lane &lane, int driver, double seco
     r.z = (rf + rb - lf - lb) * .25 / track;
     V3 up = unit(cross(r, f));
     f = unit(f);
-    int finish = driver ? 1 + (driver + lane.fleet) % 5 : 0;
+    int finish = car ? 1 + (2 * car + lane.fleet) % (std::size(paint) - 1) : 0;
+    bool crew = type == Vehicle::van && (lane.fleet + car) % 3 == 0;
     return Vehicle{type,
+                   crew,
                    paint[finish],
                    p,
                    {cross(f, up), f, up},
