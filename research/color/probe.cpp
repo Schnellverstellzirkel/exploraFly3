@@ -157,7 +157,8 @@ int main(int argc, char **argv) try {
         throw std::runtime_error(
             "color-probe VIEW OUTBASE [--cover fraction] [--shift seconds] "
             "[--sun azimuth elevation] [--series camera-table] "
-            "[--cockpit heading pitch bank] [--material|--visibility|--support] [--stride N] "
+            "[--cockpit heading pitch bank] [--material|--visibility|--support] [--terrain] "
+            "[--stride N] "
             "[--look x y z heading pitch roll sunAz sunEl fov width density exposure height]");
     }
     auto view = reference(argv[1]);
@@ -175,6 +176,10 @@ int main(int argc, char **argv) try {
             material = 2;
         } else if (arg == "--support") {
             material = 3;
+        } else if (arg == "--terrain") {
+            // Read the bearing surface before geometry at a root or a
+            // neighbour writes a nearer sample into the depth attachment.
+            scene.surfaceMask = true;
         } else if (arg == "--stride" && i + 1 < argc) {
             double q = number(argv[++i]);
             if (q < 1 || q > 64 || q != std::floor(q)) {
