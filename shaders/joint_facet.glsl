@@ -33,34 +33,41 @@ vec4 shearGradient(float a,float z,int k,float radius) {
                          vec2(g.x-.433854129*g.y,.140540835*g.x+.898794046*g.y),g.z);
 }
 
-vec3 transportedPlane(vec3 point,float h,vec3 prior,float radius,float gain) {
+// Recover the host point before reconstructing its tangent. Sampling at
+// the displaced position can move a ledge onto an unrelated slope.
+vec2 slipChart(vec3 point,float h,float radius,float gain,out vec3 du,out vec3 dv) {
     vec2 anchor=mod(grid.anchor.xy,4096.)-2048.;
     vec2 xy=anchor*grid.eye.w+grid.eye.xy+point.xy;
     float u=dot(rockU,xy),v=dot(rockV,xy);
     vec4 a=gain*shearGradient(v,h,1,radius);
     vec4 b=gain*shearGradient(u-a.x,h,0,radius);
-    vec3 du=vec3(rockU-rockV*a.y,-a.z);
-    vec3 dv=vec3(rockV,-b.z)-b.y*du;
-    vec2 index=gridPoint(grid,point.xy-dualU*a.x-dualV*b.x);
-    vec3 low=terrainNormal(textureLod(climate,gridUv(grid,index),0.).rg);
-    vec3 base=normalize(mix(prior,low,smoothstep(.15,.91,gain)));
-    vec3 n=du*dot(dualU,base.xy)+dv*dot(dualV,base.xy)+vec3(0.,0.,base.z);
-    return normalize(n);
+    du=vec3(rockU-rockV*a.y,-a.z);
+    dv=vec3(rockV,-b.z)-b.y*du;
+    return gridPoint(grid,point.xy-dualU*a.x-dualV*b.x);
 }
 
-float jointFacet(RockSample s,vec3 point,vec2 cell,float h,inout vec4 host,inout vec3 plane) {
-    // A clipped frustum can exhaust its patch list and be reselected.
-    // Always use the interval of the surface that produced the depth.
+float jointFacet(RockSample s,vec3 point,vec2 cell,float h,float pitch,vec3 broad,
+                 out vec4 host,out vec3 plane) {
+    // All passes carry the actual patch selection from the depth draw.
     float range=2.5*s.density;
     float d=s.camera.forward.w/(s.z*dot(s.camera.forward.xyz,s.ray));
-    if(d>=.71*range || h<12.)return 0.;
-    float gain=jointWeight(cell)*(1.-smoothstep(.53,.71,d/range));
+    vec2 index=cell;
+    float gain=0.;
+    vec3 du=vec3(0.),dv=vec3(0.);
+    if(d<.71*range && h>=12.){
+        gain=jointWeight(cell)*(1.-smoothstep(.53,.71,d/range));
+        if(gain>0.){
+            float radius=pitch*inversesqrt(max(.20,-dot(s.ray,broad)));
+            index=slipChart(point,h,radius,gain,du,dv);
+        }
+    }
+    host=subfacet(index,broad,pitch);
+    plane=host.xyz;
     if(gain<=0.)return 0.;
     vec3 geometric=measuredPlane(depthTex,s.pixel,s.size,s.camera,s.z,s.ray);
     plane=geometric;
-    float pitch=2.*d*s.camera.up.w/float(s.size.y);
-    float footprint=pitch*inversesqrt(max(.20,-dot(s.ray,host.xyz)));
-    vec3 tangent=transportedPlane(point,h,host.xyz,footprint,gain);
+    vec3 base=host.xyz;
+    vec3 tangent=normalize(du*dot(dualU,base.xy)+dv*dot(dualV,base.xy)+vec3(0.,0.,base.z));
     // Keep silhouettes and independently visible strata on the visible
     // side of the drawn surface. Interior lighting sees the smooth field.
     float reliable=smoothstep(-.075,.20,-dot(tangent,s.ray));

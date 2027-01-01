@@ -148,13 +148,13 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     vec3 broad=terrainNormal(shape.rg);
     int region=regionAt(cell);
     vec4 host=vec4(broad,0.);
-#ifdef GRADE_BINDING
-    if(region<=OLDEN)host=subfacet(cell,broad,rawFootprint);
-#endif
     float fracture=0.;
-    vec3 plane=host.xyz;
+    vec3 plane=broad;
 #ifdef JOINT_DEPTH
-    if(region<=OLDEN)fracture=jointFacet(hit,point,cell,h,host,plane);
+    if(region<=OLDEN)
+        fracture=jointFacet(hit,point,cell,h,rawFootprint,broad,host,plane);
+#elif defined(GRADE_BINDING)
+    if(region<=OLDEN)host=subfacet(cell,broad,rawFootprint);
 #endif
     vec3 macro=host.xyz;
     vec3 view=-normalize(point);
