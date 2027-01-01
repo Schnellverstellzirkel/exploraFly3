@@ -1,5 +1,6 @@
 #include "stand.hpp"
 #include "buffer_dependency.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -21,6 +22,60 @@ uint32_t mix(uint32_t x) {
     x ^= x >> 15;
     x *= 0x846ca68bu;
     return x ^ (x >> 16);
+}
+
+// Estimate the diffuse sky hidden by *other* crowns at half height. The
+// maximum envelope respects overlapping lobes of the same measured tree.
+// Retain the winning index so a solitary crown never darkens itself.
+void crownHorizons(std::span<Stand::Tree> stand) {
+    // The survey spans 4096 m. Pad the 2 m cells by the maximum accepted
+    // radius (32 m), including at the four corner positions.
+    constexpr int pad = 16, side = 2048 + 2 * pad;
+    constexpr uint32_t mask = (1u << 20) - 1;
+    std::vector<uint32_t> top(side * side);
+    auto centre = [](uint32_t xy) {
+        return pad + ((xy & 65535) >> 5) + side * (pad + (xy >> 21));
+    };
+    for (unsigned i = 0; i < stand.size(); ++i) {
+        const auto &t = stand[i];
+        float h = (t.shape & 65535) / 256.f;
+        float r = (t.shape >> 16) / 512.f; // in cells
+        int c = centre(t.xy);
+        float falloff = .32f * h / (r * r);
+        for (int y = -int(r); y <= int(r); ++y) {
+            for (int x = -int(r); x <= int(r); ++x) {
+                int d2 = x * x + y * y;
+                if (d2 > r * r) {
+                    continue;
+                }
+                float z = t.base + h - falloff * d2;
+                // 12 bits of elevation in eighths of a metre above -192 m.
+                uint32_t code = uint32_t(std::clamp(8.f * (z + 192.f), 1.f, 4095.f));
+                auto &cell = top[c + x + side * y];
+                cell = std::max(cell, (code << 20) | i);
+            }
+        }
+    }
+    for (unsigned i = 0; i < stand.size(); ++i) {
+        auto &t = stand[i];
+        int c = centre(t.xy);
+        float z = std::max(0.f, t.base + (t.shape & 65535) / 512.f + 192.f);
+        auto rise = [&](int delta) {
+            unsigned cell = top[c + delta];
+            uint32_t code = (cell >> 20) * ((cell & mask) != i);
+            return std::max(0.f, code * .125f - z);
+        };
+        // Integrate the projected hemisphere in eight sectors. The
+        // cosine-weighted fraction below elevation a equals sin²(a).
+        float blocked = 0;
+        for (int ray : {1, -1, side, -side, side - 1, 1 - side, side + 1, -side - 1}) {
+            float step2 = std::abs(ray) == 1 || std::abs(ray) == side ? 4.f : 8.f;
+            float peak = std::max({rise(ray), .5f * rise(2 * ray), .25f * rise(4 * ray)});
+            blocked += peak * peak / (step2 + peak * peak);
+        }
+        // Species, shape, LOD jitter, yaw and pigment occupy bits 0..26.
+        t.seed = (t.seed & 0x07ffffffu) | (uint32_t(blocked * (31.f / 8.f) + .5f) << 27);
+    }
 }
 
 // The survey preserves 64 m spatial runs. Enclose each block of 128
@@ -95,6 +150,7 @@ std::vector<Stand::Tree> Stand::create(const Gpu &gpu, Binding scene, Binding sh
         unsigned type = h < 5.4f + 3.1f * jitter ? 0u : (r / h < .25f + .18f * jitter ? 1u : 2u);
         t.seed = (seed & ~3u) | type;
     }
+    crownHorizons(stand);
     auto bounds = envelopes(stand, {double(header.x), double(header.y), 0.});
     trees.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                  stand.data(), stand.size() * sizeof(Tree), bounds.data(),

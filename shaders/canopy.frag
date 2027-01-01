@@ -25,5 +25,5 @@ void main(){
     Botanical b=boughShadeSmooth(hit,V,yaw,rh,unpackUnorm4x8(boughPack.y).z,
                                 sunlight.xyz,int(min(seed&3u,1u)));
     b.beam*=beamVisibility(observer.xyz+relative*hit.factor,vec3(0.,0.,1.),.10+.16*rh.x);
-    hdr=vec4(air.rgb+air.a*woodLight(b.beam,b.sky,seed),1.);
+    hdr=vec4(air.rgb+air.a*woodLight(b.beam,b.sky,seed,.5+.5*hit.z),1.);
 }

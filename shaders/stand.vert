@@ -30,9 +30,9 @@ void main(){
     vec3 n=normalize(vec3(yaw*v.normal.xy,v.normal.z));
     if(v.tint<0.){
         vec3 bark=branchBark(int(min(kind,1u)),v.point.z,v.tint);
-        light=woodLight(bark*(beam*max(0.,dot(l,n))),bark*(v.sky*(.54+.43*n.z)),t.seed);
+        light=woodLight(bark*(beam*max(0.,dot(l,n))),bark*(v.sky*(.54+.43*n.z)),t.seed,v.point.z);
     }else{
         Botanical b=botanicsBranch(n,normalize(-pos),l,kind,v.sky,beam,v.slope);
-        light=woodLight(b.beam,b.sky,t.seed);
+        light=woodLight(b.beam,b.sky,t.seed,v.point.z);
     }
 }
