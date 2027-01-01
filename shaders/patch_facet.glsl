@@ -12,7 +12,11 @@ vec2 patchMorphed(GridFrame grid,vec2 cell,vec2 odd,float radius,float clearance
 
 float patchOrient(vec2 a,vec2 b,vec2 p) {
     vec2 u=b-a,v=p-a;
-    return u.x*v.y-u.y*v.x;
+    // Folding swaps X and Y. Both products must round alike so a point
+    // on the diagonal stays on it. A fused multiply-subtract can leave
+    // a positive residual in both orientations and skip the whole face.
+    precise float area=u.x*v.y-u.y*v.x;
+    return area;
 }
 
 // Choose the nearer dyadic boundary in atlas space. Decide which side
@@ -48,9 +52,12 @@ mat3x2 patchFacetAt(GridFrame grid,vec2 limits,vec2 xy,float minimumStepCell,
     vec2 i=a+2.*stepCell;
     float radius=stepCell*grid.eye.w*limits.x;
     vec2 e=patchMorphed(grid,a+stepCell,vec2(stepCell),radius,limits.y);
-    vec2 local=xy-relativeXY(grid,a);
-    vec2 mid=(e-a)*grid.eye.w;
-    vec2 last=vec2(2.*stepCell*grid.eye.w);
+    // Measure the diagonal after the same eye-relative conversion as
+    // terrain.vert. At long range the two axes can round differently.
+    vec2 origin=relativeXY(grid,a);
+    vec2 local=xy-origin;
+    vec2 mid=relativeXY(grid,e)-origin;
+    vec2 last=relativeXY(grid,i)-origin;
     bool upper=local.x+local.y<mid.x+mid.y
                ? (mid.y==0. || patchOrient(vec2(0.),mid,local)>0.)
                : patchOrient(mid,last,local)>0.;
@@ -58,13 +65,14 @@ mat3x2 patchFacetAt(GridFrame grid,vec2 limits,vec2 xy,float minimumStepCell,
     vec2 north=east.yx;
     vec2 b=patchMorphed(grid,a+east,east,radius,limits.y);
     vec2 f=patchMorphed(grid,i-north,north,radius,limits.y);
-    vec2 low=(b-a)*grid.eye.w;
-    vec2 high=(f-a)*grid.eye.w;
+    vec2 low=relativeXY(grid,b)-origin;
+    vec2 high=relativeXY(grid,f)-origin;
     if(upper) {
         local=local.yx;
         low=low.yx;
         mid=mid.yx;
         high=high.yx;
+        last=last.yx;
     }
     vec2 u=b,v=f,w=e;
     if(low.x>0. && mid.y>0. && patchOrient(low,mid,local)>=0. &&

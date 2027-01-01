@@ -5,7 +5,8 @@
 
 namespace {
 using namespace fly;
-constexpr uint32_t count = 131072;
+constexpr uint32_t general = 131072;
+constexpr uint32_t count = general + 8192;
 
 struct Case {
     F4 probe, block;
@@ -27,7 +28,19 @@ Case generate(GridFrame frame, unsigned i, uint32_t &seed) {
     float x = float(radius * std::cos(theta)), y = float(radius * std::sin(theta));
     float clearance = float(radius * random() * 1.18);
     float d2 = clearance * clearance;
-    if ((i & 31u) == 1) {
+    if (i >= general) {
+        // Put both coordinates on the same bin centre in a dyadic block.
+        // These exact diagonals exercise both sides of the fold in
+        // patchFacetAt, including skinny faces close to a collapse.
+        double pitch = 32 * fine * gridStep;
+        double offset = (std::floor(random() * 16 * pitch) + .5) / 16;
+        auto diagonal = [&](double axis, double eye, double anchor) {
+            double origin = anchor * gridStep + eye;
+            return float(std::floor((axis + origin) / pitch) * pitch + offset - origin);
+        };
+        x = diagonal(x, frame.eye.x, frame.anchor.x);
+        y = diagonal(y, frame.eye.y, frame.anchor.y);
+    } else if ((i & 31u) == 1) {
         // Explicit points lying on nominal block edges and corners.
         double pitch = 2 * fine * gridStep;
         x = float(std::round((x + frame.eye.x) / pitch) * pitch - frame.eye.x);
