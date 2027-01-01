@@ -138,8 +138,9 @@ def directions(seed):
 
 
 def match(image, mask, predicted, patch, window):
-    # Warp into the small patch's local frame before searching ±14 pixels.
+    # Warp into the small patch's local frame before searching.
     c = predicted[0]
+    radius = (len(window) - len(patch)) // 2
     if np.any(c < 16) or np.any(c >= 2 * C - 16):
         return
     affine = predicted[1:] - c
@@ -147,11 +148,11 @@ def match(image, mask, predicted, patch, window):
     roi = cv.remap(image, coords, None, cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE)
     s = cv.matchTemplate(roi, patch, cv.TM_CCOEFF_NORMED)
     _, b, _, (x, y) = cv.minMaxLoc(s)
-    if b < 0.76 or min(x, 28 - x, y, 28 - y) < 1:
+    if b < 0.76 or min(x, 2 * radius - x, y, 2 * radius - y) < 1:
         return
     dx = contours.quadratic(s[y, x - 1], b, s[y, x + 1])
     dy = contours.quadratic(s[y - 1, x], b, s[y + 1, x])
-    pt = c + np.array([x - 14 + dx, y - 14 + dy]) @ affine
+    pt = c + np.array([x - radius + dx, y - radius + dy]) @ affine
     u, v = np.floor(pt).astype(int)
     if (
         min(u, v, 1919 - u, 1079 - v) > 16
@@ -160,7 +161,7 @@ def match(image, mask, predicted, patch, window):
         return pt
 
 
-def observe(movie, seed, knots):
+def observe(movie, seed, knots, radius=14):
     refs, points = zip(*directions(seed), strict=True)
     ref = np.repeat(refs, [len(p) for p in points])
     xyz = np.vstack(points)
@@ -173,9 +174,9 @@ def observe(movie, seed, knots):
                 y, grid(16) + (q[i, j, 0] - 0.5).astype("f"), None, cv.INTER_LINEAR
             )
     observed = np.full((len(seed), len(xyz), 2), np.nan)
-    strips = dict(profiles(seed, knots))
+    strips = dict(profiles(seed, knots)) if knots else {}
     masks = [compare.support(135), compare.support(0)]
-    window = grid(30)
+    window = grid(16 + radius)
     for i, (y, _, _) in enumerate(frames(movie, 118, len(seed))):
         mask = masks[i < 135]
         for j, view in enumerate(q[i]):
