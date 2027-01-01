@@ -33,3 +33,4 @@ const int WingTipLight=55;
 const int CanopyPost=56;
 const int RoofPad=57;
 const int RolledEdge=58;
+const int DeckSlide=59;

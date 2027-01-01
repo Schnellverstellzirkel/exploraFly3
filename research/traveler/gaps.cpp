@@ -57,7 +57,7 @@ Label material(int p) {
         return Cowl;
     if (p == PanelLip)
         return Lip;
-    if (p == Felt)
+    if (p == Felt || p == DeckSlide)
         return Pile;
     if (p >= CompassCase && p <= CompassFace)
         return Compass;

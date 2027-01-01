@@ -32,6 +32,9 @@ void main(){
     tex=v.coordinates.xy;
     fill=vec3(v.coordinates.z,0.,0.);
     part=int(v.point.w);
+    // The thin slide on the mat has the latch lever's black finish.
+    // Keep distinct mesh tags for the open strip and the closed handle.
+    if(part==DeckSlide)part=Lever;
     if(part==Gasket)fill=borderFill(vec3(v.normal.w,v.coordinates.zw));
     if(part==CompassFace)tex=vec2(sin(tex.x*6.2831853),cos(tex.x*6.2831853))*tex.y;
     if(part>=Powder && v.normal.w>0.){

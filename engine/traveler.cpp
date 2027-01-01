@@ -344,7 +344,7 @@ struct Mesh : Geometry {
             double angle = (v - .5) * 1.2 * pi;
             return foot + (.5 * m.y * std::sin(angle)) * north + m.z * std::cos(angle) * zenith;
         };
-        parametric(Lever, 21, 8, cover);
+        parametric(DeckSlide, 21, 8, cover);
         auto first = vertices.size();
         // Pin seated on the front slope of the first broad section.
         button(cover(2. / 7., .25), .0025, {-.24, -.58, .78});
