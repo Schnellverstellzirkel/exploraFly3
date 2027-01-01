@@ -45,13 +45,13 @@ std::size_t fillCrowns(std::span<Crown> out, const Terrain &field, const Survey 
 void warmCrowns();
 
 // std430 uvec2. The exact 1/512 m codes for (c + .5)/16 are 32*c+16.
-// Store species in the otherwise zero bottom two bits, as in stem.glsl.
+// The two free nibbles store species and leaf optics, as in stem.glsl.
 // size contains the terrain code, height and radius.
 struct alignas(8) PackedCrown {
     uint32_t site, size;
 
     constexpr uint32_t xy() const {
-        return site & ~3u;
+        return site & 0xfff0fff0u;
     }
 
     constexpr uint32_t kind() const {

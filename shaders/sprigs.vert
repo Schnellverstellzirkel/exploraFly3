@@ -11,6 +11,7 @@ layout(location=3) out vec4 visibility;
 layout(location=4) flat out uint kind;
 layout(location=5) flat out uvec3 boundary;
 layout(location=6) out vec2 variation;
+layout(location=7) flat out vec3 leafGain;
 
 // Angular distance to the outside of the local tuft. The mean chord
 // across a circular shoot is pi/2 radii. Use the measured
@@ -63,7 +64,9 @@ void main(){
     details=vec4(p.w,value.x,n.w*(1./.59),value.y);
     // Individual tuft tangents resolve before the full depth of the
     // sprig. Let their angular response lead the geometric transition.
-    visibility=vec4(id>=6u?sqrt(volume):volume,s.tint,unpackHalf2x16(s.access));
+    vec4 tint=unpackUnorm4x8(s.tint);
+    leafGain=tint.rgb/stemScale;
+    visibility=vec4(id>=6u?sqrt(volume):volume,tint.a,unpackHalf2x16(s.access));
     variation=vec2(1.);
     if(kind!=2u){
         visibility.y*=(.86+.24*local.y)/.98;

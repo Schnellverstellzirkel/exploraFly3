@@ -34,7 +34,7 @@ void main(){
     vec2 scGB=unpackHalf2x16(treeEnv.w);
     vec3 ambTr=vec3(ambRG,ambBScR.x);
     vec3 inscatter=vec3(ambBScR.y,scGB);
-    vec3 dirTr=direct.rgb*((.318309886/.75)*boughCrown.w)*trFade.rgb;
+    vec3 dirTr=direct.rgb*((.318309886/stemScale)*boughCrown.w)*trFade.rgb;
     vec3 pos=vec3(yaw*localPos.xy,localPos.z)*hit.factor;
     float relativeHeight=float(boughPack.x>>25)*(1./64.);
     crownLight(b,pos,rh,hit,wcf.w,relativeHeight,vec3(sun.xy*yaw,sun.z),V);

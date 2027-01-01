@@ -74,14 +74,7 @@ void main(){
     // this stem to its upper live layer, keeping low outliers partly open.
     float reach=mix(9.5,21.5,sqrt(survey.b))*mix(1.,.42,smoothstep(280.,920.,rootH));
     float relativeHeight=clamp(t.height/(.72*reach),.82,1.35);
-    // A broad reflectance residual from forested cells. Keep the influence
-    // low because the 10 m sample also contains ground, rock and shadow.
-    float relativeAlbedo=clamp(.4*survey.a*survey.a/.03,.5,1.6);
-    float value=mix(1.,relativeAlbedo,.32*survey.b);
-    // Current-year versus older shoot contrast at 665, 560 and 490 nm.
-    // Dilute it over the full crown to account for bark and mixed ages.
-    float cohort=t.kind==2u?0.:float(t.seed>>27u)*(2./31.)-1.;
-    vec3 gain=value*(1.+cohort*vec3(.029,.080,.040));
+    vec3 gain=stemGain(t.site,t.seed,t.kind);
     float cornerH=clamp(grid.eye.z+relative.z+dropAt(relative.xy),rootH+.1*t.height,rootH+t.height);
     vec2 cell=gridPoint(grid,relative.xy);
     boughCrown.w=airLight(occlusion,cell,cornerH)*cloudLight(relative.xy,cornerH);
@@ -98,8 +91,7 @@ void main(){
     // leaving a byte for survey cover. The top 7 bits of x hold H/Hstand.
     boughPack.x|=uint(64.*relativeHeight+.5)<<25;
     boughPack.y=(boughPack.y&0x00ffffffu)|(uint(255.*survey.b+.5)<<24);
-    // Reserve room in UNORM for the maximum stand gain of 1.192 * 1.08.
-    treeEnv=uvec4(packUnorm4x8(vec4(.75*tr,min(fadeIn,fadeOut))),
+    treeEnv=uvec4(packUnorm4x8(vec4(stemScale*tr,min(fadeIn,fadeOut))),
                   packHalf2x16(ambTr.rg),
                   packHalf2x16(vec2(ambTr.b,inscatter.r)),
                   packHalf2x16(inscatter.gb));

@@ -14,6 +14,30 @@ namespace fly {
 namespace {
 constexpr unsigned side = 2564, tileSize = side * side;
 
+// The 10 m fractional cover, NDVI and brightness codes determine a
+// stand's mean optical residual. Weight both estimates by cover so bare
+// ground, rock or grass between isolated trees contributes less. The
+// generated cells and measured stems share the same 1/16 m coordinates.
+inline uint32_t leafOptics(uint16_t cell) {
+    static constexpr auto table = [] {
+        std::array<uint32_t, 4096> codes{};
+        for (int i = 0; i < 4096; ++i) {
+            double cover = i >> 8, index = (i >> 4) & 15, value = i & 15;
+            double relative = std::clamp(.4 * value * value / (225. * .03), .36, 1.88);
+            double mass = .64 * (cover / 15.) * (relative - 1.);
+            // Log green/red from Sentinel-2 B03 and B04. Centre the
+            // estimate on the Järvselja stand mean, log(.0322/.0181).
+            double pigment = (.177 * (index - 13.) + .059 * (value - 4.) -
+                              .006 * (cover - 12.) - .016) * (cover / 15.);
+            unsigned luma = std::clamp(int(6.5 + 16. * mass), 0, 15);
+            unsigned hue = std::clamp(int(1.5 + 8. * pigment), 0, 3);
+            codes[i] = (luma << 16) | (hue << 2);
+        }
+        return codes;
+    }();
+    return table[(cell & 255) | ((cell >> 4) & 0xf00)];
+}
+
 // Groups of measured crowns at 1/16 m offsets from a 10 m cell corner.
 // Each of four altitude bands and 16 fractional covers has 64 groups.
 struct Record {
@@ -304,7 +328,7 @@ template <class T> struct Output {
     uint32_t count{};
     int low = 1 << 30, high = -(1 << 30);
 
-    void emit(Crown c, Elevations soil, int s, int t) {
+    void emit(Crown c, Elevations soil, int s, int t, uint16_t cell) {
         if constexpr (std::is_same_v<T, Crown>) {
             records[count++] = c;
         } else {
@@ -316,7 +340,7 @@ template <class T> struct Output {
             uint32_t z = uint32_t((sample + scale / 2) / scale);
             uint32_t x = 32u * c.x + 16, y = 32u * c.y + 16;
             uint32_t xy = x | (y << 16);
-            records[count++] = {xy | composition.kind(c, xy),
+            records[count++] = {xy | composition.kind(c, xy) | leafOptics(cell),
                                 z | (uint32_t(c.height) << 16) | (uint32_t(c.radius) << 24)};
             // In 1/240 m units the lower pad is .1 H and the upper
             // envelope is 1.15 H. Allow 25 cm plus one vertical code.
@@ -383,7 +407,7 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                 int east = px * 16 + c.x, north = py * 16 + c.y;
                 auto p = base + east / 160 + (north / 160) * field.width;
                 output.emit(c, {p[0], p[1], p[field.width], p[field.width + 1]}, east % 160,
-                            north % 160);
+                            north % 160, cells[east / 160 + (north / 160) * gridSide]);
             }
         }
         if (px >= west + 2 && px + 128 <= west + 4094 && py >= south + 2 &&
@@ -489,7 +513,7 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                     continue;
                 }
                 output.emit({uint16_t(xx), uint16_t(yy), tree.height, tree.radius}, {a, b, c, d}, s,
-                            t);
+                            t, texel);
             }
         }
     }
@@ -510,7 +534,8 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                 continue;
             }
             auto p = base + x / 160 + (y / 160) * field.width;
-            output.emit(tree, {p[0], p[1], p[field.width], p[field.width + 1]}, x % 160, y % 160);
+            output.emit(tree, {p[0], p[1], p[field.width], p[field.width + 1]}, x % 160, y % 160,
+                        cells[x / 160 + (y / 160) * gridSide]);
         }
     }
     return output.finish();

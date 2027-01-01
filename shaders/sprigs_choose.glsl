@@ -206,7 +206,8 @@ void main(){
     uvec4 parent=uvec4(packHalf2x16(previous.beam.rg),packHalf2x16(previous.sky.rg),
                        packHalf2x16(vec2(previous.beam.b,previous.sky.b)),packSnorm4x8(vec4(6.*fold,halfWidth)));
     uint k=atomicAdd(terminal.draws[id].count,1u);
-    terminal.shoots[id*tipCap+k]=Shoot(vec4(base,level),side,.5*(a.tint+d.tint),
+    uint tint=packUnorm4x8(vec4(stemScale*stemGain(t.site,t.seed,t.kind),.5*(a.tint+d.tint)));
+    terminal.shoots[id*tipCap+k]=Shoot(vec4(base,level),side,tint,
                                        axis,packHalf2x16(vec2(access,lit)),depth,gradients,parent);
 #endif
 }

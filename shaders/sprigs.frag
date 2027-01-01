@@ -12,6 +12,7 @@ layout(location=3) in vec4 visibility;
 layout(location=4) flat in uint kind;
 layout(location=5) flat in uvec3 boundary;
 layout(location=6) in vec2 variation;
+layout(location=7) flat in vec3 leafGain;
 layout(location=0) out vec4 color;
 
 void main(){
@@ -58,7 +59,7 @@ void main(){
             t=species==1u?vec3(.0536,.0825,.0188):vec3(.0483,.1031,.0082);
         }
         float center=species==2u?max(0.,1.-vein/max(.043,pitch))*.043/max(.043,pitch):0.;
-        vec3 pigment=vec3(1.+details.w,1.,1.-.53*details.w)*(light*visibility.y);
+        vec3 pigment=leafGain*vec3(1.+details.w,1.,1.-.53*details.w)*(light*visibility.y);
         r*=pigment*(1.+.21*center);t*=pigment*(1.-.59*center);
         vec3 H=normalize(V+L);
         float nh=max(0.,dot(H,n));
@@ -77,7 +78,7 @@ void main(){
         return;
     }
     vec2 blue=unpackHalf2x16(boundary.z);
-    vec3 transfer=1.25*visibility.y*abs(light)*vec3(1.+details.w,1.,1.-.54*details.w);
+    vec3 transfer=leafGain*(1.25*visibility.y*abs(light))*vec3(1.+details.w,1.,1.-.54*details.w);
     vec3 previousBeam=vec3(unpackHalf2x16(boundary.x),blue.x)*transfer*variation.x;
     vec3 previousSky=vec3(unpackHalf2x16(boundary.y),blue.y)*transfer*variation.y;
     vec3 beam=mix(sqrt(max(vec3(0.),previousBeam)),sqrt(max(vec3(0.),directTerm)),visibility.x);

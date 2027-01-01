@@ -35,7 +35,7 @@ float forestDither(vec2 coord) {
 layout(binding=1,std430) readonly buffer Trunks { uvec2 stems[]; };
 layout(binding=2,std430) readonly buffer Batches { uvec2 groups[]; };
 
-struct Stem { vec3 base; float height, extent; uint seed, kind; };
+struct Stem { vec3 base; float height, extent; uint seed, kind, site; };
 Stem rootAt(uint index,uint page) {
     uvec2 word=stems[index];
     ivec2 tile=ivec2(page&2047u,(page>>11)&2047u);
@@ -45,7 +45,7 @@ Stem rootAt(uint index,uint page) {
     uint z=stemSeed(site);
     uint height=(word.y>>16)&255u,extent=word.y>>24;
     uint kind=stemKind(word.x);
-    return Stem(vec3(xy,h),float(height)*(1./6.),float(extent)/32.,z,kind);
+    return Stem(vec3(xy,h),float(height)*(1./6.),float(extent)/32.,z,kind,word.x);
 }
 #else
 #include "air.glsl"

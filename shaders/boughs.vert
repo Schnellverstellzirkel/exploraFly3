@@ -78,7 +78,8 @@ void main() {
     }else{
         Botanical b=botanicsBranch(n,normalize(-relative),sun.xyz,t.kind,v.sky,
                                      mix(beam,1.,resolved),v.slope);
-        sunlightTerm=b.beam;
-        domeTerm=b.sky;
+        vec3 gain=stemGain(t.site,t.seed,t.kind);
+        sunlightTerm=b.beam*gain;
+        domeTerm=b.sky*gain;
     }
 }

@@ -3,7 +3,7 @@
 struct TipDraw {uint indices, count, first, base, firstInstance;};
 struct Shoot {
     vec4 origin;
-    vec3 side; float tint;
+    vec3 side; uint tint;
     vec3 axis; uint access;
     vec3 depth; uint gradients;
     uvec4 parent;
