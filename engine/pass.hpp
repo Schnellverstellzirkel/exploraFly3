@@ -78,6 +78,8 @@ struct Raster {
     // Keep source-over coverage in alpha for a background shaded later.
     bool accumulateCoverage = false;
     bool additive = false;
+    // The second output supplies coverage, the first keeps axial depth.
+    bool dualSource = false;
 };
 
 void beginDrawing(VkCommandBuffer cmd, Image *color, Image *depth, bool clearDepth,
