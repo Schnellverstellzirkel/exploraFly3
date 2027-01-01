@@ -271,6 +271,7 @@ struct CarpetRelief {
     float strayThread;  // Loose millimeter curved wool threads/lint catching grazing light [0..1]
     vec3 normalPerturb; // Coarse fibrous tuft slope for grazing sky catchlight
     float fineFibre;    // Anisotropically filtered fine fuzzy fibre grain [-1..1]
+    float locks;        // Directional groups of fibres above the roots
 };
 
 // Sample a root field in a moving ray bundle through a distribution
@@ -322,6 +323,11 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
     vec3 clump=feltPile(weatherRot37*(q*tuftRate),stepRay);
     float nap  = weatherNoise2(weatherRotN41 * (q * vec2(665.0, 815.0)) + vec2(17.3, -8.4));
     float fuzz = weatherNoise2(weatherRot67 * (xy * 1180.0)) * fFuzz;
+    // Fine locks combed along the deck. Measure the footprint in
+    // 1.2 by 11 mm cells so the narrower pitch can still resolve.
+    vec2 weave=mat2(.989,.148,-.148,.989)*q*vec2(835.,91.);
+    vec2 dx=dFdx(weave),dy=dFdy(weave);
+    c.locks=weatherNoise2(weave)*inversesqrt(1.+2.6*(dot(dx,dx)+dot(dy,dy)));
 
     float pileRaw = clump.x * tuftWeight * fClump + nap * .32 * fNap + fuzz * .06;
     float height  = clamp(0.54 + heightScale * pileRaw, 0.0, 1.0);
@@ -355,8 +361,8 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
     float hemMask=feltCoverage(p,uv,view);
 
     // Project the negative height gradient into the local tangent plane.
-    // 1 mm of relief in a 3.16 mm deep pile. Only the tufts are resolved.
-    float lift=.00097*heightScale*tuftWeight*tuftRate*fClump;
+    // .58 mm of coherent tuft relief in a 3.16 mm deep pile.
+    float lift=.00058*heightScale*tuftWeight*tuftRate*fClump;
     vec3 grad=vec3(transpose(weatherRot37)*clump.yz*lift,0.);
 
     c.height        = height;

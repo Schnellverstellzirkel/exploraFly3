@@ -214,7 +214,9 @@ vec3 feltBinding(vec3 base,float station,vec3 v,vec3 light){
     float cover=feltCoverage(local,vec2(tex.x,station),v);
     if(cover>0.){
         float beam=(1.-blade(local,light,scan,.0093))*(1.-receiverOcclusion(local,light));
-        vec3 tips=vec3(.86,.95,1.04)*(.063+.196*beam);
+        float rise=max(0.,light.z);
+        float incidence=rise*inversesqrt(rise*rise+.018);
+        vec3 tips=vec3(.86,.95,1.04)*(.063+.21*beam*incidence);
         base=mix(base,tips,cover);
     }
     return base;
@@ -475,22 +477,33 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         float scattering=3.14159265*nl*fibreLobe(np,v,light,nv,nl);
         // Exposure to the sky opening falls along the instrument coaming.
         float aperture=.975-.070*smoothstep(.15,.80,tex.y);
-        vec3 sky=vec3(.86,.95,1.04)*(.68+.32*max(0.,dot(np,skyBounce)));
+        vec3 sky=vec3(.86,.953,1.049)*(.68+.32*max(0.,dot(np,skyBounce)));
         // Approximate the relative area projected by the raised tufts.
         // Unresolved fibre slopes keep it finite near grazing incidence.
         float base=max(0.,dot(n,light));
         float incidence=nl*inversesqrt(base*base+.018);
         float groundLight=(.174+.066*cf.crevice+.020*cf.sunFade)*(.94*incidence);
-        float fill=.034+.100*fibreIntegral(nv);
+        float fill=.035+.100*fibreIntegral(nv);
         float nap=absorption*(.16+.08*cf.height)*scattering;
-        float relief=.84+.32*cf.height+.08*cf.fineFibre;
         // A ray to the backing can be intercepted by the raised fibres.
         // Average Beer transmission over exponential normal optical
         // depth (mean .069), then weight by a broad forward phase.
         float exitCosine=max(0.,dot(n,v));
         float through=exitCosine/(exitCosine+.069);
         float forward=.64+.63*max(0.,-dot(v,light));
-        vec3 col=sky*aperture*(fill+direct*(1.35*through*forward*groundLight+nap)*relief);
+        float backing=1.35*through*forward*groundLight;
+        // The pressed edge at the seal exposes flatter fibre ends.
+        // Interpolate between projected tufts and a broad specular
+        // reflection from the compressed surface.
+        float pressed=.62*(1.-smoothstep(.035,.22,tex.y));
+        float peak=3.14159265*cabinGGX(n,v,light,.858);
+        float response=mix(backing+nap,(.15*incidence+.25*nl)*peak*absorption,pressed);
+        // Grazing light picks out the sides of the raised locks,
+        // especially where the mat bends over the rolled lip.
+        float relief=.84+.32*cf.height+.08*cf.fineFibre;
+        float grazing=1.-smoothstep(.15,.27,exitCosine);
+        relief+=(.092+.22*smoothstep(.22,.80,tex.y)+.27*grazing)*cf.locks;
+        vec3 col=sky*aperture*(fill+direct*response*relief);
         float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
         // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
         col+=vec3(.54,.56,.58)*cf.strayThread*(.025+.44*frontLipBoost*direct);
