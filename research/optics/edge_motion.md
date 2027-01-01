@@ -1,5 +1,8 @@
 # Moving edges in the F4 recording
 
+The [follow-up study](landing_edges.md) tests low-light detail,
+H.264 delivery and two independent pilot recordings.
+
 In the [Grumman approach](https://youtu.be/SvJ_o_QdmI0?t=118) the upper seal
 rolls gently into daylight. The little metal rim has a much steeper rise,
 a dark trough and a violet fringe. Increasing blur everywhere would widen
