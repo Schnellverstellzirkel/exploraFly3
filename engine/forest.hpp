@@ -115,6 +115,9 @@ struct Forest {
     uint32_t ditherFrame{};
     bool prepare(VkCommandBuffer cmd, uint32_t frame, const Camera &camera, Uniforms &view,
                  bool enabled, const Point *aircraft = nullptr);
+    static VkExtent2D depthExtent(VkExtent2D size) {
+        return {(size.width + 15) / 16, (size.height + 15) / 16};
+    }
     void create(const Gpu &gpu, const Terrain &field, Binding scene, const Image &shadow,
                 const Image &cloudShade, const Image &scatter, const Image &through,
                 const Image &cloudLayer, Survey &&cover, const Image &ground,

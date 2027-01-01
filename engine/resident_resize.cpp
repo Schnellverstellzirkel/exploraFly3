@@ -82,6 +82,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     constexpr auto colorUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     Image depth, crest, hdr, final, history[2], mirrorZ, mirror, cloudView, cloudMirror;
+    Image depthTiles;
     Mip mips[4];
     Image recording[2];
     Buffer newLandTiles;
@@ -115,6 +116,10 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
     if (r.clouds.rays.pipeline) {
         Clouds::allocateViews(gpu, size, reflected, cloudView, cloudMirror);
     }
+    VkExtent2D grid = Forest::depthExtent(size);
+    if (r.forest.reduceDepth.pipeline && !same(grid, r.forest.depthTiles.extent)) {
+        depthTiles.create(gpu, grid, r.forest.depthTiles.format, colorUsage);
+    }
     if (!same(reflected, r.mirror.extent)) {
         mirrorZ.create(gpu, reflected, r.mirrorZ.format, depthUsage);
         mirror.create(gpu, reflected, r.mirror.format, colorUsage, 4);
@@ -132,6 +137,17 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
 
     // Dynamic rendering derives render areas, viewports and scissors from
     // current targets. Only descriptors which reference old views change.
+    if (r.forest.reduceDepth.pipeline) {
+        // Even when the rounded 16x16 tile grid survives a small resize,
+        // its input is the new full-resolution opaque depth view.
+        rebind(r.forest.reduceDepth, {slot(0, texture(depth, gpu.nearest))});
+        if (depthTiles.handle) {
+            rebind(r.forest.reduceDepth, {slot(1, output(depthTiles))});
+            rebind(r.forest.canopy, {slot(18, texture(depthTiles, gpu.nearest))});
+            rebind(r.forest.boughs, {slot(18, texture(depthTiles, gpu.nearest))});
+            swapImage(r.forest.depthTiles, depthTiles);
+        }
+    }
     if (r.clouds.rays.pipeline) {
         rebind(r.clouds.rays,
                {slot(4, output(cloudView)), slot(5, output(cloudMirror)),

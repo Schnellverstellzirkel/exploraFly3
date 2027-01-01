@@ -39,7 +39,8 @@ auto immutable(const Renderer &r) {
                       r.villages.shade.pipeline,  r.villages.geometry.handle,
                       r.shade.pipeline,           r.reflection.pipeline,
                       r.display.pipeline,         r.optics.pass[0].pipeline,
-                      r.optics.pass[1].pipeline,  r.optics.meterPass().pipeline};
+                      r.optics.pass[1].pipeline,  r.optics.meterPass().pipeline,
+                      r.forest.reduceDepth.pipeline};
 }
 
 auto targets(const Renderer &r) {
@@ -51,6 +52,7 @@ auto targets(const Renderer &r) {
                       r.crestZ.handle,
                       r.mirror.handle,
                       r.mirrorZ.handle,
+                      r.forest.depthTiles.handle,
                       r.optics.history[0].handle,
                       r.optics.history[1].handle,
                       r.recording[0].handle,
@@ -122,7 +124,8 @@ void check(const Gpu &gpu, Renderer &r, const Terrain &field) {
             "No-op resize altered the renderer");
     // Inject failure in the last mip view while all replacements exist.
     unsigned cloudViews = r.clouds.rays.pipeline ? 2u : 0u;
-    failAtView = 14 + cloudViews;
+    unsigned tileViews = r.forest.reduceDepth.pipeline ? 1u : 0u;
+    failAtView = 14 + cloudViews + tileViews;
     bool failed = false;
     try {
         resizeRenderer(r, gpu, {550, 313});
@@ -137,14 +140,22 @@ void check(const Gpu &gpu, Renderer &r, const Terrain &field) {
     int i = 0;
     for (auto size : sizes) {
         auto mirror = r.mirror.handle;
+        auto tiles = r.forest.depthTiles.handle;
         counts = {};
         auto start = Clock::now();
         resizeRenderer(r, gpu, size);
         std::printf("Resize %u × %u · %.3f ms · %zu allocations · %.2f MiB\n", size.width,
                     size.height, elapsed(start), counts.allocations, counts.bytes / 1048576.);
-        require(!counts.submissions && counts.allocations == (i ? 10u : 8u) + cloudViews,
+        auto expected = (i ? 10u + tileViews : 8u) + cloudViews;
+        require(!counts.submissions && counts.allocations == expected,
                 "Unexpected resize cost");
         require((r.mirror.handle == mirror) == !i, "Incorrect rounded mirror reuse");
+        if (tileViews) {
+            auto &grid = r.forest.depthTiles;
+            require((grid.handle == tiles) == !i && grid.extent.width == (size.width + 15) / 16 &&
+                        grid.extent.height == (size.height + 15) / 16,
+                    "Incorrect canopy depth grid after resize");
+        }
         require(immutable(r) == cache && !r.optics.write, "Static resource or history changed");
         if (r.villages.shade.pipeline) {
             for (auto bound : r.villages.receivers) {

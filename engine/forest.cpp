@@ -101,8 +101,7 @@ void Forest::create(const Gpu &gpu, const Terrain &field, Binding scene, const I
     vertices.buffer.range = indexOffset;
     Raster raster{format, VK_FORMAT_D32_SFLOAT, VK_CULL_MODE_NONE};
     crowns.create(gpu, library, geometry, atlas);
-    depthTiles.create(gpu, {(depth.extent.width + 15) / 16, (depth.extent.height + 15) / 16},
-                      VK_FORMAT_R32_SFLOAT,
+    depthTiles.create(gpu, depthExtent(depth.extent), VK_FORMAT_R32_SFLOAT,
                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     reduceDepth.compute(gpu, "forest_depth.comp", {texture(depth, gpu.nearest), output(depthTiles)});
     grove.create(gpu, {groveResolution, groveResolution}, VK_FORMAT_D16_UNORM,
