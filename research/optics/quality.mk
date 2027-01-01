@@ -22,3 +22,7 @@ $(BUILD)/delivery-check: $(BUILD)/research/optics/delivery_check.o $(addprefix $
 $(BUILD)/scan: $(BUILD)/research/optics/scan.o $(filter-out $(BUILD)/engine/game.o,$(GAME)) $(HOST) $(SOUND) $(RENDER) $(FLIGHT) | $(SHADERS) $(GAME_SHADERS) $(BUILD)/shaders/radiance.comp.spv
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) $(SDL_LIBS) -lpng -lzstd -o $@
 -include $(BUILD)/research/optics/scan.d
+
+$(BUILD)/solar-check: $(BUILD)/research/optics/solar_check.o $(addprefix $(BUILD)/engine/,camera_pipeline.o optics.o frames.o) $(GPU) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+-include $(BUILD)/research/optics/solar_check.d
