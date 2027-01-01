@@ -20,7 +20,7 @@ layout(binding=15) uniform sampler3D cloudField;
 layout(push_constant) uniform RearFrame {
     Lens reflected;
     vec4 origin;
-    vec4 imageStep; // 1/width, 1/height, tangent-plane pitch
+    vec4 imageStep; // 1/width, 1/height, tangent-plane pitch, selected density
 };
 
 vec3 reflectedWater(vec3 ray,vec3 p,vec2 cell,float h,float footprint){
@@ -60,7 +60,7 @@ void main(){
         float h=ground<ocean?grid.eye.z+p.z+dropAt(p.xy):0.;
         float footprint=d*imageStep.z*axial;
         bool wet=ground>=ocean || textureLod(lakes,gridUv(grid,cell),0.).r>.448;
-        vec3 surface=wet?reflectedWater(ray,p,cell,h,footprint):landscape(p,h,footprint,RockSample(pixel,ivec2(round(1./imageStep.xy)),reflected,z,ray));
+        vec3 surface=wet?reflectedWater(ray,p,cell,h,footprint):landscape(p,h,footprint,RockSample(pixel,ivec2(round(1./imageStep.xy)),reflected,z,ray,imageStep.w));
         vec3 tr=exp(-(rayleigh+.008)*(.001*d));
         light=mix(skyLight,surface,tr);
     }

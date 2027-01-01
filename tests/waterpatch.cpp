@@ -124,7 +124,8 @@ int main() try {
                         slot(28, storage(lanes)),
                         slot(30, storage(lanes)),
                         slot(37, black),
-                        slot(38, black)});
+                        slot(38, black)},
+                       sizeof(float));
     shade.compute(gpu, "land.comp",
                   {inputs,
                    black,
@@ -166,7 +167,8 @@ int main() try {
                   2 * sizeof(float));
     auto reflect = [&](VkCommandBuffer commands) {
         mirror.transition(commands, storeOnly);
-        reflection.bind(commands, 0);
+        const float density = 168.f;
+        reflection.bind(commands, 0, &density);
         vkCmdDispatch(commands, 4, 4, 1);
     };
     auto cmd = gpu.begin();

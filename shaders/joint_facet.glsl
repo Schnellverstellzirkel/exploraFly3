@@ -10,6 +10,7 @@ struct RockSample {
     Lens camera;
     float z;
     vec3 ray;
+    float density;
 };
 
 #include "joint_support.glsl"
@@ -48,12 +49,9 @@ vec3 transportedPlane(vec3 point,float h,vec3 prior,float radius,float gain) {
 }
 
 float jointFacet(RockSample s,vec3 point,vec2 cell,float h,inout vec4 host,inout vec3 plane) {
-#ifdef PANORAMA
-    const float lower=96.;
-#else
-    const float lower=168.;
-#endif
-    float range=2.5*clamp(.125*float(s.size.y)/s.camera.up.w,lower,2048.);
+    // A clipped frustum can exhaust its patch list and be reselected.
+    // Always use the interval of the surface that produced the depth.
+    float range=2.5*s.density;
     float d=s.camera.forward.w/(s.z*dot(s.camera.forward.xyz,s.ray));
     if(d>=.71*range || h<12.)return 0.;
     float gain=jointWeight(cell)*(1.-smoothstep(.53,.71,d/range));

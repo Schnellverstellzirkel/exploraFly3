@@ -153,7 +153,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                       slot(37, texture(relief.outcrop.charts.view ? relief.outcrop.charts : relief.heights, gpu.repeat)),
                       slot(38, texture(relief.ridge.depth.view ? relief.ridge.depth : shadow.field,
                                        gpu.nearest))},
-                     rear ? sizeof(RearFrame) : 0);
+                     rear ? sizeof(RearFrame) : (planar ? sizeof(float) : 0));
     };
     illumination(reflection, "mirror.comp", texture(mirrorZ, gpu.nearest), mirror, mirrorMips);
     illumination(surround, "panorama.comp", texture(lakeMask, gpu.linear), panorama, probeMips);
@@ -445,13 +445,14 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "clouds");
     }
     if (needMirror) {
+        MeshLimits mirrorMesh{};
         relief.draw(
             cmd, frame, field, mirrorZ, reflected,
             viewDensity(reflected, mirrorZ.extent.height, state.density),
-            true, plane.level);
+            true, plane.level, &mirrorMesh);
         mirrorZ.transition(cmd, sampled);
         mirror.transition(cmd, storeOnly);
-        reflection.bind(cmd, frame);
+        reflection.bind(cmd, frame, &mirrorMesh.density);
         run(cmd, mirror.extent);
         mirror.transition(cmd, sampled);
         measure(timer, "mirror");
@@ -490,8 +491,10 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
             // Select ground by reflected angular sample density, independently of
             // the main field of view. The source survey bounds useful refinement.
             double detail = viewDensity(rear.camera, rect.height, minDensity);
+            MeshLimits rearMesh{};
             relief.draw(cmd, frame, field, aircraft.rearDepth, rear.camera, detail, false, 0.,
-                        nullptr, rect);
+                        &rearMesh, rect);
+            rearData.image.w = rearMesh.density;
             aircraft.rearDepth.transition(cmd, sampled);
             aircraft.rearImage.transition(cmd, storeOnly);
             rearWorld.bind(cmd, frame, &rearData);
