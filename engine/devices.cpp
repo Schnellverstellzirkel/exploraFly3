@@ -627,15 +627,18 @@ void Devices::prepare(const Timeline &timeline, int64_t elapsedNs, Timeline::Spe
     cursor = 0;
 }
 
-Pilot Devices::sample() {
+Pilot Devices::sample(Throttle mode) {
     if (!focused) {
         return {};
     }
     if (assigned < count) {
         settle(); // Manual single stepping without Timeline::advance.
     }
+    double delta = 0.;
     auto power = [&](uint32_t bits, double part) {
-        if (!(current.buttons & glide)) {
+        if (mode == Throttle::rate) {
+            delta += direction(bits, faster | padMore | surge, slower | padLess) * part;
+        } else if (!(current.buttons & glide)) {
             boost = std::clamp(boost + (Timeline::step / 2.5) * throttle(bits) * part, 0., 1.);
         }
     };
@@ -649,7 +652,7 @@ Pilot Devices::sample() {
         Pilot target{padInput.x,
                      padInput.y,
                      padInput.z,
-                     boost,
+                     mode == Throttle::rate ? delta : boost,
                      (bits & (brake | padBrake)) ? 1. : 0.,
                      !(bits & glide),
                      bool(bits & (level | padLevel)),
@@ -708,7 +711,7 @@ Pilot Devices::sample() {
     Pilot target{freeMean(keyDuty.x, analog.x),
                  freeMean(keyDuty.y, analog.y),
                  freeMean(keyDuty.z, analog.z),
-                 boost,
+                 mode == Throttle::rate ? std::clamp(delta, -1., 1.) : boost,
                  std::min(brakeDuty, 1.),
                  !(current.buttons & glide),
                  leveling,

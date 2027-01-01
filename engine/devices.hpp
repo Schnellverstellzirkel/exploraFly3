@@ -46,7 +46,10 @@ class Devices {
     DeviceActions frame(double wallSeconds, bool active, Uint32 wallMs);
     // Call before Timeline::advance with the same arguments. Sample once per tick.
     void prepare(const Timeline &timeline, int64_t elapsedNs, Timeline::Speed speed);
-    Pilot sample();
+    // Position integrates the exploration throttle here. With rate, the
+    // airframe owns its lever, so a released hand contributes exactly zero.
+    enum class Throttle { position, rate };
+    Pilot sample(Throttle mode = Throttle::position);
     void reset();
     bool assisted() const;
 

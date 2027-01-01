@@ -273,7 +273,8 @@ void Flight::step(const Pilot &input, double dt) {
     auto previous = stick.value;
     auto current = stick.approach(command, 32., dt);
     auto mid = (previous + current) * .5;
-    throttle = saturate(throttle + (saturate(input.boost) - saturate(input.brake)) * dt / 1.5);
+    double lever = std::clamp(input.boost - saturate(input.brake), -1., 1.);
+    throttle = saturate(throttle + lever * dt / 1.5);
     flaps += std::clamp(saturate(flapTarget) - flaps, -dt / 5., dt / 5.);
     aim = pack({current.y, current.x, throttle}, flaps);
 

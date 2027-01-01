@@ -26,8 +26,8 @@ struct Flight {
     void reset(Point origin, double heading, double elevation, double speed = 115. * .44704,
                double massKg = 800.);
 
-    // One fixed physics tick. Positive yaw is right pedal. Hold boost/brake
-    // to open/close the throttle. Releasing both leaves it where it is.
+    // One fixed tick. Positive yaw is right pedal. A signed boost moves
+    // the throttle. Braking also closes it. A released lever holds position.
     void step(const Pilot &input, double dt = 1. / 240.);
 
   private:

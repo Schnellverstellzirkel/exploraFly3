@@ -207,7 +207,7 @@ struct Run {
     Airframe plane = launch({0, 0, 1500}, .12);
 };
 
-Run simulate(int fps, Speed speed) {
+Run simulate(int fps, Speed speed, Devices::Throttle mode = Devices::Throttle::position) {
     Devices input(nullptr, {.gamepad = false});
     Timeline t;
     Run run;
@@ -225,7 +225,7 @@ Run simulate(int fps, Speed speed) {
         input.prepare(t, elapsed, speed);
         t.advance(elapsed, speed, [&](int64_t tick) {
             require(tick == run.count && run.count < int(run.pilots.size()), "Tick order");
-            Pilot p = input.sample();
+            Pilot p = input.sample(mode);
             run.pilots[run.count++] = p;
             integrate(run.plane, p, {}, Timeline::step);
         });
@@ -233,6 +233,37 @@ Run simulate(int fps, Speed speed) {
     }
     require(!input.overruns(), "Unexpected timeline overflow");
     return run;
+}
+
+void movingLever() {
+    // Page Up and Shift overlap. They drive one lever, and neither
+    // releasing it nor a 1 ms frame can teleport the aircraft to idle.
+    constexpr auto rate = Devices::Throttle::rate;
+    for (auto speed : {Speed::quarter, Speed::half, Speed::normal, Speed::twice}) {
+        auto ref = simulate(1000, speed, rate);
+        double total = 0.;
+        for (int i = 0; i < ref.count; ++i) {
+            total += ref.pilots[i].boost;
+        }
+        require(near(total, .400 * Timeline::hz * int(speed) / 4.), "Signed lever duration");
+        for (int fps : {23, 60, 257}) {
+            auto split = simulate(fps, speed, rate);
+            require(split.count == ref.count, "Lever ticks");
+            for (int i = 0; i < ref.count; ++i) {
+                require(near(split.pilots[i].boost, ref.pilots[i].boost), "Lever duty");
+            }
+        }
+    }
+    Devices input(nullptr, {.gamepad = false});
+    key(input, SDL_SCANCODE_LSHIFT, true);
+    require(input.sample(rate).boost == 1., "Power up");
+    key(input, SDL_SCANCODE_LCTRL, true);
+    require(input.sample(rate).boost == 0., "Two hands oppose");
+    key(input, SDL_SCANCODE_LSHIFT, false);
+    auto close = input.sample(rate);
+    require(close.boost == -1. && !close.brake, "Reduce power without braking");
+    key(input, SDL_SCANCODE_LCTRL, false);
+    require(input.sample(rate).boost == 0., "Release without latching");
 }
 
 void timeline() {
@@ -796,6 +827,7 @@ int main() {
     require(!SDL_Init(0), "SDL init");
     shortcuts();
     controls();
+    movingLever();
     timeline();
     pauses();
     dense();
