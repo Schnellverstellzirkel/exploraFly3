@@ -85,7 +85,10 @@ vec3 wornFace(vec3 geo,float pixel) {
     vec3 smoothN=normalize(mix(geo,radial,.14+.72*wear));
     float size=pixel*tangent.w;
     float resolve=1.-smoothstep(.0035,.012,size);
-    if(resolve<=0.)return smoothN;
+    // Variants 64 and up form attached ribs and sheets. Preserve their
+    // broad worn normals across the chart. Mobile chips and loose blocks
+    // instead acquire a separate wear band around each exposed edge.
+    if(shore.z>=64.*14. || resolve<=0.)return smoothN;
 
     vec3 q=local.xyz*tangent.w;
     float radius=.018+.144*wear*wear;
