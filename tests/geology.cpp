@@ -63,7 +63,7 @@ int main() try {
     Image stone, strata, debris;
     loadMaterial(gpu, stone, "assets/rock.mat.zst");
     loadMaterial(gpu, strata, "assets/strata.mat.zst");
-    loadMaterial(gpu, debris, "assets/talus.mat.zst");
+    loadMaterial(gpu, debris, "assets/talus.mat.zst", 2);
     constexpr int n = 64, count = n * n, layers = 23;
     Buffer result;
     result.create(gpu, sizeof(Pixel) * count * layers, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);

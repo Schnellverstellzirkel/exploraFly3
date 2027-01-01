@@ -139,7 +139,7 @@ int main() try {
                    texture(crestZ, gpu.nearest),
                    black,
                    black,
-                   slot(15, white),
+                   slot(15, array),
                    slot(16, white),
                    slot(17, black),
                    slot(20, black),

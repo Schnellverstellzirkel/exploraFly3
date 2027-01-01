@@ -4,7 +4,7 @@
 #define GEOLOGY_INPUT
 layout(binding=0) uniform sampler2D stone;
 layout(binding=1) uniform sampler2D geologyLayers;
-layout(binding=2) uniform sampler2D geologyBlocks;
+layout(binding=2) uniform sampler2DArray geologyBlocks;
 layout(binding=3,std430) writeonly buffer Probe { vec4 probes[]; };
 layout(push_constant) uniform Settings {
     vec4 anchor;
@@ -38,13 +38,15 @@ void main() {
     }
     vec3 p=anchor.xyz+(t*(pixel.x/cosine)+b*pixel.y)*optics.y;
     if(k==22u)p+=period.xyz;
+    vec2 response;
     Geology g=geology(p,n,vec4(.5,.5,.75,slope.w),v,
-                      footprint*inversesqrt(max(.18,cosine)),survey,p.xy*.1);
+                      footprint*inversesqrt(max(.18,cosine)),survey,p.xy*.1,response);
     float y=dot(g.albedo,vec3(.2126,.7152,.0722));
-    float l=y*(.3+.7*max(0.,dot(g.normal,sun.xyz)))+2.19911486*g.specular;
+    float l=y*(.3*response.y+.7*response.x*max(0.,dot(g.normal,sun.xyz)))+2.19911486*g.specular;
     bool valid=all(greaterThanEqual(g.albedo,vec3(0.))) && all(lessThanEqual(g.albedo,vec3(1.)))
         && abs(dot(g.normal,g.normal)-1.)<2.e-5 && dot(n,g.normal)>0.
         && g.snow>=0. && g.snow<=1. && g.tundra>=0. && g.tundra<=1.
+        && all(greaterThanEqual(response,vec2(0.))) && all(lessThanEqual(response,vec2(1.)))
         && g.specular>=0. && !isinf(g.specular);
     uint index=(k*size.y+gl_GlobalInvocationID.y)*size.x+gl_GlobalInvocationID.x;
     // A quarter-pixel translation samples the same stationary slope

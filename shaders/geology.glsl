@@ -6,7 +6,7 @@
 layout(binding=13) uniform sampler2D geologyLayers;
 #else
 layout(binding=16) uniform sampler2D geologyLayers;
-layout(binding=15) uniform sampler2D geologyBlocks;
+layout(binding=15) uniform sampler2DArray geologyBlocks;
 #endif
 
 #endif
@@ -63,6 +63,8 @@ Rock foliation(vec3 q,vec3 N,vec3 lod,float threshold,float rate) {
 #include "runup.glsl"
 #endif
 
+#include "joints.glsl"
+
 #ifndef MIRRORED
 // Alpine melt hollows, 0.27 by 0.39 m nominal lattice. The soft minimum
 // of smoothly joined depressions gives both the local slope and the
@@ -95,7 +97,8 @@ vec3 meltCups(vec2 p) {
 
 #include "ice.glsl"
 
-Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,vec2 cell) {
+Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,vec2 cell,
+                out vec2 response) {
     const mat3 R=geologyFrame;
     vec3 q=p*R;
     vec3 N=macro*R;
@@ -149,6 +152,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     vec3 spark=vec3(0.);
     float talus=0.;
 #ifndef MIRRORED
+    float blockSky=talusMean;
     // Where the snowpack buries all debris, skip the exposed field.
     float visible=1.-smoothstep(.85,.96,survey.g);
     if(footprint<4. && visible>0.) {
@@ -174,10 +178,15 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         const float s=59.;
         vec2 uv=(p.xy+deform.xy*21.+(drift.ba-.5)*8.)/s;
         float level=log2(max(.01,1024.*footprint/s))+0.19;
-        vec4 a=textureLod(geologyBlocks,uv,level);
+        vec4 a=talusSample(uv,level);
         float flake=a.b*(255./128.);
         loose*=visible*(1.-smoothstep(.5,4.,footprint));
         talus=loose;
+        // Project the talus horizon estimate from its measured height
+        // and squared normal tilt. See research/lithic for the fit.
+        vec2 face=a.rg*2.-1.;
+        float openBlock=.88+.53*(a.a-.5)-.36*dot(face,face);
+        blockSky=mix(clamp(openBlock,.0,1.),talusMean,smoothstep(.08,.7,footprint));
         float nearView=1.-smoothstep(.08,1.3,footprint);
         float fragments=1.-smoothstep(.25,1.4,footprint);
         grad=mix(grad,vec3(a.rg*2.-1.,0.),loose*(.27+.54*fragments));
@@ -190,7 +199,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
             // mineral seams resolved before handing off to coarse talus.
             vec2 stones=(p.xy+deform.xy*.36+.052*a.rg+.081*small.slope.xy)/5.63;
             float microLevel=log2(max(.01,1024.*footprint/5.63))+.08;
-            vec4 fleck=textureLod(geologyBlocks,stones,microLevel);
+            vec4 fleck=talusSample(stones,microLevel);
             float coarse=visible*(1.-smoothstep(.02,.55,footprint));
             float sand=coarse*mix(.17,.95,loose);
             grad+=vec3(fleck.rg*2.-1.,0.)*sand;
@@ -230,13 +239,32 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     float grassArea=coverage*standingGrass(macro.z,p.z);
 #endif
     float mat=(coverage-grassArea)/max(1.e-5,1.-grassArea);
-    vec3 color=mix(rock,grass,mat);
-    color*=mix(1.,correction,.5);
+
     float contrast=.96*mix(1.,.66,mat);
     contrast*=mix(1.,.88,smoothstep(.65,4.,footprint));
     float deltaValue=contrast*(sqrt(max(.0,ratio))-1.);
     float modulation=1.+deltaValue/(1.+(.16+.48*max(0.,deltaValue))*abs(deltaValue));
-    color=clamp(color*modulation*modulation,vec3(.008),vec3(.70));
+    float mineral=modulation*modulation;
+    float pigment=mineral;
+#ifndef MIRRORED
+    float jointSky=jointMean;
+    // The projected support doubles at each mip. The azimuthal cutoff
+    // of a single opening broadens to a cosine over five levels.
+    float aperture=clamp(.2*log2(3./max(.001,footprint)),0.,1.);
+    if(footprint<4. && coverage<1. && (visible>0. || macro.z<.26)) {
+        JointField joint=jointField(q+deform*26.,N,lod,macro);
+        float resolved=1.-smoothstep(1.8,4.,footprint);
+        float block=resolved*(1.-talus);
+        float exposed=block*(1.-coverage);
+        // Share pigment variance between the large host bed and
+        // freshly exposed faces. Keep the vegetation return separate.
+        pigment=mix(mineral,joint.pigment*mix(1.,mineral,1.-.38*aperture),block);
+        n=normalize(n+joint.slope*exposed);
+        jointSky=mix(jointMean,joint.sky,resolved);
+    }
+#endif
+    vec3 color=mix(rock*pigment,grass*mineral,mat)*mix(1.,correction,.5);
+    color=clamp(color,vec3(.008),vec3(.70));
 #if !defined(GEOLOGY_INPUT) && !defined(MIRRORED)
     // The highest meadow plants give way to a short alpine sward.
     if(coverage>.001 && footprint<.85 && p.z>490.) {
@@ -300,11 +328,11 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
             // ice exposure. Limit this term to resolved surface structure.
             float resolved=1.-smoothstep(.018,.31,footprint);
             float scale=resolved*impurity;
-            vec4 erode=textureLod(geologyBlocks,(p.xy+deform.xy)/61.,2.8);
+            vec4 erode=talusSample((p.xy+deform.xy)/61.,2.8);
             vec2 scour=vec2(erode.b,erode.a)-.5;
             vec3 bowl=meltCups(p.xy-20480.+deform.xy*.33+scour*.48+spark.xy*.021);
             vec2 crystal=(p.xy+.36*deform.xy+.093*scour+.018*bowl.xy)/6.43;
-            vec4 facet=textureLod(geologyBlocks,crystal,log2(max(.01,167.*footprint)))-.5;
+            vec4 facet=talusSample(crystal,log2(max(.01,167.*footprint)))-.5;
             float depth=.39+.46*pore+.96*erode.a;
             vec3 slope=vec3(bowl.xy*depth+facet.rg*1.52,0.);
             spark=mix(spark,slope,snow*scale);
@@ -333,6 +361,15 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // Concave seepage gullies darken bare rock subtly and lift its sheen.
     float concaveGully=1.-smoothstep(.26,.44,shape.a);
     float bareRock=(1.-coverage)*(1.-snow);
+#ifndef MIRRORED
+    float accessibility=mix(jointSky,blockSky,talus);
+    float incidence=max(.0,dot(n,sun.xyz));
+    float light=jointBeam(incidence,accessibility,aperture);
+    // Talus already carries relative hemispherical occlusion in pigment.
+    response=mix(vec2(1.),vec2(light,mix(jointSky,talusMean,talus)),bareRock);
+#else
+    response=vec2(mix(1.,jointMean,bareRock));
+#endif
     float damp=concaveGully*bareRock*.34;
     color*=1.-.18*damp;
     wet=max(wet,damp*.72);
@@ -373,6 +410,6 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     alpha=mix(alpha,.80,plant);
     glint*=1.-plant;
     float specular=geologySurfaceShine(n,V,sun.xyz,glitter,footprint,F0,alpha,glint,gAlpha)
-                  *mix(1.,.14,plant);
+                  *mix(1.,.14,plant)*response.x;
     return Geology(color,n,snow,coverage,specular);
 }

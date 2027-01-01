@@ -269,6 +269,245 @@ std::vector<uint8_t> bake(bool loose) {
     return bytes;
 }
 
+// Release a slab between oblique joints. The tilted face can be either
+// the remnant of a block or the recess where its neighbour detached.
+void ledge(Field &f, int k) {
+    auto key = [&](unsigned s) { return rnd(k, 0, s + 1302); };
+    float x = N * (.5f + .5f * key(0)), y = N * (.5f + .5f * key(1));
+    float angle = (k % 4 == 0 ? 1.24f : -.17f) + .21f * key(2);
+    float cs = std::cos(angle), sn = std::sin(angle);
+    float size = 23.f + 14.f * key(3);
+    float width = size * (.39f + .19f * key(4));
+    float shear = .36f * key(5);
+    float dx = .23f * key(6), dy = .34f * key(7);
+    float throwZ = std::min(10.f, width * (.64f + .19f * key(8)));
+    float albedo = .18f * key(9);
+    float offset = .72f + .13f * key(10);
+    if (key(11) < 0.f) {
+        throwZ = -throwZ;
+    }
+    int pad = int(std::ceil(size * 1.45f));
+    for (int j = int(y) - pad; j <= int(y) + pad; ++j) {
+        for (int i = int(x) - pad; i <= int(x) + pad; ++i) {
+            float a = i + .5f - x, b = j + .5f - y;
+            float u = (cs * a + sn * b) / size, v = (-sn * a + cs * b) / width;
+            float d = std::min({(1.f - std::abs(u - shear * v)) * size,
+                                (1.f - std::abs(v + .22f * u)) * width,
+                                (offset - std::abs(.68f * u - .32f * v)) * width});
+            if (d > 0.f) {
+                auto &rock = f[index(i, j)];
+                float wall = std::min(d * .46f, .84f + dx * u + dy * v);
+                rock.z += throwZ * wall;
+                rock.albedo *= 1.f + albedo * ramp(wall) - .08f * ramp(1.f - d);
+            }
+        }
+    }
+}
+
+// 96 m in the material frame. Elevations are in units of one texel.
+// Long bedding partings, short transverse fractures and incomplete
+// shear offsets have independent spacing and termination.
+Field jointFaces() {
+    Field f(count);
+    for (int j = 0; j < N; ++j) {
+        for (int i = 0; i < N; ++i) {
+            float u = (i + .5f) / N, v = (j + .5f) / N;
+            float zone = noise(u, v, 7, 9, 1308);
+            float seam = noise(u, v, 31, 24, 1801);
+            float mica = noise(u, v, 76, 195, 1155);
+            float grit = noise(u, v, 393, 368, 2130);
+            float x = u + .007f * zone + .0021f * seam + .0007f * mica;
+            float y = v + .005f * noise(u, v, 11, 8, 166) + .0013f * seam + .0006f * grit;
+            auto slab = joints(x, y, 24, 53, 417);
+            auto chip = joints(x - y, y, 91, 123, 1238);
+            float broken = ramp(.42f + .94f * zone + .52f * seam);
+            float plate = ramp(7.7f * slab.gap), edge = ramp(4.4f * chip.gap);
+            float base = 1.65f * (slab.value + .94f * slab.tilt);
+            float facet = .89f * (chip.value + .94f * chip.tilt);
+            float z = std::lerp(-.87f, base, plate) + .32f * mica + .27f * grit;
+            z += (.26f + broken) * std::lerp(-.72f, facet, edge);
+            // Pale quartz recrystallises in intermittent bands. A dark
+            // weathered skin and mica partings vary the diffuse pigment.
+            float quartz = ramp(1.9f * noise(x, y, 19, 215, 958) - .69f) * plate;
+            float dye = .17f * slab.value + .15f * chip.value + .15f * mica + .14f * grit;
+            f[index(i, j)] = {z, 1.f + dye + .48f * quartz - .13f * (1.f - edge)};
+        }
+    }
+    for (int k = 0; k < 696; ++k) {
+        ledge(f, k);
+    }
+    // A finite joint has a narrow notch and a displaced lip on one side.
+    // The undisturbed ends rejoin the host. Sample toroidally at tile edges.
+    for (int k = 0; k < 1310; ++k) {
+        auto key = [&](unsigned s) { return rnd(k, 0, s + 9182); };
+        float x = N * (.5f + .5f * key(0)), y = N * (.5f + .5f * key(1));
+        bool primary = (k % 3) == 0;
+        float angle = (primary ? -.08f : .89f + .55f * (k % 2)) + .16f * key(2);
+        float cs = std::cos(angle), sn = std::sin(angle);
+        float radius = (primary ? 47.f : 17.f) * (.8f + .47f * key(3));
+        float width = (primary ? 2.7f : 1.4f) * (1.f + .36f * key(4));
+        float depth = width * (1.14f + .66f * key(5));
+        float shift = width * key(6);
+        float side = 4.f * width;
+        int pad = int(std::ceil(radius + side));
+        for (int j = int(y) - pad; j <= int(y) + pad; ++j) {
+            for (int i = int(x) - pad; i <= int(x) + pad; ++i) {
+                float dx = i + .5f - x, dy = j + .5f - y;
+                float u = (cs * dx + sn * dy) / radius;
+                float v = (-sn * dx + cs * dy) / width;
+                if (std::abs(u) >= 1.f || std::abs(v) >= 4.f) {
+                    continue;
+                }
+                float slip = ramp((1.f - std::abs(u)) * 2.f);
+                v += .19f * noise((i + .5f) / N, (j + .5f) / N, 139, 158, 194);
+                float bevel = ramp(v + .65f) * ramp((4.f - v) / 3.f);
+                float cut = sat(1.f - std::abs(v));
+                auto &rock = f[index(i, j)];
+                rock.z += slip * (shift * bevel - depth * cut);
+                rock.albedo *= 1.f - .19f * cut * slip;
+            }
+        }
+    }
+    return f;
+}
+
+struct Cone {
+    float x{}, y{}, z{}, sky{}, pigment{};
+
+    void add(Cone other) {
+        x += other.x;
+        y += other.y;
+        z += other.z;
+        sky += other.sky;
+        pigment += other.pigment;
+    }
+};
+
+// Integrate diffuse transport analytically between a height horizon
+// and the zenith. The vector moment bends the normal toward the opening.
+struct Section {
+    float x, y;
+    struct Tap {
+        int i, j;
+        float a, b, frequency;
+    };
+    std::array<Tap, 14> taps;
+    explicit Section(float angle) : x(std::cos(angle)), y(std::sin(angle)) {
+        int j = 0;
+        for (int s : {1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24}) {
+            float u = s * x, v = s * y;
+            int a = int(std::floor(u)), b = int(std::floor(v));
+            taps[j++] = {a, b, u - a, v - b, 1.f / s};
+        }
+    }
+
+    float horizon(const Field &f, int i, int j) const {
+        float z = f[index(i, j)].z, h = 0.f;
+        for (auto tap : taps) {
+            int u = i + tap.i, v = j + tap.j;
+            float a = f[index(u, v)].z, b = f[index(u + 1, v)].z;
+            float c = f[index(u, v + 1)].z, d = f[index(u + 1, v + 1)].z;
+            float p = a + tap.a * (b - a), q = c + tap.a * (d - c);
+            h = std::max(h, (p + tap.b * (q - p) - z) * tap.frequency);
+        }
+        return h;
+    }
+
+    void integrate(float limit, float nx, float ny, float nz, Cone &cone) const {
+        float t = nx * x + ny * y;
+        float h = std::max(limit, -t / nz);
+        float c = 1.f / std::sqrt(1.f + h * h), s = c * h;
+        float c3 = c * c * c, s3 = s * s * s;
+        float radial = t * (2.f - 3.f * s + s3) + nz * c3;
+        cone.x += x * radial;
+        cone.y += y * radial;
+        cone.z += t * c3 + nz * (1.f - s3);
+        cone.sky += t * (1.57079632679f - std::atan(h) - s * c) + nz * c * c;
+    }
+};
+
+std::vector<uint8_t> bakeJoints(const Field &f) {
+    constexpr int bins = 16;
+    std::vector<Section> directions;
+    for (int k = 0; k < bins; ++k) {
+        directions.emplace_back(k * (6.28318530718f / bins));
+    }
+    std::vector<Cone> cones(count);
+    float sum = 0.f;
+    for (int j = 0; j < N; ++j) {
+        for (int i = 0; i < N; ++i) {
+            auto &cone = cones[index(i, j)];
+            float x = .5f * (f[index(i - 1, j)].z - f[index(i + 1, j)].z);
+            float y = .5f * (f[index(i, j - 1)].z - f[index(i, j + 1)].z);
+            float z = 1.f / std::sqrt(1.f + x * x + y * y);
+            for (auto &section : directions) {
+                section.integrate(section.horizon(f, i, j), x * z, y * z, z, cone);
+            }
+            float p = f[index(i, j)].albedo;
+            cone = {cone.x * p, cone.y * p, cone.z * p, p * cone.sky / bins, p};
+            sum += p;
+        }
+    }
+    float gain = 128.f * count / sum;
+    std::vector<uint8_t> bytes;
+    bytes.reserve((4 * count - 1) / 3 * 4);
+    for (int size = N; size; size /= 2) {
+        for (int i = 0; i < size * size; ++i) {
+            Cone m = cones[i];
+            float r = 127.f / std::sqrt(m.x * m.x + m.y * m.y + m.z * m.z);
+            float rho = gain * m.pigment * square(float(size) / N);
+            for (float v : {128.f + r * m.x, 128.f + r * m.y, rho, 255.f * m.sky / m.pigment}) {
+                bytes.push_back(uint8_t(std::lround(std::clamp(v, 0.f, 255.f))));
+            }
+        }
+        // Filter pigment-weighted radiance and its first moment before
+        // normalising. Averaging already bent normals would bias cavities.
+        for (int j = 0; j < size / 2; ++j) {
+            for (int i = 0; i < size / 2; ++i) {
+                int p = 2 * (j * size + i);
+                Cone m = cones[p];
+                m.add(cones[p + 1]);
+                m.add(cones[p + size]);
+                m.add(cones[p + size + 1]);
+                cones[j * (size / 2) + i] = m;
+            }
+        }
+    }
+    return bytes;
+}
+
+std::vector<uint8_t> mineralLayers(const char *testPath) {
+    auto base = bake(true);
+    auto faces = jointFaces();
+    auto joints = bakeJoints(faces);
+    if (testPath) {
+        // Optional geometry export for the independent, denser ray test.
+        static_assert(sizeof(Stone) == 2 * sizeof(float));
+        Field blocks(count);
+        debris(blocks);
+        auto file = std::fopen(testPath, "wb");
+        if (!file) {
+            throw std::runtime_error("Cannot open joint geometry output");
+        }
+        bool ok = std::fwrite(faces.data(), sizeof(Stone), count, file) == count &&
+                  std::fwrite(blocks.data(), sizeof(Stone), count, file) == count;
+        if (std::fclose(file) != 0 || !ok) {
+            throw std::runtime_error("Short joint geometry write");
+        }
+    }
+    std::vector<uint8_t> both;
+    both.reserve(base.size() + joints.size());
+    size_t off = 0;
+    for (int n = N; n; n /= 2) {
+        size_t length = 4 * n * n;
+        for (auto src : {base.data(), joints.data()}) {
+            both.insert(both.end(), src + off, src + off + length);
+        }
+        off += length;
+    }
+    return both;
+}
+
 void save(const std::vector<uint8_t> &bytes, const char *path) {
     auto ctx = ZSTD_createCCtx();
     if (!ctx) {
@@ -296,12 +535,12 @@ void save(const std::vector<uint8_t> &bytes, const char *path) {
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc != 2 && argc != 3) {
-        throw std::runtime_error("Expected bedrock.mat.zst [debris.mat.zst]");
+    if (argc < 2 || argc > 4) {
+        throw std::runtime_error("Expected strata.mat.zst [talus.mat.zst [geometry.f32]]");
     }
     save(bake(false), argv[1]);
     if (argc > 2) {
-        save(bake(true), argv[2]);
+        save(mineralLayers(argc == 4 ? argv[3] : nullptr), argv[2]);
     }
 } catch (const std::exception &e) {
 

@@ -177,7 +177,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         float grassTier=standingGrass(macro.z,h);
         if(survey.g==0. && (pit.a>=1. || soil>=1. || (grassTier>=1. && survey.r>=.84)))
             g=Geology(vec3(0.),macro,0.,1.,0.);
-        else g=geology(p,macro,shape,view,footprint,survey,cell);
+        else g=geology(p,macro,shape,view,footprint,survey,cell,response);
         float sward=max(soil,grassTier*g.tundra);
         float openLand=1.-g.snow;
 #ifndef MIRRORED
@@ -185,8 +185,9 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         if(exposed>0. && macro.z>.57 && footprint<4.){
             vec4 drift;
             vec3 warp=geologyDeform(geologyLayers,p*geologyFrame,drift);
-            response=bedrock(p,macro,warp,footprint,exposed,g.normal);
-            g.specular*=response.x;
+            vec2 joints=bedrock(p,macro,warp,footprint,exposed,g.normal);
+            response*=joints;
+            g.specular*=joints.x;
         }
 #endif
         // A stand viewed from the side fills a larger share of the

@@ -49,7 +49,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
     }
     loadMaterial(gpu, rock, "assets/rock.mat.zst");
     loadMaterial(gpu, strata, "assets/strata.mat.zst");
-    loadMaterial(gpu, talus, "assets/talus.mat.zst");
+    loadMaterial(gpu, talus, "assets/talus.mat.zst", 2);
     Survey cover;
     cover.read(field);
     if (!cover.cells[unsigned(Region::olden)].empty()) {

@@ -179,7 +179,7 @@ Geology regionalSand(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2 c
                 // Between the sand and pale pans, resolve darker
                 // varnished clasts from the existing loose stone field.
                 if(pan<1.) {
-                    vec4 clast=textureLod(geologyBlocks,(xy+field)/23.,lod+5.48)-.5;
+                    vec4 clast=talusSample((xy+field)/23.,lod+5.48)-.5;
                     float pavement=amount*(1.-pan);
                     slope+=clast.rg*(1.15*pavement);
                     surface*=1.+clast.b*pavement;
@@ -330,7 +330,7 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2
 #ifndef MIRRORED
         if(footprint<2.2 && moss<1.) {
             float detail=exposed*(1.-smoothstep(.34,2.2,footprint));
-            vec4 gravel=textureLod(geologyBlocks,(qxy+.15*rock.slope.xy)/19.,
+            vec4 gravel=talusSample((qxy+.15*rock.slope.xy)/19.,
                                     log2(max(.01,54.*footprint)))-.5;
             g.xy+=gravel.rg*(1.55*detail);
             ratio*=1.+1.06*gravel.b*detail;
@@ -370,7 +370,7 @@ Geology regionalTundra(vec3 p,vec3 macro,vec3 V,float footprint,vec2 survey,vec2
 #ifndef MIRRORED
         // Fine fracture walls and dirty melt hollows on ablation ice.
         if(footprint<1.6) {
-            vec4 flakes=textureLod(geologyBlocks,(qxy+.47*field.rg)/28.,
+            vec4 flakes=talusSample((qxy+.47*field.rg)/28.,
                                     log2(max(.01,36.*footprint)))-.5;
             float w=ice*(1.-.74*firn)*(1.-smoothstep(.18,1.6,footprint));
             slope.xy+=flakes.rg*(1.15*w);
@@ -482,7 +482,7 @@ Geology regionalGeology(int region,vec3 p,vec3 macro,vec4 shape,vec3 V,float foo
             rock*=clamp(1.+face*(1.45*joint.b+.37*joint.a),.32,1.65);
 #ifndef MIRRORED
             if(footprint<2.1) {
-                vec4 chip=textureLod(geologyBlocks,(xy+mineral.slope.xy*.09)/24.,
+                vec4 chip=talusSample((xy+mineral.slope.xy*.09)/24.,
                                       log2(max(.01,43.*footprint)))-.5;
                 float rubble=(1.-steep)*(1.-smoothstep(.22,2.1,footprint));
                 slope.xy+=chip.rg*(1.6*rubble);
