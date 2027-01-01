@@ -43,6 +43,12 @@ constexpr Run shoots[]{
     {"roots", 3979.094, 1423.844, 3.54, 262., -9., 47.39, 3.5},
     {"brush", 3979.094, 1423.844, 4.2, 288., 3., 47.39, 10.},
     {"glade", 3979.094, 1423.844, 8.75, 294., 7., 47.39, 15.},
+    // Keep the historical cameras above fixed when surveying changes to
+    // stand composition. These target the classes assigned using SR16.
+    {"mappedSpruce", 5395.906, 2888.156, 187.3, 42., -16., 47.39, 5.8},
+    {"mappedNeedle", 5395.906, 2888.156, 187.3, 42., -16., 12., 3.4},
+    {"mappedPine", 5422.844, 2874.281, 253., 83., -15., 47.39, 6.4},
+    {"mappedFork", 5401.844, 2892.469, 194.3, 83., -18., 47.39, 8.5},
 };
 
 // The same foot from several sides and through the projected transition.
