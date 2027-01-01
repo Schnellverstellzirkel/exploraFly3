@@ -529,17 +529,23 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         TrimGrain tg=moldedTrimGrain(local,n);
         // The window rebate has a dark seal, a thin rolled metal retainer
         // and a much broader moulded land. Both faces see the same edge.
+        bool farSide=local.x>0.;
+        mat3 body=airframe();
         vec3 p=local-portBend;
-        Pane sheet=Pane(vec2(dot(p,portRight),dot(p,portUp)),1.,length(fwidth(local)));
-        float bend=rolledEdgeLight(sheet,light);
-        float upper=smoothstep(-.018,.001,dot(p,portUp));
+        vec2 uv=farSide?(local*body).yz-vec2(.372,.046):vec2(dot(p,portRight),dot(p,portUp));
+        Pane sheet=Pane(uv,1.,length(fwidth(local)));
+        float incidence=dot(farSide?body[0]:portNormal,light);
+        float bend=farSide?edgeScatter(sheet,.025,incidence):rolledEdgeLight(sheet,light);
+        float upper=smoothstep(-.018,.001,uv.y);
         float brush=weatherNoise2(sheet.uv*525.)*weatherFilter(sheet.footprint*525.);
         float offset=tex.y+.062*(tg.toneMult-1.)+.017*brush;
         float rounding=smoothstep(.03,.24,offset);
-        float land=smoothstep(.192,.232,offset-.085*upper);
+        float land=smoothstep(.192,.232,offset-.210*upper);
         float grime=1.-.26*smoothstep(.84,1.,offset);
         vec3 rubber=mix(vec3(.042,.057,.063),vec3(.110,.137,.144),rounding);
-        vec3 trim=vec3(.310,.445,.501)*(.97-.13*offset);
+        // A recessed lip looks into the bright patch on the sheet.
+        rubber+=vec3(.068,.073,.076)*(1.-upper)*max(0.,incidence);
+        vec3 trim=vec3(.326,.460,.521)*(.97-.13*offset);
         // The small return facing the sun catches its reflection along
         // the tangent. Account for the pixel span across the metal strip.
         float projected=max(.01,fwidth(tex.y));
@@ -547,14 +553,14 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         vec3 tangent=dFdx(local)*dFdy(tex.y)-dFdy(local)*dFdx(tex.y);
         tangent*=inversesqrt(max(1.e-24,dot(tangent,tangent)));
         float along=dot(delta-.20*tg.normalPerturb,tangent)+.048*brush;
-        float scatter=1./(1.+38.*dot(delta,delta)+410.*along*along);
+        float scatter=1./(1.+13.*dot(delta,delta)+125.*along*along);
         float polish=smoothstep(-.33,.28,.8*brush+.35-20.*tg.roughDelta-.7*tg.grime);
-        float flare=(.014+.986*upper)*max(0.,dot(portNormal,light))*scatter;
-        float radius=.018+.035*upper;
+        float flare=(.019+.981*upper)*max(0.,incidence)*scatter;
+        float radius=.018+.034*upper;
         float width=sqrt(radius*radius+.18*projected*projected);
-        float vSpan=(offset-.058-.041*upper)/width;
+        float vSpan=(offset-.058-.085*upper)/width;
         float bevel=radius/width*exp2(-vSpan*vSpan);
-        vec3 glint=vec3(1.11,1.,.61)*bevel*flare*(3.15+19.5*polish);
+        vec3 glint=vec3(1.20,1.,.53)*bevel*flare*(5.68+27.4*polish);
         vec3 finish=mix(rubber,trim,land)*grime+vec3(.053,.046,.017)*bend;
         return finish*(1.+1.64*(tg.toneMult-1.))+glint+vec3(.041)*bevel;
     }

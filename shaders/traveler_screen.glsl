@@ -14,17 +14,17 @@ float sheetThrough(float cosine) {
 // arch in cabin metres. A finite source near the ray illuminates the
 // bond and the worn strip immediately beneath it.
 float archScatter(ScreenHit hit,vec3 ray,vec3 lamp,float mu,float pitch){
-    if(mu<=.858||hit.position.z<=-.046)return 0.;
+    if(mu<=.776||hit.position.z<=-.046)return 0.;
     float x=hit.position.x;
     float lip=.11749+x*(.44013+x*(-1.03794+1.38031*x));
     float h=abs(lip-hit.position.z);
     float width2=.008*.008+pitch*pitch;
     float roll=width2/(width2+h*h);
     float offset=dot(lamp-ray,hit.normal);
-    float alignment=1./(1.+70.*offset*offset);
-    float angle=forwardLobe(mu,17.)*smoothstep(.858,.933,mu);
+    float alignment=1./(1.+30.*offset*offset);
+    float angle=forwardLobe(mu,10.)*smoothstep(.776,.904,mu);
     float exposed=smoothstep(-.046,.048,hit.position.z);
-    return 1.18*exposed*angle*alignment*roll;
+    return 1.72*exposed*angle*alignment*roll;
 }
 
 // Anisotropic scatter from horizontal wear on the formed sheet.
@@ -42,13 +42,16 @@ AirColumn frontVeil(float mu,float dz) {
 // and transmission through both surfaces. Move the return along the
 // change in tangential ray direction. All lengths are in metres.
 vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
-    float glare=forwardLobe(mu,4.5);
-    float through=sheetThrough(p.cosine)*exp2(-(.14+1.93*glare)/max(.3,p.cosine));
-    vec3 scatter=vec3(.014,.019,.027)+glare*vec3(.392,.441,.510)
-                 +forwardLobe(mu,190.)*vec3(.048,.059,.069);
+    float incidence=dot(portNormal,lamp);
+    float exposed=clippedCone(incidence,0.,.39).x;
+    float glare=forwardLobe(mu,.85)*smoothstep(0.,.85,mu)*exposed;
+    float through=sheetThrough(p.cosine)*exp2(-(.14+1.46*glare)/max(.3,p.cosine));
+    vec3 fill=vec3(.482,.414,.445)-max(0.,dot(portUp,lamp))*vec3(.024,.12,.12);
+    vec3 scatter=vec3(.014,.019,.027)+glare*fill
+                 +forwardLobe(mu,190.)*vec3(.010,.020,.030);
     Pane roll=p;
-    roll.uv+=vec2(.011,-.003)-.041*q;
-    float glint=edgeScatter(roll,.029,dot(portNormal,lamp))*forwardLobe(mu,30.);
+    roll.uv+=vec2(0.,.012)-.067*q;
+    float glint=edgeScatter(roll,.040,incidence)*forwardLobe(mu,26.);
     // Fine wear carries the narrow scratches. Its local density over
     // 9.6 mm also modulates the broader halo of unresolved deposits.
     vec4 ink=textureLod(paneMarks,p.uv/(.0006*vec2(2048.,1024.)),4.);
@@ -61,11 +64,11 @@ vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
     float taper=smoothstep(-.003,.009,along)*(1.-smoothstep(.033,.054,along));
     float wipe=exp2(-across*across/(.0036*.0036))*taper;
     // The retainer screens the deposit from above.
-    wipe*=clippedCone(-dot(portUp,lamp),-.036,.175).x;
-    scatter+=glare*glare*vec3(.122,.124,.127)*(wear-.14*wipe);
+    wipe*=clippedCone(-dot(portUp,lamp),-.326,.175).x;
+    scatter+=glare*glare*vec3(.150,.152,.155)*(wear-.14*wipe);
     through*=1.+.052*wipe*glare;
     glint*=(1.+2.5*wear)*(1.-(.88-.5*wear)*wipe);
-    return radiance*through+scatter+glint*vec3(2.17,2.18,1.76);
+    return radiance*through+scatter+glint*vec3(3.80,3.82,3.08);
 }
 
 // The port pilot looks across the cabin through a second window on the
