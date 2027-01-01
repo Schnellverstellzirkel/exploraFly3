@@ -442,26 +442,30 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     if(part==Felt){
         CarpetRelief cf=mattedCarpetFelt(local,tex,n,v);
-        vec3 np=normalize(n+cf.normalPerturb*.37);
+        vec3 np=normalize(n+cf.normalPerturb);
         float nv=clamp(dot(np,v),.001,1.);
         float nl=max(0.,dot(np,light));
         float absorption=.58+.42*cf.crevice;
         // The same scan continues inside the windshield. Only near
         // the tip of the swept disc can the blade reach this surface.
         float direct=1.-blade(local,light,scan,.0093);
-        float scattering=fibreIntegral(nv)+direct*nl*fibreLobe(np,v,light,nv,nl);
+        float scattering=3.14159265*nl*fibreLobe(np,v,light,nv,nl);
         // Exposure to the sky opening falls along the instrument coaming.
-        float aperture=1.-.24*smoothstep(.35,1.,tex.y);
+        float aperture=.947-.068*smoothstep(.35,1.,tex.y);
         vec3 sky=vec3(.86,.95,1.04)*(.68+.32*max(0.,dot(np,skyBounce)));
-        float groundLight=(.161+.060*cf.crevice+.020*cf.sunFade)*(.32+.68*direct);
+        // Approximate the relative area projected by the raised tufts.
+        // Unresolved fibre slopes keep it finite near grazing incidence.
+        float base=max(0.,dot(n,light));
+        float incidence=nl*inversesqrt(base*base+.018);
+        float groundLight=(.174+.066*cf.crevice+.020*cf.sunFade)*(.94*incidence);
+        float fill=.027+.094*fibreIntegral(nv);
         float nap=absorption*(.16+.08*cf.height)*scattering;
-        vec3 col=sky*aperture*(groundLight+nap)*(.84+.32*cf.height+.08*cf.fineFibre);
+        float relief=.84+.32*cf.height+.08*cf.fineFibre;
+        vec3 col=sky*aperture*(fill+direct*(groundLight+nap)*relief);
         float frontLipBoost=1.+.22*exp(-tex.y*9.5)*cf.height;
         // Loose millimeter curved wool threads & raised lint loops catching grazing sky light.
-        col+=vec3(.54,.56,.58)*cf.strayThread*(.31+.69*frontLipBoost*direct);
-        // Organic irregular bumpy hem shadow along front windscreen & aft eyebrow overhang.
-        float frontShadow=smoothstep(0.,.050,tex.y+cf.fineFibre*.016);
-        col*=(.065+.935*cf.hemMask)*(.72+.28*frontShadow);
+        col+=vec3(.54,.56,.58)*cf.strayThread*(.025+.44*frontLipBoost*direct);
+        col*=.034+.966*cf.hemMask;
         return col;
     }
     if(part==PanelLip){

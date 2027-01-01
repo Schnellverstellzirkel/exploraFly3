@@ -276,9 +276,7 @@ struct CarpetRelief {
 // Sample a root field in a moving ray bundle through a distribution
 // of upright fibres. At grazing incidence a single point on an infinitely
 // thin textile would compress all the nap into transverse streaks.
-vec3 feltPile(vec2 root,vec2 slope){
-    vec2 p=weatherRot37*(root*715.);
-    vec2 stepRay=weatherRot37*(slope*(.00048*715.));
+vec3 feltPile(vec2 p,vec2 stepRay){
     vec3 a=weatherNoiseGrad2(p);
     vec3 b=weatherNoiseGrad2(p+stepRay)+weatherNoiseGrad2(p-stepRay);
     vec3 c=weatherNoiseGrad2(p+2.*stepRay)+weatherNoiseGrad2(p-2.*stepRay);
@@ -290,20 +288,23 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
     vec2 fp2 = max(vec2(1e-5), fwidth(xy));
     float fpIso = min(fp2.x, fp2.y) * 0.72 + max(fp2.x, fp2.y) * 0.28;
 
+    // Group fibres into tufts at a 3 mm pitch across the dashboard.
+    const float tuftRate=330., tuftWeight=.80, heightScale=.52;
     vec2 slope=(view/max(.14,abs(dot(n,view)))-n).xy;
-    float fClump = weatherFilter(fpIso * 715.0);
-    float fNap   = weatherFilter(fpIso * 680.0);
+    float fClump = weatherFilter(fpIso * tuftRate);
+    float fNap   = weatherFilter(fpIso * 750.0);
     float fFuzz  = weatherFilter(fpIso * 1240.0);
 
     float broad = weatherNoise2(xy * 18.0 + vec2(3.7, -5.2));
     vec2 q = xy + vec2(broad, -broad) * 0.0008;
 
-    vec3 clump=feltPile(q,slope);
-    float nap  = weatherNoise2(weatherRotN41 * (q * vec2(930.0, 1060.0)) + vec2(17.3, -8.4));
-    float fuzz = (weatherHash(floor(weatherRot67 * (xy * 1180.0))) * 2.0 - 1.0) * fFuzz;
+    vec2 stepRay=weatherRot37*(slope*(.00079*tuftRate));
+    vec3 clump=feltPile(weatherRot37*(q*tuftRate),stepRay);
+    float nap  = weatherNoise2(weatherRotN41 * (q * vec2(665.0, 815.0)) + vec2(17.3, -8.4));
+    float fuzz = weatherNoise2(weatherRot67 * (xy * 1180.0)) * fFuzz;
 
-    float pileRaw = clump.x * .78 * fClump + nap * .17 * fNap + fuzz * .13;
-    float height  = clamp(0.54 + 0.52 * pileRaw, 0.0, 1.0);
+    float pileRaw = clump.x * tuftWeight * fClump + nap * .32 * fNap + fuzz * .06;
+    float height  = clamp(0.54 + heightScale * pileRaw, 0.0, 1.0);
     float crevice = smoothstep(-0.56, 0.44, pileRaw * 1.18 + 0.08 * broad);
     crevice = mix(0.68, crevice, clamp(fClump * 0.65 + fNap * 0.45, 0.0, 1.0));
 
@@ -331,20 +332,25 @@ CarpetRelief mattedCarpetFelt(vec3 p, vec2 uv,vec3 n,vec3 view){
         }
     }
 
-    float edgeWave = 0.022 * sin(xy.x * 39.0 + 1.4 * broad)
-                   + 0.012 * sin(xy.x * 112.0 - 2.2 * broad) * weatherFilter(fpIso * 112.0)
-                   + clump.x * 0.016 * fClump;
-    float distEdge = min(uv.y, 1.0 - uv.y);
-    float hemMask  = smoothstep(0.004, 0.072, distEdge + edgeWave);
+    // Turned binding on the 0.29 m deep cloth. Fold width varies on
+    // centimetre scales, with a second, finer edge from the tuft tips.
+    float edgeWave=.030*broad+.012*weatherNoise2(weatherRot37*(xy*83.))*weatherFilter(fpIso*83.)
+                 +.008*clump.x*fClump;
+    float fore=smoothstep(.018,.158,uv.y+edgeWave);
+    float aft=smoothstep(.039,.131,1.-uv.y+edgeWave);
+    float hemMask=fore*aft;
 
-    vec2 nXY = (transpose(weatherRot37) * clump.yz) * (0.24 * fClump);
+    // Project the negative height gradient into the local tangent plane.
+    // 1 mm of relief in a 3.16 mm deep pile. Only the tufts are resolved.
+    float lift=.00097*heightScale*tuftWeight*tuftRate*fClump;
+    vec3 grad=vec3(transpose(weatherRot37)*clump.yz*lift,0.);
 
     c.height        = height;
     c.crevice       = clamp(crevice, 0.24, 1.0);
     c.sunFade       = clamp(fadeBroad * 0.42 + lintTips * 0.58, 0.0, 1.0);
     c.hemMask       = hemMask;
     c.strayThread   = thread;
-    c.normalPerturb = vec3(nXY, 0.0);
+    c.normalPerturb = n*dot(n,grad)-grad;
     c.fineFibre     = fuzz;
     return c;
 }
