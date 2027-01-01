@@ -14,3 +14,10 @@ $(BUILD)/outcrop-section: $(BUILD)/research/outcrop/section.o $(BUILD)/engine/jo
 
 $(BUILD)/ridge-cost: $(BUILD)/research/outcrop/ridge_cost.o $(RELIEF) $(GPU) $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+
+$(BUILD)/shaders/ridge-pass.comp.spv: research/outcrop/receiver.comp
+	@mkdir -p $(@D)
+	$(GLSL) -V --target-env vulkan1.2 -Ishaders --depfile $@.d $< -o $@
+
+$(BUILD)/ridge-pass: $(BUILD)/research/outcrop/receiver.o $(RELIEF) $(GPU) $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) | $(BUILD)/shaders/ridge-pass.comp.spv $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@

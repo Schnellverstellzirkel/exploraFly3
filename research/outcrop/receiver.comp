@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+
+// Fixed receivers, expressed relative to the starting eye for precision.
+// The light kernel and depth field are the ones used by the game.
+layout(binding=0,std140) uniform Rig {
+    vec4 delta,sun;
+    vec4 ridgeRight,ridgeUp,ridgeCentre[2],ridgeOffset[2];
+    uvec4 ridgeSlabs[2];
+};
+struct Hit {vec4 position,normal;};
+layout(binding=1,std430) readonly buffer Hits {Hit points[];};
+layout(binding=2,std430) writeonly buffer Report {vec2 result[];};
+layout(push_constant) uniform Survey {
+    vec4 right,forward,up;
+};
+#include "ridge_shadow.glsl"
+
+void main(){
+    uint k=gl_GlobalInvocationID.x;
+    if(k>=points.length()) return;
+    Hit hit=points[k];
+    vec3 shaft=hit.position.xyz+delta.xyz;
+    vec2 xy=vec2(dot(shaft,right.xyz),dot(shaft,up.xyz))/vec2(right.w,up.w);
+    float r=max(abs(xy.x),abs(xy.y))/max(.001,dot(shaft,forward.xyz));
+    result[k]=vec2(ledgeLight(shaft,hit.normal.xyz,1.,.04),r);
+}
