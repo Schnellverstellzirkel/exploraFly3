@@ -84,12 +84,15 @@ void main(){
     float rough=.484,metal=0.,ductOpen=1.;
     vec3 localN=transpose(axes)*n;
     vec3 base=localN.z>0.?deck:pale;
-    vec3 pixel=fwidth(localPos);
+    // Differentiate the continuous metre chart once, before selecting
+    // a decal, which side of the hull it is on, or even a material.
+    mat2x3 dp=mat2x3(dFdx(localPos),dFdy(localPos));
+    vec3 pixel=abs(dp[0])+abs(dp[1]);
     float crownPixel=fwidth(details.w);
     vec3 emitted=vec3(0.);
     float ao=details.z;
-    if(material==BODY)base=bodyPaint(p,pixel,details.w,crownPixel);
-    else if(material==WING)base=wingPaint(p,pixel,details.w==0.?localN.z>0.:details.w>0.);
+    if(material==BODY)base=bodyPaint(p,pixel,dp,details.w,crownPixel);
+    else if(material==WING)base=wingPaint(p,pixel,dp,details.w==0.?localN.z>0.:details.w>0.);
     else if(material==SPINNER){base=p.y>=4.99?white:vec3(.009,.013,.022);rough=p.y>=4.99?.29:.31;}
     else if(material==FIN||material==FINLET||material==HOOD)base=pale;
     else if(material==TAIL){

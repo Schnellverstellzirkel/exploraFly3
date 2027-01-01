@@ -68,8 +68,8 @@ float navalFilter(uvec3 text,int count,vec2 q,float pitch,float inkMean,vec2 du,
 }
 
 #ifndef NAVAL_PROBE
-float navalCode(uvec3 text,int count,vec2 p,float height,float pitch,float inkMean){
-    vec2 q=p*(10./height);
-    return navalFilter(text,count,q,pitch,inkMean,dFdx(q),dFdy(q));
+float navalCode(uvec3 text,int count,vec2 p,float height,float pitch,float inkMean,mat2 dp){
+    float k=10./height;
+    return navalFilter(text,count,p*k,pitch,inkMean,dp[0]*k,dp[1]*k);
 }
 #endif
