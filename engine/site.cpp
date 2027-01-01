@@ -25,7 +25,7 @@ static_assert(sizeof(Header) == 16 && sizeof(Roof) == 36 && sizeof(Barrier) == 2
 
 enum Finish {
     siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete, signal,
-    vessel, clerestory
+    vessel, clerestory, guide
 };
 
 struct Surface {
@@ -285,6 +285,9 @@ struct Site {
         for (int i = 0; i < 4; i++) {
             V3 a = p[i], b = p[(i + 1) % 4];
             face(s, a, b, b + z, a + z);
+            if (s.part == guide) {
+                s.span = 0.; // Only the front of the cabinet carries the legend.
+            }
         }
         face(s, p[0] + z, p[1] + z, p[2] + z, p[3] + z);
         face(s, p[3], p[2], p[1], p[0]);
@@ -500,6 +503,29 @@ struct Site {
         support({264.30, 870.45}, 10.20, 2.37);
     }
 
+    // At the two western connectors the sparse survey catches the
+    // cabinets as well as exposed concrete beside the uprights.
+    void signs() {
+        auto board = [&](V3 p, bool hold, bool alpha) {
+            p.z = height(p);
+            V3 axis = hold ? -north : -east;
+            double width = hold ? 2.134 : .8382;
+            double sill = hold ? .16 : alpha ? .24 : .13;
+            box({concrete}, p - zenith * .17, width + 1.10, 1.22, .225, axis);
+            for (double offset : {-.36, .36}) {
+                V3 post = p + axis * (offset * width);
+                rim(post + zenith * .055, {steel}, .031, .092, .074);
+                rim(post + zenith * .086, {steel}, sill - .086, .034, .034);
+            }
+            box({guide, double(alpha), width}, p + zenith * sill, width, .225, .4572, axis);
+            box({signal}, p + zenith * (sill + .4572), width + .034, .255, .047, axis);
+        };
+        board({-21.19, 39.76}, false, true);
+        board({-75.97, 21.43}, true, true);
+        board({-21.45, 251.1}, false, false);
+        board({-76.0, 236.2}, true, false);
+    }
+
     void lighting() {
         for (double x : {-17.4, 17.4}) {
             for (int i = 0; i < 30; ++i) {
@@ -565,6 +591,7 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
         site.bridge(deck);
     }
     site.lighting();
+    site.signs();
     site.localizer();
     site.windCone();
     site.yard();

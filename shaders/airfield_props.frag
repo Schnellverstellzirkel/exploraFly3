@@ -6,6 +6,7 @@
 #include "solar.glsl"
 #include "solar_receiver.glsl"
 #include "roadway.glsl"
+#include "guidance.glsl"
 layout(location=0) in vec3 worldPos;
 layout(location=1) in vec3 worldRel;
 layout(location=2) in vec3 worldNormal;
@@ -190,6 +191,9 @@ void main(){
         }
         paint*=.96+.07*grain;
         gloss=h==.5?.036:.14;
+    }else if(part==14){
+        paint=extent>0.?guidanceFace(uv,foot,extent,h>.5):vec3(.014,.017,.021);
+        gloss=.18;
     }else if(part==12){
         paint=mix(vec3(.063,.067,.072),vec3(.76,.745,.68),h*h);
         gloss=.62-.30*h;
