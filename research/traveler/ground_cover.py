@@ -35,9 +35,13 @@ def sky_fraction(ground, high, roofs):
         dx = x * 2 + WEST + 1 - cx
         dy = y * 2 + SOUTH + 1 - cy
         a, b = np.cos(theta), np.sin(theta)
-        u, v = np.abs(a * dx + b * dy), np.abs(a * dy - b * dx)
-        cap = height[y, x] + eave + rise * (1.0 - 2.0 * v / w)
-        top[y, x] = np.where((2.0 * u < length) & (2.0 * v < w), cap, top[y, x])
+        u, v = np.abs(a * dx + b * dy), a * dy - b * dx
+        # A negative rise denotes a single slope rising across the span.
+        if rise < 0:
+            cap = height[y, x] + eave - rise * (0.5 + v / w)
+        else:
+            cap = height[y, x] + eave + rise * (1.0 - 2.0 * np.abs(v) / w)
+        top[y, x] = np.where((2.0 * u < length) & (2.0 * np.abs(v) < w), cap, top[y, x])
     n = len(top)
     pad = 36
     expanded = np.pad(top, pad, mode="edge")

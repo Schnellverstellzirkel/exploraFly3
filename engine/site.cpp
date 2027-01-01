@@ -46,7 +46,7 @@ struct Site {
     }
 
     void face(Surface s, V3 a, V3 b, V3 c, V3 d, double v0 = 0., double v1 = 0.,
-              bool triangle = false, double u0 = 0.) {
+              bool triangle = false, double u0 = 0., double apex = .5) {
         V3 n = unit(cross(b - a, c - a));
         auto byte = [](double x) { return uint32_t(std::lround(127 * x)) & 255; };
         uint32_t code = byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (uint32_t(s.part) << 24);
@@ -60,7 +60,7 @@ struct Site {
         };
         point(a, 0, v0);
         point(b, w, v0);
-        point(c, triangle ? w * .5 : w, v1);
+        point(c, triangle ? w * apex : w, v1);
         if (!triangle) {
             point(c, w, v1);
             point(d, 0, v1);
@@ -111,8 +111,8 @@ struct Site {
     // all four edges, including intermediate terrain on long buildings.
     void building(Roof r) {
         if (!(std::abs(r.x) <= 4096 && std::abs(r.y) <= 4096 && r.along <= 220 &&
-              r.along >= r.across && r.across >= 3 && std::abs(r.bearing) <= 2 * pi &&
-              r.eave > 1.5 && r.eave <= 30 && r.rise >= 0 && r.rise <= .32 * r.across &&
+              r.along >= 3 && r.across >= 3 && r.across <= 220 && std::abs(r.bearing) <= 2 * pi &&
+              r.eave > 1.5 && r.eave <= 30 && std::abs(r.rise) <= .32 * r.across &&
               r.tone >= 0 && r.tone <= 1 && r.door >= 0 && r.door <= 3 &&
               r.door == std::floor(r.door))) {
             throw std::runtime_error("Invalid roof footprint");
@@ -159,31 +159,47 @@ struct Site {
                 face({door, r.tone, 1.04}, left - bottom, right - bottom, right, left, -bottom.z, 0);
             }
         }
-        if (r.rise > 0) {
+        // A positive rise specifies a central ridge, a negative rise a
+        // single plane ascending toward +v. Two unequal spans can share
+        // one crest with independent eave heights on either side.
+        bool single = r.rise < 0;
+        double rise = std::abs(r.rise);
+        if (rise > 0.) {
             for (int i : {1, 3}) {
-                V3 a = corner[i], b = corner[(i + 1) % 4], c = (a + b) * .5 + zenith * r.rise;
-                face({siding, r.tone}, a, b, c, c, 0, r.rise, true);
+                V3 a = corner[i], b = corner[(i + 1) % 4];
+                double apex = single ? (i == 1 ? 1. : 0.) : .5;
+                V3 c = a + (b - a) * apex + zenith * rise;
+                face({siding, r.tone}, a, b, c, c, 0, rise, true, 0, apex);
+            }
+            if (single) {
+                V3 a = corner[2], b = corner[3], lift = zenith * rise;
+                face({siding, r.tone}, a, b, b + lift, a + lift);
             }
         }
-        // Each roof slopes along its second axis. The overhang continues
-        // the slope past the wall instead of steepening the ridge.
+        // The overhang continues the slope past the wall. The upper
+        // edge of a single plane terminates on the shared crest.
         double lip = industrial ? .16 : .26;
         V3 longSide = u + axis * lip;
         auto edge = outline(longSide, v + normal * lip);
+        double slope = rise * (single ? 1. : 2.) / r.across;
         for (auto &p : edge) {
-            p.z = top + .095 - lip * r.rise * 2 / r.across;
+            p.z = top + .095 - lip * slope;
         }
-        V3 ridge = centre + zenith * (top + .095 + r.rise);
-        Surface skin{industrial || r.rise == 0 ? roof : shingle, r.tone};
-        for (int i : {0, 2}) {
+        V3 ridge = centre + zenith * (top + .095 + rise);
+        if (single)
+            ridge = ridge + v;
+        Surface skin{industrial || rise == 0 ? roof : shingle, r.tone};
+        for (int i = 0; i < (single ? 2 : 4); i += 2) {
             V3 p = edge[i], q = edge[i + 1];
             V3 a = ridge + (i == 0 ? -longSide : longSide), b = ridge * 2 - a;
-            skin.span = industrial && r.rise > 0 ? length(a - p) : 0.;
+            skin.span = industrial && rise > 0 ? length(a - p) : 0.;
             face(skin, p, q, b, a);
             V3 trim = zenith * .17;
             face({steel}, p - trim, q - trim, q, p);
             face({steel}, q - trim, b - trim, b, q);
             face({steel}, a - trim, p - trim, p, a);
+            if (single)
+                face({steel}, b - trim, a - trim, a, b);
         }
     }
 
