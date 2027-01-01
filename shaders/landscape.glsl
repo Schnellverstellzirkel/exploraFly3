@@ -58,6 +58,7 @@ vec3 terrainNormal(vec2 enc) {
 #include "meadow.glsl"
 #include "lanes_surface.glsl"
 #include "geology.glsl"
+#include "quarry.glsl"
 #ifndef MIRRORED
 #include "bedrock.glsl"
 #include "litter.glsl"
@@ -157,6 +158,9 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
     if(region<=OLDEN){
 #endif
         vec4 survey=landSurvey(cell,region);
+        vec2 yard=vec2(0.);
+        vec4 pit=vec4(0.);
+        if(region==OLDEN && footprint<36.)pit=quarrySurvey(p.xy,footprint,yard);
         // A fully closed grass layer replaces albedo, normal and direct
         // response. Skip the entire rock model under it. A nonzero snow
         // fraction needs the deposit solver even on a flat valley floor.
@@ -224,6 +228,7 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
             response.y*=exp2(-2.88539*density*(1.-smoothstep(8.,11.5,length(point))));
         }
 #endif
+        if(pit.a>.001)quarrySurface(pit,yard,p,macro,footprint,g,response,stand);
         // Forestry and mowing cannot occupy the road surface.
         float apron=villageApron(address,local,p.xy,macro,footprint,g.snow,g.albedo,g.normal);
         float route=laneSurface(region,p.xy,point,macro,rawFootprint,g.snow,g.albedo,g.normal);
