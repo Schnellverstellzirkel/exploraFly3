@@ -93,8 +93,9 @@ struct Image {
     ~Image();
     void create(const Gpu &gpu, VkExtent2D size, VkFormat fmt, VkImageUsageFlags usage,
                 uint32_t levels = 1, uint32_t slices = 1, uint32_t layers = 1);
+    // Arrays store all layers of one mip together, largest mip first.
     void upload(const Gpu &gpu, VkExtent2D size, VkFormat fmt, const void *bytes,
-                VkDeviceSize count, uint32_t levels = 1);
+                VkDeviceSize count, uint32_t levels = 1, uint32_t layers = 1);
     void transition(VkCommandBuffer cmd, Use next);
     void readback(VkCommandBuffer cmd, Buffer &target, uint32_t level = 0);
 };

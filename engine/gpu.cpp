@@ -498,11 +498,13 @@ void Image::create(const Gpu &gpu, VkExtent2D size, VkFormat fmt, VkImageUsageFl
 }
 
 void Image::upload(const Gpu &gpu, VkExtent2D size, VkFormat fmt, const void *bytes,
-                   VkDeviceSize count, uint32_t levels) {
-    if (levels < 1 || levels > 16 || (levels > 1 && fmt != VK_FORMAT_R8G8B8A8_UNORM)) {
+                   VkDeviceSize count, uint32_t levels, uint32_t layers) {
+    if (levels < 1 || levels > 16 || !layers ||
+        ((levels > 1 || layers > 1) && fmt != VK_FORMAT_R8G8B8A8_UNORM)) {
         throw std::runtime_error("Bad texture mip format");
     }
-    create(gpu, size, fmt, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, levels);
+    create(gpu, size, fmt, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, levels,
+           1, layers);
     Buffer stage;
     stage.create(gpu, count, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
     memcpy(stage.ptr, bytes, count);
@@ -513,11 +515,11 @@ void Image::upload(const Gpu &gpu, VkExtent2D size, VkFormat fmt, const void *by
     for (uint32_t mip = 0; mip < levels; ++mip) {
         auto w = std::max(1u, size.width >> mip), h = std::max(1u, size.height >> mip);
         copies[mip].bufferOffset = offset;
-        copies[mip].imageSubresource = {range.aspectMask, mip, 0, 1};
+        copies[mip].imageSubresource = {range.aspectMask, mip, 0, layers};
         copies[mip].imageExtent = {w, h, 1};
-        offset += 4ull * w * h;
+        offset += 4ull * w * h * layers;
     }
-    if (levels > 1 && offset != count) {
+    if ((levels > 1 || layers > 1) && offset != count) {
         throw std::runtime_error("Invalid mip chain length");
     }
     vkCmdCopyBufferToImage(cmd, stage.handle, handle, copyTo.layout, levels, copies);
