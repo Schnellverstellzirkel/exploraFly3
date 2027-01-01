@@ -135,6 +135,74 @@ static void tabs(const std::vector<traveler::Vertex> &mesh) {
     std::printf("%zu closed edges on %zu seated retainer tabs.\n", joined.size(), clips.size());
 }
 
+// Each fitting is open only on the flat pressed into the liner. Check the
+// direction of every emitted triangle and both ends of each contact edge.
+static void fittings(const std::vector<traveler::Vertex> &mesh) {
+    std::set<Edge> directed;
+    std::map<Key3, V3> points;
+    std::vector<Triangle> sheet;
+    for (size_t i = 0; i < mesh.size(); i += 3) {
+        Triangle t{mesh[i].point.xyz(), mesh[i + 1].point.xyz(), mesh[i + 2].point.xyz()};
+        if (mesh[i].point.w == FrameLiner) {
+            sheet.push_back(t);
+        }
+        if (mesh[i].point.w != Fastener || mesh[i].coordinates.z >= 0.) {
+            continue;
+        }
+        auto normal = cross(t[1] - t[0], t[2] - t[0]);
+        for (int j = 0; j < 3; ++j) {
+            auto a = key(mesh[i + j].point), b = key(mesh[i + (j + 1) % 3].point);
+            points[a] = t[j];
+            if (dot(normal, mesh[i + j].normal.xyz()) <= 0. || !directed.insert({a, b}).second) {
+                throw std::runtime_error("Fold or duplicate edge on bow fitting");
+            }
+        }
+    }
+    auto seated = [&](V3 p) {
+        for (auto t : sheet) {
+            auto n = unit(cross(t[1] - t[0], t[2] - t[0]));
+            if (std::abs(dot(n, p - t[0])) > 1.e-7) {
+                continue;
+            }
+            int sides = 0;
+            for (int j = 0; j < 3; ++j) {
+                auto edge = unit(t[(j + 1) % 3] - t[j]);
+                sides += dot(cross(edge, p - t[j]), n) >= -1.e-7;
+            }
+            if (sides == 3) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::map<Key3, Key3> contact;
+    for (auto &[a, b] : directed) {
+        if (!directed.contains({b, a}) &&
+            (!seated(points.at(a)) || !contact.emplace(a, b).second)) {
+            throw std::runtime_error("Open edge above seat");
+        }
+    }
+    std::multiset<int> rings;
+    while (!contact.empty()) {
+        auto start = contact.begin()->first, p = start;
+        int sides = 0;
+        do {
+            auto it = contact.find(p);
+            if (it == contact.end()) {
+                throw std::runtime_error("Discontinuous seat");
+            }
+            p = it->second;
+            contact.erase(it);
+            ++sides;
+        } while (p != start);
+        rings.insert(sides);
+    }
+    if (rings != std::multiset<int>{18, 18, 18, 24}) {
+        throw std::runtime_error("Missing or split contact on bow fitting");
+    }
+    std::printf("%zu faces on bow fittings, four complete contacts.\n", directed.size() / 3);
+}
+
 int main() try {
     struct Count {
         int liner = 0, flange = 0, trim = 0, pad = 0, winding = 0;
@@ -154,6 +222,7 @@ int main() try {
                     geometry.indices.size() * sizeof(uint16_t));
     latch(mesh);
     tabs(mesh);
+    fittings(mesh);
     size_t faces = 0;
     for (size_t i = 0; i < mesh.size(); i += 3) {
         int part = int(mesh[i].point.w);
