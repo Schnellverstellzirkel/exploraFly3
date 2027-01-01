@@ -47,6 +47,21 @@ void snapshot(const Gpu &gpu, const ShoreFlora &shore, uint32_t frame) {
     if (words[6] > shore::maxInstances || words[1] + words[10] != words[6]) {
         throw std::runtime_error("bad indirect");
     }
+    if (const char *name = std::getenv("SHORE_SAMPLES")) {
+        auto *file = std::fopen(name, "wb");
+        if (!file) {
+            throw std::runtime_error("Cannot open instance capture");
+        }
+        // Save the atomic stream as stored, without the unused gap.
+        size_t items = words[1] + words[10];
+        size_t start = (shore::streamLength / 4) - 8 * words[10];
+        size_t written = std::fwrite(words, 1, shore::firstInstanceByte, file);
+        written += std::fwrite(words + 16, 1, 32 * words[1], file);
+        written += std::fwrite(words + start, 1, 32 * words[10], file);
+        if (std::fclose(file) || written != shore::firstInstanceByte + items * 32) {
+            throw std::runtime_error("Incomplete instance capture");
+        }
+    }
     unsigned sizes[5]{};
     for (unsigned i = 0; i < words[1]; ++i) {
         float width;
