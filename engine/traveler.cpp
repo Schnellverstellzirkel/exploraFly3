@@ -109,13 +109,21 @@ struct Mesh : Geometry {
     }
 
     template <typename Surface> void parametric(int part, int nx, int ny, Surface surface) {
+        // The nose sections run left to right then aft or down the rolled edge.
+        // Their outside is dv × du throughout. A per-vertex test against the
+        // survey eye can flip half of a grazing triangle across the crest.
+        const bool reverse =
+            part == Cowling || part == CowlGasket || part == Felt || part == PanelLip;
         auto at = [&](int i, int j) {
             double x = double(i) / nx, y = double(j) / ny;
             V3 p = surface(x, y);
             V3 dx = surface(std::min(1., x + .0001), y) - surface(std::max(0., x - .0001), y);
             V3 dy = surface(x, std::min(1., y + .0001)) - surface(x, std::max(0., y - .0001));
             V3 n = unit(cross(dx, dy));
-            return Vertex{pack(p, part), pack(dot(n, p) > 0. ? -n : n), pack({x, y, 0.})};
+            if (reverse || dot(n, p) > 0.) {
+                n = -n;
+            }
+            return Vertex{pack(p, part), pack(n), pack({x, y, 0.})};
         };
         const size_t step = nx + 1;
         size_t first = startOfBlock(step * (ny + 1));
@@ -127,7 +135,11 @@ struct Mesh : Geometry {
         for (int j = 0; j < ny; ++j) {
             for (int i = 0; i < nx; ++i) {
                 auto a = first + j * step + i;
-                face(a, a + 1, a + step + 1, a + step);
+                if (reverse) {
+                    face(a, a + step, a + step + 1, a + 1);
+                } else {
+                    face(a, a + 1, a + step + 1, a + step);
+                }
             }
         }
     }
@@ -509,7 +521,17 @@ struct Mesh : Geometry {
                 auto a = edge(u, 0.);
                 return a + (p + roll * north - a) * (2. * v);
             }
-            double angle = (v - .5) * pi;
+            // Around the corner of the brow the tangent nearly parallels the
+            // little quarter circle. Space the three steps evenly in normal
+            // angle. At arc angle a the normal is cos(a)*top + sin(a)*front
+            // before normalization, so invert the spherical interpolation.
+            double t = segments * u;
+            auto along = spline(brow, t + .001) - spline(brow, t - .001);
+            auto top = cross(along, north), front = cross(along, zenith);
+            double turn = std::acos(std::clamp(dot(unit(top), unit(front)), -1., 1.));
+            double s = v * 2. - 1.;
+            double angle = std::atan2(length(top) * std::sin(s * turn),
+                                      length(front) * std::sin((1. - s) * turn));
             return p + roll * ((1. - std::sin(angle)) * north + (std::cos(angle) - 1.) * zenith);
         });
         // Offset to the top of the hem for tracing the light ray.
