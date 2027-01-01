@@ -870,6 +870,11 @@ struct Mesh : Geometry {
         jacket(strap, 0, 5, ReceiverPad, [](double) { return .00235; });
     }
 
+    // The port post continues down below the traced part of the window.
+    // Retain every sample on all three boundaries for its mouldings.
+    static_assert(Gasket == 0 && FrameLiner == 1 && Reveal == 2);
+    std::array<std::vector<Vertex>, 3> postProfiles;
+
     // The liner is a single sheet. Its perimeter shares the exact samples
     // of the flange, side return and padding. Keep the four bolt seats on
     // this same surface when triangulation or calibration changes.
@@ -979,6 +984,10 @@ struct Mesh : Geometry {
                 v.normal = pack(unit(n + (4. * h * t * f / width) * across));
             }
         }
+        postProfiles[FrameLiner].push_back(table[0]);
+        for (size_t i = layout.seats; i > end; --i) {
+            postProfiles[FrameLiner].push_back(table[i - 1]);
+        }
         auto first = startOfBlock(table.size());
         vertices.insert(vertices.end(), table.begin(), table.end());
         for (size_t i = indexOffset; i < bytes.size(); i += 2) {
@@ -1004,9 +1013,6 @@ struct Mesh : Geometry {
             locknut(seat, angle[i]);
         }
     }
-
-    // Keep the seat profiles to close the two joints down to the sill.
-    std::vector<V3> bowFoot, windowFoot;
 
     // Two rounded sealing beads, separated by the web pressed to the
     // windshield bow. Fraction of the seat width and lift in metres.
@@ -1045,11 +1051,6 @@ struct Mesh : Geometry {
             return p + h.x * (q - p) + unit(spline(lift, u * segments)) * h.y;
         };
         parametric<side>(Gasket, width, steps, surface);
-        if constexpr (side == Facing::UV) {
-            for (int j = 0; j <= steps; ++j) {
-                bowFoot.push_back(vertices[first + j * (width + 1)].point.xyz());
-            }
-        }
         for (int i = 0; i <= width; ++i) {
             auto at = [&](int j) -> Vertex & { return vertices[first + j * (width + 1) + i]; };
             auto edge = at(0).point.xyz();
@@ -1079,6 +1080,9 @@ struct Mesh : Geometry {
                 v.coordinates =
                     pack({.5 * (visible(horizon[0]) + visible(horizon[1])), section[j].x, edge.y},
                          edge.z);
+                if (side == Facing::UV && i == 0) {
+                    postProfiles[Gasket].push_back(v);
+                }
             }
         }
     }
@@ -1107,8 +1111,9 @@ struct Mesh : Geometry {
             return x * x * (3. - 2. * x);
         };
         // A short interruption in the polished edge at the elbow.
+        auto elbow = spline(opening, 7.63);
         auto joint = [&](V3 a) {
-            double gap = length(a - spline(opening, 7.63));
+            double gap = length(a - elbow);
             return ease((gap - .0013) / .0023);
         };
         auto start = vertices.size();
@@ -1135,7 +1140,64 @@ struct Mesh : Geometry {
         }
         if constexpr (side == Facing::VU) {
             for (int j = railSteps; j >= 0; --j) {
-                windowFoot.push_back(vertices[start + j * (5 * count + 1)].point.xyz());
+                postProfiles[Reveal].push_back(vertices[start + j * (5 * count + 1)]);
+            }
+        }
+    }
+
+    void post(int part, V3 a, V3 b) {
+        const auto &edge = postProfiles[part];
+        const int width = int(edge.size()) - 1;
+        std::vector<V3> from, to;
+        auto span = edge.back().point.xyz() - edge.front().point.xyz();
+        for (int j = 0; j <= width; ++j) {
+            // Taper the existing section into its socket at the sill.
+            double t = part == Gasket ? edge[j].coordinates.y : double(j) / width;
+            auto p = edge[j].point.xyz();
+            from.push_back(p);
+            to.push_back(a + t * (b - a) + .65 * (p - edge.front().point.xyz() - t * span));
+        }
+        // Carry the four incoming tangents round the bend. The lower
+        // run becomes nearly straight as it enters the sill socket.
+        auto tangent = [](Profile line) { return unit(line[0] - line[1]); };
+        V3 down[]{tangent(survey::seal), tangent(survey::flange), tangent(survey::trim),
+                  tangent(survey::side)};
+        auto surface = [&](double u, double v) {
+            V3 p = spline(from, u * width), q = spline(to, u * width);
+            V3 d = unit((1. - u) * down[part] + u * down[part + 1]);
+            double t = v * (.25 + .75 * v), k = (1. - t) * (1. - t);
+            return p + t * ((q - p) + k * k * (length(q - p) * d - (q - p)));
+        };
+        size_t first = vertices.size();
+        // Keep the chord error below a quarter millimetre around the knee.
+        constexpr int count = 14;
+        if (part == FrameLiner) {
+            // The fitted liner has its inside normals opposite the
+            // winding. Continue the oriented surface through this seam.
+            parametric<Facing::VU>(part, width, count, surface);
+        } else {
+            parametric<Facing::UV>(part, width, count, surface);
+        }
+        for (int h = 0; h <= count; ++h) {
+            auto row = first + h * (width + 1);
+            auto p = vertices[row].point.xyz(), q = vertices[row + width].point.xyz();
+            for (int j = 0; j <= width; ++j) {
+                auto &v = vertices[row + j];
+                if (!h) {
+                    v = edge[j];
+                    continue;
+                }
+                auto uv = edge[j].coordinates;
+                if (part == Gasket) {
+                    v.normal.w = float(p.x);
+                    v.coordinates = {uv.x, uv.y, float(p.y), float(p.z)};
+                } else if (part == FrameLiner) {
+                    v.normal = pack(-v.normal.xyz());
+                    auto pos = v.point.xyz();
+                    v.coordinates = {uv.x, float(length(pos - p)), uv.z, float(length(pos - q))};
+                } else {
+                    v.coordinates = {float(length(q - p)), uv.y, float(q.z), 1.f};
+                }
             }
         }
     }

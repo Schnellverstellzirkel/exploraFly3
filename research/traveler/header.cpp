@@ -96,7 +96,7 @@ static void latch(const std::vector<traveler::Vertex> &mesh) {
 int main() try {
     struct Count {
         int liner = 0, flange = 0, trim = 0, pad = 0, winding = 0;
-        int foot = 0, post = 0;
+        int post = 0;
     };
 
     std::map<Edge, Count> counts;
@@ -115,7 +115,7 @@ int main() try {
     for (size_t i = 0; i < mesh.size(); i += 3) {
         int part = int(mesh[i].point.w);
         if (part != FrameLiner && part != Gasket && part != Headliner && part != Reveal &&
-            part != Rubber && part != CanopyPost) {
+            part != CanopyPost) {
             continue;
         }
         auto p = mesh[i].point.xyz(), q = mesh[i + 1].point.xyz(), r = mesh[i + 2].point.xyz();
@@ -135,17 +135,16 @@ int main() try {
             c.flange += part == Gasket;
             c.trim += part == Reveal;
             c.pad += part == Headliner;
-            c.foot += part == Rubber && a.point.x < 0.f;
             c.post += part == CanopyPost && a.point.x < 0.f;
         }
     }
     std::set<Key3> points;
     std::map<Key3, Key3> perimeter;
     int edges = 0, flange = 0, trim = 0, pad = 0;
-    int bowFoot = 0, windowFoot = 0, upperRail = 0;
+    int gasketEdges = 0, windowEdges = 0, upperRail = 0;
     for (auto &[edge, c] : counts) {
-        bowFoot += c.flange && c.foot;
-        windowFoot += c.trim && c.foot;
+        gasketEdges += c.flange == 1;
+        windowEdges += c.trim == 1;
         upperRail += c.trim && c.post;
         if (!c.liner) {
             continue;
@@ -184,13 +183,17 @@ int main() try {
     } while (next != start);
     std::printf("%zu faces, %zu perimeter edges. Exact joins to flange %d, return %d, pad %d.\n",
                 faces, outside, flange, trim, pad);
-    std::printf("Port joins at bow foot %d, window foot %d, aft rail %d.\n", bowFoot,
-                windowFoot, upperRail);
-    if (bowFoot != 12 || windowFoot != 12 || upperRail != 12) {
+    std::printf("Gasket and retainer boundaries %d and %d edges, aft rail %d joins.\n",
+                gasketEdges, windowEdges, upperRail);
+    // Each strip is twelve segments wide. The bow crosses the whole
+    // windshield, the window returns form two independent strips.
+    constexpr int post = 14;
+    if (gasketEdges != 2 * (100 + post + 50 + 12) || windowEdges != 2 * (60 + post + 40 + 24) ||
+        upperRail != 12) {
         throw std::runtime_error("Open joint at end of bow");
     }
     // 63 across the lower seam and six around the port pad return.
-    if (!perimeter.empty() || flange != 100 || trim != 60 || pad != 63 + 6) {
+    if (!perimeter.empty() || flange != 100 + post || trim != 60 + post || pad != 63 + 6) {
         throw std::runtime_error("Split in cabin trim");
     }
     return 0;
