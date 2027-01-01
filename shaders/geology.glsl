@@ -165,51 +165,59 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
         ratio*=mix(1.,small.ratio,0.55*closeup);
         deposit+=.3*(small.relief-.6)*closeup;
 
-        // Rubble collects below breaks of slope, near the angle of repose,
-        // in high block fields and at low exposed beaches. Fade into the
-        // underlying folded bed before the projected fragments disappear.
-        float repose=smoothstep(.64,.79,macro.z)*(1.-smoothstep(.85,.99,macro.z));
-        float concave=1.-smoothstep(.34,.57,shape.a);
-        float supply=smoothstep(.14,.72,1.08-shape.a-.85*(deposit-.5));
-        float alpine=smoothstep(820.,1470.,p.z);
-        float stock=max(repose+.35*concave,.52*alpine*smoothstep(.89,.99,macro.z));
-        stock=max(stock,.84*(1.-smoothstep(1.2,6.,p.z)));
-        float loose=clamp(1.15*stock*(.32+.92*supply),0.,1.);
-        const float s=59.;
-        vec2 uv=(p.xy+deform.xy*21.+(drift.ba-.5)*8.)/s;
-        float level=log2(max(.01,1024.*footprint/s))+0.19;
-        vec4 a=talusSample(uv,level);
-        float flake=a.b*(255./128.);
-        loose*=visible*(1.-smoothstep(.5,4.,footprint));
-        talus=loose;
-        // Project the talus horizon estimate from its measured height
-        // and squared normal tilt. See research/lithic for the fit.
-        vec2 face=a.rg*2.-1.;
-        float openBlock=.88+.53*(a.a-.5)-.36*dot(face,face);
-        blockSky=mix(clamp(openBlock,.0,1.),talusMean,smoothstep(.08,.7,footprint));
-        float nearView=1.-smoothstep(.08,1.3,footprint);
-        float fragments=1.-smoothstep(.25,1.4,footprint);
-        grad=mix(grad,vec3(a.rg*2.-1.,0.),loose*(.27+.54*fragments));
-        deposit+=.71*loose*(a.a-.5);
-        float mixAmount=loose*0.73;
-        ratio*=mix(1.,flake*flake,mixAmount);
-        ratio=mix(ratio,flake*flake,mixAmount*nearView*.90);
+        float coarse=visible*(1.-smoothstep(.02,.55,footprint));
+        // A map-view debris field stretches without bound where the
+        // rock turns vertical. Limit it to surfaces that hold rubble,
+        // with a margin beyond repose for unresolved ledges.
+        if(macro.z>.57) {
+            float support=smoothstep(.57,.77,macro.z);
+            // Rubble collects below breaks of slope, near the angle of repose,
+            // in high block fields and at low exposed beaches. Fade into the
+            // underlying folded bed before the projected fragments disappear.
+            float repose=smoothstep(.64,.79,macro.z)*(1.-smoothstep(.85,.99,macro.z));
+            float concave=1.-smoothstep(.34,.57,shape.a);
+            float supply=smoothstep(.14,.72,1.08-shape.a-.85*(deposit-.5));
+            float alpine=smoothstep(820.,1470.,p.z);
+            float stock=max(repose+.35*concave,.52*alpine*smoothstep(.89,.99,macro.z));
+            stock=max(stock,.84*(1.-smoothstep(1.2,6.,p.z)));
+            float loose=clamp(1.15*stock*(.32+.92*supply),0.,1.)*support;
+            const float s=59.;
+            vec2 uv=(p.xy+deform.xy*21.+(drift.ba-.5)*8.)/s;
+            float level=log2(max(.01,1024.*footprint/s))+0.19;
+            vec4 a=talusSample(uv,level);
+            float flake=a.b*(255./128.);
+            loose*=visible*(1.-smoothstep(.5,4.,footprint));
+            talus=loose;
+            // Project the talus horizon estimate from its measured height
+            // and squared normal tilt. See research/lithic for the fit.
+            vec2 face=a.rg*2.-1.;
+            float openBlock=.88+.53*(a.a-.5)-.36*dot(face,face);
+            blockSky=mix(clamp(openBlock,.0,1.),talusMean,smoothstep(.08,.7,footprint));
+            float nearView=1.-smoothstep(.08,1.3,footprint);
+            float fragments=1.-smoothstep(.25,1.4,footprint);
+            grad=mix(grad,vec3(a.rg*2.-1.,0.),loose*(.27+.54*fragments));
+            deposit+=.71*loose*(a.a-.5);
+            float mixAmount=loose*0.73;
+            ratio*=mix(1.,flake*flake,mixAmount);
+            ratio=mix(ratio,flake*flake,mixAmount*nearView*.90);
+            if(footprint<.55) {
+                // At 20-150 m AGL and ground scale, keep broken gravel and
+                // mineral seams resolved before handing off to coarse talus.
+                vec2 stones=(p.xy+deform.xy*.36+.052*a.rg+.081*small.slope.xy)/5.63;
+                float microLevel=log2(max(.01,1024.*footprint/5.63))+.08;
+                vec4 fleck=talusSample(stones,microLevel);
+                float sand=coarse*mix(.17*support,.95,loose);
+                grad+=vec3(fleck.rg*2.-1.,0.)*sand;
+                float grain=fleck.b*(255./128.);
+                ratio*=mix(1.,grain*grain,sand*.90);
+            }
+        }
         if(footprint<.55) {
-            // At 20-150 m AGL and ground scale, keep broken gravel and
-            // mineral seams resolved before handing off to coarse talus.
-            vec2 stones=(p.xy+deform.xy*.36+.052*a.rg+.081*small.slope.xy)/5.63;
-            float microLevel=log2(max(.01,1024.*footprint/5.63))+.08;
-            vec4 fleck=talusSample(stones,microLevel);
-            float coarse=visible*(1.-smoothstep(.02,.55,footprint));
-            float sand=coarse*mix(.17,.95,loose);
-            grad+=vec3(fleck.rg*2.-1.,0.)*sand;
-            float grain=fleck.b*(255./128.);
-            ratio*=mix(1.,grain*grain,sand*.90);
             // Mineral seams and small crystals on weathered bedrock.
             vec3 fine=(q+deform*3.6+facies.slope*.048)/5.7;
             vec3 fineLod=lod+log2(span/5.7)+.06;
             Rock chips=foliation(fine,N,fineLod,0.,0.);
-            float fraction=coarse*(1.-.88*loose);
+            float fraction=coarse*(1.-.88*talus);
             grad+=R*chips.slope*(.67*fraction);
             ratio*=mix(1.,chips.ratio,.58*fraction);
             spark=mix(spark,R*chips.slope,.81*fraction);
