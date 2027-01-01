@@ -1,6 +1,6 @@
 # Directional crown projections
 
-See [hillside crowns](stands.md) for the current 64-view atlas, moving camera tests and stand lighting. The original 32-view experiments follow below.
+See [hillside crowns](stands.md) for the 64-view atlas and [mixed Norwegian stands](succession.md) for the current species map, lighting, filtering and flight tests. The original 32-view experiments follow below.
 
 Each instance keeps its measured height, radius, species, variant and yaw as it crosses the mesh cutoff. At startup the renderer captures the 12 finest branch meshes into a GPU atlas in 32 directions each. An indexed quad then covers the projected crown and trunk. Gaps admit the terrain, water and underlying trees. The shader recomputes sun and sky response for the current weather.
 
