@@ -48,11 +48,17 @@ class Survey:
         f = cabin.K[0, 0]
         dims = [compare.WIDTH, compare.HEIGHT]
         masks = [compare.support(135), compare.support(0)]
+        previous = None
         for i, key in enumerate(t):
             c = camera @ pose[i].T + key[9:12]
             slopes = c[:, :2] / c[:, 2:]
             uv = slopes * f + cabin.K[:2, 2]
-            x, y = np.floor(uv + cabin.rolling_offset(uv)).astype(int).T
+            # Rolling displacement follows one surface point through time.
+            if previous is None:
+                previous = uv
+            shift = cabin.rolling_offset(np.stack((previous, uv)))[-1]
+            x, y = np.floor(uv + shift).astype(int).T
+            previous = uv
             valid = (x > 8) & (x < dims[0] - 8) & (y > 8) & (y < dims[1] - 8)
             valid[valid] &= masks[i < 135][y[valid], x[valid]] != 0
             self.lookup[i] = np.where(valid, y * compare.WIDTH + x, -1)

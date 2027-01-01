@@ -16,6 +16,8 @@ surfaces of fixed albedo when the sun moves. Here the sun is nearly still
 while the occluder turns. Use the actual [mesh](receivers.cpp) and the
 [measured shutter and shaft](rotor.md). Project the same barycentric
 surface samples into every frame, excluding the publisher's graphics.
+Apply the rolling readout displacement using that point's projection in
+the previous frame. Keep the unshifted ray for the shaft phase.
 Measure a pulse as the mean of the neighbouring frames' native Y′ at
 that point minus the current Y′. Skip both ends of each second so these
 three observations stay wholly inside one group. Hold out the middle
@@ -31,10 +33,10 @@ the two errors by their counts of pulses stronger than 20 codes. Search
 a grid of directions and locally refine its minimum. Neither receiver
 needs to identify which of the two opposed blades made the shadow.
 
-The training estimate in runway coordinates is (−.349, .90, .398).
+The training estimate in runway coordinates is (−.340, .90, .381).
 Azimuth is relative to the strip, negative to the left. The early,
-middle and late thirds separately give −21.4°, −20.5°, −21.2° and
-elevations 24.7°, 21.1°, 21.6°. Use the nearby joint estimate
+middle and late thirds separately give −21.5°, −20.3°, −21.2° and
+elevations 24.9°, 21.3°, 21.6°. Use the nearby joint estimate
 (−.34, .90, .39) from the first loft samples. Elevation changes from
 9.2° to 22.1°. A fit to the enamel alone suggested about 26°. At that
 elevation almost all rays from the carpet pass beyond the tip.
@@ -76,10 +78,10 @@ from this same flight.
 
 | Surface | Samples | Y′ MAE | Pulse MAE | Signed pulse correlation | Events recovered |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Cowling | 206,777 | 8.48 → 4.74 | 9.29 → 2.81 | .158 → .675 | 37.6 → 75.6% |
-| Felt | 115,367 | 13.41 → 12.50 | 4.20 → 3.68 | .024 → .500 | 1.4 → 48.7% |
+| Cowling | 206,348 | 8.52 → 4.78 | 9.28 → 2.80 | .158 → .677 | 38.0 → 76.1% |
+| Felt | 115,471 | 13.55 → 12.70 | 4.02 → 3.52 | .013 → .536 | 1.2 → 49.4% |
 
-Of 6,362 pilot enamel pulses and 2,105 felt pulses over 20 codes,
+Of 6,267 pilot enamel pulses and 2,050 felt pulses over 20 codes,
 count a recovery when the same engine sample darkens by over 15.
 Over all 930 frames RGB MAE changed from 9.725 to 9.654, PSNR from
 23.62 to 23.75 dB and temporal Y error from 4.295 to 4.059.
