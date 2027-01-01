@@ -144,3 +144,108 @@ stayed at 12.5 ms, with identical PNGs on all four displaced-eye deck
 checks. Average frame medians in the [interleaved timing test](enamel.md)
 were 4.143 → 4.019 ms clean and 5.304 → 5.280 ms with glasses, within
 the spread across runs.
+
+## Projected blade sections
+
+The [AA-5 installation list](https://gpa.grumman-parts.com/wp-content/uploads/2014/04/A16EA.pdf#page=1)
+permits both 7359 and 7357 variants of the McCauley 1C172, each in BTM
+and SBTM forms with different spacers. The allowable diameters are
+71.5–73 inches. Use a 73 × 59 model to match the shaft calibration.
+This choice also sets the comparison range for the [static run](loading.md).
+The 57-inch alternative has a lower maximum static speed of 2348 rpm.
+The movie does not identify a part number or its repair history.
+
+[McCauley 730720 rev 6](https://www.scribd.com/document/672236529/730720-fixed-pitch-propeller-rev-6)
+tables 4-29 and 4-30 give new widths and twist. Fit six blade stations
+between 15 and 36 inches. Use midpoint widths and interpolate the 59-inch
+angles β between the adjacent pitch series. A two-parameter approximation
+for tan β is .3102 / (r + .216) in metres. Maximum angular residual is
+.11°. Hold the slope constant inboard of 12 inches. Assume the section
+chord projects at cos β along the shaft. With u = max(0, r − .457) /
+(.9271 − .457), the nominal projected width 124.8 − 55.7 u² mm fits all
+six stations to .8 mm. End the last half-inch with an elliptical tip.
+The inner shank and cap shapes are approximations. The [repair
+limits](https://www.aviationpros.com/aircraft-maintenance-technology/engines-parts/aircraft-engines/turbine-engine-maintenance/article/10377563/how-much-is-too-much)
+in table 4-32 bound plausible reductions at the common stations.
+The MTM and TM series use separate limits.
+
+To measure the apparent widths independently of the exposure solve,
+render a nominal 930-frame F4 movie from the revised geometry with only
+`wideChord` and `taper` set to .1248 and .0557 in `traveler_shaft.inc`.
+Keep the earlier flat-colour blade for the control (`e24621b`). Keep the
+labels from `8f30ae4` and meter log from the adaptive shutter test. Use
+the updated probe to supply shaft coordinates. The script also runs the
+independent dimensional load calculation on the current checkout.
+
+```sh
+make -f Makefile -f research/traveler/lab.mk build/survey-receivers
+PYTHONPATH=. python3 research/traveler/planform.py --survey \
+    pilot.mp4 nominal.mp4 classes.bin build/exposure.txt
+```
+
+Compare matched crossings from .32 to .878 m where travel is below 80%
+of projected width. Each end of a strip must have standard deviation under
+7 codes and the two means must agree within 12. Divide the width residual
+by 1 − tan β (ray · tangent) / (ray · axis) to undo projection. Fit the
+remaining width and taper with a soft L1 loss at 3 mm. The split holds out
+every middle second of three. An initial trial with diffuse return from
+the white nose yielded 122.97 and 57.61 mm on 13,854 strips. The adopted
+values are 123 and 57.6 mm. The 6,647 held strips give 122.49 and 57.32.
+With the earlier blade lighting the control gives 122.77 and 58.14 mm
+on 13,764 fit strips, 122.30 and 57.91 on 6,584 held. Tenths of a
+millimetre here depend on photometry and selection. These estimates
+are for the simulation only.
+
+## Returned light at the rear face
+
+The [manufacturer's owner manual](https://mccauley.txtav.com/-/media/mccauley/files/manuals/mpc26.ashx#page=90)
+specifies a matte black rear face on a typical single-engine tractor.
+The bright tip colours face forward. To the pilot the inboard part gets
+more returned light from the white nose than the outer part. Use the same
+pitched normal and illumination when the blade appears in the clearcoat.
+Two diffuse hemispheres supply ground and sky. Their effective strengths
+and colours are estimated in the model's lighting units.
+
+Approximate the nose bowl by a coaxial disk of radius s = .32 m, about
+the projected area of a .45 × .23 m semi-axis ellipse, h = .26 m behind
+the blade. The [area-element to disk view factor](https://ntrs.nasa.gov/api/citations/19690007459/downloads/19690007459.pdf#page=176)
+for a parallel patch is (1 − a / sqrt(a² + 4 h² s²)) / 2 where
+a = r² + h² − s². The tangential contribution of the pitched normal
+cancels by symmetry. The remaining factor is cos β times the parallel
+result. Here h exceeds s tan β even at the root, so no part of the disk
+is behind the receiving plane. Mix in the bowl return by this fraction,
+with its frontal flux set by the sun's axial component. Under rear
+illumination the same disk shadows direct sunlight on the blade. A
+35 mm smooth boundary allows for the simplified nose outline.
+
+## Matched moving checks
+
+Use the [fixed blade and sweep regions](gaps.md), including their edges.
+Each pair is RGB MAE and temporal Y′ MAE on the same recorded motion.
+The shutter and sensor response stay fixed across the three variants.
+
+| Portion | Before sections | Sections alone | Sections and light |
+| --- | ---: | ---: | ---: |
+| 0–6 s | 7.734 / 5.806 | 7.697 / 5.843 | 7.440 / 6.201 |
+| 6–13 s | 6.308 / 4.557 | 6.303 / 4.553 | 6.287 / 4.687 |
+| 13–19 s | 6.357 / 5.150 | 6.324 / 5.097 | 6.133 / 4.975 |
+| 19–25 s | 6.497 / 5.762 | 6.376 / 5.528 | 5.889 / 4.885 |
+| 25–31 s | 6.875 / 6.996 | 6.786 / 6.839 | 6.196 / 6.019 |
+| Held seconds | 6.764 / 5.597 | 6.710 / 5.509 | 6.446 / 5.299 |
+| All blade | 6.728 / 5.594 | 6.673 / 5.515 | 6.379 / 5.312 |
+| Entire frame | 7.137 / 3.600 | 7.134 / 3.594 | 7.125 / 3.580 |
+
+Early temporal contrast remains excessive near the tip. Using the fixed
+[paint bearings](enamel.md) and old probe, adding the lighting changes
+held pulse MAE from 3.010 to 3.019 on 382,000 observations. At the 4,424
+direct and reflected overlaps it worsens from 8.968 to 9.428.
+
+Check both modes of the [displaced-eye turns](cowl.md). For a rear-light
+stress test change the two mode-3 yaws in `deck.cpp` to −125° and +158°,
+aim the tip views at (−28, 8), and keep their zoom. Compared with removing
+only the direct term, the 99th percentile of signed Y′ change is +15.6 and
++21.3 in these views. The matte blades remain dark against lit grass.
+Interleaved 1080p runs from frame 410 on Radeon 780M gave mean frame
+medians of 3.888 → 4.012 ms clean and 4.913 → 4.961 ms wearable for
+adding rear illumination. The cabin pass alone took .385 → .395 ms
+clean and .362 → .369 ms wearable.

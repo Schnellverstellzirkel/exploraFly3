@@ -33,14 +33,23 @@ momentum, so there is no independent thrust fit to drift away from inflow.
 The runtime cost is two adjacent 16-byte reads and shared cubic weights.
 Jointly fit all values and tangents with a continuous first derivative.
 This avoids fitting noisy derivatives near the transition through stall.
-The graphics shader and curve generator read the same blade dimensions.
+The graphics shader and curve generator read the same [measured blade
+dimensions](rotor.md). The shader uses the projected width looking along
+the shaft. Divide this by the cosine of the local pitch angle to recover
+the section area for the load integral. This distinction matters most
+near the spinner.
 
 ## Reproduction
 
 ```sh
 python3 research/traveler/loading.py --write
-make -f Makefile -f research/traveler/lab.mk build/survey-load
+PYTHONPATH=. python3 research/traveler/planform.py
+make -f Makefile -f research/traveler/lab.mk -f research/traveler/flight.mk \
+    build/survey-load build/traveler-flight-test build/traveler-gear-test build/traveler-run-test
 build/survey-load
+build/traveler-flight-test
+build/traveler-gear-test
+build/traveler-run-test
 ```
 
 Fit at 12 interior points per interval, using 24 Gaussian nodes on each of
@@ -50,13 +59,46 @@ the largest scale allowed by 100 m/s and 2,800 rpm for that ratio.
 
 | Intervals | Peak speed error (m/s) | Thrust (N) | Power (W) |
 |---:|---:|---:|---:|
-|32|0.000904|0.561|63.92|
-|64|0.000091|0.0561|7.14|
-|128|0.000008|0.00526|0.633|
+|32|0.001031|0.324|40.42|
+|64|0.000100|0.0307|3.74|
+|128|0.000010|0.00307|0.332|
 
 Use 64 intervals (1,040 bytes). The C++ probe checks 1,048,576 combinations
 including rest, both axes and the change of torque sign. Dissipation
 Qω − T(V+w) stays nonnegative. One run on a Ryzen 7 7840HS took about
-12 ns per query including the check. At 2,020 rpm and 43.2 m/s, at
-1.17 kg/m³, this yields 501 N. With the shaft stopped, drag is 246 N.
-Across the 7,440 approach ticks the predicted steady power is 26.11–31.99 kW.
+13 ns per query including the check. Across 7,440 tracked samples,
+steady power varies from 22.18 to 31.67 kW.
+
+## Independent checks
+
+The [dimensional calculation](planform.py) integrates forces by adaptive
+Gauss–Kronrod quadrature and solves the momentum balance with Brent's
+method. It shares the dimensions and the assumed section polar. It uses
+neither the fitted knots nor the generator's fixed quadrature. Test
+density is 1.17 kg/m³. The two positive thrust checks retain a .1 N
+tolerance on the runtime table.
+
+| Shaft and axial speed | Old table, N | Revised integral, N | Revised table, N |
+| --- | ---: | ---: | ---: |
+| 2300 rpm, static | 1693.41 | 1908.861 | 1908.87 |
+| 2020 rpm, 43.2 m/s | 501.35 | 460.028 | 460.03 |
+| Stopped, 43.2 m/s | −245.88 | −273.528 | −273.53 |
+
+These numbers check the implementation against the model. The first
+two results would be 1771.90 and 442.82 N with the revised geometry
+and the projected chord left uncorrected. The [live flight fit](airframe.md)
+uses a separate empirical thrust and torque curve, giving about 2585 N
+static at 2300 rpm under the same density. Its difference from the
+section model is substantial. The load table estimates recorded
+throttle, induced speed and sound at handoff. Shaft phase, angular speed,
+inertia and pilot controls retain the flight model's definitions.
+
+With the revised table full throttle at rest reached 2309 rpm. The
+[AA-5 type certificate](https://gpa.grumman-parts.com/wp-content/uploads/2014/04/A16EA.pdf#page=1)
+gives 2250–2375 rpm for the 7359 combination. The [ground runs](gear.md)
+gave 897 ft takeoff roll and 360 ft braking, compared with 880 and
+380 ft in the [1975 model data](https://www.aya.org/AA-5-Traveler).
+These are gross simulation checks. They do not measure installed thrust.
+All 930 neutral takeovers passed, as did sound continuity, 24/511 Hz
+preview and impact recovery. Maximum first-tick departure from the
+shaft tangent was 107 µrad.
