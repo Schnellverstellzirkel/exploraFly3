@@ -368,15 +368,16 @@ struct Mesh : Geometry {
     // Raised spine of the engine cover and its joint to the windscreen.
     void nose() {
         auto body = datum();
-        // Crown heights above the shaft, mm, at 250 and 1100 mm aft
-        // of the disc. Stations at 75 mm intervals from port to starboard
-        // fitted to the silhouette and the motion of the blade shadows.
+        // Crown heights above the shaft at 250 and 1100 mm aft of the
+        // disc, then the rise between supports. All dimensions in mm.
+        // Stations every 75 mm from port to starboard, fitted to the
+        // silhouette and the motion of the blade shadows.
         constexpr V3 sections[]{
             {63.7, 242.2},  {103.3, 259.3}, {137.7, 274.2}, {166.9, 287.0},
             {189.5, 297.8}, {208.0, 306.6}, {222.6, 313.0}, {232.2, 317.3},
-            {234.7, 319.7}, {234.3, 320.0}, {222.4, 318.0}, {205.8, 314.3},
-            {186.4, 308.5}, {167.1, 299.7}, {141.3, 289.3}, {107.3, 276.9},
-            {68.0, 262.4}};
+            {234.7, 319.7}, {234.3, 320.0}, {222.3, 318.0, .6},  {205.0, 314.3, 3.6},
+            {184.6, 308.5, 5.2}, {165.5, 299.7, 2.9}, {140.8, 289.3, .3},
+            {107.3, 276.9}, {68.0, 262.4}};
         // The sections run right then aft. Keep the outside normal past
         // the eye's tangent on both shoulders and the deck behind them.
         parametric<Facing::VU>(Cowling, 84, 22, [&](double u, double v) {
@@ -384,6 +385,11 @@ struct Mesh : Geometry {
             double x = (2. * u - 1.) * (.46 + .085 * d);
             V3 h = spline(sections, x / .075 + 8.);
             double crown = .001 * (h.x + (h.y - h.x) * ((d - .25) / .85));
+            // The starboard upper door bows out with a tangent join
+            // at both ends. The narrow rib stays on the straight crown.
+            double t = (d - .607) / .347;
+            double bend = std::max(0., 1. - t * t);
+            crown += .001 * h.z * bend * bend;
             // Tangent joins to the rolled nose bowl and shoulders.
             double nose = std::max(0., .338 + .337 * x * x - d);
             double side = std::max(0., std::abs(x) - .323 - .090 * d);
