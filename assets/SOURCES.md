@@ -213,7 +213,8 @@ The 2.5 m residual surveys in `olden.crag.zst` and `fjord.crag.zst` are
 adapted from the [Høydedata DTM service](https://hoydedata.no/arcgis/rest/services/DTM/ImageServer)
 by [© Kartverket](https://www.kartverket.no/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The 26 December
-2026 exports were resampled, masked against roads and water, decomposed
+2026 and 1 January 2027 windows were aligned in EPSG 25832, adjusted for
+the island boundary, resampled, masked against roads and water, decomposed
 into bands, constrained to the game's control heights and quantized.
 The [extraction procedure](../research/geology/README.md) lists the sites.
 The reconstructed relief is for fictional flight only.

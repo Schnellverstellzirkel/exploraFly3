@@ -730,9 +730,9 @@ small differences on the flight path are within load variation.
 See the [source notices](../../assets/SOURCES.md) for all terrain data.
 The procedure follows the height and registration conventions in section 2.
 Generate the `.base` inputs with the [road input step](../lanes/README.md)
-and finalize the road pages first. Run `python3 research/geology/outcrop.py`
-to download or reuse seven 4 km squares and generate two assets under
-`.cache/relief/rock/`. Use `--out assets` to replace the runtime pair.
+and finalize the road pages first. The first reconstruction used seven
+4 km squares. The current [bake and measurements](#continuous-support-at-the-lake-and-at-survey-joins)
+extend those windows.
 The script names each export and specifies southwest sample positions
 relative to the centres above. A 2.5 m grid spacing says nothing about
 the source point density, which varies considerably on cliffs.
@@ -762,5 +762,53 @@ These are absolute errors against the input raster on the uncollapsed
 lattice. They measure reconstruction loss. The previous renderer also
 had procedural relief, and the same raster is used in the fit. Each
 group of 16 × 16 controls uses the existing sparse terrain page layout.
-There are 57,543 extra pages, 28.1 MiB resident and 13.4 MiB compressed.
+The first bake added 57,543 pages, 28.1 MiB resident and 13.4 MiB compressed.
 Beyond these sites rendering and collision retain the procedural field.
+
+### Continuous support at the lake and at survey joins
+
+The first bake above treated the edges of export rectangles as missing
+terrain. It also rejected low elevations irrespective of their distance
+from water. At [the Sandnes gravel pit](https://knuseverk.no/anlegg/stryn/sandnes)
+this erased most of the worked ground while retaining the higher banks.
+Down the Oldedalen snow gully a 200 m gap between exports split one wall.
+
+The new bake adds the pass, the north end of the valley and the west
+bank. It applies the same island taper as `tools/coast.cpp` to the fine
+survey before comparing datums. The western window otherwise differs
+from the playable island by about 43 m vertically. In overlapping
+windows the last registered source owns the shared vertices. Each
+1.28 km output chunk reads 80 m extra support on all four sides. The
+chunk and export edges therefore need no blending against a flat layer.
+
+The new mask checks all four supporting vertices of each 10 m cell,
+excluding water, ground below 1.5 m, large datum differences and moved
+road anchors. Reserve every transport page. Feather over 25 m from
+unsupported samples, including holes inside a survey. The same compact
+lookup as the first bake serves terrain, reflections and collision.
+The two regions now contain 73,215 relief pages, 35.75 MiB resident and
+16.2 MiB compressed. No additional device buffers or per-frame passes.
+
+```sh
+make build/coast
+python3 research/geology/outcrop.py --out assets
+git show 118a3ce:assets/olden.crag.zst > .cache/relief/rock/old.crag.zst
+python3 research/geology/lattice.py --previous .cache/relief/rock/old.crag.zst
+```
+
+The check uses the [same N50 archive as the plot generator](../plots/README.md).
+It compares two reconstructions at dry non-anchor vertices outside
+road pages against a separately requested 0.5 m grid sampled at 2.5 m.
+Coverage counts nonzero confidence. Angular errors compare centred
+differences of the two reconstructed height fields against this grid.
+Both grids share source measurements, so these numbers quantify transfer
+loss. They omit procedural erosion, view-dependent tessellation, overhangs
+and surface shading.
+
+| Window | Samples | Coverage before → after | p95 height error (m) | Median normal error (°) |
+| --- | ---: | ---: | ---: | ---: |
+| Sandnes | 10,831 | 21.25% → 96.00% | 1.68 → 0.94 | 6.20 → 3.17 |
+| Brynestad | 7,860 | 0% → 95.39% | 1.61 → 0.82 | 6.96 → 2.87 |
+| Shore | 668 | 0% → 91.62% | 1.55 → 1.06 | 7.80 → 4.24 |
+| West | 1,027 | 0% → 58.52% | 0.98 → 0.87 | 6.19 → 5.02 |
+| Gully bank | 31,908 | 34.62% → 99.09% | 4.22 → 2.15 | 6.36 → 3.33 |
