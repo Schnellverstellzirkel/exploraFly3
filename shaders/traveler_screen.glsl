@@ -25,10 +25,25 @@ float ribbon(vec2 delta,vec2 axis,vec2 radius,float bend,vec2 q,float blur2){
     return footprint*exp2(-dot(d*d,1./width2))/(1.+12.*along*along);
 }
 
-// The front acrylic has broader rubbed areas around the edge of the
-// bonded arch. These use the curved chart and follow the moving eye.
-vec3 frontWear(Pane p,vec2 q,float beam,float bond,vec3 passing){
+// Worn areas of the front sheet and the edge of its bonded arch.
+vec3 frontWear(Pane p,vec2 q,float beam,float bond,float incidence,vec3 passing){
     vec2 mm=p.uv*1000.;
+    // A narrow reflective streak on the forward sheet has two active
+    // sections. Their scatter axes are expressed in the local chart.
+    const vec2 across=vec2(.84352,.53710);
+    const vec2 along=vec2(.53710,-.84352);
+    float gap=dot(mm,across)-203.0;
+    float run=dot(mm,along);
+    float width2=.34+.17e6*p.footprint*p.footprint;
+    if(gap*gap<16.*width2 && run>80. && run<414.){
+        float area=sqrt(.34/width2)*exp2(-gap*gap/width2);
+        vec2 slope=vec2(dot(q,along),dot(q,across));
+        vec3 a=vec3((run-228.)/36.,(slope+vec2(.746,.55))*vec2(12.,3.));
+        vec3 b=vec3((run-320.)/16.,(slope+vec2(.734,.47))*vec2(13.,10.));
+        float grain=.57+.86*vnoise(mm*.14);
+        float scatter=.205*exp2(-dot(a,a))+.15*exp2(-dot(b,b));
+        passing+=area*scatter*grain*smoothstep(.0,.68,incidence)*vec3(1.,.98,.85);
+    }
     vec2 shoulder=(mm-vec2(-238.,192.))*vec2(.009,.014);
     float r2=dot(shoulder,shoulder);
     if(r2>=3.3)return passing;
@@ -70,11 +85,15 @@ float archScatter(ScreenHit hit,vec3 ray,vec3 lamp,float mu,float pitch){
     return 1.16*exposed*angle*alignment*roll;
 }
 
-// Keep the narrow solar response round.
-AirColumn frontVeil(float mu,float chord) {
+// The wide halo and sky share the unresolved scattering layer.
+// Limit the extended source at large deflections across the scores.
+// Retain the round solar core and the broad layer's extinction.
+AirColumn frontVeil(float mu,float chord,float dz) {
     float q=1./(1.+11.28*chord);
     float cone=1.88*q*q;
-    vec3 scatter=vec3(.059,.078,.106)+cone*vec3(.209,.296,.289);
+    float rise=dz*dz*dz;
+    float beam=cone/(1.+4.8*rise*rise);
+    vec3 scatter=vec3(.055,.077,.102)+beam*vec3(.214,.293,.287);
     scatter+=forwardLobe(mu,190.)*vec3(.125,.222,.224);
     return AirColumn(scatter,1.-.4*cone);
 }
