@@ -11,3 +11,6 @@ $(BUILD)/outcrop-scan: $(BUILD)/research/outcrop/scan.o $(RENDER) | $(SHADERS)
 
 $(BUILD)/outcrop-section: $(BUILD)/research/outcrop/section.o $(BUILD)/engine/joint.o
 	$(CXX) $(LDFLAGS) $^ -o $@
+
+$(BUILD)/ridge-cost: $(BUILD)/research/outcrop/ridge_cost.o $(RELIEF) $(GPU) $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@

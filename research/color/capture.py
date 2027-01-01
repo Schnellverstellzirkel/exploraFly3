@@ -40,7 +40,7 @@ struct Record {
 };
 layout(binding=18,std430) writeonly buffer Reports { Record samples[]; };
 Record qColor;
-bool materialMode;
+uint materialMode;
 """)
     # Retain exactly the production operation order in surface. Compute the
     # direct fraction independently so that diffuse can also be recovered.
@@ -55,10 +55,14 @@ bool materialMode;
     qColor.diffuse=vec4(diffuse,shape.b);
     qColor.normal=vec4(g.normal,0.);
     qColor.context=vec4(g.snow,stand,groundLight(occlusion,cell),h);
-    if(materialMode) {
+    if(materialMode!=0u) {
         qColor.beam=vec4(g.albedo,g.specular);
         qColor.diffuse=vec4(macro,g.tundra);
         qColor.context.z=litGround;
+        if(materialMode==2u){
+            qColor.beam=vec4(ledgeLight(vec3(point.xy,h-grid.eye.z),plane,host.w,rawFootprint),
+                             tangentVisibility(macro,g.normal,sun.xyz),host.w,fracture);
+        }
     }
     return surface;""")
     lake = replace(lake, '    vec3 surface=mix(body,skyReturn,f)+beam*specular;', """
@@ -84,7 +88,7 @@ bool materialMode;
     render = replace(render, 'ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);', """
     ivec2 sampleId=ivec2(gl_GlobalInvocationID.xy);
     int stepSize=int(probeStride);
-    materialMode=material!=0u;
+    materialMode=material;
     ivec2 pixel=sampleId*stepSize+stepSize/2;""")
     render = replace(render, 'greaterThanEqual(pixel,dims)',
                      'greaterThanEqual(sampleId,dims/stepSize)')

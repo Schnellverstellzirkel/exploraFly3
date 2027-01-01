@@ -157,7 +157,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error(
             "color-probe VIEW OUTBASE [--cover fraction] [--shift seconds] "
             "[--sun azimuth elevation] [--series camera-table] "
-            "[--cockpit heading pitch bank] [--material] "
+            "[--cockpit heading pitch bank] [--material|--visibility] [--stride N] "
             "[--look x y z heading pitch roll sunAz sunEl fov width density exposure height]");
     }
     auto view = reference(argv[1]);
@@ -166,11 +166,19 @@ int main(int argc, char **argv) try {
     scene.temporal = false;
     scene.sensor.automatic = false;
     std::string table;
-    bool material = false;
+    uint32_t material = 0, stride = 0;
     for (int i = 3; i < argc; ++i) {
         std::string_view arg = argv[i];
         if (arg == "--material") {
-            material = true;
+            material = 1;
+        } else if (arg == "--visibility") {
+            material = 2;
+        } else if (arg == "--stride" && i + 1 < argc) {
+            double q = number(argv[++i]);
+            if (q < 1 || q > 64 || q != std::floor(q)) {
+                throw std::invalid_argument("Invalid sampling stride");
+            }
+            stride = uint32_t(q);
         } else if (arg == "--look" && i + 13 < argc) {
             // Same spatial and projection arguments as build/look.
             auto at = [&](int k) { return number(argv[i + k]); };
@@ -215,7 +223,10 @@ int main(int argc, char **argv) try {
     gpu.open();
     Probe probe;
     probe.create(gpu, field, size);
-    probe.step = table.empty() ? 1 : 4;
+    probe.step = stride ? stride : table.empty() ? 1 : 4;
+    if (probe.step > std::min(size.width, size.height)) {
+        throw std::invalid_argument("Empty sampling grid");
+    }
     probe.material = material;
     probe.attach(gpu, size);
     if (!table.empty()) {
@@ -225,7 +236,7 @@ int main(int argc, char **argv) try {
     Buffer copy;
     copy.create(gpu, 4ull * size.width * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     auto source = probe.sky.frame(scene.camera, double(size.width) / size.height, scene.light);
-    std::printf("width %u height %u\n", size.width, size.height);
+    std::printf("width %u height %u stride %u\n", size.width, size.height, probe.step);
     report("sun", source.sun);
     report("direct", source.direct);
     report("ambient", source.ambient);
