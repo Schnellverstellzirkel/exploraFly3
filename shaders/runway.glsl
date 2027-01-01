@@ -63,20 +63,23 @@ float sweptArea(vec2 p,vec2 dx,vec2 dy,vec2 stations,vec4 stroke){
     return sign(det)*(sides+ends);
 }
 
-float paint(vec2 p,mat2 J,int strip){
+// White runway paint and yellow taxiway paint have opposite winding.
+// Accumulate each separately, including when both lie inside one pixel.
+vec2 paintLayers(vec2 p,mat2 J,int strip){
     vec2 dx=vec2(J[0].x,J[1].x),dy=vec2(J[0].y,J[1].y);
     vec2 halfSpan=.5*(abs(J[0])+abs(J[1]));
     vec2 lo=p-halfSpan,hi=p+halfSpan;
     vec4 table=ink[strip];
     ivec2 cells=int(table.x)+ivec2(clamp(vec2(lo.y,hi.y)*table.z,vec2(0.),vec2(table.y)));
     vec4 band0=ink[cells.x];
-    if(cells.x==cells.y && (band0.z>hi.x || band0.w<lo.x))return 0.;
+    if(cells.x==cells.y && (band0.z>hi.x || band0.w<lo.x))return vec2(0.);
     int first=int(band0.x),last=int(ink[cells.y].y);
-    float sum=0.;
+    vec2 sum=vec2(0.);
     for(int k=first;k<min(last,first+256);k+=2){
         vec4 box=ink[k];
         if(box.w<lo.x || box.z>hi.x || box.y<lo.y || box.x>hi.y)continue;
-        sum+=sweptArea(p,dx,dy,box.xy,ink[k+1]);
+        float area=sweptArea(p,dx,dy,box.xy,ink[k+1]);
+        sum+=max(vec2(area,-area),vec2(0.));
     }
     return clamp(sum,0.,1.);
 }

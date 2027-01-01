@@ -94,7 +94,7 @@ double reference(Pixel v, std::span<const Stroke> shapes) {
 }
 
 void append(std::vector<Pixel> &pixels, std::vector<double> &truth, unsigned strip,
-            std::span<const Stroke> shapes) {
+            std::span<const Stroke> shapes, const std::array<std::vector<Stroke>, 2> &layers) {
     std::mt19937 rng(481 + strip);
     auto rand = [&]() { return double(rng()) / (double(rng.max()) + 1.); };
     for (auto s : shapes) {
@@ -119,7 +119,9 @@ void append(std::vector<Pixel> &pixels, std::vector<double> &truth, unsigned str
             Pixel p{{float(x + shift.x), float(y + shift.y), float(strip), 0.f},
                     {float(r.x), float(r.y), float(u.x), float(u.y)}};
             pixels.push_back(p);
-            truth.push_back(reference(p, shapes));
+            for (auto &layer : layers) {
+                truth.push_back(reference(p, layer));
+            }
         }
     }
 }
@@ -131,13 +133,23 @@ int main() {
     std::vector<Pixel> pixels;
     std::vector<double> truth;
     size_t cursor = 16;
+    uint32_t counts[2];
+    std::memcpy(counts, raw.data() + 8, sizeof counts);
+    auto colours = raw.data() + cursor + (counts[0] + counts[1]) * sizeof(Stroke);
+    bool coloured = !std::memcmp(raw.data(), "EFINK002", 8);
+    unsigned bit = 0;
     for (unsigned j = 0; j < 2; ++j) {
-        uint32_t count;
-        std::memcpy(&count, raw.data() + 8 + j * 4, 4);
+        auto count = counts[j];
         std::vector<Stroke> shapes(count);
         std::memcpy(shapes.data(), raw.data() + cursor, count * sizeof(Stroke));
         cursor += count * sizeof(Stroke);
-        append(pixels, truth, j, shapes);
+        std::array<std::vector<Stroke>, 2> layers;
+        for (auto s : shapes) {
+            bool yellow = coloured && ((colours[bit / 8] >> (bit % 8)) & 1);
+            layers[yellow].push_back(s);
+            ++bit;
+        }
+        append(pixels, truth, j, shapes, layers);
     }
 
     Gpu gpu;
@@ -146,7 +158,7 @@ int main() {
     paint.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ink.data(), ink.size() * sizeof(F4));
     samples.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, pixels.data(),
                    pixels.size() * sizeof(Pixel));
-    result.create(gpu, sizeof(float) * pixels.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    result.create(gpu, sizeof(float) * truth.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
     Pass probe;
     probe.compute(gpu, "markcheck.comp",
                   {storage(samples), storage(result), slot(12, storage(paint))});
@@ -160,21 +172,25 @@ int main() {
     auto values = static_cast<const float *>(result.ptr);
     std::vector<double> diff;
     double avg = 0.;
-    for (size_t i = 0; i < truth.size(); ++i) {
-        if (!(values[i] >= 0.f && values[i] <= 1.f && truth[i] >= 0. && truth[i] < 1.00001)) {
-            throw std::runtime_error("Invalid paint integral");
+    for (size_t i = 0; i < pixels.size(); ++i) {
+        double e = 0.;
+        for (auto k : {2 * i, 2 * i + 1}) {
+            if (!(values[k] >= 0.f && values[k] <= 1.f && truth[k] >= 0. && truth[k] < 1.00001)) {
+                throw std::runtime_error("Invalid paint integral");
+            }
+            e = std::max(e, std::abs(values[k] - truth[k]));
         }
-        double e = std::abs(values[i] - truth[i]);
         avg += e;
         diff.push_back(e);
     }
     auto worst = std::max_element(diff.begin(), diff.end()) - diff.begin();
     auto v = pixels[worst];
-    std::printf("Worst at %.6f %.6f, J %.6f %.6f %.6f %.6f, GPU %.7f expected %.7f\n", v.point.x,
-                v.point.y, v.grad.x, v.grad.y, v.grad.z, v.grad.w, values[worst], truth[worst]);
+    std::printf("Worst at %.6f %.6f, J %.6f %.6f %.6f %.6f, GPU %.7f %.7f expected %.7f %.7f\n",
+                v.point.x, v.point.y, v.grad.x, v.grad.y, v.grad.z, v.grad.w, values[2 * worst],
+                values[2 * worst + 1], truth[2 * worst], truth[2 * worst + 1]);
     std::sort(diff.begin(), diff.end());
     std::printf("%zu footprints, %zu bytes. Coverage error mean %.8g, p99 %.8g, worst %.8g\n",
-                truth.size(), ink.size() * sizeof(F4), avg / diff.size(),
+                pixels.size(), ink.size() * sizeof(F4), avg / diff.size(),
                 diff[diff.size() * 99 / 100], diff.back());
     return diff.back() < .002 && diff[diff.size() * 99 / 100] < .0001 ? 0 : 1;
 }

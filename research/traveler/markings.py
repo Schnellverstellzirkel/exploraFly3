@@ -43,7 +43,7 @@ class Layout:
         self.slope = slope
         self.pieces = []
 
-    def span(self, y0, y1, l0, r0, l1, r1):
+    def span(self, y0, y1, l0, r0, l1, r1, *, yellow=False):
         a, b = max(0.0, y0), min(y1, self.length)
         if b <= a:
             return
@@ -53,12 +53,12 @@ class Layout:
             return self.offset + self.slope * y + x0 + (y - y0) * (x1 - x0) / (y1 - y0)
 
         self.pieces.append(
-            (a, b, edge(a, l0, l1), edge(a, r0, r1), edge(b, l0, l1), edge(b, r0, r1))
+            (a, b, edge(a, l0, l1), edge(a, r0, r1), edge(b, l0, l1), edge(b, r0, r1), yellow)
         )
 
-    def stripe(self, x, y, width, length):
+    def stripe(self, x, y, width, length, *, yellow=False):
         left, right = x - 0.5 * width, x + 0.5 * width
-        self.span(y, y + length, left, right, left, right)
+        self.span(y, y + length, left, right, left, right, yellow=yellow)
 
     def arrow(self, x, y):
         # The two legs meet at a triangular cap, with no double coverage.
@@ -94,16 +94,49 @@ class Layout:
                     )
 
     def spans(self):
-        return np.asarray(sorted(self.pieces), dtype="<f4")
+        return np.asarray([row[:-1] for row in sorted(self.pieces)], dtype="<f4")
+
+    def colours(self):
+        return [row[-1] for row in sorted(self.pieces)]
+
+
+def lead_on(design, arrow_tail):
+    # Six-inch taxiway guide with three feet clear to the arrow shaft.
+    # A 100 ft turn meets the parallel portion at station 120 ft.
+    x, width = -4 * FOOT, 0.5 * FOOT
+    radius, tangent = 100 * FOOT, 120 * FOOT
+
+    def section(theta):
+        # A horizontal cut through two concentric circular arcs.
+        dy = radius * np.sin(theta)
+        inside, outside = radius - width / 2, radius + width / 2
+        left = x - radius + np.sqrt(inside**2 - dy**2)
+        right = x - radius + np.sqrt(outside**2 - dy**2)
+        return tangent + dy, left, right
+
+    # Start just beyond the pavement boundary. Three-degree chords
+    # deviate by less than 11 mm at this radius.
+    for a, b in pairwise(np.deg2rad(np.arange(-60, 1, 3))):
+        y, left, right = section(a)
+        end, u, v = section(b)
+        design.span(y, end, left, right, u, v, yellow=True)
+
+    # Interrupt the guide for the left wing of the first full arrow.
+    # At x = -4 ± .25 ft its sloping edges cross these two stations.
+    stop, restart = arrow_tail + 76.5 * FOOT, arrow_tail + 97.5 * FOOT
+    design.stripe(x, tangent, width, stop - tangent, yellow=True)
+    design.stripe(x, restart, width, tangent + 200 * FOOT - restart, yellow=True)
 
 
 def main_strip():
     design = Layout(1829.061294, 0.192, -0.000210)
     bar = 210.73
+    last_tail = 152.66
+    lead_on(design, last_tail - 400 * FOOT)
     # FAA figure A-7. The shaft continues five feet into the open head.
     # Preserve the surveyed starts and 200-foot cadence of the shafts.
     for k in range(4):
-        tail = 152.66 - 200 * FOOT * k
+        tail = last_tail - 200 * FOOT * k
         design.arrow(0.0, tail + 120 * FOOT)
         design.stripe(0.0, tail, 1.5 * FOOT, 80 * FOOT)
     for x in (-11.43, -3.81, 3.81, 11.43):
@@ -169,8 +202,11 @@ def validate(mark):
 
 
 def pack(output):
-    sets = [layout.spans() for layout in (main_strip(), cross_strip())]
+    layouts = (main_strip(), cross_strip())
+    sets = [layout.spans() for layout in layouts]
     for spans in sets:
+        if len(spans) > 128:
+            raise ValueError("Too many marking strokes on one strip")
         validate(spans)
         area = (
             (spans[:, 3] - spans[:, 2] + spans[:, 5] - spans[:, 4])
@@ -178,7 +214,9 @@ def pack(output):
             * (spans[:, 1] - spans[:, 0])
         )
         print(len(spans), "pieces", round(float(area.sum()), 1), "m²")
-    raw = struct.pack("<8sII", b"EFINK001", *map(len, sets)) + b"".join(s.tobytes() for s in sets)
+    colours = np.packbits([c for layout in layouts for c in layout.colours()], bitorder="little")
+    raw = struct.pack("<8sII", b"EFINK002", *map(len, sets)) + b"".join(s.tobytes() for s in sets)
+    raw += colours.tobytes()
     packed = subprocess.check_output(
         ["zstd", "-q", "-19", "-c", f"--stream-size={len(raw)}"], input=raw
     )

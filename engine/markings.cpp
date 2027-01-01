@@ -23,11 +23,17 @@ std::vector<F4> prepareMarkings(std::span<const uint8_t> data) {
     }
     std::memcpy(&header, data.data(), sizeof header);
     data = data.subspan(sizeof header);
-    if (std::memcmp(header.magic, "EFINK001", 8) || header.count[0] > 128 ||
-        header.count[1] > 128 ||
-        data.size() != sizeof(Stroke) * (header.count[0] + header.count[1])) {
+    bool coloured = !std::memcmp(header.magic, "EFINK002", 8);
+    if ((!coloured && std::memcmp(header.magic, "EFINK001", 8)) || header.count[0] > 128 ||
+        header.count[1] > 128) {
         throw std::runtime_error("Invalid marking pack");
     }
+    unsigned total = header.count[0] + header.count[1];
+    unsigned bytes = coloured ? (total + 7) / 8 : 0;
+    if (data.size() != sizeof(Stroke) * total + bytes) {
+        throw std::runtime_error("Invalid marking pack");
+    }
+    auto colours = data.last(bytes);
 
     std::vector<F4> ink(2);
     for (unsigned set = 0; set < 2; ++set) {
@@ -69,6 +75,12 @@ std::vector<F4> prepareMarkings(std::span<const uint8_t> data) {
         for (unsigned i = 0; i < count; ++i) {
             auto s = shapes[i];
             ink.push_back({s.a, s.b, std::min(s.left, s.endLeft), std::max(s.right, s.endRight)});
+            // Winding encodes paint colour without enlarging the GPU record.
+            unsigned bit = i + (set ? header.count[0] : 0);
+            if (coloured && (colours[bit / 8] & (1u << (bit % 8)))) {
+                std::swap(s.left, s.right);
+                std::swap(s.endLeft, s.endRight);
+            }
             ink.push_back({s.left, s.right, (s.endLeft - s.left) / (s.b - s.a),
                            (s.endRight - s.right) / (s.b - s.a)});
         }

@@ -283,6 +283,10 @@ The [TxDOT maintenance scope](https://www.dot.state.tx.us/avn/avninfo/addendum/c
 and the above flight support updating this dimension since the survey.
 Displaced-threshold arrows follow [figure A-7](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=125)
 with the surveyed shaft starts, bar position and strip axis.
+The Runway 12 taxiway lead-on uses [§4.2](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=72)
+and a circular fit to the [USDA NAIP orthoimage served by USGS](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer),
+tile `m_2909908_nw_14_060_20220606`. The shape and paint colours are
+estimates. No imagery is stored in the paint pack.
 
 ## Stock pilot
 

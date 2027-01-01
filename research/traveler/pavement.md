@@ -291,3 +291,10 @@ from 7.80 to 7.50. It rises from 5.60 to 5.95 beyond station 270,
 and from 6.01 to 6.17 overall. The stronger streaks remain imperfectly
 placed. These are intermediate material comparisons, before the final
 scene integration.
+
+For the same 130 moving frames as above the revised sun, atmosphere,
+glass and pavement together give 6.31 RGB and 3.42 temporal luma
+error. Across 160 frames from 453 at 1920×1080, the Radeon 780M airport
+compute pass took 1.059 / 1.063 / 1.070 / 1.077 ms in low / revised /
+revised / low sun order. Oblique and reciprocal free-camera views
+provide additional visual checks without the recording pipeline.

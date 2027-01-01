@@ -51,13 +51,23 @@ vec3 taxiwayGlint(vec3 normal,vec3 ray,float visibility){
     return vec3(1.80,2.03,2.05)*(L*visibility*reflection);
 }
 
-vec3 roadMarking(float L,float V,float sum2,float visibility){
+vec3 roadMarking(float L,float V,float sum2,float visibility,float yellow){
     float specular=binderGGX(L,V,sum2,.373*.373);
     float entering=1.-.62*fifthPower(1.-L);
     float leaving=1.-.62*fifthPower(1.-V);
     vec3 fill=vec3(.542,.727,.866);
-    vec3 beam=entering*leaving*vec3(.516,.573,.644)+specular*vec3(.46,.58,.61);
-    return fill*leaving+beam*(L*visibility);
+    vec3 beam=entering*leaving*vec3(.516,.573,.644);
+    vec3 glint=specular*vec3(.46,.58,.61);
+    if(yellow>0.){
+        // P-620 traffic yellow relative to white. At shallow angles more
+        // projected area belongs to the clear, partly embedded beads.
+        float exposed=exp2(-.30*(1.-V)/max(.01,V));
+        float incoming=exp2(-.30*(1.-L)/max(.01,L));
+        vec3 pigment=vec3(.337,-.376,-.965)*(yellow*exposed);
+        fill*=1.+.855*pigment;
+        beam*=1.+incoming*pigment;
+    }
+    return fill*leaving+(beam+glint)*(L*visibility);
 }
 
 // Rolling contact accumulates along both landing directions. The threshold
@@ -141,7 +151,7 @@ float turnPressure(Pavement strip){
     return paved*smoothstep(0.,6.,side)*mix(.2,1.,lineup);
 }
 
-vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
+vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,vec2 tape,float sunWeight){
     vec3 sun=sunlight.xyz;
     vec3 h=sun-ray;
     float sum2=dot(h,h);
@@ -198,15 +208,19 @@ vec3 shadeRunway(Pavement strip,vec3 n,vec3 ray,float tape,float sunWeight){
         float gleam=beam*trackGGX(strip.axes[0],n,ray,L,V,sum2);
         road+=glaze*(vec3(4.93,4.52,4.01)*gleam-.25*road);
     }
-    if(tape>0.){
+    // On the parallel section the guide also carries repeated nose wheels.
+    tape.y*=1.-.12*rolling;
+    float coverage=tape.x+tape.y;
+    if(coverage>0.){
         // Paint is abraded in longitudinal streaks along both wheel paths.
         // Filter the fine variation independently of the wider tyre marks.
         vec2 frequency=vec2(11.5,.84);
         float streak=(vnoise(frequency*p)-.5)*bandAtten(length(frequency*strip.span));
         float wornPaint=rolling*(.27+.54*load+(.16+.27*load)*lanes)+.13*gear*(1.-load);
-        float wear=clamp(wornPaint+pressure*.85*deposit+.18*grain,0.,.96);
-        vec3 white=roadMarking(L,V,sum2,sunWeight)*(1.+.82*grain+.20*streak);
-        road=mix(road,white,tape*(1.-wear));
+        float wear=clamp(wornPaint+pressure*.85*deposit+.18*grain+.57*apron,0.,.96);
+        vec3 paint=roadMarking(L,V,sum2,sunWeight,tape.y/coverage);
+        paint*=1.+.82*grain+.20*streak;
+        road=mix(road,paint,min(1.,coverage)*(1.-wear));
     }
     return road;
 }

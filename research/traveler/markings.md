@@ -43,10 +43,12 @@ on the two strips.
 shapes into disjoint sweeps between pairs of linear edges, clips them to
 the pavement, checks sweeps for overlap and packs the coordinates.
 `python3 research/traveler/markings.py assets/kerrville.paint.zst`
-writes 92 and 33 strokes respectively in 2,411 compressed bytes. The two
-counts follow an eight-byte `EFINK001` magic. Each stroke stores two
+writes 114 and 33 strokes respectively in 2,726 compressed bytes. The two
+counts follow an eight-byte `EFINK002` magic. Each stroke stores two
 stations, then left and right X at the first and last station, all little
-endian binary32.
+endian binary32. A trailing bit per stroke selects yellow (set) or white
+(clear), starting at the low bit and continuing across the strip boundary.
+The loader also accepts the earlier all-white `EFINK001` packs.
 
 ## Displaced threshold after repainting
 
@@ -91,6 +93,50 @@ and 2.65 m on either side of the four transverse arrows from station
 194 to 210. Across 169,803 visible samples, mean absolute RGB error
 falls from 8.21 to 7.34 levels. One frame regresses by 0.15 levels.
 
+## Runway 12 taxiway lead-on
+
+The 2022 orthoimage shows a narrow stripe turning onto the runway from
+the left. Sample across the bright ridge in two-degree steps around
+the turn. A robust circle fit gives a radius of about 30 m. The
+60 cm imagery cannot establish a six-inch stripe's width. Use
+[FAA §4.2.3.2.1](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=72)
+for the 3 ft separation and the 200 ft parallel run, and the narrower
+[six-inch option](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-1M-Chg-1-Airport-Markings.pdf#page=74).
+This puts the stripe 1.219 m to the left of the paint axis. In the
+approach at 12 and 13 s the distal section projects 1.24–1.30 m left
+and ends near station 97–98 m. Use a 100 ft radius, a tangent point
+120 ft along the strip and a 320 ft end station. Clip the parallel
+section around the white arrow. The explicit line covers only the
+runway portion of this entrance. The model omits taxiway markings
+outside the strip and at other intersections.
+
+Use the [FAA P-620 yellow bounds and white reference](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5370-10H.pdf#page=532)
+as a colour prior. Approximate relative pigment response by converting
+xy = (0.474, 0.445) and a 55/75 luminance ratio to linear sRGB.
+The narrow line looks much paler at shallow angles. Model how random
+beads obscure more pigment as the projected path length grows.
+For incident or outgoing cosine c, approximate the exposed fraction
+relative to normal by 2 raised to −0.30 (1/c − 1). A cosine-weighted
+average approximates the incoming sky term. This is a fitted optical
+depth. The [range of bead application rates](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5370-10H.pdf#page=531)
+and [TxDOT's embedment guidance](https://www.txdot.gov/content/dam/txdotoms/trf/pmh/pmh.pdf#page=77)
+motivate a partially covered surface. The actual bead density and
+paint formulation are unknown. Abrasion uses the same taxi turn
+pressure that polishes the aggregate. Along the straight section,
+account for repeated nose-wheel passes over the line.
+
+Check 18 other frames (315, 319, 323, 327, 333, 337, 341, 345,
+349, 353, 357, 363, 367, 371, 375, 389, 391 and 394) with the
+revised daylight and glazing. Sample the visible pavement as above.
+Stay within 40 cm of the arc or 35 cm of the straight line and
+exclude the interruption for the arrow. Across 10,833 samples, RGB
+error falls from 9.58 to 5.39. Within 8 cm of the straight line it
+falls from 24.56 to 6.88. The corresponding change across the entire
+visible runway is only 4.00 to 3.95. At 1920×1080 on Radeon 780M,
+160 frames from 265 gave 1.256 / 1.280 / 1.172 / 1.158 ms for
+the airport compute pass in old / new / new / old order. The
+apparent mean cost of 0.019 ms is small relative to clock variation.
+
 ## Projected filter
 
 The two columns of the local ground derivative J define the pixel square
@@ -115,9 +161,12 @@ admits two useful specialisations.
 The result is exact for an affine footprint in real arithmetic. Curvature
 within the pixel, floating point, the local surface gradient and
 band-limited paint wear are separate approximations. The runtime keeps a
-9,872-byte table. Eight-metre bands index the first and last possible
+10,576-byte table. Eight-metre bands index the first and last possible
 stroke with a lateral rejection bound. Once pavement fills a pixel the
-terrain shader can omit all buried materials and roads.
+terrain shader can omit all buried materials and roads. The loader
+reverses yellow edge pairs after computing the bounds. Their integrals
+then have opposite sign. Split the two colours before summing so that
+adjacent white and yellow strokes in one pixel cannot cancel out.
 
 ```sh
 make -f Makefile -f research/traveler/lab.mk build/survey-markings
@@ -125,7 +174,11 @@ tools/validate build/survey-markings
 ```
 
 The independent CPU calculation clips in surface metres using double
-precision. For 64,000 skewed, rotated and mirrored pixels concentrated
+precision. For 75,264 footprints and both colours on Radeon 780M,
+the larger per-pixel coverage error has a 99th percentile of
+0.00000114 and a worst case of 0.0000514.
+
+For the earlier 64,000 skewed, rotated and mirrored pixels concentrated
 at corners and sides, the 99th percentile absolute coverage errors were
 0.00000112 on Radeon 780M and 0.0000142 on RTX 4060 Laptop. Worst errors
 were 0.0000435 and 0.000135. This tests the integration, independent of

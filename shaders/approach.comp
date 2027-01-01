@@ -161,7 +161,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
                          vnoise(rotN41*p*4.2+vec2(15.2,3.1))-.5);
             pPaint+=pw*.026*aPaint;
         }
-        float tape=paint(pPaint,strip.J,strip.strip);
+        vec2 tape=paintLayers(pPaint,strip.J,strip.strip);
         vec3 road=shadeRunway(strip,n,dir,tape,sunWeight);
         base=mix(base,road,runway);
     }
