@@ -2,6 +2,7 @@
 #include "buffer_dependency.hpp"
 #include "joint.hpp"
 #include "patches.hpp"
+#include <cstddef>
 #include <cstdlib>
 #include <vector>
 
@@ -14,6 +15,19 @@ constexpr auto write = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 constexpr auto read = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
 constexpr auto transfer = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 constexpr auto indirect = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+
+// Every bilinear tap lies between chart samples. The two successive
+// shears may use different extrema, so bound the full parallelogram.
+float maximumSlip(const joint::Charts &charts, V3 gain) {
+    int u = 0, v = 0;
+    for (auto p : charts.values) {
+        v = std::max(v, std::abs(int(p.east)));
+        u = std::max(u, std::abs(int(p.north)));
+    }
+    V3 a = joint::dualU * u, b = joint::dualV * v;
+    double scale = std::abs(gain.x) + std::abs(gain.y) + std::abs(gain.z);
+    return float((4. / 32767.) * scale * std::max(length(a + b), length(a - b)));
+}
 } // namespace
 
 void Outcrops::setup(const Gpu &gpu, const Terrain &field, const Survey *cover,
@@ -38,9 +52,15 @@ void Outcrops::create(const Gpu &gpu, Binding heights, Binding patches, Binding 
     if (!exposure) {
         return;
     }
-    pages.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, directory.data(), sizeof directory);
     static const joint::Charts f;
     exposure->charts = &f;
+    struct Pages {
+        std::array<uint32_t, 16> addresses;
+        float fullSlip;
+    };
+    static_assert(offsetof(Pages, fullSlip) == 64);
+    Pages data{directory, maximumSlip(f, exposure->gain)};
+    pages.upload(gpu, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &data, sizeof data);
     auto slopes = f.atlas();
     charts.upload(gpu, {joint::side, 2 * (joint::side + 2)}, VK_FORMAT_R16G16B16A16_SNORM,
                   slopes.data(), slopes.size() * sizeof(slopes[0]));
