@@ -152,13 +152,8 @@ vec3 skyColor(sampler2D lut,vec3 ray,vec3 sun,float limb) {
 
 // Expects Lens (view.glsl) and pi (sky.glsl). Unit normal irradiance.
 // The camera halo is separate from the collimated stellar source.
-const float sunRadius=.00465;
+#include "solar_halo.glsl"
 const float sunSine=sin(sunRadius);
-
-float angularHalo(float chord2) {
-    const float core2=.006*.006;
-    return 1./(pi*log(1.+4./core2)*(chord2+core2));
-}
 
 float radialDisc(float chord2,float width) {
     float q=sunRadius+width;
@@ -234,7 +229,6 @@ float solarImage(vec3 ray,vec3 sun,Lens camera,float halfPixel,float limb,float 
 }
 
 // Retain the scalar footprint for observers without a camera basis.
-const float haloFraction=.009;
 float solarDisc(vec3 ray,vec3 sun,float pixelRadius) {
     float chord2=dot(ray-sun,ray-sun);
     return mix(radialDisc(chord2,pixelRadius),angularHalo(chord2),haloFraction);

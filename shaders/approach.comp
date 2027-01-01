@@ -70,7 +70,7 @@ vec3 landscape(vec3 ray,vec2 pitch,vec4 surface,float depth,out float z){
                 return surface.rgb+(1.-surface.a)*aerialPerspective(soil,dir,extended);
             }
         }
-        float disk=solarImage(dir,sunlight.xyz,lens,.5*lens.up.w*pitch.y,0.,.003);
+        float disk=solarImage(dir,sunlight.xyz,lens,.5*lens.up.w*pitch.y,0.,airfieldHaloFraction);
         return surface.rgb+(1.-surface.a)*highSky(dir,pi*beamLight*disk);
     }
     float t=z*length(ray);
