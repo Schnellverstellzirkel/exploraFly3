@@ -1,6 +1,7 @@
 // Time the actual terrain, shadow, foliage and shading paths on the
 // same massif through a range of projected ground footprints.
 #include "png.hpp"
+#include "../streaming/land_variant.hpp"
 #include "renderer.hpp"
 #include <algorithm>
 #include <cmath>
@@ -36,6 +37,27 @@ struct Samples {
             stages[i].push_back(totals[i]);
         }
     }
+    // Each pair represents exactly the same camera pose. Order alternates
+    // AB, BA to avoid pinning an implementation to one queue slot.
+    static void reportPair(int range, const Samples &control, const Samples &trial) {
+        auto summarize = [&](int i) {
+            auto a = control.stages[i], b = trial.stages[i];
+            std::vector<double> d;
+            for (size_t j = 0; j < a.size(); j++) {
+                d.push_back(b[j] - a[j]);
+            }
+            for (auto *series : {&a, &b, &d}) {
+                std::sort(series->begin(), series->end());
+                size_t n = series->size();
+                std::printf(" %.5f", .5 * ((*series)[n / 2] + (*series)[(n - 1) / 2]));
+            }
+            std::printf(" %.5f %.5f", d[d.size() / 4], d[3 * d.size() / 4]);
+        };
+        std::printf("%d", range);
+        summarize(0);
+        summarize(4);
+        std::printf("\n");
+    }
     void report(int range) {
         std::printf("%d", range);
         for (auto &s : stages) {
@@ -49,8 +71,10 @@ struct Samples {
 } // namespace
 
 int main(int argc, char **argv) try {
-    if (argc < 2 || argc > 4) {
-        throw std::invalid_argument("wall-pass frames [height [png-prefix]]");
+    bool paired = argc == 5 && std::string_view(argv[3]) == "--pair";
+    if (!paired && (argc < 2 || argc > 4)) {
+        throw std::invalid_argument(
+            "wall-pass frames [height [png-prefix | --pair old-shader-dir]]");
     }
     int n = std::atoi(argv[1]);
     int height = argc > 2 ? std::atoi(argv[2]) : 1080;
@@ -65,6 +89,18 @@ int main(int argc, char **argv) try {
     field.load({&name, 1}, 1);
     Renderer renderer;
     renderer.create(gpu, field, size);
+    study::LandVariant terrain, mixed;
+    if (paired) {
+        std::string path = argv[4];
+        terrain.create(gpu, renderer.landTerrain, (path + "/land_terrain.comp.spv").c_str());
+        mixed.create(gpu, renderer.shade, (path + "/land_mixed.comp.spv").c_str());
+    }
+    auto swapShader = [&] {
+        std::swap(terrain.handle, renderer.landTerrain.pipeline);
+        std::swap(mixed.handle, renderer.shade.pipeline);
+    };
+    auto control = [&](int i) { return paired && ((i + 1) & 2) != 0; };
+    int steps = paired ? 2 * n : n;
     Frames queue;
     queue.create(gpu);
     Buffer copy;
@@ -79,32 +115,44 @@ int main(int argc, char **argv) try {
     scene.camera.verticalFov = rad(41.);
     const Point target =
         Point{4346.41362, -15050.59864, 934.43419} + scene.camera.axes.forward * 10.;
-    std::printf("range land depth ridge forest gpu p95\n");
+    std::printf("%s\n", paired ? "range landA landB delta q25 q75 gpuA gpuB delta q25 q75"
+                               : "range land depth ridge forest gpu p95");
     for (int range : {5500, 2000, 500, 100, 20}) {
         auto origin = target - scene.camera.axes.forward * range;
-        Samples result;
+        Samples result, original;
         constexpr int warm = 18;
         constexpr int latency = framesInFlight;
-        for (int tick = -warm; tick < n + latency; tick++) {
+        for (int tick = -warm; tick < steps + latency; tick++) {
             auto &slot = queue.slots[(tick + warm) % latency];
             slot.wait();
             if (tick >= latency) {
-                result.collect(slot.report);
+                (control(tick - latency) ? original : result).collect(slot.report);
             }
-            if (tick >= n) {
+            if (tick >= steps) {
                 continue;
             }
-            double offset = std::min(.89, range * .00087) * (std::max(0, tick) - .5 * (n - 1));
-            scene.time = std::max(0, tick) / 120.;
+            int index = std::max(0, tick) / (paired ? 2 : 1);
+            double offset = std::min(.89, range * .00087) * (index - .5 * (n - 1));
+            scene.time = index / 120.;
             scene.camera.eye = origin + scene.camera.axes.right * offset;
             auto cmd = slot.begin();
+            if (control(tick)) {
+                swapShader();
+            }
             renderer.record(cmd, slot.index, field, scene, &slot);
+            if (control(tick)) {
+                swapShader();
+            }
             if (argc == 4 && tick == n / 2) {
                 renderer.final.readback(cmd, copy);
             }
             slot.submit();
         }
-        result.report(range);
+        if (paired) {
+            Samples::reportPair(range, original, result);
+        } else {
+            result.report(range);
+        }
         if (argc == 4) {
             savePng((std::string(argv[3]) + std::to_string(range) + ".png").c_str(), size, copy);
         }

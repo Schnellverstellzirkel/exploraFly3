@@ -6,50 +6,12 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
+#include "land_variant.hpp"
 #include <stdexcept>
 #include <vector>
 using namespace fly;
 
 namespace {
-struct Pipeline {
-    VkDevice device{};
-    VkPipeline handle{};
-    VkShaderModule module{};
-
-    ~Pipeline() {
-        vkDestroyPipeline(device, handle, nullptr);
-        vkDestroyShaderModule(device, module, nullptr);
-    }
-
-    void create(const Gpu &gpu, const Pass &pass, const char *path) {
-        device = gpu.device;
-        std::ifstream in(path, std::ios::binary | std::ios::ate);
-        auto n = in.tellg();
-        if (n < 20 || n % 4) {
-            throw std::runtime_error("Invalid land module size");
-        }
-        std::vector<uint32_t> code(size_t(n) / 4);
-        in.seekg(0);
-        if (!in.read(reinterpret_cast<char *>(code.data()), n)) {
-            throw std::runtime_error("Missing land module");
-        }
-        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        sm.pCode = code.data();
-        sm.codeSize = n;
-        VK_TRY(vkCreateShaderModule(device, &sm, nullptr, &module));
-        VkComputePipelineCreateInfo pc{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        pc.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                    nullptr,
-                    0,
-                    VK_SHADER_STAGE_COMPUTE_BIT,
-                    module,
-                    "main"};
-        pc.layout = pass.layout;
-        VK_TRY(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pc, nullptr, &handle));
-    }
-};
-
 struct Pose {
     Point eye;
     double heading, pitch, sunHeading, sunPitch;
@@ -92,7 +54,7 @@ int main(int argc, char **argv) try {
     Renderer r;
     VkExtent2D dims = batches ? VkExtent2D{1920, 1080} : VkExtent2D{640, 360};
     r.create(gpu, field, dims);
-    Pipeline methods[2];
+    study::LandVariant methods[2];
     Buffer pixels[2];
     for (int i = 0; i < 2; i++) {
         methods[i].create(gpu, r.shade, argv[i + 1]);
