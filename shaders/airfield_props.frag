@@ -13,6 +13,52 @@ layout(location=3) in vec4 coords;
 layout(location=4) flat in int part;
 layout(location=0) out vec4 hdr;
 
+// Approximate a 24 inch standing seam by a folded 3 inch leg. In
+// ground projection the cap shifts by height * tan(theta). A leg
+// covers the interval swept by its edge. The flat sheet receives
+// direct sunlight outside the union of the view and light intervals.
+vec3 standingSeam(vec3 axis,vec3 n,vec3 v,vec2 uv,vec2 foot,vec3 base,float visibility){
+    const float pitch=.6096, height=.0762, cap=.027, pan=pitch-cap;
+    vec3 l=sunlight.xyz;
+    float V=clamp(dot(n,v),.001,1.),L=clamp(dot(n,l),0.,1.);
+    float vx=dot(axis,v),lx=dot(axis,l);
+    float shift=height*vx/V;
+    // Past the grazing limit only the cap and leg remain visible.
+    float dv=clamp(shift,-pan,pan);
+    float dl=height*lx/max(.001,L);
+    float x=uv.x/pitch,fw=foot.x/pitch;
+    float lid=stripes(x+dv/pitch,cap/pitch,fw);
+    float side=stripes(x+.5*(dv-sign(dv)*cap)/pitch,abs(dv)/pitch,fw);
+    float flatArea=max(0.,1.-lid-side);
+    float lo=min(0.,min(dl,dv)),hi=max(0.,max(dl,dv));
+    float occult=stripes(x+.5*(lo+hi)/pitch,min(1.,(cap+hi-lo)/pitch),fw);
+    float direct=lid+min(flatArea,1.-occult);
+
+    // Flat sheet, cap and edge have separate projected normals. The
+    // exposed lip can still catch sun when the wider pan is in shadow.
+    vec3 sky=vec3(.35,.410,.49);
+    vec3 beam=vec3(1.07,.979,.847)*(1.04*visibility);
+    // Crossed-string view factors for a long groove. By reciprocity
+    // the legs share the remaining diffuse sky. Approximate one bounce
+    // of the pan's light off the exposed flank.
+    const float panSky=(sqrt(pan*pan+height*height)-height)/pan;
+    const float legSky=pan*(1.-panSky)/(2.*height);
+    vec3 sideSky=legSky*sky+(1.-legSky)*base*(sky+beam*L)*.70;
+    float sideL=max(0.,lx*sign(dv));
+    // At grazing angles a neighbouring cap also hides the bottom
+    // of the leg. Only its exposed height needs to see sunlight.
+    float lit=min(1.,max(pan,abs(shift))/max(.001,abs(dl)));
+    float centre=.5*sign(dv)*cap-dv*(1.-.5*lit);
+    float sideLit=stripes(x-centre/pitch,lit*abs(dv)/pitch,fw);
+    vec3 diffuse=base*((lid+panSky*flatArea)*sky+side*sideSky
+                     +beam*(direct*L+sideLit*sideL));
+    float sum2=dot(l+v,l+v);
+    const float alpha2=.24*.24;
+    float sheetSpec=3.14159265*binderGGX(L,V,sum2,alpha2);
+    float edgeSpec=3.14159265*binderGGX(sideL,abs(vx),sum2,alpha2);
+    return diffuse+beam*(direct*L*sheetSpec+sideLit*sideL*edgeSpec);
+}
+
 void main(){
     vec3 n=normalize(worldNormal);
     float dist=length(worldRel);
@@ -21,6 +67,11 @@ void main(){
     mat2 J=mat2(dFdx(worldPos.xy),dFdy(worldPos.xy));
     vec2 uv=coords.xy,foot=fwidth(uv);
     float h=coords.z,extent=coords.w;
+    // Recover the positive cladding u axis on both sides of a ridge.
+    // Evaluate derivatives before the material branches.
+    vec2 ux=dFdx(uv),uy=dFdy(uv);
+    vec3 across=dFdx(worldRel)*uy.y-dFdy(worldRel)*ux.y;
+    across*=sign(ux.x*uy.y-uy.x*ux.y);
     vec3 plane=n;
     if(part==12&&extent>0.){
         // The chord midpoint lies one apothem from the axis.
@@ -50,12 +101,13 @@ void main(){
             gloss+=.30*pane;
         }
     }else if(part==1){
-        float seam=stripes(uv.x/.61,.048,foot.x/.61);
-        float hem=stripes(uv.x/.61-.05,.033,foot.x/.61);
         float ridge=extent>0.?segment(uv.y,extent-.16,extent,foot.y):0.;
-        paint=mix(vec3(.105,.114,.128),vec3(.74,.75,.73),h*h);
-        paint*=(.92+.14*grain+.20*seam-.36*hem-.28*ridge);
-        gloss=.29;
+        paint=mix(vec3(.073,.083,.101),vec3(.55,.57,.56),h*h);
+        paint*=(.92+.14*grain-.28*ridge);
+        vec3 axis=across*inversesqrt(max(1.e-14,dot(across,across)));
+        vec3 col=standingSeam(axis,n,v,uv,foot,paint,structureVisibility(worldPos,plane));
+        hdr=vec4(aerialPerspective(col,dir,dist),1.);
+        return;
     }else if(part==2){
         // A wide sliding door has tall ribbed leaves. Smaller openings
         // take a horizontal roller shutter behind the same steel return.
@@ -152,7 +204,14 @@ void main(){
         occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);
     }
     vec3 ambient=vec3(.43,.5,.61)*(.72+.28*n.z);
-    vec3 sun=vec3(1.8,1.62,1.39)*ndl*structureVisibility(worldPos,plane);
+    vec3 beam=vec3(1.8,1.62,1.39);
+    if(part==0||part==2||part==13){
+        // Vertical cladding receives half a sky and the adjacent
+        // ground's reflected irradiance in its lower hemisphere.
+        ambient=.5*(vec3(.35,.410,.49)+vec3(.14,.143,.112));
+        beam=vec3(1.07,.979,.847)*1.04;
+    }
+    vec3 sun=beam*ndl*structureVisibility(worldPos,plane);
     vec3 col=paint*(ambient*occlusion+sun)+sun*(gloss*pow(ndh,24.))+emit;
     if(part==12){
         // Broad sky and ground reflection in the rough finish. Keep
