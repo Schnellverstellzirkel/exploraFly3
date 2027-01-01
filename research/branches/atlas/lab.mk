@@ -8,4 +8,6 @@ $(BUILD)/shaders/bough_atlas_preview.%.spv: $(ATLASLAB)/bough_atlas_preview.%
 	@$(GLSL) -V --target-env vulkan1.2 -Ishaders --depfile $@.d $< -o $@
 $(BUILD)/boughcheck: $(ATLASOBJECTS) | $(ATLASPROJECT) $(ATLASVIEWS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -o $@
--include $(BUILD)/$(ATLASLAB)/check.d
+$(BUILD)/crown-flight: $(BUILD)/$(ATLASLAB)/approach.o $(RENDER) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+-include $(BUILD)/$(ATLASLAB)/check.d $(BUILD)/$(ATLASLAB)/approach.d
