@@ -36,7 +36,7 @@ level cruise, normally 115 mph with flaps up.
   [representative light aircraft inertia tensor, table 15](https://ntrs.nasa.gov/api/citations/19720018355/downloads/19720018355.pdf#page=160).
   Tail derivatives, propeller wash coverage, crank inertia and separated
   flow are estimates. Deep stalls and overspeed are extrapolations. There
-  is no structural damage or ground reaction in this layer.
+  is no structural damage. The [gear solver](gear.md) handles ground contact.
 
 ## CPU checks
 
