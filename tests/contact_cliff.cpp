@@ -1,4 +1,5 @@
 #include "contact.cliff.cast.hpp"
+#include "contact.cliff.ray.hpp"
 #include <cstdio>
 #include <cstdlib>
 
@@ -113,6 +114,10 @@ void planeShift(Wall &wall) {
     auto h = contactHeight(field, origin, surface);
     require(std::abs(h - origin.z) < 1.e-7, "oblique chart shift");
     require(contactHeight(field, origin, {&wall.lakes, false}) == crest, "ordinary relief");
+    auto target = origin - east * 10. + zenith * 10.;
+    auto eye = origin + east * 10.;
+    auto lift = cameraGroundLift(field, target, eye, .6, surface);
+    require(std::abs(lift - (grade * 10. + .6)) < 1.e-6, "projected face clearance");
     double error = 0.;
     for (int i = 0; i < 4; ++i) {
         Airframe a, b;
@@ -144,6 +149,18 @@ void pocket(Wall &wall) {
     double floor = contactHeight(field, column, surface);
     double top = contactHeight(field, column + zenith * 30., surface);
     require(floor < crest - 10. && top > crest + 12., "three elevation crossings");
+    auto target = column - 17. * east;
+    auto clear = cameraGroundEye(field, target, column, .6, surface);
+    require(norm2(clear - column) == 0., "unobstructed boom under the shelf");
+    auto eye = column + 5. * east;
+    for (double offset : {17., 4.}) {
+        auto aim = column - offset * east;
+        auto adjusted = cameraGroundEye(field, aim, eye, .6, surface);
+        require(length(adjusted - aim) >= Hull::radius + 1., "external camera away from shell");
+        auto a = aim - field.origin, b = adjusted - field.origin;
+        auto safe = cliff::probe(field, surface, a, b, .599);
+        require(safe.end == 1., "boom path clears solid rock");
+    }
     Airframe a;
     a.location = column - 7. * east;
     require(!sweepTerrain(field, a, a, surface), "empty pocket under overhang");

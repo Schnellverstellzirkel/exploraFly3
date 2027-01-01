@@ -28,6 +28,10 @@ double contactHeight(const Terrain &field, Point point, ContactSurface surface =
 double cameraGroundLift(const Terrain &field, Point target, Point eye, double margin,
                         ContactSurface surface = {});
 
+// An external boom can also retract or turn away from a nearby roof.
+Point cameraGroundEye(const Terrain &field, Point target, Point eye, double margin,
+                      ContactSurface surface = {});
+
 struct Recovery {
     Point point;
     double yaw{}, slope{};

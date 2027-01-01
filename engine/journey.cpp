@@ -77,9 +77,9 @@ Camera observer(const Terrain &field, const AirView &frame, const TraceView &con
     Point eye = target - look.forward * distance;
     // Keep an external camera out of the land when skimming a cliff.
     // The test is in metres and does not change the aircraft trajectory.
-    double lift = cameraGroundLift(field, target, eye, .60, surface);
-    if (lift > 0.) {
-        eye.z += lift;
+    auto adjusted = cameraGroundEye(field, target, eye, .60, surface);
+    if (norm2(adjusted - eye) > 0.) {
+        eye = adjusted;
         look.forward = unit(target - eye, look.forward);
         look.right = unit(cross(look.forward, look.up), look.right);
         look.up = cross(look.right, look.forward);

@@ -1,4 +1,5 @@
 #include "contact.bounds.hpp"
+#include "contact.cliff.ray.hpp"
 #include "contact.detail.hpp"
 #include "shoreflora_contact.hpp"
 
@@ -24,15 +25,113 @@ struct Edges {
         }
     }
 };
-} // namespace
 
-double cameraGroundLift(const Terrain &field, Point target, Point eye, double margin,
-                        ContactSurface surface) {
+// For callers constrained to an upward-only correction, intersect each
+// upward face with the horizontal projection of the sight line. The lift
+// is affine in 1/t and reaches its maximum at one of the two ends.
+struct Skyline {
+    V3 target, eye;
+    double start, margin, lift;
+
+    bool accept(contact::Bounds b) const {
+        contact::Interval t;
+        V3 d = eye - target;
+        return b.high.z + margin > std::min(start, eye.z + lift) &&
+               t.clip(b.low.x - target.x, -d.x) && t.clip(target.x - b.high.x, d.x) &&
+               t.clip(b.low.y - target.y, -d.y) && t.clip(target.y - b.high.y, d.y);
+    }
+    bool begin(contact::Bounds b) const { return accept(b); }
+
+    void face(contact::Triangle f) {
+        auto n = cross(f.b - f.a, f.c - f.a);
+        if (n.z <= 1.e-15) {
+            return;
+        }
+        contact::Interval t;
+        auto d = eye - target;
+        d.z = 0.;
+        auto clip = [&](V3 a, V3 b) {
+            auto out = cross(b - a, zenith);
+            return t.clip(dot(out, target - a), dot(out, d));
+        };
+        if (clip(f.a, f.b) && clip(f.b, f.c) && clip(f.c, f.a)) {
+            double h = dot(n, f.a - target) / n.z + target.z + margin - start;
+            double slope = -dot(n, d) / n.z;
+            for (double u : {t.low, t.high}) {
+                if (u > 0.) {
+                    lift = std::max(lift, h / u + slope + start - eye.z);
+                }
+            }
+        }
+    }
+};
+
+double cliffCamera(const Terrain &field, ContactSurface surface, V3 a, V3 b, double margin,
+                   double previous, Point *replacement) {
+    using namespace contact;
+    double lift = std::max(previous, margin - b.z);
+    auto ray = cliff::probe(field, surface, a, b + zenith * lift, margin);
+    if (ray.end >= 1.) {
+        return lift;
+    }
+
+    // Raising a boom through the underside can put it inside the same
+    // wall. Retract toward the target first. Keep the eye outside the
+    // aircraft radius including the offset of the aim point and lens.
+    if (replacement) {
+        auto place = [&](const cliff::Ray &path) {
+            V3 offset = path.d * std::max(0., path.end - cushion);
+            if (norm2(offset) < (Hull::radius + 1.) * (Hull::radius + 1.)) {
+                return false;
+            }
+            *replacement = field.origin + a + offset;
+            return true;
+        };
+        if (place(ray)) {
+            return 0.;
+        }
+        // A wall too close for a safe retraction needs a different
+        // sight line. Try the tangent first to retain the viewing side.
+        auto n = ray.normal, direction = unit(ray.d);
+        auto tangent = unit(direction - n * dot(direction, n), zenith);
+        auto side = unit(cross(n, zenith), east);
+        double radius = std::max(Hull::radius + 1.5, length(b - a));
+        for (auto v : {unit(tangent + n * .25), n, zenith, -direction, side, -side}) {
+            V3 trial = a + v * radius;
+            trial.z = std::max(trial.z, margin);
+            if (auto chart = shore::chartFor(surface)) {
+                trial.z += shore::camera(*chart, a, trial, margin);
+            }
+            if (place(cliff::probe(field, surface, a, trial, margin))) {
+                return 0.;
+            }
+        }
+    }
+
+    V3 top{a.x, a.y, altitude(UINT16_MAX) + 1.};
+    double start = std::max(a.z, cliff::height(field, surface, top) + margin + cushion);
+    Skyline skyline{a, b, start, margin, lift};
+    auto box = Bounds::sweep(a, b, margin);
+    box.high.z = altitude(UINT16_MAX);
+    cliff::visit(field, surface, box, skyline);
+    return skyline.lift;
+}
+
+double correct(const Terrain &field, Point target, Point eye, double margin,
+               ContactSurface surface, Point *replacement) {
     V3 a = target - field.origin, b = eye - field.origin;
     auto span = contact::Bounds::sweep(a, b, contact::cushion);
     auto region = contact::relief(field, span);
     auto chart = shore::chartFor(surface);
     double rockLift = chart ? shore::camera(*chart, a, b, margin) : 0.;
+    auto cliffs = contact::cliff::enabled(surface);
+    if (cliffs && contact::cliff::nearby(field, *cliffs, contact::cliff::expand(span, margin))) {
+        auto expanded = contact::cliff::expand(span, contact::cliff::reach(*cliffs) + margin);
+        if (std::min(target.z, eye.z) >= contact::relief(field, expanded).high + margin) {
+            return rockLift;
+        }
+        return cliffCamera(field, surface, a, b, margin, rockLift, replacement);
+    }
     if (std::min(target.z, eye.z) >= region.high + margin) {
         return rockLift;
     }
@@ -64,5 +163,18 @@ double cameraGroundLift(const Terrain &field, Point target, Point eye, double ma
         y.advance(t);
         diagonal.advance(t);
     }
+}
+} // namespace
+
+double cameraGroundLift(const Terrain &field, Point target, Point eye, double margin,
+                        ContactSurface surface) {
+    return correct(field, target, eye, margin, surface, nullptr);
+}
+
+Point cameraGroundEye(const Terrain &field, Point target, Point eye, double margin,
+                      ContactSurface surface) {
+    double lift = correct(field, target, eye, margin, surface, &eye);
+    eye.z += lift;
+    return eye;
 }
 } // namespace fly
