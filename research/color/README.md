@@ -221,3 +221,43 @@ For a separate colour arithmetic test, download the numerical vectors from [Shar
 curl -fsSL https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/dataNprograms/ciede2000testdata.txt -o "$d/validation.txt"
 python3 -B research/color/metrics.py "$d/validation.txt"
 ```
+
+## Isolating material and occlusion at a gameplay pose
+
+The first argument selects a map and the starting weather. `olden` uses Olden,
+`vatn` uses Geiranger and `tafjord` uses Tafjord. The camera arguments after
+`--look` have the order used by `build/look`, without the final map path.
+These are eye east, north, height in metres, heading, pitch, roll, sun azimuth,
+sun elevation, vertical field of view (angles in degrees), width, density,
+exposure and height in pixels. Set the weather and any time offset separately.
+
+```sh
+make -f Makefile -f research/color/lab.mk build/color-probe
+build/color-probe vatn /tmp/rim --material --stride 2 --look \
+    290.91720 -18738.34364 25.61336 83.702405 1.540550 -0.776558 \
+    193.1 51.4 35.301003 2194 168 9.35 758
+```
+
+The example writes `/tmp/rim.f32`, 379 rows by 1,097 columns by 32 binary32
+values. At stride S the probe reads pixel S·i + floor(S/2) along each axis
+and discards an incomplete final step. Bound the total to 128 MiB per sample
+grid. The stride affects diagnostics only. The camera still resolves all
+2,194 by 758 pixels. The auxiliary dispatch uses the actual terrain shader.
+
+Restrict analysis to terrain (index 15 near 1, excluding mixed shoreline).
+The two optional modes replace the usual lighting decomposition in the
+following zero-based channels.
+
+| Indices | `--material` | `--visibility` |
+|---|---|---|
+| 16–18 | Linear ground RGB albedo | Ledge light, tangent visibility, host confidence |
+| 19 | Direct specular term | Fracture weight |
+| 20–22 | Host normal | Same |
+| 23 | Tundra fraction | Same |
+| 24–26 | Shading normal | Same |
+| 27 | Maximum RGB difference on replay | Same |
+| 28–31 | Snow, stand weight, lit ground, elevation in m | Same |
+
+Range in metres is available at 7. A stand drawn in front of rock can be
+nearer than the CPU's first rock intersection. Reject mismatches before
+comparing shadows. See [the receiver experiment](../outcrop/lighting.md).
