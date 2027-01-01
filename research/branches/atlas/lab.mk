@@ -10,4 +10,7 @@ $(BUILD)/boughcheck: $(ATLASOBJECTS) | $(ATLASPROJECT) $(ATLASVIEWS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -o $@
 $(BUILD)/crown-flight: $(BUILD)/$(ATLASLAB)/approach.o $(RENDER) | $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lpng -lzstd -o $@
+$(BUILD)/crown-pigment: $(BUILD)/$(ATLASLAB)/pigment.o
+	$(CXX) $(LDFLAGS) $^ -ltiff -lzstd -o $@
+-include $(BUILD)/$(ATLASLAB)/pigment.d
 -include $(BUILD)/$(ATLASLAB)/check.d $(BUILD)/$(ATLASLAB)/approach.d
