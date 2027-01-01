@@ -30,10 +30,12 @@ describe projection models for wide lenses.
 [Rolling Shutter Camera Self-Calibration](https://arxiv.org/abs/2608.01509)
 considers intrinsics and scan motion jointly. We can simplify this problem
 using the known rotation axis of a roughly rigid two-blade assembly.
-For a rectilinear ray with slopes **t**, use the scan coordinate
+For a rectilinear ray with slopes **t**, the original solve uses
 **t** / sqrt(1 + 2 |**t**|² / 3). The coefficient follows by matching
 atan(r)/r at the optical axis. This costs a single reciprocal square root.
 It avoids extrapolating a polynomial that folds over at wide fields of view.
+The [later projection test](#the-scan-before-rectification) keeps these
+measurements fixed while comparing physical scan laws at run time.
 
 Measure subpixel crossings at three fractions of the local silhouette
 contrast, sampling perpendicular to the predicted apparent blade at 36
@@ -189,12 +191,13 @@ of projected width. Each end of a strip must have standard deviation under
 by 1 − tan β (ray · tangent) / (ray · axis) to undo projection. Fit the
 remaining width and taper with a soft L1 loss at 3 mm. The split holds out
 every middle second of three. An initial trial with diffuse return from
-the white nose yielded 122.97 and 57.61 mm on 13,854 strips. The adopted
-values are 123 and 57.6 mm. The 6,647 held strips give 122.49 and 57.32.
+the white nose yielded 122.97 and 57.61 mm on 13,854 strips. That version
+used 123 and 57.6 mm. The 6,647 held strips give 122.49 and 57.32.
 With the earlier blade lighting the control gives 122.77 and 58.14 mm
 on 13,764 fit strips, 122.30 and 57.91 on 6,584 held. Tenths of a
 millimetre here depend on photometry and selection. These estimates
-are for the simulation only.
+are for the simulation only. The [two-arm measurement](#opposed-blades-at-the-threshold)
+below supersedes that taper.
 
 ## Returned light at the rear face
 
@@ -249,3 +252,131 @@ Interleaved 1080p runs from frame 410 on Radeon 780M gave mean frame
 medians of 3.888 → 4.012 ms clean and 4.913 → 4.961 ms wearable for
 adding rear illumination. The cabin pass alone took .385 → .395 ms
 clean and .362 → .369 ms wearable.
+
+## Opposed blades at the threshold
+
+The [rolling shutter measurement by Zhao et al.](https://onlinelibrary.wiley.com/doi/10.1155/2018/1037083)
+uses blade deformation to infer speed. Here the shaft already has a
+speed estimate. At frame 390 (13 s into the run), check the opposite
+.60 m stations at about (690,781) and (1376,705) in the native 1080p
+image. Their exposures centre about 5.6 ms apart. At 212.5 rad/s that
+is 68° of motion, leaving about 112° between the visible arms. Each
+travels about 45 mm in the 355 µs shutter. The pitched chord projects
+to about 125 mm on the left and 103 mm on the right. One frame can
+show quite different apparent widths on two identical blades.
+
+Freeze the [corrected geometric labels](gaps.md) from `880c077`. Use
+the 930-frame F4 export and meter log of `cdcce04` for the control,
+`1b17fcd` for taper alone, then the same build with only the lens
+changes from `d407083`. Keep the old scan when **sampling** the
+profiles, so all films use the same strips.
+
+```sh
+PYTHONPATH=. python3 research/traveler/opposed.py pilot.mp4 control.mp4 \
+    taper.mp4 classes.bin build/exposure.txt equisolid.mp4
+```
+
+With those labels the earlier nominal [planform fit](planform.py)
+gives 122.84 and 63.05 mm from 17,804 strips. The 8,465 held strips
+give 122.35 and 62.69 mm. Separately, match opposite arms of the same
+16 mm station in each control frame. Discard sloping backgrounds over
+11 codes. Fit the average of both inferred widths once per pair.
+The 2,096 fit pairs give 63.97 mm of taper, the 1,056 held pairs
+63.74 mm. Grouping by which physical arm appears on the left gives
+64.02 and 63.75 mm. Grouping by image side instead gives 58.16 and
+70.44 mm across the two splits. The latter difference follows the
+view, so use one common section. Keep 123 mm at the knee, change
+the taper to 63 mm and regenerate the [load curve](loading.md).
+The simulated tip is narrower than the nominal new section. The
+recording cannot separate wear from exposure or identify the part.
+
+## The scan before rectification
+
+[Kannala and Brandt's projection families](https://users.aalto.fi/~kannalj1/calibration/Kannala_Brandt_calibration.pdf#page=3)
+give a useful test with no additional coefficients. Shift the expected
+crossing by radius times the change in scan phase. Convert to pixels
+with the local transverse gradient. For station radii .32–.915 m and
+travel under 90% of projected control width, the held mean absolute
+centre errors are 3.689 px rectilinear, 1.515 stereographic, 1.589
+orthographic, .952 equidistant, .934 original approximation and .878
+equisolid. A fresh equisolid render gives .877 px. Both sides improve.
+This test holds out one whole second per three from the comparison,
+but the existing track was estimated from the same flight. It cannot
+establish the actual lens prescription.
+
+Use the equisolid radius 2 sin(θ/2). With c = cos θ and tangent slopes
+**t**, the sensor position is **t** c / sqrt((1+c)/2). This changes
+the absolute time from the sensor centre by about 1.06% at the corners.
+Apply this to the Traveler image, glass, receiver lights, rotor and its
+reflections and shadow. Keep the original direction, clock, fitted
+phase, shutter and common takeover path. The wide Wyvern optics have
+their own calibration.
+
+| Fixed blade and sweep regions, RGB MAE / temporal Y′ MAE | Control | Taper | Taper + equisolid |
+| --- | ---: | ---: | ---: |
+| 0–6 s | 6.992 / 7.658 | 6.858 / 7.434 | 6.920 / 7.475 |
+| 6–13 s | 6.791 / 5.852 | 6.638 / 5.682 | 6.624 / 5.659 |
+| 13–19 s | 7.167 / 6.668 | 7.046 / 6.575 | 6.995 / 6.516 |
+| 19–25 s | 6.887 / 6.491 | 6.886 / 6.604 | 6.778 / 6.488 |
+| 25–31 s | 7.907 / 8.375 | 7.895 / 8.446 | 7.673 / 8.201 |
+| Held | 7.024 / 6.757 | 6.928 / 6.691 | 6.871 / 6.613 |
+| Full blade | 7.128 / 6.941 | 7.040 / 6.876 | 6.976 / 6.799 |
+| Full frame | 6.990 / 3.532 | 6.987 / 3.528 | 6.985 / 3.523 |
+
+Repeat with the [moving near-edge test](../optics/silhouettes.cpp)
+and its matching occlusion changes. Keeping the same taper, held
+blade errors are 6.929 / 6.693 with the prior approximation, 6.947
+/ 6.718 with exact equidistant and 6.869 / 6.612 with equisolid.
+The lens alone hurts the first six seconds. Excluding the blade from
+RGB and either endpoint of temporal differences, held errors change
+from 6.9602 / 3.4783 to 6.9599 / 3.4778. A 15°/s yaw in either
+direction keeps the top-right support's centroid scatter at .02
+and .04 px. The chart loses no rods. Its largest step error remains
+.158 px. F4 off gives identical PNGs at 13 s. On Radeon 780M, two
+matched batches of four 96-frame runs from frame 410 in opposite
+orders gave mean medians of 5.38 and 5.14 ms. Separate launches
+gave 5.09 and 5.47 ms. Timing noise exceeds the apparent difference.
+
+```sh
+python3 -m research.traveler.lightpipes --equisolid pilot.mp4 prior.mp4 revised.mp4
+python3 -m research.traveler.sunlight --equisolid pilot.mp4 prior.mp4 revised.mp4
+```
+
+Use the same probe projection on both films. Omit the option for
+earlier results. On 148 held lamp observations, peak channel MAE
+falls from 28.41 to 27.14. Lamps 2 and 3 individually get worse.
+The felt shadow pulse MAE changes from 3.45 to 3.42. The cowling
+pulse MAE rounds to 3.17 for both.
+
+## Residual contrast and timing
+
+Keep motion during a single exposure separate from the time between
+rows, as in [Gaussian Splatting on the Move](https://arxiv.org/abs/2403.13327).
+Differencing the tracked shaft speed at 30 Hz gives at most .036 mm
+of apparent centre shift and .0033 mm change of travel over 53,115
+strips. This cannot exclude unresolved vibration. On 2,500 randomly
+sampled clear strips, compare the short-shutter interval with 64-point
+Gauss–Legendre integration in time. At each node rotate the tangent,
+evaluate radius along the instantaneous blade, reproject the pitched
+chord and average coverage over the same 9 mm box. Mean absolute
+coverage change along ±120 mm strips sampled every 3 mm is .00085.
+The faster interval remains adequate here.
+
+As [Wilburn et al.](https://iacl.ece.jhu.edu/proceedings/cvpr2008/papers/310.pdf)
+show, temporal mixtures also depend on camera response. Test the
+delivered luma directly. On 11,611 held strips the mean absolute
+error across ±72 mm falls from 5.198 to 5.008 with taper and lens.
+On the 1,113 held pairs between .40 and .80 m the median difference
+between left and right core brightness remains 31 codes against 23.14
+in the recording. The same test on the 541 pairs from .80 to .90 m
+gives 46.29 to 45.29 against 40.71.
+
+Add the revised windshield halo from `3b0acb4` to the moving support
+build. Test the lower radiance limit by setting only the direct
+blade return to zero in `throughCabin`. Inner pairs retain a left
+bias of +3.53 codes while the right bias moves from +1.21 to −4.91.
+Overall strip error rises from 4.966 to 6.208. Direct sun rays from
+the acrylic at the left blade centres also cross the rotor plane no
+closer than 1.06 m from the hub, outside the .927 m tip. Retain the
+matte return. The remaining contrast difference could involve glass
+scatter, image formation or background radiance.
