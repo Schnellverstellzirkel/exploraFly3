@@ -38,7 +38,9 @@ struct CoverPage {
     explicit operator bool() const { return offset != 0; }
 
     // x, y are local to the page. Signed metres capped at 8 outside.
-    double clearance(double x, double y) const {
+    // The streamer can reserve the outer crown at a roof or landing
+    // while still permitting roadside branches to overhang a drive.
+    double clearance(double x, double y, double roofMargin = 0.) const {
         if (!offset) {
             return 8.;
         }
@@ -58,7 +60,8 @@ struct CoverPage {
                 continue;
             }
             double b = v - width;
-            result = std::min(result, a > 0 && b > 0 ? std::sqrt(a * a + b * b) : std::max(a, b));
+            double d = a > 0 && b > 0 ? std::sqrt(a * a + b * b) : std::max(a, b);
+            result = std::min(result, (extent >> 30) == 2 ? d : d - roofMargin);
         }
         return result;
     }

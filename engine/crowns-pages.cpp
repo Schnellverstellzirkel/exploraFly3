@@ -508,8 +508,11 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                         continue;
                     }
                 }
-                if (buildings && buildings.clearance((xx + .5) / 16., (yy + .5) / 16.) <
-                                     std::max(.56, tree.radius * (.45 / 32.))) {
+                // Keep the entire crown clear of roofs. The largest
+                // representable radius remains below the 8 m page halo.
+                double r = tree.radius / 32.;
+                if (buildings && buildings.clearance((xx + .5) / 16., (yy + .5) / 16., .55 * r) <
+                                     std::max(.56, .45 * r)) {
                     continue;
                 }
                 output.emit({uint16_t(xx), uint16_t(yy), tree.height, tree.radius}, {a, b, c, d}, s,

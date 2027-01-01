@@ -81,3 +81,26 @@ east exclusive and class), then 16-byte EFB roof records. A zero length
 denotes an unmeasured point with all shape fields zero. The two island
 windows overlap geographically. A building may therefore appear once on
 each island. Municipal coverage ends before some island edges.
+
+## Forest contact
+
+With the original survey tiles, test the actual settlement and crown
+generators together, including mapped lakes, registered drives and planted
+trees. The small clearance test exercises CPU and GPU distance agreement.
+
+```sh
+make -f Makefile -f research/villages/holdings/lab.mk build/holdings-check \
+  build/villages build/crowns-pages build/villages-clearance
+build/holdings-check
+build/villages
+build/crowns-pages
+tools/validate build/villages-clearance
+```
+
+Trees formerly required at least 45% of their radius to stand outside any
+structure. To prevent a crown clipping an eave, reserve another 55% at roofs
+and entrances. Driveways and low objects permit overhang. The maximum coded
+radius is 255/32 m, within the 8 m lookup halo. The independent check
+compares circles with the decoded oriented eave rectangles. It allows
+4 mm for the quantized clearance lookup. A crown circle is a nominal plan
+envelope. It cannot certify every moving needle during wind gusts.
