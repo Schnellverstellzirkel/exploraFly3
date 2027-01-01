@@ -1,5 +1,7 @@
 # Directional crown projections
 
+See [hillside crowns](stands.md) for the current 64-view atlas, moving camera tests and stand lighting. The original 32-view experiments follow below.
+
 Each instance keeps its measured height, radius, species, variant and yaw as it crosses the mesh cutoff. At startup the renderer captures the 12 finest branch meshes into a GPU atlas in 32 directions each. An indexed quad then covers the projected crown and trunk. Gaps admit the terrain, water and underlying trees. The shader recomputes sun and sky response for the current weather.
 
 [Bruneton and Neyret, 2012](https://onlinelibrary.wiley.com/doi/full/10.1111/j.1467-8659.2012.03016.x) describe directional depth images for forest rendering. [Epic’s impostor baker](https://dev.epicgames.com/documentation/en-us/unreal-engine/impostor-baker-plugin-in-unreal-engine) describes the cost and quality tradeoffs between nearest views, blended views and parallax. [Reshadable Impostors with LOD, 2025](https://onlinelibrary.wiley.com/doi/10.1111/cgf.70183) addresses filtering material and geometry across scales. The implementation here uses our procedural trees and original shader code. The atlas contains optical parameters, geometry and occupancy. No scene radiance is pre-rendered.
