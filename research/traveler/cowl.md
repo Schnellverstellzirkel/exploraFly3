@@ -7,6 +7,9 @@ blade turns. A narrow bright strip stays at the windshield foot. The
 previous mesh also put a bright stripe along its leading boundary.
 On a smooth nose bowl the visible tangent moves with the eye.
 
+The [follow-up survey](enamel.md) measures the outer shoulders and
+the shared loss of light where the two moving strokes meet.
+
 ## Evidence for the shape
 
 The [1975 AA-5 three-view](https://commons.wikimedia.org/wiki/File:Grumman_American_AA-5_Traveler_3-view_line_drawing.png)
