@@ -17,6 +17,8 @@ struct MenuBox {
     }
 };
 
+enum class TravelerMode { off, approach, flight, flaps, recovery };
+
 struct FlightdeckData {
     bool help{}, performance{}, telemetry{};
     const Airframe *aircraft{};
@@ -27,7 +29,7 @@ struct FlightdeckData {
     std::string_view credit = "Survey credits and licences   /   assets/SOURCES.md";
     bool hints{}, glasses{}, azerty{};
     int menuSelection = -1; // 0 = Fjords & World, 1 = Kerrville Airfield, -1 = off
-    bool airfieldMode{};
+    TravelerMode traveler{};
     std::string_view menuStatus;
 };
 

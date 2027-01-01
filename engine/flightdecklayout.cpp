@@ -400,7 +400,7 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
              "Norwegian fjords, Isle of Skye, Namib dunes, Utah canyons & Icelandic glaciers",
              "Free flight · Mach 3 boost (Shift) · F4 Meta Glasses · 12 air starts (Tab)"},
             {"2", "KERRVILLE AIRFIELD   ·   KERV RWY 12 (AA-5 TRAVELER)",
-             "Texas Hill Country 3DEP terrain + NAIP airfield · Calibrated approach & landing",
+             "Follow the approach or press T to take control over Texas Hill Country",
              "Live F4 Glasses / Clean toggle · Pause & scrub (Space / Arrows) · Free look (RMB)"},
         };
         for (int i = 0; i < 2; ++i) {
@@ -472,7 +472,7 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
     auto credit = input.credit.substr(0, sizeof(GuideCache::credit));
     const bool compactGuide = input.hints && !input.help;
     int mode = input.performance + 2 * input.telemetry + 4 * compactGuide + 8 * input.glasses +
-               16 * input.azerty + 32 * input.airfieldMode;
+               16 * input.azerty + 32 * int(input.traveler);
     if (cache && (input.help || compactGuide) && cache->pieces && cache->size.width == size.width &&
         cache->size.height == size.height && cache->mode == mode &&
         credit == std::string_view(cache->credit, cache->length)) {
@@ -532,15 +532,29 @@ uint32_t layout(Packet &out, const Type &type, VkExtent2D size, const Flightdeck
             "F5 Photo   F6 Record   F7 Replay   F11 Full   V Sync",
             "M Menu   F8 Hide   F1 Help   Esc Quit"};
         std::string_view airfieldLines[] = {
-            "Kerrville KERV Rwy 12   ·   AA-5 Traveler Approach",
+            "AA-5 Traveler   ·   T Take control",
             "Space / P Pause   Left / Right Scrub   , / . Frame",
-            "1-5 Keyframes (118-142s)   [ / ] Speed   R Restart",
+            "1-5 Approach points   [ / ] Speed   R Restart",
             "Right click Free Look   Wheel Zoom   Middle click Reset",
             "F2 FPS   F5 Photo   F11 Full   V Sync",
             "M Menu   F8 Hide   Esc Quit"};
-        std::span<const std::string_view> lines =
-            input.airfieldMode ? std::span<const std::string_view>(airfieldLines)
-                               : std::span<const std::string_view>(fjordsLines);
+        std::string_view controlLines[] = {
+            input.traveler == TravelerMode::recovery ? "Impact   ·   Returning to flight"
+            : input.traveler == TravelerMode::flaps  ? "AA-5   ·   In control   ·   F Raise flaps"
+                                                    : "AA-5   ·   In control   ·   F Lower flaps",
+            input.azerty ? "Z/S Pitch   Q/D Roll   A/E Yaw" : "W/S Pitch   A/D Roll   Q/E Yaw",
+            "Shift/Ctrl Throttle   Space Brake   H Assist",
+            "Right click Look   Wheel Zoom   Middle click Center",
+            "P Pause   [ / ] Speed   R Replay   1-5 Approach points",
+            "F2 FPS   F5 Photo   F11 Full   V Sync",
+            "M Menu   F8 Hide   Esc Quit"};
+        std::span<const std::string_view> lines = controlLines;
+        if (input.traveler == TravelerMode::off) {
+            lines = fjordsLines;
+        }
+        if (input.traveler == TravelerMode::approach) {
+            lines = airfieldLines;
+        }
         const auto &indicator = type.atMost(face.cap + 2);
         std::string_view state =
             input.glasses ? " GLASSES  ON   ·   F4 Toggle " : " GLASSES  OFF   ·   F4 Toggle ";

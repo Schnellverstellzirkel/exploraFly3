@@ -2,6 +2,7 @@
 #include "approach.hpp"
 #include "audio.hpp"
 #include "traveler_sound.hpp"
+#include "traveler_run.hpp"
 #include "devices.hpp"
 #include "flightdeck.hpp"
 #include "host.hpp"
@@ -26,14 +27,16 @@ using Speed = Timeline::Speed;
 using namespace std::string_view_literals;
 
 void usage() {
-    puts("ExploraFly3 " EXPLORAFLY_VERSION " · Free flight in the Westland Wyvern S.4 & Kerrville KERV Rwy 12\n"
+    puts("ExploraFly3 " EXPLORAFLY_VERSION
+         " · Free flight in the Westland Wyvern S.4 & Kerrville KERV Rwy 12\n"
          "./fly [--menu | --fjords | --airfield] [--route 1] [--mount chase] [--size 1440x810]\n"
          "      [--single] [--ev 0] [--fullscreen] [--vsync] [--mute] [--hud] [--stats]\n"
          "      [--controls] [--glasses | --no-glasses] [--hints | --no-hints]\n"
          "      [--record flight.eft | --replay flight.eft] [--frames n]\n"
          "./fly --capture photo.png [--start seconds] [options]\n"
          "./fly --film video.mp4|master.mkv [--seconds 6] [--fps 60] [--nvenc] [--start seconds]\n"
-         "--airfield also supports --capture and --film. The 31-second approach loops with glasses on.\n"
+         "--airfield also supports --capture and --film. T takes control during the 31-second "
+         "loop.\n"
          "Cameras   cockpit  fin  port  starboard  chase  orbit\n"
          "Locations");
     int i = 0;
@@ -339,6 +342,11 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     double elapsed = settings.start > 0. ? std::fmod(settings.start, Approach::length) : 0.;
     bool paused = false;
     bool glasses = settings.airfieldGlasses;
+    Devices devices(host.window);
+    devices.liveView(false); // The approach has its own look, zoom and recording controls.
+    std::optional<traveler::Run> live;
+    bool firstLive = false;
+    bool azerty = SDL_GetKeyFromScancode(SDL_SCANCODE_A) == SDLK_q;
     double rate = 1.;
     bool freeLook = false;
     LookOffset head;
@@ -346,7 +354,8 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     unsigned submitted = 0;
     bool quit = false, openMenu = false;
     auto lastTick = Clock::now();
-    printf("Kerrville Airfield ready in %.2f s · %ux%u · F4 glasses · Space pause · M menu · Esc quit\n",
+    printf("Kerrville Airfield ready in %.2f s · %ux%u · T take control · F4 glasses · P pause · M "
+           "menu · Esc quit\n",
            std::chrono::duration<double>(lastTick - start).count(), settings.size.width,
            settings.size.height);
     fflush(stdout);
@@ -360,9 +369,14 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
     while (!quit && !openMenu && (!settings.frames || submitted < settings.frames)) {
         bool screenshot = false;
         double previous = elapsed;
+        bool restarted = false;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             host.handle(event);
+            devices.handle(event);
+            if (event.type == SDL_KEYMAPCHANGED) {
+                azerty = SDL_GetKeyFromScancode(SDL_SCANCODE_A) == SDLK_q;
+            }
             if (isWindowClose(event, host.window)) {
                 quit = true;
             } else if (event.type == SDL_MOUSEMOTION && freeLook) {
@@ -380,7 +394,21 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                 }
             } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
                 auto sc = event.key.keysym.scancode;
-                if (sc == SDL_SCANCODE_ESCAPE) {
+                if (live &&
+                    (sc == SDL_SCANCODE_R || (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_5))) {
+                    live.reset();
+                    firstLive = false;
+                    devices.reset();
+                    restarted = true;
+                    paused = false;
+                }
+                if (sc == SDL_SCANCODE_T && !live && host.focused()) {
+                    live.emplace().take(approach->track, elapsed, traveler::Airfield(*approach));
+                    firstLive = true;
+                    paused = false;
+                } else if (sc == SDL_SCANCODE_F && live) {
+                    live->flaps();
+                } else if (sc == SDL_SCANCODE_ESCAPE) {
                     quit = true;
                 } else if (sc == SDL_SCANCODE_M) {
                     openMenu = true;
@@ -396,7 +424,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                     host.setFullscreen(!host.fullscreen());
                 } else if (sc == SDL_SCANCODE_V) {
                     host.setVsync(!host.vsync());
-                } else if (sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_P) {
+                } else if ((!live && sc == SDL_SCANCODE_SPACE) || sc == SDL_SCANCODE_P) {
                     paused = !paused;
                 } else if (sc == SDL_SCANCODE_R) {
                     elapsed = 0.;
@@ -404,14 +432,14 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                     setLook(false);
                     head.reset();
                     zoomScale = 1.;
-                } else if (sc == SDL_SCANCODE_LEFT) {
+                } else if (!live && sc == SDL_SCANCODE_LEFT) {
                     elapsed = std::clamp(elapsed - 1.0, 0., Approach::length - 1. / 30.);
-                } else if (sc == SDL_SCANCODE_RIGHT) {
+                } else if (!live && sc == SDL_SCANCODE_RIGHT) {
                     elapsed = std::clamp(elapsed + 1.0, 0., Approach::length - 1. / 30.);
-                } else if (sc == SDL_SCANCODE_COMMA) {
+                } else if (!live && sc == SDL_SCANCODE_COMMA) {
                     paused = true;
                     elapsed = std::clamp(elapsed - 1. / 30., 0., Approach::length - 1. / 30.);
-                } else if (sc == SDL_SCANCODE_PERIOD) {
+                } else if (!live && sc == SDL_SCANCODE_PERIOD) {
                     paused = true;
                     elapsed = std::clamp(elapsed + 1. / 30., 0., Approach::length - 1. / 30.);
                 } else if (sc == SDL_SCANCODE_LEFTBRACKET || sc == SDL_SCANCODE_MINUS) {
@@ -437,7 +465,7 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         if (freeLook && !host.focused()) {
             setLook(false);
         }
-        if (previous != elapsed) {
+        if (restarted || previous != elapsed) {
             ++segment;
         }
         if (audible && (paused || !host.focused() || host.minimized()) && sound.volume > 0) {
@@ -463,14 +491,42 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         if (submitted && dtNs > 0) {
             stats.push(dtNs * 1.e-6, &f->report);
         }
-        if (!paused && host.focused()) {
-            elapsed += dtNs * 1.e-9 * rate;
-            if (elapsed >= Approach::length) {
-                elapsed = std::fmod(elapsed, Approach::length);
-                ++segment;
+        bool playing = !paused && host.focused();
+        devices.frame(dtNs * 1.e-9, host.focused());
+        std::optional<traveler::AircraftState> current;
+        traveler::Airfield site(*approach);
+        TravelerMode mode = TravelerMode::approach;
+        if (live) {
+            Speed speed =
+                playing && !firstLive ? static_cast<Speed>(int(4. * rate)) : Speed::paused;
+            firstLive = false;
+            devices.prepare(live->clock, dtNs, speed);
+            live->clock.advance(dtNs, speed, [&](int64_t) {
+                if (live->step(devices.sample(Devices::Throttle::rate), site)) {
+                    devices.reset();
+                    head.reset();
+                    setLook(false);
+                    zoomScale = 1.;
+                    ++segment;
+                }
+            });
+            elapsed = live->time();
+            current.emplace(live->preview(site));
+            mode = live->recovery                     ? TravelerMode::recovery
+                   : current->flight.flapTarget >= .5 ? TravelerMode::flaps
+                                                      : TravelerMode::flight;
+        } else {
+            devices.prepare({}, dtNs, Speed::paused);
+            if (playing) {
+                elapsed += std::min(dtNs, Timeline::limit) * 1.e-9 * rate;
+                if (elapsed >= Approach::length) {
+                    elapsed = std::fmod(elapsed, Approach::length);
+                    ++segment;
+                }
             }
         }
-        auto view = approach->sample(elapsed, settings.compensation);
+        auto view = current ? current->seat.view(current->flight, settings.compensation)
+                            : approach->sample(elapsed, settings.compensation);
         head.apply(view.camera, dtNs, SDL_GetTicks(), .0022 / zoomScale, glasses);
         if (zoomScale != 1.) {
             view.camera.verticalFov =
@@ -478,6 +534,9 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
         }
         if (audible && !paused && host.focused()) {
             sound = traveler::listen(view, *approach, segment, glasses);
+            if (current) {
+                traveler::applyLoads(sound, *current, live->recovery != 0);
+            }
             audio.update(sound);
         }
         if (screenshot) {
@@ -489,7 +548,8 @@ bool runAirfield(Host &host, Flightdeck &deck, Settings &settings) {
                                .timing = &stats,
                                .hints = !settings.hideHints,
                                .glasses = glasses,
-                               .airfieldMode = true};
+                               .azerty = azerty,
+                               .traveler = mode};
         if (!screenshot && deck.draw(*f, imager->final, overlay)) {
             f->mark("overlays");
         }

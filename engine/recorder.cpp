@@ -193,7 +193,7 @@ void exportAirfield(const Settings &settings) {
             approach.record(f, camera, view, time, settings.airfieldGlasses);
             return RecordedFrame{{.hints = settings.hints || settings.help || settings.instruments,
                                   .glasses = settings.airfieldGlasses,
-                                  .airfieldMode = true},
+                                  .traveler = TravelerMode::approach},
                                  sound};
         },
         [&](unsigned tick, bool audible) {
