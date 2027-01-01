@@ -33,8 +33,8 @@ def sensor_position(uv, curved):
     xy = (uv - MID) / SIZE
     if not curved:
         return xy
-    # Second-order match to the equidistant lens, bounded at grazing
-    # incidence. Use the same one-rsqrt projection in sensor_scan.glsl.
+    # Freeze the original one-rsqrt scan for the historical solve and
+    # matched strips. Compare later projections in opposed.py.
     t = (uv - MID) / FOCAL
     return xy / np.sqrt(1 + (2 / 3) * np.sum(t * t, axis=1, keepdims=True))
 
