@@ -7,6 +7,13 @@ const float c=.6532814824, s=.2705980501;
 const mat4 basis=mat4(vec4(.5),vec4(c,s,-s,-c),vec4(.5,-.5,-.5,.5),vec4(s,-c,c,-s));
 const mat4 inverseBasis=mat4(vec4(.5,c,.5,s),vec4(.5,s,-.5,-c),vec4(.5,-s,-.5,c),vec4(.5,-c,.5,-s));
 
+// Each 4×4 block uses the same four basis vectors. Select by the two
+// coordinate bits so the coefficients remain constants on the GPU.
+vec4 cosineColumn(mat4 transform,int index) {
+    return (index&1)==0 ? (index<2?transform[0]:transform[2])
+                        : (index<2?transform[1]:transform[3]);
+}
+
 // The two half-words of a PCG permutation supply a centred unit-variance
 // triangular deviate. Sample by sensor address and recording interval.
 float photocharge(){
@@ -137,14 +144,14 @@ vec3 deliver(vec3 rgb,vec2 v,vec2 uv,vec2 pitch,bool predicting){
     barrier();
     int u=i-x, w=i-z*8;
     vec4 row=vec4(a[u],a[u+1],a[u+2],a[u+3]);
-    b[i]=dot(row,basis[x]);
+    b[i]=dot(row,cosineColumn(basis,x));
     if(x==0)rowMoments[i>>2]=vec2(dot(row,vec4(.25)),dot(row,row));
     int h=i&~9;
     // One quantized pair per 2x2 square, BT.709 studio-range chroma.
     vec2 subChroma=.25*(chroma[h]+chroma[h+1]+chroma[h+8]+chroma[h+9]);
     vec2 uv709=round(subChroma*224.)*(1./224.);
     barrier();
-    float coeff=dot(vec4(b[w],b[w+8],b[w+16],b[w+24]),basis[z]);
+    float coeff=dot(vec4(b[w],b[w+8],b[w+16],b[w+24]),cosineColumn(basis,z));
     // The sum of the four row means is the DC coefficient of this
     // orthonormal transform. By Parseval the rest of the squared
     // signal is AC energy. Code quiet patches and DC more finely.
@@ -156,8 +163,8 @@ vec3 deliver(vec3 rgb,vec2 v,vec2 uv,vec2 pitch,bool predicting){
     stepSize*=1.+.42*masking+.38*smoothstep(1.5,16.,motion);
     a[i]=round(coeff/stepSize)*stepSize;
     barrier();
-    b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),inverseBasis[z]);
+    b[i]=dot(vec4(a[w],a[w+8],a[w+16],a[w+24]),cosineColumn(inverseBasis,z));
     barrier();
-    float Y=prediction+dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),inverseBasis[x]);
+    float Y=prediction+dot(vec4(b[u],b[u+1],b[u+2],b[u+3]),cosineColumn(inverseBasis,x));
     return vec3(Y+1.5748*uv709.y,Y-dot(uv709,vec2(.187324,.468124)),Y+1.8556*uv709.x);
 }
