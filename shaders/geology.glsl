@@ -127,7 +127,11 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     vec4 drift;
     vec3 deform=geologyDeform(geologyLayers,q,drift);
     bed+=deform*68.0;
-    Rock facies=foliation(bed/span,N,lod,0.2,2.0);
+    // Account for the extra footprint from trilinear reconstruction.
+    // The finer mips carry larger slopes, so integrate the two bands
+    // at the measured angular variance. See research/granite.
+    float reconstruction=smoothstep(.55,2.2,footprint);
+    Rock facies=foliation(bed/span,N,lod-.43*reconstruction,0.2,2.0);
     float rockiness=1.-smoothstep(.72,.98,macro.z);
     vec3 grad=R*(frequency*facies.slope);
     float ratio=facies.ratio;
@@ -136,7 +140,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     // Larger bedding and regional joints carry variation beyond the
     // footprint where the individual fragments merge into diffuse rock.
     const float broad=1127.;
-    vec3 lod2=lod+log2(span/broad)+.36;
+    vec3 lod2=lod+log2(span/broad)+.36-.90*reconstruction;
     Rock wall=foliation((q+deform*132.)/broad,N,lod2,0.,0.);
     float strength=mix(.26,.64,smoothstep(.57,5.,footprint));
     // As the mesh and pixel footprints grow, transfer part of the
@@ -149,6 +153,7 @@ Geology geology(vec3 p,vec3 macro,vec4 shape,vec3 V,float footprint,vec4 survey,
     ratio*=mix(1.,wall.ratio,strength);
     deposit+=.34*(wall.relief-.5);
 #endif
+    grad*=1.-.28*reconstruction;
     vec3 spark=vec3(0.);
     float talus=0.;
 #ifndef MIRRORED
