@@ -254,12 +254,18 @@ struct Footing {
 
     Footing(const Grades::Stencil &grades, Elevations h, int s, int t, int stride = 1) {
         auto point = [&](int u, int v) {
-            int z = (4 - v) * ((4 - u) * h.a + u * h.b) + v * ((4 - u) * h.c + u * h.d);
+            int lo = 4 * h.a + u * (h.b - h.a), hi = 4 * h.c + u * (h.d - h.c);
+            int z = lo * 4 + v * (hi - lo);
             unsigned q = grades.at(u, v);
             weight &= q;
             // In unsurveyed ground use the host surface. Don't treat
             // synthesized erosion noise as evidence of lost vegetation.
-            int delta = 2 * (int16_t(q) >> 4) * int(q & 15);
+            int correction = 2 * (int16_t(q) >> 4);
+            unsigned alpha = q & 15;
+            if (alpha == 15) {
+                return z + correction;
+            }
+            int delta = correction * int(alpha);
             return z + (delta + (delta < 0 ? -7 : 7)) / 15;
         };
         int pitch = 40 * stride;
@@ -394,8 +400,10 @@ template <class T> struct Output {
     uint32_t count{};
     int low = 1 << 30, high = -(1 << 30);
 
+    // Keep the density test out of the measured and planted hot path.
+    template <bool procedural = false>
     void emit(Crown c, Elevations soil, int s, int t, uint16_t cell, const Grades::Stencil &grades,
-              bool detailed = true, int signal = -1, int grade2 = 0) {
+              bool detailed = true, int signal = 0, int grade2 = 0) {
         if constexpr (std::is_same_v<T, Crown>) {
             if (!detailed) {
                 records[count++] = c;
@@ -403,7 +411,7 @@ template <class T> struct Output {
             }
         }
         Footing foot(grades, soil, s, t);
-        if (detailed && signal >= 0 && !foot.supports(signal, c.height, grade2)) {
+        if (procedural && detailed && !foot.supports(signal, c.height, grade2)) {
             return;
         }
         if constexpr (std::is_same_v<T, Crown>) {
@@ -483,6 +491,10 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
         if (rows.size() > out.size()) {
             throw std::length_error("Crowded measured page");
         }
+        // Observed crowns in one 128 m page touch at most 14 x 14
+        // survey cells. The file groups by page alone.
+        Grades::Stencil cache[14][14];
+        uint16_t ready[14]{};
         for (auto c : rows) {
             c.x = uint16_t(c.x + (west - px) * 16);
             c.y = uint16_t(c.y + (south - py) * 16);
@@ -490,10 +502,16 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                 output.records[output.count++] = c;
             } else {
                 int east = px * 16 + c.x, north = py * 16 + c.y;
-                auto p = base + east / 160 + (north / 160) * field.width;
+                int x = east / 160, y = north / 160;
+                int u = x - px / 10, v = y - py / 10;
+                auto &grades = cache[v][u];
+                if (!(ready[v] & (1u << u))) {
+                    grades = field.grades.stencil(left + x, bottom + y);
+                    ready[v] |= 1u << u;
+                }
+                auto p = base + x + y * field.width;
                 output.emit(c, {p[0], p[1], p[field.width], p[field.width + 1]}, east % 160,
-                            north % 160, cells[east / 160 + (north / 160) * gridSide],
-                            field.grades.stencil(left + east / 160, bottom + north / 160));
+                            north % 160, cells[x + y * gridSide], grades);
             }
         }
         if (px >= west + 2 && px + 128 <= west + 4094 && py >= south + 2 &&
@@ -610,8 +628,8 @@ CrownRange generate(std::span<T> out, const Terrain &field, const Survey &survey
                                      std::max(.56, .45 * r)) {
                     continue;
                 }
-                output.emit({uint16_t(xx), uint16_t(yy), tree.height, tree.radius}, {a, b, c, d}, s,
-                            t, texel, grades, broken, signal, grade2);
+                output.template emit<true>({uint16_t(xx), uint16_t(yy), tree.height, tree.radius},
+                                           {a, b, c, d}, s, t, texel, grades, broken, signal, grade2);
             }
         }
     }
