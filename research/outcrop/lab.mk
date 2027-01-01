@@ -21,3 +21,6 @@ $(BUILD)/shaders/ridge-pass.comp.spv: research/outcrop/receiver.comp
 
 $(BUILD)/ridge-pass: $(BUILD)/research/outcrop/receiver.o $(RELIEF) $(GPU) $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) | $(BUILD)/shaders/ridge-pass.comp.spv $(SHADERS)
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
+
+$(BUILD)/telephoto: $(BUILD)/research/outcrop/telephoto.o $(RELIEF) $(GPU) $(addprefix $(BUILD)/engine/,lakes.o resident_lakes.o survey.o crowns.o frames.o) | $(SHADERS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -lzstd -o $@
