@@ -54,13 +54,20 @@ AirColumn fieldAir(vec3 dir, float distanceMetres) {
     float tr=mix(routes.x,routes.y,clearFraction);
     vec3 source = mix(dome,dust,loss.y/max(total,1.e-12));
     // Local diffuse ground return subtends a shrinking solid angle.
-    // Approximate higher orders by the common sky source, with the
-    // leading cubic term of the higher-order contribution at low depth.
     float depth=.000202*distanceMetres*column.x;
     source+=vec3(.086,.126,.112)*column.y/(1.+1.66*depth*depth);
+    // The paths with just one extinction event retain a directionally
+    // resolved solar lobe and local ground bounce. Reuse each route's
+    // transmittance for its probability tau*exp(-tau). The remaining
+    // scattered energy sees a wider phase and the blue sky.
+    float p1=.69314718*distanceMetres*total*mix(1.31*routes.x,.31*routes.y,clearFraction);
+    float scattered=1.-tr;
+    vec3 indirect=vec3(.113,.307,.490)+vec3(.192,.096,.088)*forwardLobe(mu,4.);
+    vec3 air=p1*source+max(0.,scattered-p1)*indirect;
+    // Share the sky source at long range with a cubic onset at low depth.
     float closure=1.-exp2(-.0267*depth*depth*depth);
-    source=mix(source,daylight(mu,dir.z),max(0.,closure));
-    return AirColumn(source*(1.-tr),tr);
+    air=mix(air,scattered*daylight(mu,dir.z),max(0.,closure));
+    return AirColumn(air,tr);
 }
 
 vec3 aerialPerspective(vec3 radiance, vec3 dir, float distanceMetres) {
