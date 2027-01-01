@@ -23,7 +23,9 @@ struct Barrier {
 
 static_assert(sizeof(Header) == 16 && sizeof(Roof) == 36 && sizeof(Barrier) == 20);
 
-enum Finish { siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete };
+enum Finish {
+    siding, roof, shutter, steel, chain, light, wall, shingle, door, pavement, concrete, signal
+};
 
 struct Surface {
     Finish part;
@@ -202,8 +204,8 @@ struct Site {
         }
     }
 
-    void box(Surface s, V3 c, double width, double along, double high) {
-        V3 x = east * (width * .5), y = north * (along * .5), z = zenith * high;
+    void box(Surface s, V3 c, double width, double along, double high, V3 axis = east) {
+        V3 x = axis * (width * .5), y = cross(zenith, axis) * (along * .5), z = zenith * high;
         V3 p[] = {c - x - y, c + x - y, c + x + y, c - x + y};
         for (int i = 0; i < 4; i++) {
             V3 a = p[i], b = p[(i + 1) % 4];
@@ -221,6 +223,89 @@ struct Site {
             V3 p = origin + zenith * h;
             face(material, origin + a * lower, origin + b * lower, p + b * upper, p + a * upper);
             a = b;
+        }
+    }
+
+    // The localizer and shelter are smaller than the roof segmentation
+    // threshold. The 3DEP returns separate eight antenna envelopes on a
+    // level rail, a striped enclosure on a different bearing, and a pole.
+    void localizer() {
+        V3 base{62.30, -111.45};
+        base.z = height(base);
+        V3 axis{std::cos(rad(-4.88)), std::sin(rad(-4.88))}, side = cross(zenith, axis);
+        box({concrete}, base - zenith * .34, 5.41, 3.93, .56, axis);
+        V3 floor = base + zenith * .22;
+        // A four-panel front and rear, with plain end caps.
+        V3 a = axis * 2.62, b = side * 1.89, rise = zenith * 2.67;
+        for (double s : {-1., 1.}) {
+            V3 left = floor - (a + b) * s, right = floor + (a - b) * s;
+            face({signal, 1., 5.24}, left, right, right + rise, left + rise);
+            V3 end = right + b * (2 * s);
+            face({signal}, right, end, end + rise, right + rise);
+            for (double t : {-1., 1.}) {
+                box({steel}, floor + a * s + b * t, .055, .055, rise.z, axis);
+            }
+        }
+        box({steel}, floor + rise, 5.62, 4.21, .044, axis);
+        box({siding, .75}, floor + rise + zenith * .044, 5.64, 4.28, .186, axis);
+        box({steel}, floor + axis * 2.645, .06, 1.12, 2.17, axis);
+        box({siding, .66}, floor + axis * 2.69, .04, 1.01, 2.12, axis);
+        V3 vent = floor - axis * 2.683 - side * .69 + zenith * 1.63;
+        box({steel}, vent, .09, .66, .45, axis);
+        for (int j = 0; j < 5; ++j) {
+            box({siding, .54}, vent + zenith * (.07 + j * .08), .16, .69, .038, axis);
+        }
+        V3 cabinet = floor + axis * 3.32;
+        box({concrete}, cabinet - zenith * .46, .92, .86, .32, axis);
+        box({steel}, cabinet - zenith * .14, .72, .66, .90, axis);
+
+        V3 p{.52, -97.70};
+        p.z = height(p) + 1.88;
+        box({siding, .68}, p - north * .83 - zenith * 1.41, 15.58, .12, .23);
+        for (int i = 0; i < 8; ++i) {
+            double x = 1.965 * (i - 3.5);
+            V3 centre = p + east * x;
+            for (double y : {-.83, .83}) {
+                V3 foot = centre + north * y;
+                foot.z = height(foot) - .18;
+                box({concrete}, foot, .54, .52, .31);
+                box({signal, 0.}, foot + zenith * .13, .09, .085, p.z - foot.z - .13);
+            }
+            box({signal, .25}, centre, 1.32, 3.12, .123);
+            box({signal}, centre + zenith * .123, .16, 3.13, .066);
+        }
+        V3 pole{66.58, -124.78};
+        pole.z = height(pole);
+        rim(pole - zenith * .15, {steel}, 6.95, .115, .072);
+        box({steel}, pole + zenith * 2.68, 1.02, .76, 1.29);
+        box({siding, .78}, pole + zenith * 3.97, 1.17, .87, .08);
+    }
+
+    // Follow the measured droop from mouth to tip. Both sides of the
+    // open fabric tube remain visible when flying past the mast.
+    void windCone() {
+        V3 p{-213.24, 435.74};
+        p.z = height(p);
+        box({concrete}, p - zenith * .16, .86, .86, .31);
+        rim(p, {steel}, 6.51, .119, .056);
+        box({light, .9}, p + zenith * 6.51, .16, .16, .12);
+        V3 along = unit(V3{-2.19, -1.87}), across = cross(zenith, along);
+        for (double z : {5.21, 6.11}) {
+            box({steel}, p + along * .09 + zenith * (z - .02), .24, .056, .04, along);
+        }
+        auto point = [&](double t, double phi) {
+            V3 radial = across * std::cos(phi) + zenith * std::sin(phi);
+            return p + along * (t * 3.10 + .16) + zenith * (5.66 - t * t * 1.42) +
+                   radial * (.45 - .265 * t);
+        };
+        for (int i = 0; i < 3; ++i) {
+            double t = i / 3., u = (i + 1.) / 3.;
+            for (int j = 0; j < 10; ++j) {
+                double a = j * pi / 5., b = (j + 1.) * pi / 5.;
+                V3 e = point(t, a), f = point(t, b), g = point(u, b), h = point(u, a);
+                face({signal, .5}, e, f, g, h);
+                face({signal, .5}, f, e, h, g);
+            }
         }
     }
 
@@ -289,6 +374,8 @@ SiteGeometry buildSite(const HeightMesh &ground, std::span<const uint8_t> data,
         site.bridge(deck);
     }
     site.lighting();
+    site.localizer();
+    site.windCone();
     uint32_t firstThin = site.mesh.size();
     for (uint32_t i = 0; i < header.barriers; ++i) {
         Barrier f;

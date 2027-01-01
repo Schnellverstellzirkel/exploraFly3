@@ -226,6 +226,27 @@ def reconcile(crowns, roofs, evidence):
     return result
 
 
+def clear_equipment(crowns):
+    """Keep broad or unrelated crowns around the surveyed small structures."""
+    # X, Y, measured height above local ground and plan support in metres.
+    # These are laser envelopes. A barely sampled mast may only return
+    # its cabinet or cross arm. Require agreement in plan and elevation.
+    equipment = [
+        (62.30, -111.45, 3.13, 3.55),
+        (66.58, -124.78, 4.04, 1.16),
+        (-213.24, 435.74, 6.61, 2.98),
+    ]
+    x, y = np.rint(crowns[:, [1, 0]].T * 16) / 16
+    height, radius = np.rint(crowns[:, 2:].T * 256) / 256
+    keep = np.ones(len(x), bool)
+    for east, north, top, reach in equipment:
+        inside = (x + WEST - east) ** 2 + (y + SOUTH - north) ** 2 <= reach**2
+        same = (abs(height - top) <= 0.9) & (radius <= reach + 0.85)
+        keep &= ~(inside & same)
+    print(f"{(~keep).sum()} equipment echoes")
+    return crowns[keep]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path)
@@ -251,6 +272,7 @@ def main():
     evidence = foliage_evidence(candidates, load("spectra"), load("single"), load("multiple"))
     caps = reconcile(candidates, roofs, evidence)
     caps = corridor.road_clearance(caps, roofs, corridor.read(args.cache))
+    caps = clear_equipment(caps)
     if args.check:
         scale = np.array([16, 16, 256, 256])
         print(f"{len(roofs)} roof sections, {len(fences)} barriers")

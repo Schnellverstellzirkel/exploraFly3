@@ -83,6 +83,22 @@ void main(){
     }else if(part==10){
         paint=vec3(.356,.347,.321)*(.76+.25*h+.19*(grain-.5));
         gloss=.055;
+    }else if(part==11){
+        // Stripes are integral over the local cladding footprint, so the
+        // marked sides keep their mean reflectance in a distant view.
+        float rate=2./max(1.,extent);
+        float white=extent>0.?stripes(.25+rate*uv.x,.5,rate*foot.x):h;
+        paint=mix(vec3(.325,.029,.023),vec3(.78,.764,.72),white);
+        if(h==.25)paint=vec3(.42,.26,.18); // Weathered antenna cover
+        if(h==.5)paint=vec3(.76,.114,.018); // Orange fabric
+        float joint=stripes(uv.x*3.333,.12,foot.x*3.333);
+        if(extent>0.){
+            // Sky obstruction at the soffit of the prefabricated wall.
+            occlusion=.81-.25/(1.+12.*(2.67-uv.y)*(2.67-uv.y));
+            paint*=.97-.16*joint;
+        }
+        paint*=.96+.07*grain;
+        gloss=h==.5?.036:.14;
     }
     if(part==0||part==2||part==6||part==8){
         occlusion*=1.-.27*segment(uv.y,-.32,0.,foot.y);
