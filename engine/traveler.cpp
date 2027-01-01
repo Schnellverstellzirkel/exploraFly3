@@ -436,13 +436,16 @@ struct Mesh : Geometry {
             {-26, 10, 5.6}, {-10, 7, 3.7}, {6, 4, 2.5}, {24, .3, .3}};
         auto cover = [&](double u, double v) {
             V3 m = .001 * spline(tongue, u * (std::size(tongue) - 1));
-            V3 foot{m.x, 1.024 + .12 * m.x, -.30635 + .15 * m.x};
+            // The broad end follows the pressed cut. The narrow end
+            // rises onto the crown, with both edges seated in the pile.
+            double x = m.x + .046;
+            V3 foot{m.x - .00215, 1.090 + .39 * m.x, -.3288 + x * (.071 + .14 * x)};
             double angle = (v - .5) * 1.2 * pi;
             return foot + (.5 * m.y * std::sin(angle)) * north + m.z * std::cos(angle) * zenith;
         };
         parametric(DeckSlide, 21, 8, cover);
         // Pin seated on the front slope of the first broad section.
-        pin(cover(2. / 7., .20), {-.59, -.331, 1.}, .00170, .36f, .070f);
+        pin(cover(2. / 7., .20), {-.59, -.331, 1.}, .002, .36f, .070f);
     }
 
     // Raised spine of the engine cover and its joint to the windscreen.
@@ -533,8 +536,8 @@ struct Mesh : Geometry {
         constexpr V3 foot[]{
             {3.6, 16,  .8}, {2.0,  4, 1.2}, { .6,  6, 1.5}, { .3,  8, 1.0},
             {-.4,  3, 1.8}, {-.1,  8, 1.8}, { .0,  3, 3.5}, { .0,  4, 2.2},
-            {-.2,  3, 2.5}, { .0,  3, 1.0}, { .6,  3, 1.5}, { .6, 13,  .8},
-            { .0, 26,  .8}, {-.1, 17, 2.0}, { .0,  6,  .8}, { .0, 26,  .8},
+            {-.2,  3, 2.4}, { .0,  3,  .8}, { .6,  3, 1.3}, { .6, 13,  .6},
+            { .0, 26,  .5}, {-.1, 17, 1.9}, { .0,  6,  .8}, { .0, 26,  .7},
             { .2, 28, 1.0}, { .4, 37,  .8}, { .1, 39, 2.8}, { .3,  4, 1.2},
             { .5,  4, 3.0}, { .1,  5, 1.0}, { .1, 16, 1.0}, { .2, 26,  .8},
             { .1, 36,  .8}, {-.1, 37, 1.8}, { .2, 38, 1.0}, { .6, 35, 1.2},
@@ -562,7 +565,15 @@ struct Mesh : Geometry {
             V3 high = cross(tangent, front);
             return centre + .00325 * ((1. - std::sin(a)) * front + std::cos(a) * high);
         };
-        // Preserve the first full row of the loft behind the cut edge.
+        // The centre of the upholstered deck follows the windshield
+        // return. The starboard end flattens out under the receiver.
+        auto reach = [&](double u, double v) {
+            double side = std::clamp(10. * (u - .54), 0., 1.);
+            double aft = std::clamp((6. * v - 1.) / 2.25, 0., 1.);
+            auto fall = [](double x) { return 1. - x * x * (3. - 2. * x); };
+            return .00092 * fall(side) * fall(aft) * spline(returnMm, segments * u);
+        };
+        // First full row of the underlying loft behind the cut edge.
         auto row = [](V3 a, V3 b) {
             return (b - a) / 6. - (.016 * 5. / 36.) * north;
         };
@@ -570,7 +581,8 @@ struct Mesh : Geometry {
             V3 m = margin(u);
             V3 a = spline(gasket, segments * u), b = spline(eyebrow, segments * u);
             V3 along = row(a, b);
-            return a + std::min(m.y, .84 * length(along)) * unit(along) + m.z * zenith;
+            return a + std::min(m.y, .84 * length(along)) * unit(along) + m.z * zenith +
+                   reach(u, 0.);
         };
         parametric<Facing::VU>(CowlGasket, across, 4, bead);
         auto first = vertices.size();
@@ -603,12 +615,12 @@ struct Mesh : Geometry {
             auto a = spline(gasket, segments * u), b = spline(eyebrow, segments * u);
             double bend = std::max(0., v * 3. - 2.);
             if (v < 1. / 6.) {
-                V3 end = a + row(a, b);
+                V3 end = a + row(a, b) + reach(u, 1. / 6.);
                 V3 start = mat(u);
                 return start + (6. * v) * (end - start);
             }
             return a + (b - a) * v - .016 * v * (1. - v) * north +
-                   (edge(u, 1.) - b) * (bend * bend);
+                   (edge(u, 1.) - b) * (bend * bend) + reach(u, v);
         });
         first = vertices.size();
         parametric<Facing::VU>(PanelLip, across, 1,
