@@ -169,6 +169,23 @@ def fit(data, training):
     return out.astype("<f4")
 
 
+def inspect_holdouts(name, frames, blocks, rows):
+    # The pooled rows are in fold order, with time preserved in each fold.
+    t = frames[np.argsort(blocks[frames], kind="stable")]
+    error = np.stack(rows)
+    if name == "blade":
+        # A few radii on a barely visible tip give an unstable line average.
+        count = np.bincount(t)
+        selected = np.flatnonzero(count >= 12)
+        error = np.stack(
+            [np.bincount(t, weights=e)[selected] / count[selected] for e in error]
+        )
+        t = selected
+    for label, metric in (("increase", error[1] - error[0]), ("absolute", error[1])):
+        j = np.argmax(metric)
+        print(name, label, "frame", t[j], "fold", blocks[t[j]], error[:, j].round(3))
+
+
 def run(args):
     with np.load(args.cache) as archive:
         original = dict(archive)
@@ -192,6 +209,12 @@ def run(args):
         train = blocks != fold
         old = eye.fit(base, original, train).astype("<f4")
         new = fit(data, train)
+        if args.fold_tracks:
+            # Each film must follow one continuous track, including its
+            # warm-up period. Evaluate only the omitted whole seconds.
+            args.fold_tracks.mkdir(exist_ok=True, parents=True)
+            old.tofile(args.fold_tracks / f"narrow-{fold}.track")
+            new.tofile(args.fold_tracks / f"joint-{fold}.track")
         records.append(
             tuple(
                 eye.score(
@@ -208,13 +231,24 @@ def run(args):
     for name in records[0][0]:
         rows = [np.concatenate([pair[j][name] for pair in records]) for j in (0, 1)]
         print(name, len(rows[0]), *[np.percentile(x, [50, 90]).round(3) for x in rows])
+        if name == "blade":
+            inspect_holdouts(name, data["blade"], blocks, rows)
+        elif name == "fastener":
+            times = view.t[view.labels == name][::2]
+            inspect_holdouts(name, times, blocks, rows)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("cache", "wide", "edges"):
         parser.add_argument(key, type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--fold-tracks",
+        type=Path,
+        help="Directory for paired continuous holdout tracks",
+    )
+    mode.add_argument(
         "--export", type=Path, help="Fit all frames and write a staged track"
     )
     run(parser.parse_args())
