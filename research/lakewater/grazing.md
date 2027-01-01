@@ -130,3 +130,48 @@ build/color-probe vatn .cache/bank --look 290.91720 -18738.34364 25.61336 \
   83.702405 1.540550 -.776558 193.1 51.4 35.301003 2194 168 9.35 758 \
   --stride 2 --shift -12998
 ```
+
+## Skipping hidden clouds
+
+In `bee8abd`, the mirror's depth prepass also supplies the reflected
+cloud dispatch. For background see [Barsky's low-resolution cloud
+reconstruction](https://simonbarsky.com/portfolio/clouds/). Four
+gathers give the farthest opaque depth over all 4 × 4 mirror pixels
+that can read a cloud texel. Any sky pixel preserves the entire march.
+
+The largest offset from the centre is 1.5 pixels per axis. The length
+of an unnormalized perspective ray changes by at most 2.13 pixel
+pitches. The same bound holds for the normalized direction because
+the forward component before normalization is one. Shore inpainting
+can advance the sample another two pixels per axis. It accepts a
+nearer candidate only when the water crossing is no farther than the
+midpoint of the two hit distances. Thus the original depth still
+bounds the filled hit. Bound the total direction change by five pixel
+pitches. If the reflected eye and that upper bound on the endpoint
+altitude both lie below cloud base, every consumer already returns
+before reading the cloud. Leave all other rays unchanged.
+
+Two reversed runs as above, against `2652542`. Reflected terrain
+rasterization now counts toward depth time. The reflected lighting
+pass retains the selected mesh spacing.
+
+| View | Clouds, ms | Total GPU, ms |
+|---|---:|---:|
+| Chase | 2.81 → .54 | 12.02 → 10.03 |
+| Zoom, 9° | 3.11 → .45 | 8.88 → 6.49 |
+| Low pass | 5.32 → 3.73 | 10.55 → 8.80 |
+| Open sea, clear | skipped | 5.07 → 5.28 |
+
+The two clear runs varied by .32 ms before the change. The second
+pair measured 5.23 and 5.24 ms. All 28 decoded game frames matched
+byte for byte. Six 18-frame water crops also matched, including a
+1.5° view and a banked lake pass. The resident test compares culling
+enabled and disabled through five sizes. It also checks the forest
+depth grid after view replacement. Vulkan validation passed a
+forced tie between water planes before and after an active mirror.
+
+```sh
+make -j2 -f Makefile -f research/resident/lab.mk build/resident-resize
+tools/validate build/resident-resize
+tools/validate build/resident-resize 0 assets/olden.efh
+```
