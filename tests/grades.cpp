@@ -2,6 +2,7 @@
 #include "erosion.hpp"
 #include "lakes.hpp"
 #include "pass.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 using namespace fly;
@@ -11,15 +12,22 @@ int main() try {
     Terrain field;
     // Use real banks, tile boundaries, a skipped tile, two surveyed islands
     // and both integer and transitioning vertices.
-    const char *names[] = {"assets/fjord.efh", nullptr, "assets/olden.efh"};
-    field.load(names, 3);
+    const char *names[] = {"assets/fjord.efh", nullptr, "assets/olden.efh", "assets/fjord.efh"};
+    field.load(names, 4);
     Lakes lakes;
     lakes.find(field);
     auto data = field.grades.payload();
-    if (!data[0] || data[1] || !data[2]) {
+    if (!data[0] || data[1] || !data[2] || data[3] != data[0] ||
+        field.grades.transport[0] != field.grades.transport[3]) {
         throw std::runtime_error("Tile mask");
     }
 
+    for (int y = 0; y < gridSide; ++y) {
+        auto row = field.values.data() + y * field.width;
+        if (!std::equal(row, row + gridSide, row + gridSide * 3)) {
+            throw std::runtime_error("Mismatched road anchors on a repeated island");
+        }
+    }
     struct Position {
         float x, y;
     };
@@ -32,10 +40,18 @@ int main() try {
         return seed >> 8;
     };
     for (unsigned t : {0, 2}) {
-        unsigned active = 0, checked = 0;
+        unsigned active = 0, checked = 0, coded = 0;
         for (unsigned page = 0; page < 1024 * 1024; ++page) {
             if (data[data[t] + page] == 0) {
                 continue;
+            }
+            if (data[data[t] + page] & Grades::band) {
+                ++coded;
+                // Keep all original road and survey probes. Stratify the
+                // additional 1.3M pages across both axes for the GPU pass.
+                if ((page & 63u) != ((page >> 6) & 63u)) {
+                    continue;
+                }
             }
             ++active;
             int x = 4 * (1024 * t + (page % 1024)), y = 4 * (page / 1024);
@@ -57,7 +73,11 @@ int main() try {
             probes.push_back(
                 {x + (random() % int(4 / scale)) * scale, y + (random() % int(4 / scale)) * scale});
         }
-        printf("Region %u · %u active pages, %u bounded vertices\n", t, active, checked);
+        if (coded < 500000) {
+            throw std::runtime_error("Missing regional coverage");
+        }
+        printf("Region %u · %u coded pages, %u pages sampled, %u bounded vertices\n", t, coded,
+               active, checked);
     }
     if (probes.size() < 75000 || probes.size() > n) {
         throw std::runtime_error("Grade coverage");
