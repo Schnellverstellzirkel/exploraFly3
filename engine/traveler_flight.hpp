@@ -31,12 +31,15 @@ struct Flight {
     void step(const Pilot &input, double dt = 1. / 240.);
 
   private:
+    friend struct Gear;
     Spring<V3> stick;
     double site{}, mass{800.}, throttle{}, flaps{};
     V3 balance{}; // pitch, roll, yaw moment coefficients at trim
     std::array<double, 2> wake{};
 
     struct Change;
+    V3 inertia() const;
+    void flareTrim(double clearance);
     void setTrim(double alpha);
     Change forces(V3 command) const;
     void integrate(const Flight &sample, const Change &change, double dt);

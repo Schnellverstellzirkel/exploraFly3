@@ -69,6 +69,12 @@ struct Flight::Change {
     std::array<double, 2> wake{};
 };
 
+V3 Flight::inertia() const {
+    // Representative single-engine inertia tensor at 2,200 lb in
+    // slug ft², converted and rescaled for the current load.
+    return V3{1335., 902., 1922.} * (1.35581795 * mass / gross);
+}
+
 Flight::Change Flight::forces(V3 command) const {
     Change out;
     auto v = orientation.inverse() * velocity;
@@ -137,12 +143,10 @@ Flight::Change Flight::forces(V3 command) const {
     force += sideForce - east * (qS * .31 * slip);
     moment += cross(fin, sideForce);
 
-    // Representative single-engine inertia tensor at 2,200 lb in
-    // slug ft², converted and rescaled. Include crank angular momentum.
-    V3 inertia = V3{1335., 902., 1922.} * (1.35581795 * mass / gross);
-    V3 momentum = hadamard(inertia, rates) + north * (shaftInertia * radiansPerSecond);
+    V3 tensor = inertia();
+    V3 momentum = hadamard(tensor, rates) + north * (shaftInertia * radiansPerSecond);
     moment -= cross(rates, momentum);
-    out.angular = {moment.x / inertia.x, moment.y / inertia.y, moment.z / inertia.z};
+    out.angular = {moment.x / tensor.x, moment.y / tensor.y, moment.z / tensor.z};
     out.acceleration = orientation * (force / mass) - zenith * gravity;
     out.load = force.z / (mass * gravity);
     return out;
@@ -188,6 +192,14 @@ void Flight::takeover(const ApproachView &view, double elevation) {
     auto disk = diskLoad(radiansPerSecond, dot(a.forward, velocity), rho);
     power = std::max(0., disk.torque * radiansPerSecond / ratedPower);
     induced = disk.induced;
+}
+
+void Flight::flareTrim(double clearance) {
+    // Inside a chord of the ground, the flare can carry the aircraft
+    // below its trimmed approach speed. A pilot holding the yoke back
+    // does not imply trim for sustained flight at touchdown speed.
+    double approach = pitchStability * std::sin(incidence(peak(75.), flaps)) + downwash * flaps;
+    balance.x = std::lerp(std::min(balance.x, approach), balance.x, ramp(.20, chord, clearance));
 }
 
 void Flight::reset(Point origin, double heading, double elevation, double speed, double massKg) {
