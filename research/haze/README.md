@@ -1,5 +1,9 @@
 # Finite air paths over mountains and water
 
+The [terrain air update](terrain-air.md) revisits these experiments on
+the current landscape and separates emitted camera codes from the
+finite path integral. It documents the field now used in flight.
+
 This is an opt-in radiometry lab. The game build does not depend on these files. All measurements use Vulkan renders and numerical transport. Reference photographs are read only for native-pixel comparisons. No photo pixel is an input to a shader, lookup table or model parameter. Terrain and derived measurements use © Kartverket under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [asset provenance](../../assets/SOURCES.md).
 
 ## What sets the dark limit
@@ -85,7 +89,7 @@ Monte Carlo used four replicates per band and path. The deterministic calculatio
 `source.hpp` implements a world-space field of incoming diffuse radiance for clear air. Each layer represents a scattering altitude. [Stadlbauer et al. 2025](https://onlinelibrary.wiley.com/doi/10.1111/cgf.70051) explore multi-view radiance caching in heterogeneous volumes. Here a small fixed grid is possible because the mountain boundary is static, and the directly shadowed beam remains a live per-ray evaluation.
 
 * `surface.comp` samples the existing landscape and water models in world coordinates with local direct and diffuse irradiance. This is a coarse nadir radiance approximation for land. Water uses two outgoing quadrature angles and redistributes the ideal plane's solar reflection over the upper hemisphere. Only the terrain shadow is baked into this clear-sky field.
-* `sectors.comp` tabulates the sky integral above each possible skyline. Four azimuths per sector, 16 sin(elevation) intervals concentrated at the tangent and 16 path-length intervals integrate direct phase and the existing distant multiple-scattering model. The convention includes 1/2 for the spherical mean and excludes the sun disc.
+* [air_sectors.comp](../../shaders/air_sectors.comp) tabulates the sky integral above each possible skyline. Four azimuths per sector, 16 sin(elevation) intervals concentrated at the tangent and 16 path-length intervals integrate direct phase and the existing distant multiple-scattering model. The convention includes 1/2 for the spherical mean and excludes the sun disc.
 * `source.comp` accumulates a radial viewshed at every node of the 3D world grid. Radii increase as the cube of the sample coordinate out to 16 km. An interval's median sin(elevation) is inverted on the sampled terrain segment. Beer attenuation and short-path scattering are applied before adding the visible sky integral. At unresolved distant boundaries a spherical sea approximation closes the integral. The outer grid samples and top layer use the global closure.
 * `field.glsl` samples the resulting incident radiance in the view volume. The direct beam and its terrain and cloud visibility are still evaluated on every camera path. The field only supplies the secondary source. Rebuild when terrain, profile or the sun direction changes. A moving or tilted camera can reuse the same data. The test implementation retains its intermediate textures for repeated measurements.
 
@@ -214,7 +218,7 @@ Run from the project root. The private Makefile extension generates variant shad
 ```sh
 mkdir -p .cache/haze
 .cache/reserved make -s -f Makefile -f research/haze/lab.mk BUILD=build-haze -j2 \
-  build-haze/haze build-haze/haze-bench build-haze/haze-local \
+  build-haze/haze build-haze/haze-local \
   build-haze/haze-angular build-haze/haze-source
 .cache/reserved tools/validate build-haze/haze olden .cache/haze/olden 4 256
 .cache/reserved build-haze/haze olden .cache/haze/olden-1024 4 1024
@@ -250,9 +254,12 @@ env FLY_JOB=cpu .cache/reserved build-haze/skylocal .cache/haze/day 4 .075
 
 Repeat the three commands that produce `.local`, `.angular` and `.field` for the other four cases. For the last arguments of `haze-local` use `vatn`, `tafjord`, `olden 9 178` and `olden 24 28`, respectively. Give `haze-source` only the map name. It reads the sun direction from the CSV. Supply all five prefixes to `fields.py` to compute the combined norm.
 
+The historical complete-frame benchmark below targets the earlier renderer. Its generator expects superseded `mist.comp` and `mirror.comp` call sites. For current terrain lighting use [this procedure](terrain-air.md#reproduction).
+
 Complete-frame tests use the original renderer and private interchangeable Vulkan passes. The packed reader is also used in the test variants for villages and shoreline stones. The village shadow pass retains its direct read of the scattered RGB field. Set `HAZE_SOURCE=1` for one additional clear-sky terrain-field candidate. Without it the finite-path accuracy comparison uses the same global secondary table in every mode.
 
 ```sh
+.cache/reserved make -s -f Makefile -f research/haze/lab.mk BUILD=build-haze -j2 build-haze/haze-bench
 .cache/reserved env HAZE_SOURCE=1 tools/validate build-haze/haze-bench olden .cache/haze/frame-olden
 env FLY_JOB=cpu .cache/reserved python3 -B research/haze/frames.py .cache/haze/frame-olden
 env FLY_JOB=cpu .cache/reserved python3 -B research/haze/frames.py --compare-olden .cache/haze/frame-olden
