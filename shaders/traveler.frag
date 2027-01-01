@@ -465,8 +465,9 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
         // the wider sunward lobe, use the guaranteed common fraction of
         // shutter coverage at the mirror and direct rays as a proxy for
         // the blade spanning the directions between them.
-        vec3 back=vec3(.023,.037,.0567);
-        float mirror=blade(local,r,scan,.054);
+        vec3 point;
+        float mirror=blade(local,r,scan,.054,point);
+        vec3 back=bladeFace(point);
         float opening=smoothstep(-.075,.115,world.z);
         vec3 narrow=min(coat-back,.725*max(vec3(0.),dome-back))*opening;
         float covered=max(0.,mirror-direct);

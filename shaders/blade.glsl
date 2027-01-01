@@ -27,14 +27,15 @@ float sweptChord(float angle,float r,float offset,float chord,float footprint) {
 // Two opposed blades. Fold to the nearer half-turn and keep the sign of
 // the offset for the swept centreline. The rotor and its moving shadow
 // must see the same point in the sensor scan.
-float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
+float blade(vec3 origin,vec3 ray,vec2 scan,float spread,out vec3 point) {
 #include "traveler_shaft.inc"
     const vec3 up=cross(right,axis);
+    point=vec3(0.);
     vec3 relative=origin-hub;
     float c=dot(ray,axis);
     if(c<.001)return 0.;
     float depth=-dot(relative,axis)/c;
-    vec3 point=relative+ray*depth;
+    point=relative+ray*depth;
     float r2=dot(point,point);
     if(depth<=0.||r2>=radius*radius)return 0.;
     float r=sqrt(r2);
@@ -69,4 +70,40 @@ float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
         return sweptChord(angle,max(.0001,r),bend,chord,footprint);
     }
     return shutterInterval(vec2(a-bend)+vec2(-.5,.5)*chord,travel,footprint);
+}
+
+float blade(vec3 origin,vec3 ray,vec2 scan,float spread) {
+    vec3 point;
+    return blade(origin,ray,scan,spread,point);
+}
+
+// Two diffuse hemispheres light the matte back of the pitched blade.
+// The white nose bowl replaces some of that light. Approximate the
+// illuminated area by an equal disk facing the rotor. Tilt is about
+// the radius, so the tangential terms cancel across the disk.
+vec3 bladeFace(vec3 point) {
+#include "traveler_shaft.inc"
+    const float h=.26, size=.32;
+    float r2=dot(point,point),r=sqrt(r2);
+    float pitch=bladeLead/(max(r,pitchRoot)+pitchShift);
+    float cosine=inversesqrt(1.+pitch*pitch);
+    vec3 n=cosine*(cross(axis,point)*(pitch/max(.001,r))-axis);
+    float elevation=(cabinAxes()*n).z;
+    vec3 lamp=sunlight.xyz*cabinAxes();
+    float sun=dot(lamp,axis);
+    float a=r2+h*h-size*size;
+    float fill=.5*cosine*(1.-a*inversesqrt(a*a+4.*h*h*size*size));
+    vec3 sky=vec3(.007,.015,.041)+elevation*vec3(.005,.012,.033);
+    vec3 bowl=vec3(.028,.043,.066)+max(0.,sun)*vec3(.092,.096,.106);
+    vec3 back=mix(sky,bowl,fill);
+    // When the aircraft turns away from the light, the same bowl
+    // intercepts rear illumination over part of the swept disk.
+    float direct=dot(n,lamp);
+    if(direct>0.){
+        float depth=max(.0001,-sun);
+        vec3 hit=point*depth+h*(lamp-axis*sun);
+        float open=smoothstep((size-.035)*depth,(size+.035)*depth,length(hit));
+        back+=vec3(.080,.077,.073)*direct*open;
+    }
+    return back;
 }

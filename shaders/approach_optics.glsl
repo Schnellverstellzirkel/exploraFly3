@@ -139,9 +139,10 @@ vec4 throughCabin(vec3 dir, vec2 scan, vec3 radiance, float z, float pixelWidth)
     vec3 cr=dir*cabinAxes();
     // Negative signed distance identifies exterior aircraft skin. It sees
     // the glass but the propeller sits behind it along the viewing ray.
-    float coverage=z>0.?blade(pilot(),cr,scan,pixelWidth):0.;
+    vec3 point;
+    float coverage=z>0.?blade(pilot(),cr,scan,pixelWidth,point):0.;
     if(coverage>0.){
-        vec3 back=vec3(.023,.037,.0567)+vec3(.007,.009,.012)*clamp(-cr.z*.8+.4,0.,1.);
+        vec3 back=bladeFace(point);
         radiance=mix(radiance,back,coverage);
         if(lens.offset.w>=0.||coverage>=.5)z=0.;
     }
