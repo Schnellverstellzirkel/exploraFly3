@@ -161,13 +161,12 @@ vec3 landscape(vec3 point,float h,float rawFootprint) {
         vec2 yard=vec2(0.);
         vec4 pit=vec4(0.);
         if(region==OLDEN && footprint<36.)pit=quarrySurvey(p.xy,footprint,yard);
-        // A fully closed grass layer replaces albedo, normal and direct
-        // response. Skip the entire rock model under it. A nonzero snow
-        // fraction needs the deposit solver even on a flat valley floor.
+        // Opaque grass and gravel replace albedo, normal and direct
+        // response. Skip buried rock unless the snow solver needs it.
         float growth=smoothstep(.31,.88,survey.r);
         float soil=grassSoil(h,macro.z,survey);
         float grassTier=standingGrass(macro.z,h);
-        if(survey.g==0. && (soil>=1.||(grassTier>=1. && survey.r>=.84)))
+        if(survey.g==0. && (pit.a>=1. || soil>=1. || (grassTier>=1. && survey.r>=.84)))
             g=Geology(vec3(0.),macro,0.,1.,0.);
         else g=geology(p,macro,shape,view,footprint,survey,cell);
         float sward=max(soil,grassTier*g.tundra);
