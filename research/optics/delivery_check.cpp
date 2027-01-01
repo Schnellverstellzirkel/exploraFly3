@@ -1,5 +1,5 @@
-// Grey edges, neutral exposure sweeps and alternating cuts through the
-// game recording pipeline. See chromatic.md and delivery.md.
+// Grey edges, recording cadence, neutral exposure sweeps and alternating
+// cuts through the game recording pipeline. See edge_motion.md.
 #include "camera_pipeline.hpp"
 #include <algorithm>
 #include <cmath>
@@ -34,16 +34,21 @@ void steps(const Gpu &gpu) {
     Buffer copy;
     copy.create(gpu, count * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
     for (auto lens : {Projection::wide, Projection::rectified}) {
-        auto &sampling = camera.optics.sampling;
-        sampling.reset();
-        sampling.advance(size, {}, {}, {}, 0.);
-        sampling.data.filter.w = 1.f;
-        sampling.data.sensor = {0, 0, 0, -1};
-        auto cmd = gpu.begin();
-        camera.resolve(cmd, 0, true, true, {}, nullptr, lens);
-        camera.final.readback(cmd, copy);
-        gpu.finish(cmd);
-        auto pixels = static_cast<const uint8_t *>(copy.ptr);
+        auto capture = [&](float t) {
+            // Repeat the same sampling phase and cut prediction. The
+            // only difference is the instant of sensor readout.
+            auto &sampling = camera.optics.sampling;
+            sampling.reset();
+            sampling.advance(size, {}, {}, {}, 0.);
+            sampling.data.filter.w = 1.f;
+            sampling.data.sensor = {0, 0, 0, -1.f - t};
+            auto cmd = gpu.begin();
+            camera.resolve(cmd, 0, true, true, {}, nullptr, lens);
+            camera.final.readback(cmd, copy);
+            gpu.finish(cmd);
+            return static_cast<const uint8_t *>(copy.ptr);
+        };
+        auto pixels = capture(0.f);
         auto blue = [&](int x, int y) {
             double total = 0.;
             for (int j = y; j < y + 32; ++j) {
@@ -61,6 +66,24 @@ void steps(const Gpu &gpu) {
         if (inner < 3. || outer > -2. || std::abs(centre) > 2. || std::abs(mirror - inner) > 3.) {
             throw std::runtime_error("Expected a mirrored chromatic displacement");
         }
+        std::vector<uint8_t> first(pixels, pixels + 4 * count);
+        if (!std::equal(first.begin(), first.end(), capture(1.f / 240))) {
+            throw std::runtime_error("Readout changed within a recording interval");
+        }
+        auto next = capture(1.f / 30);
+        unsigned changed = 0;
+        for (int y = 80; y < 460; ++y) {
+            auto row = 4 * y * size.width;
+            for (int x = 440; x < 820; ++x) {
+                if (first[row + 4 * x] != next[row + 4 * x])
+                    throw std::runtime_error("Flat field changed between readouts");
+            }
+            for (int x = 988; x < 996; ++x)
+                changed += first[row + 4 * x] != next[row + 4 * x];
+        }
+        std::printf("New readout changed %u edge pixels\n", changed);
+        if (changed < 100)
+            throw std::runtime_error("Readout failed to renew on the step");
     }
 }
 } // namespace

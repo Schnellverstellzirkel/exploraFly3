@@ -180,7 +180,7 @@ void main(){
     float lumW=dot(psfWide,weights);
     // The near disc uses nearest taps. Supply the missing variance of
     // the bilinear core from the 3 px guide as the disc takes over.
-    float scatter=.15+.036*smoothstep(.08,.75,centerCoC);
+    float scatter=.15+.098*smoothstep(.2,1.93,centerCoC);
     vec3 psfMix=exposed*(.955-scatter)+fine*scatter+psfTight*.034+psfWide*.011;
     float softness=.14*dot(radius,radius)+.13*centerCoC*centerCoC;
 
@@ -189,23 +189,30 @@ void main(){
     // Integrate over the 3 px guide so thin returns have finite area.
     vec2 axis=corner*normalize(vec2(dims));
     float field2=dot(axis,axis);
-    vec2 reach=axis*4.4*scaleY*pitch;
+    vec2 reach=axis*3.24*scaleY*pitch;
     vec3 wing=textureLod(detailGuide,q-reach,0.).rgb;
     // A compact glint can dwarf its 7 px surround. Reduce residual
     // colour separation for those unresolved, high-energy sources.
     float support=min(1.,1.85*dot(psfTight,weights)/(.002+dot(wing,weights)));
-    vec3 difference=wing-mix(psfMix,fine,.30);
-    float field=field2*(2.-field2)/(1.+1.15*softness);
+    vec3 difference=wing-mix(psfMix,fine,.16);
+    float field=field2*(2.-field2)/(1.+8.*softness*softness);
 
-    // Precomputed inverse(M) * diag(.141,.017,.333) * M where M is
-    // the daylight overlap in optics_response.glsl. Each primary's
-    // optical weights sum to one. See research/optics/chromatic.md.
-    const mat3 spread=mat3(vec3( .143137,-.031889, .027141),
-                           vec3( .014434,-.013782, .113237),
-                           vec3(-.028307,-.079253, .361644));
+    // Lateral colour moves the PSF centroid. Longitudinal colour also
+    // broadens the red and blue cores of an out-of-focus image on axis.
+    // These are inverse(M) * D * M for the sensor in optics_response.glsl,
+    // with D = diag(.174,.017,.452) and diag(.12,0,.05). Each difference
+    // only redistributes energy. See research/optics/edge_motion.md.
+    const mat3 spread=mat3(vec3( .176155,-.041088, .037700),
+                           vec3( .016193,-.024660, .155966),
+                           vec3(-.042146,-.108481, .491505));
+    const mat3 defocus=mat3(vec3(.126112,-.025643,.001807),
+                            vec3(.029226,-.010098,.017286),
+                            vec3(.018817,-.017060,.053987));
     vec3 delta=spread*difference*(support*support*field);
+    float axial=.66*smoothstep(.35,1.16,centerCoC);
+    delta+=defocus*(fine-exposed)*(axial*support*support);
     psfMix=max(vec3(0.),psfMix+delta);
-    float dispersion=smoothstep(.012,.072,length(delta));
+    float dispersion=smoothstep(.009,.070,length(delta));
 
     // One broad reflection across the optical axis. Its tint and
     // threshold approximate residual scatter from the lens coatings.
@@ -222,8 +229,9 @@ void main(){
     }
 
     vec3 light=(psfMix+ghost)*(1.-(.040+.020*taps.x)*d);
+    float core=max(0.,dot(centerFetch.rgb,weights)*exposure);
     vec3 rgb=develop(light,fine,psfTight,lumW,guide.a,dot(exposed,weights),
-                     cornerSoft,softness,dispersion);
+                     cornerSoft,softness,dispersion,core);
     bool predicting=taps.z>0. && depth!=0. && depth> -65500.;
     vec3 code=deliver(rgb,v,uv,pitch,predicting);
     if(all(lessThan(pixel,dims)))imageStore(result,pixel,vec4(code,1.));

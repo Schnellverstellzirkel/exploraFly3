@@ -7,10 +7,21 @@ const float c=.6532814824, s=.2705980501;
 const mat4 basis=mat4(vec4(.5),vec4(c,s,-s,-c),vec4(.5,-.5,-.5,.5),vec4(s,-c,c,-s));
 const mat4 inverseBasis=mat4(vec4(.5,c,.5,s),vec4(.5,s,-.5,-c),vec4(.5,-s,-.5,c),vec4(.5,-c,.5,-s));
 
+// The two half-words of a PCG permutation supply a centred unit-variance
+// triangular deviate. Sample by sensor address and recording interval.
+float photocharge(){
+    uvec2 id=gl_GlobalInvocationID.xy;
+    uint tick=uint(max(0.,floor((-1.-sensor.w)*30.+.5)));
+    uint state=id.x*747796405u+id.y*0x9e3779b9u+tick*0x85ebca77u+2891336453u;
+    uint bits=((state>>((state>>28u)+4u))^state)*277803737u;
+    bits^=bits>>22u;
+    return (float((bits&65535u)+(bits>>16u))-65535.)*(2.44949/65536.);
+}
+
 // Transfer the low-frequency colour differences of the denoised planes
 // while retaining irradiance from the full-band luminance channel.
 vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMean,
-             float irradiance,float cornerSoft,float softness,float dispersion){
+             float irradiance,float cornerSoft,float softness,float dispersion,float core){
     float level=dot(light,weights);
     float base=dot(detailGuideRGB,weights);
     float lumT=dot(psfTight,weights);
@@ -42,21 +53,26 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     // Reduce low-frequency colour transfer where the guide spans
     // different irradiances. Matching irradiances retain full gain.
     float excursion=(level-g)/(level+g+blackFloor);
-    float agreement=1./(1.+1.8*excursion*excursion);
+    float agreement=1./(1.+(1.8+8.*smoothstep(.22,.56,lumT))*excursion*excursion);
     vec3 broadColour=(guide-g)*mix(ratio,sqrt(ratio),.50)*agreement;
     vec3 chromaError=(broadColour-(light-level))/(level+.0006);
     float share=(.95-.68*dispersion)/(1.+1.6*dot(chromaError,chromaError));
     vec3 colour=mix(light-level,broadColour,share);
     vec3 signal=max(vec3(0.),level+colour*(1.+.076*smoothstep(.08,.32,level)));
+    // A photosite well of about 6500 electrons saturates near 2.1
+    // exposed units. Keep the unpooled luma variance where the centre
+    // and integrated footprint disagree. Denoise flat fields and blacks.
+    float contrastEnergy=abs(irradiance-core)/(.060+irradiance+core);
+    float chargeWeight=smoothstep(.015,.16,contrastEnergy)*smoothstep(.018,.11,level);
+    signal+=chargeWeight*sqrt(level*.000322+.00038*.00038)*photocharge();
+
     // Give specular returns finite code headroom. Delay quantization
     // until after the luminance detail stage and colour subsampling.
     float whiteScale=1.+.092*smoothstep(.67,.97,level);
     vec3 rgb=encodeSRGB(cameraResponse(signal*gain)*whiteScale);
     float y=dot(weights,rgb);
 
-    // Poisson / read variance in exposed units after integration.
-    // Estimate detail energy above the noise floor, without stamping
-    // spatially independent grain onto already denoised video.
+    // The pooled estimate has a much lower shot-noise floor.
     float variance=.00038*.00038+2.2e-6*level;
     float diff=irradiance-base;
     float snr=diff*diff/(diff*diff+9.*variance);
@@ -65,9 +81,16 @@ vec3 develop(vec3 light,vec3 detailGuideRGB,vec3 psfTight,float lumW,float logMe
     float coherence=smoothstep(.00045,.009,residual*broad);
     float glint=smoothstep(.22,.40,irradiance)*smoothstep(.07,.24,residual);
     float edge=mix(.56,1.55,smoothstep(.045,.20,irradiance));
-    float contrast=(residual>0.?edge:.054)*residual*(.17+.83*max(coherence,.88*glint));
-    float headroom=max(0.,residual>0.?1.-y:y);
-    float confidence=snr*(1.-.48*cornerSoft)/(1.+.80*softness);
+    // Dark fringes beside a bright return can carry sharp detail.
+    // Limit recovery where most of the measured energy is stray light.
+    float direct=smoothstep(.19,.56,irradiance/(level+.002));
+    float shadow=direct*coherence*(1.-smoothstep(.028,.052,irradiance));
+    float negative=.054+(.10+.98*dispersion*dispersion)*shadow;
+    float contrast=(residual>0.?edge:negative)*residual*(.17+.83*max(coherence,.88*glint));
+    // Leave room for the first colour channel approaching saturation.
+    float peak=max(rgb.r,max(rgb.g,rgb.b));
+    float headroom=max(0.,residual>0.?1.-mix(y,peak,.60):y);
+    float confidence=snr*(1.-.48*cornerSoft)/(1.+.90*softness);
     float delta=contrast*confidence*headroom/(headroom+.035+abs(contrast));
     return clamp(rgb+delta,vec3(0.),vec3(1.));
 }
