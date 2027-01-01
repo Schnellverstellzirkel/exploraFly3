@@ -81,3 +81,68 @@ source track and native pilot footage at 118–149 s gave RGB MAE 7.055,
 PSNR 26.74 dB and temporal Y MAE 3.575 before and after the change,
 to reported precision. The gliding approach rarely brings this much
 trunk detail into focus. The visible benefit is in closer flight.
+
+## Joining the limbs and lighting the bark
+
+At the last branch junction, the old parent radius had already fallen to
+7% of the starting radius. The daughter began at 57% of that same radius.
+In the side view a thick branch began in apparent mid-air. For the two
+resolved mesh levels, interpolate cross-sectional area to the junction,
+keeping about half the starting radius there. Add one section on the
+existing chord used for the last attachment before closing the tip.
+Retain the trunk junction on all three levels. The remaining small forks
+on the coarsest level meet masked shoots. This is a taper approximation.
+[Comparisons of branching models](https://doi.org/10.1371/journal.pone.0093535)
+show why exact cross-sectional conservation at every fork would be an
+overly strong assumption.
+
+When a 16 m template is scaled to a 7.98 m high tree with crown radius
+5.38 m, its horizontal scale is 3.85 times its vertical scale. Transform
+the geometric bark normal by the inverse transpose before applying the
+cosine law. The leaf data stores an optical visibility gradient in
+template coordinates and retains the original transfer.
+
+The [Upper Guadalupe inventory](https://tpwd.texas.gov/publications/pwdpubs/media/pwd_rp_v3400_1163.pdf#page=41)
+describes mixed floodplain hardwoods. A
+[Texas live oak](https://dendro.cnre.vt.edu/dendrology/carddetail.cfm?ID=995)
+develops darker scaly ridges with age. The measured crowns carry only
+height and radius. Black alder and English oak serve as colour proxies
+for the tall and spreading hardwood growth forms. These are European
+measurements and cannot establish the exact local species.
+
+I used the stem spectra in figure 3a of
+[Juola et al.](https://doi.org/10.1002/ece3.8718).
+From [the open paper](https://pmc-oa-opendata.s3.amazonaws.com/PMC8928865.1/PMC8928865.1.pdf)
+extract the 1382 × 678 plot with `pdfimages -f 6 -l 6 -j paper.pdf curve`.
+The zero and one reflectance ticks are at y 462.5 and 7.5. At x 261.4
+the wavelength is 500 nm, with 0.888 px/nm. Use the legend colours at
+y 550 and 584 for oak and alder. In columns 188–485 keep colour
+directions within cosine .94 of each legend stroke after subtracting
+the per-pixel RGB mean. Weight row centres by chroma projected on that
+direction. Limit the alder search to the lower brown curve to separate
+it from red linden. With the [D65 integration](../botanics/README.md)
+and constant endpoints this gives linear RGB (0.194, 0.152, 0.104)
+and (0.166, 0.131, 0.094). Changing the cosine threshold to .89 and .98
+moved each channel by under .002. This measures sensitivity to the
+plot extraction only. The twig factor 0.63 approximates the published
+spruce branch to stem luminance ratio used by the
+[generic branch model](../branches/README.md).
+
+```sh
+make -f Makefile -f research/branches/lab.mk build/branches
+build/branches 3 hill-country
+build/branches 3
+```
+
+The two three-build determinism and coverage tests passed. Hill Country
+had zero degenerate triangles, 213 triangles at the coarsest mesh level
+and 1.46 percentage points worst coverage drift across filter levels.
+A first trial retaining every distal ring reached 309 coarse triangles
+and was discarded. In 62 frames sampled every half second, 888 4 × 4
+tiles centred on resolved spreading hardwood stems improved from
+13.20 to 12.96 RGB MAE. These labels came from the original shader
+geometry with a diagnostic material output. The 930-frame RGB MAE was
+7.055 before and 7.056 after, with temporal Y MAE 3.575 in both cases.
+The benefit is local. The paired shader test on the revised geometry
+cost +0.009 ms median in the tree pass. In separate full films the tree
+pass averaged 1.929 ms before and 1.941 ms after, including geometry.
