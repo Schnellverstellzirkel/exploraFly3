@@ -664,6 +664,23 @@ vec3 finishPart(vec3 n,vec3 v,vec3 light){
     }
     vec3 h=normalize(v+light);
     if(part==Fastener){
+        if(fill.x>0.){
+            // Beckmann slopes on a polished flat. Approximate visibility
+            // with correlated Smith masking and the interrupted direct beam.
+            float nl=max(0.,dot(n,light));
+            float nv=max(0.,dot(n,v));
+            float alpha=fill.x;
+            vec2 g=sqrt(mix(vec2(nl*nl,nv*nv),vec2(1.),alpha*alpha));
+            float mask=.5*nl/max(.0001,dot(vec2(nv,nl),g));
+            float fresnel=mix(tex.x,1.,pow(1.-clamp(dot(v,h),0.,1.),5.));
+            float sun=1.-blade(local,light,scan,.0093);
+            float nh=clamp(dot(n,h),.001,1.);
+            float den=alpha*alpha*nh*nh;
+            float facets=exp((nh*nh-1.)/den)/(3.14159265*den*nh*nh);
+            float beam=nv>0.?fresnel*mask*facets*sun:0.;
+            float opening=smoothstep(.20,.80,reflect(-v,n).y);
+            return vec3(.11,.12,.14)*tex.x*(.34+.66*opening)+vec3(1.,.98,.96)*beam;
+        }
         // Integrate the bright openings with the roughness of each finish.
         // The flats on the nut and the rounded collar reflect them from
         // their own geometric normals, including when the eye moves.

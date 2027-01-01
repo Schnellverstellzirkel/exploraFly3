@@ -343,26 +343,48 @@ struct Mesh : Geometry {
     void starboard();
     void roof(Profile trim);
 
+    // A flat polished head over a turned, darker shank. The third
+    // material coordinate gives the face roughness on polished stock.
+    void pin(V3 seat, V3 outward, double radius, float reflectance, float roughness) {
+        V3 axis = unit(outward);
+        V3 side = unit(cross(zenith, axis), east), up = cross(axis, side);
+        V3 centre = seat + .5 * radius * axis;
+        auto ray = [&](int i) {
+            double a = 2. * pi * (i % 16) / 16.;
+            return std::cos(a) * side + std::sin(a) * up;
+        };
+        auto top = [&](V3 d) {
+            return Vertex{pack(centre + radius * d, Fastener), pack(axis),
+                          {reflectance, 1.f, roughness}};
+        };
+        auto rim = [&](V3 d, double h) {
+            return Vertex{pack(centre + radius * (d + h * axis), Fastener), pack(d),
+                          {.06f, .32f}};
+        };
+        for (int i = 0; i < 16; ++i) {
+            V3 a = ray(i), b = ray(i + 1);
+            if (i % 2 == 0) {
+                quad(top({}), top(a), top(b), top(ray(i + 2)));
+            }
+            quad(rim(a, -1.5), rim(b, -1.5), rim(b, 0.), rim(a, 0.));
+        }
+    }
+
     // A small tapered slide and bright rivet emerge through the mat.
     void slide() {
         // Cabin x, width and rise over the deck in mm.
         constexpr V3 tongue[]{
-            {-57, .2, .2}, {-54, 9, 4}, {-46, 15, 6.5}, {-40, 15, 6.8},
-            {-26, 10, 5}, {-10, 7, 3.3}, {6, 4, 2.7}, {24, .3, .3}};
+            {-57, .2, .2}, {-54, 9, 3.6}, {-46, 15, 6.5}, {-40, 15, 7.2},
+            {-26, 10, 5.6}, {-10, 7, 3.7}, {6, 4, 2.5}, {24, .3, .3}};
         auto cover = [&](double u, double v) {
             V3 m = .001 * spline(tongue, u * (std::size(tongue) - 1));
-            V3 foot{m.x, 1.018 + .12 * m.x, -.3058 + .15 * m.x};
+            V3 foot{m.x, 1.024 + .12 * m.x, -.30635 + .15 * m.x};
             double angle = (v - .5) * 1.2 * pi;
             return foot + (.5 * m.y * std::sin(angle)) * north + m.z * std::cos(angle) * zenith;
         };
         parametric(DeckSlide, 21, 8, cover);
-        auto first = vertices.size();
         // Pin seated on the front slope of the first broad section.
-        button(cover(2. / 7., .25), .0025, {-.24, -.58, .78});
-        for (size_t i = first; i < vertices.size(); ++i) {
-            vertices[i].point.w = Fastener;
-            vertices[i].coordinates = pack({.86, .92});
-        }
+        pin(cover(2. / 7., .20), {-.59, -.331, 1.}, .00170, .36f, .070f);
     }
 
     // Raised spine of the engine cover and its joint to the windscreen.
