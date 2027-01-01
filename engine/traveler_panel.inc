@@ -421,15 +421,16 @@ void Deck::surround() {
     }
     m.batch();
     // Carry the existing port bow down to its base on the sill.
-    V3 outer[]{survey::seal[0], survey::flange[0], survey::trim[0], survey::side[0]};
+    V3 land[]{survey::flange[0], survey::trim[0]};
+    Profile top[]{m.bowFoot, land, m.windowFoot};
     V3 foot[]{body.world({-.259, .456, -.407}), body.world({-.253, .439, -.407}),
               body.world({-.253, .335, -.407}), body.world({-.281, .325, -.407})};
     for (int i = 0; i < 3; i++) {
         int j = i + 1;
-        V3 n = unit(cross(outer[j] - outer[i], foot[i] - outer[i]));
-        n = dot(n, outer[i]) > 0 ? -n : n;
-        int part = i == 1 ? CanopyPost : Rubber;
-        m.quad({pack(outer[i], part), pack(n)}, {pack(outer[j], part), pack(n)},
-               {pack(foot[j], part), pack(n)}, {pack(foot[i], part), pack(n)});
+        int width = int(top[i].size()) - 1;
+        m.parametric(i == 1 ? CanopyPost : Rubber, width, 1, [&](double u, double v) {
+            V3 p = spline(top[i], u * width), q = foot[i] + u * (foot[j] - foot[i]);
+            return p + v * (q - p);
+        });
     }
 }

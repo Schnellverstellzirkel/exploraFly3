@@ -50,6 +50,7 @@ void main(){
     // The thin slide on the mat has the latch lever's black finish.
     // Keep distinct mesh tags for the open strip and the closed handle.
     if(part==DeckSlide)part=Lever;
+    if(part==Reveal)fill.y=v.coordinates.w;
     if(part==FrameLiner){
         fill.y=v.coordinates.w;
         // Broad sources change slowly over the fitted shell. The

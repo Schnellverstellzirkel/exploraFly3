@@ -82,7 +82,7 @@ void Mesh::starboard() {
     arch<Facing::VU>(seal, flange);
     loft(CanopyPost, flange, trim, 5);
     constexpr size_t stations = std::size(opening) - 1;
-    loft(Reveal, Profile(side).first(stations), Profile(trim).first(stations), 5, .001);
+    rebate<Facing::UV>(Profile(side).first(stations), Profile(trim).first(stations));
     batch();
     roof(trim);
 }
@@ -142,7 +142,7 @@ void Mesh::roof(Profile trim) {
         V3 upper = hand < 0 ? port : trim[trim.size() - 3];
         V3 lower = upper + body.right * (hand * .019) - .036 * body.up;
         // The measured port return already reaches the top of the rail.
-        // Match all six subdivisions of its cambered edge before easing
+        // Match all subdivisions of its cambered edge before easing
         // down to the straight section behind the canopy bow.
         if (hand > 0) {
             fan(CanopyPost, lower, 10,
@@ -158,7 +158,7 @@ void Mesh::roof(Profile trim) {
         // the corner. The underside seal narrows at its front end.
         auto distance = [hand](double v) { return hand < 0 ? v * v : v; };
         int divisions = hand < 0 ? 36 : 5;
-        parametric(CanopyPost, hand < 0 ? 6 : 3, divisions,
+        parametric(CanopyPost, hand < 0 ? railSteps : 3, divisions,
                    [&](double u, double v) { return rail(u, distance(v)); });
         parametric(Rubber, 1, divisions, [&](double u, double v) {
             double f = distance(v);

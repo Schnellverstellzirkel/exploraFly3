@@ -999,6 +999,9 @@ struct Mesh : Geometry {
         }
     }
 
+    // Keep the seat profiles to close the two joints down to the sill.
+    std::vector<V3> bowFoot, windowFoot;
+
     // Two rounded sealing beads, separated by the web pressed to the
     // windshield bow. Fraction of the seat width and lift in metres.
     template <Facing side = Facing::UV> void arch(Profile a, Profile b) {
@@ -1036,6 +1039,11 @@ struct Mesh : Geometry {
             return p + h.x * (q - p) + unit(spline(lift, u * segments)) * h.y;
         };
         parametric<side>(Gasket, width, steps, surface);
+        if constexpr (side == Facing::UV) {
+            for (int j = 0; j <= steps; ++j) {
+                bowFoot.push_back(vertices[first + j * (width + 1)].point.xyz());
+            }
+        }
         for (int i = 0; i <= width; ++i) {
             auto at = [&](int j) -> Vertex & { return vertices[first + j * (width + 1) + i]; };
             auto edge = at(0).point.xyz();
@@ -1069,6 +1077,63 @@ struct Mesh : Geometry {
         }
     }
 
+    static constexpr int railSteps = 12;
+
+    // A folded light-alloy lip over felt. The shoulder turns outward
+    // below the canopy and its return flattens under the aft rail.
+    template <Facing side> void rebate(Profile opening, Profile trim) {
+        constexpr V3 folds[]{
+            {0., 0.},   {.20, .37}, {.12, .23}, {.16, .43}, {.23, .62},
+            {.25, .48}, {.23, .58}, {.21, .87}, {.18, 1.18}, {.15, 1.42},
+            {.13, 1.60}, {.07, 1.24}, {0., 0.}};
+        static_assert(std::size(folds) == railSteps + 1);
+        int count = int(opening.size()) - 1;
+        std::vector<V3> lift(opening.size());
+        for (int i = 0; i <= count; ++i) {
+            V3 tangent = opening[std::min(count, i + 1)] - opening[std::max(0, i - 1)];
+            lift[i] = unit(cross(tangent, trim[i] - opening[i]));
+            if constexpr (side == Facing::VU) {
+                lift[i] = -lift[i];
+            }
+        }
+        auto ease = [](double x) {
+            x = std::clamp(x, 0., 1.);
+            return x * x * (3. - 2. * x);
+        };
+        // A short interruption in the polished edge at the elbow.
+        auto joint = [&](V3 a) {
+            double gap = length(a - spline(opening, 7.63));
+            return ease((gap - .0013) / .0023);
+        };
+        auto start = vertices.size();
+        parametric<side>(Reveal, 5 * count, railSteps, [&](double u, double v) {
+            V3 a = spline(opening, u * count), b = spline(trim, u * count);
+            V3 shape = spline(folds, v * railSteps);
+            double turn = ease((a.z - .046) / .044);
+            double flange = ease((a.z - .074) / .026);
+            double h = std::lerp(shape.x, shape.y, turn);
+            h *= std::lerp(joint(a), 1., ease((v - .16) / .17));
+            h *= (1. + .85 * flange * ease((v - .52) / .31)) * ease((1. - u) * 18.);
+            return a + v * (b - a) - north * (.004 * v * (1. - v)) +
+                   unit(spline(lift, u * count)) * (.001 * h);
+        });
+        for (int i = 0; i <= 5 * count; ++i) {
+            V3 base = vertices[start + i].point.xyz();
+            double w = length(vertices[start + railSteps * (5 * count + 1) + i].point.xyz() - base);
+            for (int j = 0; j <= railSteps; ++j) {
+                auto &q = vertices[start + j * (5 * count + 1) + i].coordinates;
+                q.x = float(w);
+                q.z = float(base.z);
+                q.w = float(joint(base));
+            }
+        }
+        if constexpr (side == Facing::VU) {
+            for (int j = railSteps; j >= 0; --j) {
+                windowFoot.push_back(vertices[start + j * (5 * count + 1)].point.xyz());
+            }
+        }
+    }
+
     void bow() {
         // Inner edge, retaining flange and moulding around the side light.
         using survey::flange;
@@ -1087,7 +1152,7 @@ struct Mesh : Geometry {
             double width = .0015 * std::clamp((side[i].z - .038) / .032, 0., 1.);
             lip[i] = side[i] + width * unit(cross(tangent, pane));
         }
-        loft(Reveal, lip, Profile(trim).first(lip.size()), 5, .001);
+        rebate<Facing::VU>(lip, Profile(trim).first(lip.size()));
         using survey::frame;
         using survey::pad;
         using survey::top;

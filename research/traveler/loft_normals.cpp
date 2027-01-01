@@ -10,7 +10,7 @@ using namespace fly;
 int main() {
     auto cabin = traveler::interior();
     bool failed = false;
-    for (int part : {Cowling, CowlGasket, Felt, PanelLip, Gasket}) {
+    for (int part : {Cowling, CowlGasket, Felt, PanelLip, Gasket, Reveal}) {
         int count = 0, invalid = 0, mixed = 0;
         double alignment = 1., neighbour = 1.;
         for (size_t i = 0; i < cabin.indices.size(); i += 3) {
@@ -27,7 +27,7 @@ int main() {
             // The bound mat and the tangencies of the rolls may be vertical.
             // The windshield seal continues over the eye and down both
             // posts. Its exposed side changes direction along the arch.
-            bool good = length(area) > 0. && (part == Gasket || face.z >= -1e-6);
+            bool good = length(area) > 0. && (part == Gasket || part == Reveal || face.z >= -1e-6);
             int forward = 0;
             for (size_t j = 0; j < 3; ++j) {
                 auto n = vertex(j).normal.xyz();
