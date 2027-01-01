@@ -17,3 +17,13 @@ inline fly::View hazeView(std::string_view name) {
     view.scene.density = 168.;
     return view;
 }
+
+// Match tests/reference.cpp. An alternate .efh has its own .veg, while
+// the normal atlas uses the built-in regional vegetation and features.
+inline void loadHazeSurvey(fly::Terrain &field, const fly::View &view) {
+    if (std::string_view(view.map) == "assets/tafjord.efh") {
+        field.loadSurvey(view.map);
+    } else {
+        field.load({&view.map, 1}, 1);
+    }
+}

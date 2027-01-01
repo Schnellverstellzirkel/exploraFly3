@@ -187,7 +187,7 @@ int main(int argc, char **argv) try {
     view.scene.weather.cover = 0.;
     view.scene.light.sun = sites.front().sun;
     Terrain terrain;
-    terrain.load({&view.map, 1}, 1);
+    loadHazeSurvey(terrain, view);
     Gpu gpu;
     gpu.open();
     Renderer r;

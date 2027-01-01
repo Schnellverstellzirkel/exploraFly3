@@ -42,7 +42,7 @@ struct Lab : Renderer {
     Pass rocks, buildings;
     ReturnAir small, large, corrected;
     Pass local;
-    hazelab::Source terrainAir;
+    hazelab::Source labSource;
     bool useField{};
 
     Binding mip(unsigned i) {
@@ -56,7 +56,7 @@ struct Lab : Renderer {
                       bool nearby) {
         table.volume.create(gpu, extent, VK_FORMAT_R16G16B16A16_SFLOAT,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 1, layers);
-        auto source = texture(nearby ? terrainAir.field : scatter, gpu.linear);
+        auto source = texture(nearby ? labSource.field : scatter, gpu.linear);
         table.fill.compute(gpu, nearby ? "hazereturnfield.comp" : "hazereturn.comp",
                            {uniform(uniforms, sceneStride), texture(sky.direct, gpu.linear),
                             texture(sky.indirect, gpu.linear), texture(shadow.field, gpu.repeat),
@@ -97,16 +97,16 @@ struct Lab : Renderer {
         returnVolume(gpu, large, {96, 54}, 32, false);
         useField = std::getenv("HAZE_SOURCE") != nullptr;
         if (useField) {
-            terrainAir.create(gpu, *this, {}, .18);
+            labSource.create(gpu, *this, {}, .18);
             returnVolume(gpu, corrected, {64, 36}, 24, true);
             local.compute(gpu, "hazefield.comp",
                           {scene, texture(sky.direct, gpu.linear),
                            texture(sky.indirect, gpu.linear), texture(shadow.field, gpu.repeat),
                            output(scatter), slot(6, cloud),
-                           slot(7, texture(terrainAir.field, gpu.linear))});
+                           slot(7, texture(labSource.field, gpu.linear))});
             auto cmd = gpu.begin();
             record(cmd, 0, field, view.scene);
-            terrainAir.update(cmd, 0);
+            labSource.update(cmd, 0);
             gpu.finish(cmd);
         }
         if (captures) {
@@ -295,7 +295,7 @@ int main(int argc, char **argv) try {
     }
     view.scene.temporal = false;
     Terrain field;
-    field.load({&view.map, 1}, 1);
+    loadHazeSurvey(field, view);
     Gpu gpu;
     gpu.open();
     Lab r;

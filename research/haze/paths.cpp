@@ -30,7 +30,7 @@ int main(int argc, char **argv) try {
     }
     view.scene.temporal = false;
     Terrain field;
-    field.load({&view.map, 1}, 1);
+    loadHazeSurvey(field, view);
 
     Gpu gpu;
     gpu.open();
