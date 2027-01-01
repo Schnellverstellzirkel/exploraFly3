@@ -1,10 +1,10 @@
-name: Publish ExploraFly3 v0.3.0
+name: Publish ExploraFly3 v0.4.0
 on:
   push:
-    tags: ['v0.3.0']
-    branches: ['publish-linux-0.3.0']
+    tags: ['v0.4.0']
+    branches: ['publish-linux-0.4.0']
 env:
-  VERSION_TAG: v0.3.0
+  VERSION_TAG: v0.4.0
 permissions:
   contents: read
 jobs:

@@ -2,7 +2,7 @@
 
 A free-flight game built on a custom C++20 and Vulkan engine. Fly the Westland Wyvern S.4 from the cockpit or five exterior mounts over Norwegian fjords, the Isle of Skye, the Namib dunes, Utah canyons and Icelandic glaciers.
 
-[Download v0.3.0 for Linux x86-64](https://github.com/Schnellverstellzirkel/exploraFly3/releases/tag/v0.3.0) · [Flight controls and release notes](RELEASE.md)
+[Download v0.4.0 for Linux x86-64](https://github.com/Schnellverstellzirkel/exploraFly3/releases/tag/v0.4.0) · [Flight controls and release notes](RELEASE.md)
 
 ![Wyvern in flight](work/frames/21-vz749.png)
 

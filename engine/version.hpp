@@ -1,2 +1,2 @@
 #pragma once
-#define EXPLORAFLY_VERSION "0.3.0"
+#define EXPLORAFLY_VERSION "0.4.0"
