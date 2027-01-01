@@ -86,6 +86,7 @@ void Renderer::create(const Gpu &gpu, const Terrain &field, VkExtent2D size) {
                     4);
     aircraft.create(gpu, scene, sky.view, shadow.field, clouds.shade, paint, panorama,
                     relief.heights, lakeMask);
+    wingMist.create(gpu, scene, depth, shadow.field, clouds, aircraft.map, panorama);
     VkExtent2D fogSize{96, 54};
     for (auto img : {&scatter, &through}) {
         img->create(gpu, fogSize, VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -566,6 +567,12 @@ int Renderer::record(VkCommandBuffer cmd, uint32_t frame, const Terrain &field, 
         measure(timer, "forest");
     }
     if (hasAircraft) {
+        // Leave room for both transparency passes, exposure, resolve,
+        // overlays and presentation or readback on the busiest frames.
+        if (wingMist.draw(cmd, frame, state, hdr, depth) && timer &&
+            timer->report.count + 7 <= maxMarks) {
+            measure(timer, "vapor");
+        }
         aircraft.drawTranslucent(cmd, frame, state.camera, state.aircraft, hdr, depth, timer);
     }
     resolve(cmd, frame, temporal, state.sensor.glasses, display, timer);

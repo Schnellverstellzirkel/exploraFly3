@@ -61,52 +61,6 @@ void pythonOutlet(vec3 p,vec3 pixel,out vec3 base,out float rough,out float meta
     rough=mix(.41+.045*scale-.094*bead,.64,deposit);
 }
 
-// Thin condensation on the suction side, in the local coordinates of
-// the moving wing. There is no humidity field. Treat the cloud base as
-// an estimate of lifting condensation level and a dry sky as a veto.
-float wingMist(vec3 p,float side){
-    float load=abs(craft.instruments.z);
-    float face=side*sign(craft.instruments.z);
-    if(load<=2.05||face<=0.||weather.w<=0.||craft.engine.x<=130.)return 0.;
-    float alt=max(0.,craft.instruments.y);
-    float gap=weather.z-alt;
-    float damp=smoothstep(.15,.43,weather.w)*(1.-smoothstep(.15,.65,-gap/cloudDepth));
-    float pull=smoothstep(2.05,3.10,load)*smoothstep(130.,210.,craft.engine.x);
-    float weight=damp*pull*(1.-smoothstep(.14,.34,craft.instruments.x));
-    if(weight<=0.)return 0.;
-
-    // Wing loading, normalised by ISA ambient pressure. Linearise
-    // isentropic cooling and subtract the change in dew point.
-    const float wingLoading=(21200.*.45359237*9.80665)/(355.*.3048*.3048);
-    float ratio=clamp(1.-2.25577e-5*alt,.75,1.);
-    float dp=wingLoading*load/(101325.*pow(ratio,5.25588));
-    float cooling=(288.15*ratio*(2./7.)-16.)*min(.25,dp);
-    float deficit=.008*max(0.,gap);
-    if(cooling+1.6<deficit)return 0.;
-
-    float x=abs(p.x);
-    float chord=clamp(details.x/max(.25,details.x+details.y),0.,1.);
-    float sheet=smoothstep(.02,.19,chord)*(1.-smoothstep(.27,.85,chord))
-               *smoothstep(.90,1.90,x)*(1.-smoothstep(5.3,6.6,x));
-    float tip=smoothstep(5.45,6.56,x)*smoothstep(.08,.58,chord);
-    float fence=1.-smoothstep(.02,.27,abs(x-3.82));
-    float fold=1.-smoothstep(.02,.17,abs(x-2.65));
-    float separation=(fence+.54*fold)*smoothstep(.15,.62,chord);
-    float suction=clamp(.65*sheet+.86*tip+.51*separation,0.,1.);
-
-    // Air parcels use the cloud field's advected metric phase, so
-    // motion across the wing follows the true flight path, even in a
-    // slip. Integer modes close exactly over the wrapped 32 km atlas.
-    vec3 parcel=fract(vec3(weather.xy+relative.xy,grid.eye.z+relative.z)/256.);
-    float blur=weatherFilter(craft.engine.x*.514444*lens.offset.z/12.);
-    float gust=.70*sin(2.*pi*dot(parcel,vec3(13.,-9.,8.)))
-               +.48*sin(2.*pi*dot(parcel,vec3(5.,16.,-11.)));
-    float margin=cooling*suction-deficit+blur*gust;
-    float condensed=smoothstep(-.4,1.7,margin);
-    float optical=.056*sheet+.106*tip+.049*separation;
-    return weight*smoothstep(.0,.48,face)*condensed*optical;
-}
-
 void main(){
     bool rearPass=craft.engine.w>1.5;
     mat3 axes=bodyAxes();
@@ -258,22 +212,18 @@ void main(){
     vec3 horizontal=cloudAmbient(cloudXY,cloudZ,clearSky);
     vec3 ground=skyEnergy<.998?lowerHemisphere(rawN):vec3(0.);
     vec3 skyIrradiance=mix(ground,meanSky(n,horizontal,clearSky),skyEnergy);
-    float mist=material==WING?wingMist(p,localN.z):0.;
-    float sunlight=0.;
     vec3 beam=vec3(0.);
     // Exact terminator & shadow short-circuit: skip cloudLight, airLight,
     // multi-gather cockpitMap/aircraftMap PCF, and GGX specular on back-lit or shadowed faces.
-    bool lit=nl>0.&&dot(geomN,sun.xyz)>0.;
-    if(lit||mist>0.){
+    if(nl>0.&&dot(geomN,sun.xyz)>0.){
         float vis=ductOpen*cloudLight(cloudXY,cloudZ);
         if(vis>0.){
             vec2 airXY=(inCockpit&&!rearPass)?craft.origin.xy:relative.xy;
             float airZ=grid.eye.z+((inCockpit&&!rearPass)?craft.origin.z:relative.z);
             vis*=airLight(occlusion,gridPoint(grid,airXY),airZ);
         }
-        if(lit&&vis>0.)vis*=aircraftSunFast(relative,geomN,shadowCoord,shadowSize,shadowArea);
-        sunlight=vis;
-        if(lit&&vis>0.)beam=(direct.rgb*(vis*nl))*(diffuse/pi+specular(n,v,f0,rough));
+        if(vis>0.)vis*=aircraftSunFast(relative,geomN,shadowCoord,shadowSize,shadowArea);
+        if(vis>0.)beam=(direct.rgb*(vis*nl))*(diffuse/pi+specular(n,v,f0,rough));
     }
     if(material==COMPLEXION||material==CORNEA) {
         // A little incident light from the suit and inside the nacelle
@@ -291,8 +241,7 @@ void main(){
     }
     vec3 sheen=image*reflectedFraction;
     vec3 aeroFx=vec3(0.);
-    // Retain the exploration drive's fictional transonic and Mach 3
-    // cues. At normal speeds only the pressure-driven mist can appear.
+    // Exploration drive glow. Wing condensation is rendered in air.
     if(!rearPass&&(craft.instruments.x>.01||craft.engine.x>390.)){
         float boost=clamp(craft.instruments.x,0.,1.);
         float drive=boost*boost*(3.-2.*boost);
@@ -300,7 +249,7 @@ void main(){
         float tempRatio=clamp(1.-2.25577e-5*alt,.75,1.);
         float casMach=craft.engine.x*(.514444/(340.294*sqrt(tempRatio)));
         float mach=max(casMach,mix(.37,3.,drive));
-        if(mach>.72){
+        if(mach>1.12){
             float rho=clamp(exp(-alt/8500.),.18,1.);
             float t=options.x;
             float rim=pow5(1.-nv);
@@ -312,31 +261,7 @@ void main(){
             float isEmpennage=float(material==TAIL||material==FIN||material==FINLET);
             float isNose=float(material==SPINNER||material==BODY||material==HOOD||material==RAIL);
 
-            // 1. Transonic Prandtl-Glauert condensation filaments (peaks near M 1.02)
-            //    plus high-G wingtip/suction condensation. Kept translucent so livery
-            //    roundels and panel seams remain crisp underneath.
-            float dm=(mach-1.02)/.24;
-            float pg=exp(-dm*dm)*rho;
-            float highG=clamp(abs(craft.instruments.z)-1.3,0.,3.)*.10*smoothstep(.75,1.15,mach);
-            float vaporBand=clamp(pg+.6*highG,0.,1.);
-            if(vaporBand>.005){
-                // Smooth aerodynamic suction condensation sheet warped by gentle
-                // organic turbulence rather than periodic spanwise stripes.
-                vec2 flowUv=vec2(wingSpan*1.9,p.y*2.4+t*26.);
-                float n1=.5+.5*sin(flowUv.x*1.7+sin(flowUv.y*.9+flowUv.x*.6));
-                float n2=.5+.5*cos(flowUv.x*3.3-flowUv.y*1.4+1.7*n1);
-                float wisp=.58+.42*(n1*.62+n2*.38);
-                float chordMask=smoothstep(.06,.34,details.x)*(1.-smoothstep(.32,1.02,details.x));
-                float spanMask=smoothstep(.75,2.4,wingSpan)*(1.-smoothstep(3.6,6.8,wingSpan));
-                float suction=max(0.,localN.z)*isWing*spanMask*chordMask;
-                float fuselageCone=float(material==BODY||material==HOOD)*smoothstep(-.9,.35,p.y)
-                                  *(1.-smoothstep(.6,1.8,p.y))*max(0.,localN.z+.2*abs(localN.x));
-                float tipVortex=isWing*smoothstep(4.8,6.5,wingSpan)*smoothstep(.15,.75,1.-abs(localN.z));
-                float vapor=vaporBand*(suction*.52+fuselageCone*.28+tipVortex*.58)*wisp;
-                mist+=vapor*(.28+.32*rim);
-            }
-
-            // 2. Supersonic aerodynamic stagnation heating (T0 ~ T * (1 + 0.2*M^2)).
+            // Supersonic aerodynamic stagnation heating (T0 ~ T * (1 + 0.2*M^2)).
             float heat=smoothstep(1.22,3.,mach)*(.38+.62*rho);
             if(heat>.005){
                 float lip=leadingEdge*(isWing*1.35+isEmpennage*1.10+isNose*(.42+.95*noseZone));
@@ -357,7 +282,7 @@ void main(){
                 aeroFx+=glow*pow(intensity,1.35)*.58;
             }
 
-            // 3. Mach-cone shock boundary sheath: smooth oblique rim Fresnel with
+            // Mach-cone shock boundary sheath: smooth oblique rim Fresnel with
             //    fine boundary-layer shimmer (no coarse stripes across flat wings).
             float shock=smoothstep(1.12,2.95,mach)*(.45+.55*rho);
             if(shock>.005){
@@ -369,7 +294,7 @@ void main(){
                 aeroFx+=ionTint*sheath*.48;
             }
 
-            // 4. Supersonic exhaust nozzle glow (rich fiery amber-orange, never flat white).
+            // Supersonic exhaust nozzle glow (rich fiery amber-orange, never flat white).
             if(material==EXHAUST&&mach>1.2){
                 float plume=smoothstep(1.2,2.9,mach)*(.90+.10*sin(t*71.+p.x*13.));
                 float inner=smoothstep(.8,1.8,details.w)*(.5+.5*clamp(1.-nv,.2,1.));
@@ -382,15 +307,6 @@ void main(){
         }
     }
     vec3 surface=emitted+beam+(skyIrradiance*diffuse+sheen)*ao+aeroFx;
-    if(mist>0.){
-        // Extinction and in-scatter through the same slant column.
-        // Broad droplet phase, unit integral over solid angle.
-        const float g=.67;
-        float z=1.+g*g-2.*g*clamp(dot(-v,sun.xyz),-1.,1.);
-        float phase=(1.-g*g)/(4.*pi)*inversesqrt(z*z*z);
-        vec3 source=.70*horizontal+.30*ground+direct.rgb*(sunlight*phase);
-        surface=mix(source,surface,exp(-mist/max(.32,nv)));
-    }
     // Signed axial distance marks opaque aircraft pixels for temporal resolve.
     color=vec4(surface,material==PROP?-65504.:-1./gl_FragCoord.w);
     if(rearPass)color.a=1.;

@@ -9,6 +9,7 @@
 #include "lakes.hpp"
 #include "contact.lakes.hpp"
 #include "aircraft.hpp"
+#include "wingmist.hpp"
 #include "camera_pipeline.hpp"
 #include "clouds.hpp"
 #include "villages.hpp"
@@ -49,6 +50,7 @@ struct Renderer : CameraPipeline {
     Tufts tufts;
     Understorey understorey;
     Aircraft aircraft;
+    WingMist wingMist;
     Relief relief;
     erosion::Cache erosionCache;
     Shadow shadow;

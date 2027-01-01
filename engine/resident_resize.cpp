@@ -169,6 +169,7 @@ void resizeRenderer(Renderer &r, const Gpu &gpu, VkExtent2D size) {
         r.landTileCapacity = neededTiles;
         r.landTileStride = newTileStride;
     }
+    rebind(r.wingMist.pass, {slot(2, texture(depth, gpu.nearest))});
     rebind(r.landClassify,
            {slot(1, texture(depth, gpu.nearest)), slot(2, texture(crest, gpu.nearest)),
             slot(4, texture(hdr, gpu.nearest))});
