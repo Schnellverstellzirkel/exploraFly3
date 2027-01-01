@@ -6,6 +6,10 @@ the local tangent. The backlit face read as a black rectangle
 on this build and on 56196c0 and 118a3ce. A pigment change alone would
 leave its silhouette intact.
 
+The following measurements cover the initial geometry and lighting
+revision. See [grazing views and contact filtering](filtering.md) for
+the subsequent sampling changes and updated measurements.
+
 ## Shape and support
 
 [Wegner et al., Table 4](https://nhess.copernicus.org/articles/21/1159/2021/index.html)
