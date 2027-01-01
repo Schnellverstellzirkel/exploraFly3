@@ -141,6 +141,28 @@ def buildings(roof, first, ground, spectra):
             yield x, y, *size, heading, eave, slope, grey / 255.0, float(np.argmax(votes))
 
 
+def fitted_sections(roofs):
+    """Resolve the two workshop levels and add the later fabrication hall."""
+    # Separate 3DEP height modes and fit the double pitches in the two
+    # populations independently. The lower roof wraps three sides. A
+    # nested pair avoids seams through its eaves at the outer corners.
+    i = np.flatnonzero(np.linalg.norm(roofs[:, :2] - [243.65, 197.41], axis=1) < 0.4)
+    if len(i) != 1:
+        raise ValueError("Check stepped workshop against the current scan")
+    sections = np.array(
+        [
+            [243.82, 197.64, 27.96, 25.37, 0.235, 5.67, 0.55, 0.73, 0],
+            [246.10, 198.18, 23.54, 19.19, 0.235, 7.19, 0.42, 0.73, 1],
+            # Present in both 2022 and 2024 NAIP, absent in 2018 3DEP.
+            [364.72, 836.75, 24.50, 18.40, -0.852, 4.05, 0.40, 0.92, 0],
+        ],
+        dtype="<f4",
+    )
+    updated = roofs.copy()
+    updated[i] = sections[0]
+    return np.vstack([updated, sections[1:]]), sections
+
+
 def foliage_evidence(crowns, spectra, single, multiple):
     # Evaluate a neighbourhood in the original survey. Both canopy and
     # eaves can generate multiple echoes, but a continuous canopy also
@@ -161,14 +183,19 @@ def foliage_evidence(crowns, spectra, single, multiple):
     return mineral, leaf, porous
 
 
-def reconcile(crowns, roofs, evidence):
+def reconcile(crowns, roofs, evidence=None):
     # The same measured points may support both a shiny roof and a false
     # secondary crown. Test the final oriented footprint, including eaves,
     # against the quantized centre and the full mesh support radius.
     xy = np.rint(crowns[:, [1, 0]] * 16) / 16 + [WEST, SOUTH]
     tree = cKDTree(xy)
     clearance = np.full(len(crowns), np.inf)
-    mineral, leaf, porous = evidence
+    if evidence is None:
+        # A second pass over additional measured sections enforces
+        # geometry alone. The spectral decisions have already been made.
+        mineral = leaf = porous = np.zeros(len(crowns))
+    else:
+        mineral, leaf, porous = evidence
     solid = (mineral > 0.45) & (leaf < 0.22) & (porous < 0.48)
     returns = np.zeros(len(crowns), bool)
     entry = np.zeros(len(crowns), bool)
@@ -278,16 +305,18 @@ def main():
         return np.load(args.cache / (name + ".npy"), mmap_mode="r")
 
     records = list(buildings(load("roof"), load("top"), load("ground"), load("spectra")))
-    roofs = np.array(records, dtype="<f4").reshape(-1, 9)
+    original = np.array(records, dtype="<f4").reshape(-1, 9)
+    roofs, extra = fitted_sections(original)
     fences = (load("line") + np.array([WEST, SOUTH, WEST, SOUTH, 0])).astype("<f4")
     if not np.all(np.isfinite(roofs)) or not np.all(np.isfinite(fences)):
         raise ValueError("Nonfinite site survey")
     np.save(args.cache / "footprints", roofs)
     candidates = load("crowns")
     evidence = foliage_evidence(candidates, load("spectra"), load("single"), load("multiple"))
-    caps = reconcile(candidates, roofs, evidence)
+    caps = reconcile(candidates, original, evidence)
     caps = corridor.road_clearance(caps, roofs, corridor.read(args.cache))
     caps = clear_equipment(caps)
+    caps = reconcile(caps, extra)
     if args.check:
         scale = np.array([16, 16, 256, 256])
         print(f"{len(roofs)} roof sections, {len(fences)} barriers")
