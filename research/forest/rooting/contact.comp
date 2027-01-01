@@ -1,0 +1,53 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define GRADE_BINDING 2
+#include "grid.glsl"
+#include "erosion.glsl"
+#include "patch_facet.glsl"
+
+layout(local_size_x=64)in;
+layout(binding=0,std430) readonly buffer Cases { vec4 roots[]; };
+layout(binding=1,std430) writeonly buffer Answers { vec4 measures[]; };
+layout(binding=3) uniform sampler2D lakeMask;
+layout(binding=4,std430) readonly buffer Words { uint sites[]; };
+layout(push_constant) uniform Test {
+    float range, density, reach;
+    int count, overhead;
+};
+GridFrame grid;
+vec4 support;
+#include "forest_ground.glsl"
+
+void main() {
+    int k=int(gl_GlobalInvocationID.x);
+    if(k>=count)return;
+    // Keep every tree at the requested transition. Either the horizontal
+    // range or the camera clearance sets its terrain detail.
+    vec4 rec=roots[k];
+    float metres=range*10.*density;
+    vec2 pos=overhead==0 ? rec.xy-metres*normalize(vec2(.73,.664)) : rec.xy;
+    float clearance2=overhead==0 ? 0. : metres*metres;
+    vec2 centre=roundEven(pos*.1);
+    grid.anchor=vec4(centre,1./vec2(textureSize(stemGround,0)));
+    grid.eye=vec4(pos-centre*10.,rec.z,10.);
+    support=vec4(.1/density,clearance2,reach,0.);
+    vec2 xy=rec.xy-pos;
+
+    // Independently reconstruct the active triangle, including the
+    // different morph applied at each vertex and the survey corrections.
+    float level;
+    mat3x2 c=patchFacet(grid,vec2(density,clearance2),xy,level);
+    vec3 h;
+    for(int q=0;q<3;q++){
+        h[q]=level>=1. ? elevation(stemGround,grid,c[q]) :
+                         erosionHeight(stemGround,grid,c[q],lakeMask);
+        c[q]=relativeXY(grid,c[q])-xy;
+    }
+    vec3 w=vec3(patchOrient(c[1],c[2],vec2(0)),patchOrient(c[2],c[0],vec2(0)),
+                patchOrient(c[0],c[1],vec2(0)));
+    float ground=dot(w,h)/dot(w,vec3(1));
+    // Isolate persistent support by placing the rolling erosion cache
+    // outside the test. The mesh subset gets an extra correction in play.
+    float settled=alignStem(vec3(xy,0.),sites[k],1.e8).z+rec.z;
+    measures[k]=vec4(settled-ground,rec.w-ground,settled,level);
+}

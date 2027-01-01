@@ -387,11 +387,14 @@ Call `fly::warmCrowns()` during setup. In the timed development run this
 took 2.29 ms. The 98,346-byte EFP1 library retains 721,120 bytes of
 oriented records, 262,144 bytes of masks and 8,194 bytes of offsets.
 `fly::fillCrownPage()` takes a 32 KiB span of `PackedCrown` values
-and the same inputs as `fillCrowns`. Each eight-byte record stores the
-exact horizontal bin centres in two 1/512 m offsets and the bilinear
-terrain code in 1/16 m vertical units biased by 128 m, followed by
-height and radius. Integer interpolation uses denominator 320². Roots
-at or below 0.02 m are omitted. Each call returns count and elevation
+and the same inputs as `fillCrowns`. Each eight-byte record carries two
+1/512 m horizontal offsets, terrain height in 1/16 m units biased by
+128 m, tree height and radius. The timings below used the original
+bilinear terrain code. The current [rooting pass](../forest/rooting/README.md)
+packs quarter-grid terrain height and reuses two constant midpoint bits to
+track the intermediate surface. Read positions with `PackedCrown::xy()`
+or `stemXY` before hashing or projecting. The dry-site test still uses the
+host surface with denominator 320². Each call returns count and elevation
 bounds. Once warmed, generation requires no per-page allocation.
 
 On a two-island atlas, a single pinned CPU core generated the following
