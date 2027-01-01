@@ -191,49 +191,61 @@ vec3 portLight(Pane p,vec3 lamp,float mu,vec2 q,vec3 radiance){
     // The retainer illuminates the shoulder most strongly.
     float falloff=.180*.180/(.180*.180+dot(p.uv,p.uv));
     float glare=forwardLobe(mu,.85)*smoothstep(.38,.88,mu)*exposed*(.27+.73*falloff);
-    float through=sheetThrough(p.cosine)*exp2(-(.14+1.46*glare)/max(.3,p.cosine));
     // Away from the direct beam the return is lit by the broad blue
     // opening. Its warm component narrows toward the solar bearing.
     vec3 sunlightFill=vec3(.482,.414,.445)-max(0.,dot(portUp,lamp))*vec3(.024,.12,.12);
+    // The finer slopes return light specularly. The heavily worn
+    // shoulder returns part of the same illumination over a wider cone.
+    // Normalize by luminance before apportioning that diffuse flux.
+    const vec3 lip=vec3(2.98,3.75,3.02);
+    const vec3 y=vec3(.2126,.7152,.0722);
+    vec3 returnLight=lip*(dot(y,sunlightFill)/dot(y,lip));
+    sunlightFill=mix(sunlightFill,returnLight,.51*falloff*forwardLobe(mu,35.));
     vec3 fill=mix(vec3(.265,.519,.670),sunlightFill,smoothstep(.835,.975,mu));
-    vec3 scatter=vec3(.014,.019,.027)+glare*fill
-                 +forwardLobe(mu,190.)*vec3(.010,.020,.030);
     Pane roll=p;
     roll.uv+=vec2(.002,.013)-.070*q;
-    float glint=edgeScatter(roll,.032,incidence)*forwardLobe(mu,26.);
+    float glint=edgeScatter(roll,.032,incidence)*(.51*forwardLobe(mu,26.)+.75*forwardLobe(mu,65.));
     // Fine wear carries the narrow scratches. Its local density over
     // 9.6 mm also modulates the broader halo of unresolved deposits.
     vec4 ink=textureLod(paneMarks,p.uv/(.0006*vec2(2048.,1024.)),4.);
     float wear=clamp(.65*ink.r+3.4*ink.a,0.,.6)-.12;
-    // A broad wipe along the inner shoulder displaces forward-scattering
-    // residue. Its location and dimensions are fixed to the acrylic.
-    vec2 path=p.uv+vec2(.021,.008);
+    // The clearing bends along the shoulder. Move its deposit into
+    // the two banks. Their joint integral across the wipe is zero.
+    vec2 mm=p.uv*1000.;
+    vec2 path=mm+vec2(21.,8.);
     float along=dot(path,vec2(-.584,-.812));
-    float across=dot(path,vec2(.812,-.584))+.003*(ink.g-.5);
-    float taper=smoothstep(-.003,.009,along)*(1.-smoothstep(.033,.054,along));
-    float wipe=exp2(-across*across/(.0038*.0038))*taper;
+    float h=along-18.;
+    float across=dot(path,vec2(.812,-.584))+.9-h*(.073+.0016*h)+.9*(ink.g-.5);
+    float taper=smoothstep(1.,13.,along)*(1.-smoothstep(36.,57.,along));
+    vec3 widths=vec3(3.9,5.2,5.2);
+    vec3 width2=widths*widths+.32e6*p.footprint*p.footprint;
+    vec3 delta=across+vec3(0.,7.8,-7.8);
+    vec3 band=exp2(-delta*delta/width2)*widths*inversesqrt(width2);
     // The retainer screens the deposit from above.
-    wipe*=clippedCone(-dot(portUp,lamp),-.326,.175).x;
-    scatter+=glare*glare*vec3(.150,.152,.155)*(wear-.30*wipe);
-    through*=1.+.048*wipe*glare;
-    glint*=(1.+3.*wear)*(1.-(.94-.4*wear)*wipe);
+    taper*=clippedCone(-dot(portUp,lamp),-.326,.175).x;
+    float clearing=taper*dot(band,vec3(1.,-.45,-.30));
+    float layer=glare*(1.-.251*clearing);
+    float through=sheetThrough(p.cosine)*exp2(-(.14+1.46*glare*(1.-.041*clearing))/max(.3,p.cosine));
+    vec3 scatter=vec3(.014,.019,.027)+layer*fill
+                 +forwardLobe(mu,190.)*vec3(.010,.020,.030);
+    scatter+=glare*glare*vec3(.150,.152,.155)*wear;
+    glint*=(1.+3.*wear)*(1.-.98*clearing);
 
     // Deposits displaced by wiping collect in broad fans on either side
     // of the cleaned path. Their return narrows toward the sun.
     if(glare>.005&&dot(p.uv,p.uv)<.25*.25){
-        vec2 mm=p.uv*1000.;
         float blur2=.36+.32e6*p.footprint*p.footprint;
         float fan=ribbon(mm-vec2(-50.,-7.),vec2(-.64,.768),vec2(47.,21.),5.,q,blur2);
-        float arc=ribbon(mm-vec2(-54.,-13.),vec2(.746,.666),vec2(3.2,.62),-1.2,q,blur2)
-                 +ribbon(mm-vec2(-61.,-4.5),vec2(-.47,.883),vec2(2.1,.62),-.3,q,blur2)
-                 +ribbon(mm-vec2(-64.,-33.),vec2(.55,.835),vec2(1.7,.73),-.4,q,blur2);
+        float arc=1.7*ribbon(mm-vec2(-54.8,-13.8),vec2(.746,.666),vec2(2.8,.72),-1.2,q,blur2)
+                  +.50*ribbon(mm-vec2(-61.5,-4.),vec2(-.47,.883),vec2(2.1,.62),-.3,q,blur2)
+                  +.68*ribbon(mm-vec2(-64.5,-32.5),vec2(.55,.835),vec2(1.7,.73),-.4,q,blur2);
         float rim=ribbon(mm-vec2(-32.,-38.),vec2(-.59,-.807),vec2(20.,6.5),1.,q,blur2);
         float grain=vnoise(mm*.56);
-        scatter+=glare*glare*(.16*fan*(.78+.44*grain)+.72*arc*(.10+1.8*grain)
-                            +.42*rim*(.63+.74*grain))*(1.+1.06*wear)*vec3(.81,.95,.93);
+        scatter+=glare*glare*(.14*fan*(.78+.44*grain)+.72*arc*(.34+1.32*grain)
+                            +.43*rim*(.80+.4*grain))*(1.+.6*wear)*vec3(.81,.95,.93);
     }
     vec2 ray=vec2(dot(lamp,portRight),dot(lamp,portUp))-q;
-    return retainerReturn(p,ray,glare,radiance*through+scatter+glint*vec3(2.98,3.75,3.02));
+    return retainerReturn(p,ray,glare,radiance*through+scatter+glint*lip);
 }
 
 // The port pilot looks across the cabin through a second window on the
