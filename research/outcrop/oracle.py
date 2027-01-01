@@ -23,7 +23,7 @@ def scan(exe, path, level, compiler):
     substitutions = {
         "strips.comp": {"int(clamp(ceil(log2(factor)),0.,5.))": str(level)},
         "strips.vert": {"int(clamp(ceil(log2(f)),0.,5.))": str(level), "bit<5 &&": "false &&"},
-        "strips_end.comp": {"triangles>4000000u": "triangles>134217728u"},
+        "strips_end.comp": {"triangleLimit=4000000u": "triangleLimit=134217728u"},
     }
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)

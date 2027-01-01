@@ -80,7 +80,7 @@ void run(const Gpu &gpu, const char *asset, std::span<const View> views, int hei
                 struct Timing {
                     MeshLimits selected{};
                     int patches{};
-                    uint32_t strips{}, fallback{}, triangles{};
+                    uint32_t strips{}, fallback{}, triangles{}, maxGrid{};
                     std::vector<double> samples, recorded;
                 } pair[2];
                 for (int j = -8; j < 2 * n + 2; ++j) {
@@ -128,7 +128,11 @@ void run(const Gpu &gpu, const char *asset, std::span<const View> views, int hei
                     if (i == n) {
                         auto *words = static_cast<const uint32_t *>(counters.ptr);
                         for (int bin = 0; bin < Outcrops::bins; ++bin) {
-                            s.triangles += words[5 * bin + 1] << (bin * 2);
+                            s.triangles += words[5 * bin + 1] * (words[5 * bin] / 3);
+                        }
+                        s.maxGrid = s.patches ? words[5 * 5] / 3 : 1024;
+                        if (s.triangles > 4000000u) {
+                            throw std::runtime_error("Triangle cap exceeded");
                         }
                         s.strips = words[35];
                         s.fallback = words[31];
@@ -147,8 +151,9 @@ void run(const Gpu &gpu, const char *asset, std::span<const View> views, int hei
                     different += static_cast<const uint32_t *>(reference[0].ptr)[p] !=
                                  static_cast<const uint32_t *>(reference[1].ptr)[p];
                 }
-                std::printf(" %zu\n", different);
+                std::printf(" %zu %u %u\n", different, pair[0].maxGrid, pair[1].maxGrid);
                 if (different && bool(pair[0].fallback) == bool(pair[1].fallback) &&
+                    pair[0].maxGrid == pair[1].maxGrid &&
                     pair[0].selected.density == pair[1].selected.density) {
                     throw std::runtime_error("Different terrain depth after horizon clipping");
                 }
@@ -167,7 +172,7 @@ int main(int argc, char **argv) try {
     Gpu gpu;
     gpu.open();
     std::puts("site fov limit [frustum, horizon] selected patches strips triangles fallback gpu_ms "
-              "record_us depth_changes");
+              "record_us depth_changes frustum_grid horizon_grid");
     View olden[] = {
         {"hoven",
          {{6770.94, 18286.87, 997.}, orientation(rad(178.93208), rad(-1.344055), rad(.706966))}},

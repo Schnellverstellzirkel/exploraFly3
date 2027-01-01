@@ -111,7 +111,7 @@ void scan(const Gpu &gpu, std::ofstream &out, const char *map, const char *prefi
             printf("strips");
             for (int j = 0; j < 6; ++j) {
                 printf(" %u", words[5 * j + 1]);
-                budget += words[j * 5 + 1] << (j * 2);
+                budget += words[j * 5 + 1] * (words[j * 5] / 3);
             }
             printf(" = %u triangles, links %u, fallback %u\n", budget, words[35], words[31]);
         }
