@@ -20,15 +20,19 @@ from research.traveler import cabin, compare
 
 
 class Survey:
-    def __init__(self, tool):
+    def __init__(self, tool, points=None):
         stream = BytesIO(subprocess.check_output([tool]))
         hub, self.axis, self.right, self.shape = (
             np.fromstring(stream.readline(), sep=" ") for _ in range(4)
         )
         self.up = np.cross(self.right, self.axis)
-        data = np.loadtxt(stream)
-        self.enamel = data[:, 0].astype(bool)
-        p = data[:, 1:]
+        if points is None:
+            data = np.loadtxt(stream)
+            self.enamel = data[:, 0].astype(bool)
+            p = data[:, 1:]
+        else:
+            p = np.asarray(points, dtype=float)
+            self.enamel = np.zeros(len(p), dtype=bool)
         self.local = (p - hub) @ np.column_stack((self.right, self.up, -self.axis))
 
         t = (
